@@ -1,0 +1,2442 @@
+package dev.pocketrouter
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.expressiveLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { PocketRouterTheme { PocketRouterApp() } }
+    }
+}
+
+private enum class Destination(val label: String, val icon: ImageVector) {
+    Router("Router", Icons.Outlined.Router),
+    Devices("Cihazlar", Icons.Outlined.Devices),
+    System("Sistem", Icons.Outlined.Settings),
+}
+
+@Composable
+private fun PocketRouterTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val colors = if (darkTheme) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(context) else darkColorScheme()
+    } else expressiveLightColorScheme()
+    val expressiveShapes = Shapes(
+        medium = RoundedCornerShape(16.dp),
+        large = RoundedCornerShape(24.dp),
+        extraLarge = RoundedCornerShape(32.dp),
+    )
+    MaterialExpressiveTheme(
+        colorScheme = colors,
+        motionScheme = MotionScheme.expressive(),
+        shapes = expressiveShapes,
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PocketRouterApp() {
+    val context = LocalContext.current
+    var selectedDestination by remember { mutableIntStateOf(0) }
+    var selectedDeviceClient by remember { mutableStateOf<HotspotClient?>(null) }
+    var scanResult by remember { mutableStateOf<RootScanResult?>(null) }
+    var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
+    var isScanning by remember { mutableStateOf(false) }
+    var rateLimits by remember(context) { mutableStateOf(loadSavedRateLimits(context)) }
+    var isApplyingRateLimit by remember { mutableStateOf(false) }
+    var trafficUsage by remember { mutableStateOf<Map<String, TrafficUsage>>(emptyMap()) }
+    var policyStates by remember { mutableStateOf<Map<String, QuotaState>>(emptyMap()) }
+    var liveClientRates by remember { mutableStateOf<Map<String, LiveTrafficRate>>(emptyMap()) }
+    var liveHotspotRate by remember { mutableStateOf<LiveTrafficRate?>(null) }
+    var liveHotspotCounters by remember { mutableStateOf<InterfaceCounters?>(null) }
+    var liveWanRate by remember { mutableStateOf<LiveTrafficRate?>(null) }
+    var liveWanCounters by remember { mutableStateOf<InterfaceCounters?>(null) }
+    var previousSnapshot by remember { mutableStateOf<LiveTrafficSnapshot?>(null) }
+    var isReadingUsage by remember { mutableStateOf(false) }
+    var ttlState by remember { mutableStateOf<TtlState?>(null) }
+    var isApplyingTtl by remember { mutableStateOf(false) }
+    val webPanelStatus by WebPanelService.status.collectAsState()
+    val webMutationRevision by WebPanelService.mutationRevision.collectAsState()
+    var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    fun applySnapshot(snapshot: LiveTrafficSnapshot) {
+        policyStates = snapshot.states
+        trafficUsage = snapshot.clientTraffic
+        liveHotspotCounters = snapshot.hotspotCounters
+        liveWanCounters = snapshot.wanCounters
+        val previous = previousSnapshot
+        if (previous != null && snapshot.timestampMs > previous.timestampMs) {
+            val elapsedMs = (snapshot.timestampMs - previous.timestampMs).coerceAtLeast(1L)
+            val rates = snapshot.states.mapValues { (mac, state) ->
+                val prevState = previous.states[mac]
+                LiveTrafficRate(
+                    downloadBytesPerSec = computeRate(state.downloadedBytes, prevState?.downloadedBytes, elapsedMs),
+                    uploadBytesPerSec = computeRate(state.uploadedBytes, prevState?.uploadedBytes, elapsedMs),
+                )
+            }
+            liveClientRates = rates
+            liveHotspotRate = if (snapshot.hotspotCounters != null && previous.hotspotCounters != null) {
+                LiveTrafficRate(
+                    downloadBytesPerSec = computeRate(snapshot.hotspotCounters.downloadBytes, previous.hotspotCounters.downloadBytes, elapsedMs),
+                    uploadBytesPerSec = computeRate(snapshot.hotspotCounters.uploadBytes, previous.hotspotCounters.uploadBytes, elapsedMs),
+                )
+            } else {
+                LiveTrafficRate(
+                    downloadBytesPerSec = rates.values.sumOf { it.downloadBytesPerSec },
+                    uploadBytesPerSec = rates.values.sumOf { it.uploadBytesPerSec },
+                )
+            }
+            liveWanRate = if (snapshot.wanCounters != null && previous.wanCounters != null) {
+                LiveTrafficRate(
+                    downloadBytesPerSec = computeRate(snapshot.wanCounters.downloadBytes, previous.wanCounters.downloadBytes, elapsedMs),
+                    uploadBytesPerSec = computeRate(snapshot.wanCounters.uploadBytes, previous.wanCounters.uploadBytes, elapsedMs),
+                )
+            } else null
+        }
+        previousSnapshot = snapshot
+    }
+
+    fun showFeedback(message: String, isError: Boolean = false) {
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+        }
+    }
+
+    suspend fun scanAndRefreshPolicies() {
+        if (isScanning) return
+        isScanning = true
+        try {
+            val scanned = RootDiagnostics.scan()
+            scanResult = scanned
+            var states = QuotaManager.readAll()
+            val usedPreferences = (rateLimits.values.mapNotNull { it.tcPreference } + states.values.map { it.tcPreference }).toMutableSet()
+            states.filterKeys { it.startsWith("legacy:") }.values.filter { it.quotaBytes > 0L }.forEach { legacy ->
+                val client = scanned.hotspotClients.firstOrNull { it.address == legacy.address || legacy.macAddress?.equals(it.mac, ignoreCase = true) == true }
+                if (client != null) {
+                    val pref = TcRateLimiter.allocateTcPreference(client.mac, usedPreferences)
+                    if (QuotaManager.bindCurrentQuotaToMac(client.address, client.mac, pref) != null) usedPreferences += pref
+                }
+            }
+            states = QuotaManager.readAll()
+
+            val migratedLimits = rateLimits.toMutableMap()
+            rateLimits.filter { (key, saved) ->
+                key.startsWith("legacy:") || saved.macAddress == null || saved.ruleVersion < 3 || saved.tcPreference == null
+            }.toList().forEach { (legacyKey, saved) ->
+                val client = scanned.hotspotClients.firstOrNull {
+                    it.address == saved.address || saved.macAddress?.equals(it.mac, ignoreCase = true) == true
+                } ?: return@forEach
+                val key = client.mac.lowercase()
+                val quotaProfile = states[key]
+                val preference = quotaProfile?.tcPreference ?: saved.tcPreference ?: TcRateLimiter.allocateTcPreference(client.mac, usedPreferences)
+                val macRule = quotaProfile?.rateLimit ?: saved.copy(
+                    address = client.address,
+                    macAddress = client.mac,
+                    ruleVersion = 3,
+                    tcPreference = preference,
+                )
+                val removed = TcRateLimiter.remove(saved)
+                val applied = if (removed.success && quotaProfile?.rateLimit == null) QuotaManager.saveSpeedProfile(macRule) else removed
+                if (!applied.success) {
+                    showFeedback("${client.displayName ?: client.address} hız kuralı taşınamadı: ${applied.message}", isError = true)
+                    return@forEach
+                }
+                migratedLimits.remove(legacyKey)
+                migratedLimits[key] = macRule
+                saveRateLimit(context, macRule)
+                usedPreferences += preference
+            }
+            rateLimits.filterKeys { !it.startsWith("legacy:") }.forEach { (key, saved) ->
+                val client = scanned.hotspotClients.firstOrNull { it.mac.equals(saved.macAddress, ignoreCase = true) }
+                if (client != null && saved.address != client.address) {
+                    val updated = saved.copy(address = client.address)
+                    val current = states[key]
+                    val synced = if ((current?.quotaBytes ?: 0L) > 0L) {
+                        QuotaManager.updateSpeed(key, client.address, current?.rateLimit ?: updated)
+                    } else {
+                        QuotaManager.saveSpeedProfile(updated)
+                    }
+                    if (synced.success) {
+                        migratedLimits[key] = updated
+                        saveRateLimit(context, updated)
+                    }
+                }
+            }
+            rateLimits = migratedLimits
+            scanned.hotspotInterfaceName?.let { iface ->
+                QuotaManager.ensureClientProfiles(iface, scanned.hotspotClients, usedPreferences)
+            }
+            val live = QuotaManager.readLiveSnapshot(scanned.hotspotInterfaceName, scanned.upstreamInterfaceName)
+            if (live != null) applySnapshot(live) else policyStates = QuotaManager.readAll()
+            if (scanned.rootGranted) {
+                ttlState = TtlManager.probeAndReadStatus(
+                    scanned.hotspotInterfaceName,
+                    context.applicationInfo.nativeLibraryDir,
+                )
+            } else {
+                ttlState = null
+            }
+        } catch (error: Exception) {
+            showFeedback(error.localizedMessage ?: "Cihazlar yenilenemedi.", isError = true)
+        } finally {
+            isScanning = false
+        }
+    }
+
+    LaunchedEffect(
+        lifecycleOwner,
+        scanResult?.rootGranted,
+        scanResult?.hotspotInterfaceName,
+        scanResult?.upstreamInterfaceName,
+    ) {
+        val scanned = scanResult ?: return@LaunchedEffect
+        if (!scanned.rootGranted || (scanned.hotspotInterfaceName == null && scanned.upstreamInterfaceName == null)) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (!isScanning && !isApplyingRateLimit) {
+                    QuotaManager.readLiveSnapshot(
+                        scanned.hotspotInterfaceName,
+                        scanned.upstreamInterfaceName,
+                    )?.let(::applySnapshot)
+                }
+                delay(1500L)
+            }
+        }
+    }
+
+    // Açılışta bir kez: hotspot hazır olunca web panelini başlatır.
+    var autoStartHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(lifecycleOwner) {
+        if (autoStartHandled) return@LaunchedEffect
+        if (!WebPanelAuth.isAutoStartEnabled(context) || !WebPanelAuth.hasPassword(context)) {
+            autoStartHandled = true
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (!autoStartHandled) {
+                val iface = scanResult?.hotspotInterfaceName
+                val endpoint = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    WebPanelServer.findHotspotEndpoint(iface)
+                }
+                if (WebPanelService.status.value.running) {
+                    autoStartHandled = true
+                } else if (endpoint != null) {
+                    WebPanelService.start(context, endpoint.interfaceName)
+                    autoStartHandled = true
+                } else {
+                    delay(3000L)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(webMutationRevision) {
+        if (webMutationRevision == 0L) return@LaunchedEffect
+        deviceNames = loadSavedDeviceNames(context)
+        rateLimits = loadSavedRateLimits(context)
+        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
+        policyStates = QuotaManager.readAll()
+        if (scanResult?.rootGranted == true) {
+            ttlState = TtlManager.probeAndReadStatus(
+                scanResult?.hotspotInterfaceName,
+                context.applicationInfo.nativeLibraryDir,
+            )
+        }
+    }
+
+    BackHandler(enabled = selectedDeviceClient != null) { selectedDeviceClient = null }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            if (selectedDeviceClient == null) {
+                NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                    Destination.entries.forEachIndexed { index, destination ->
+                        NavigationBarItem(
+                            selected = selectedDestination == index,
+                            onClick = { selectedDeviceClient = null; selectedDestination = index },
+                            icon = { Icon(destination.icon, contentDescription = null) },
+                            label = { Text(destination.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        when (Destination.entries[selectedDestination]) {
+            Destination.Router -> RouterScreen(
+                result = scanResult,
+                isScanning = isScanning,
+                liveHotspotRate = liveHotspotRate,
+                liveHotspotCounters = liveHotspotCounters,
+                liveWanRate = liveWanRate,
+                liveWanCounters = liveWanCounters,
+                webPanelStatus = webPanelStatus,
+                onCopyWebUrl = { url ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router Web Paneli", url))
+                    showFeedback("Yönetim adresi kopyalandı: $url")
+                },
+                onScan = {
+                    if (!isScanning) {
+                        scope.launch { scanAndRefreshPolicies() }
+                    }
+                },
+                modifier = Modifier.padding(innerPadding),
+            )
+            Destination.Devices -> DevicesScreen(
+                selectedClient = selectedDeviceClient,
+                onOpenClient = { selectedDeviceClient = it },
+                onCloseClient = { selectedDeviceClient = null },
+                hotspotClients = scanResult?.hotspotClients.orEmpty().map { client ->
+                    client.copy(customName = deviceNames[client.mac])
+                },
+                scanDone = scanResult != null,
+                isRefreshing = isScanning,
+                onRefreshDevices = {
+                    if (!isScanning) scope.launch { scanAndRefreshPolicies() }
+                },
+                hotspotInterfaceName = scanResult?.hotspotInterfaceName,
+                rateLimits = rateLimits,
+                usedTcPreferences = (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toSet(),
+                trafficUsage = trafficUsage,
+                policyStates = policyStates,
+                liveClientRates = liveClientRates,
+                ttlState = ttlState,
+                isReadingUsage = isReadingUsage,
+                onRefreshUsage = { config ->
+                    if (!isReadingUsage) scope.launch {
+                        isReadingUsage = true
+                        try {
+                            val live = QuotaManager.readLiveSnapshot(
+                                scanResult?.hotspotInterfaceName,
+                                scanResult?.upstreamInterfaceName,
+                            )
+                            if (live != null) applySnapshot(live)
+                            else {
+                                if (config != null) {
+                                    val mac = config.macAddress.orEmpty().lowercase()
+                                    TcRateLimiter.readUsage(config)?.let { usage -> trafficUsage = trafficUsage + (mac to usage) }
+                                }
+                                policyStates = QuotaManager.readAll()
+                            }
+                        } finally {
+                            isReadingUsage = false
+                        }
+                    }
+                },
+                isApplyingRateLimit = isApplyingRateLimit,
+                onApplyRateLimit = { config ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val mac = config.macAddress.orEmpty().lowercase()
+                        val existing = policyStates[mac]
+                        val pref = config.tcPreference ?: existing?.tcPreference ?: TcRateLimiter.allocateTcPreference(
+                            mac,
+                            (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toSet(),
+                        )
+                        val macConfig = config.copy(macAddress = mac, tcPreference = pref, ruleVersion = 3)
+                        val result = if ((existing?.quotaBytes ?: 0L) > 0L) {
+                            QuotaManager.updateSpeed(mac, config.address, macConfig)
+                        } else {
+                            QuotaManager.saveSpeedProfile(macConfig)
+                        }
+                        if (result.success) {
+                            rateLimits = rateLimits + (mac to macConfig)
+                            saveRateLimit(context, macConfig)
+                            policyStates = QuotaManager.readAll()
+                            TcRateLimiter.readUsage(macConfig)?.let { trafficUsage = trafficUsage + (mac to it) }
+                            showFeedback("Hız sınırı güncellendi.")
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onRemoveRateLimit = { config ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val mac = config.macAddress.orEmpty().lowercase()
+                        val state = QuotaManager.readAll()[mac]
+                        val result = if ((state?.quotaBytes ?: 0L) > 0L) {
+                            QuotaManager.updateSpeed(mac, config.address, null)
+                        } else if (state != null) {
+                            QuotaManager.clear(state.interfaceName, state.address, mac, state.tcPreference, keepSpeedRule = false)
+                        } else {
+                            TcRateLimiter.remove(config)
+                        }
+                        if (result.success) {
+                            rateLimits = rateLimits - mac
+                            clearSavedRateLimit(context, mac)
+                            trafficUsage = trafficUsage - mac
+                            policyStates = QuotaManager.readAll()
+                            showFeedback("Hız sınırı kaldırıldı.")
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onSetQuota = { interfaceName, address, macAddress, quotaBytes, tcPreference, period, action ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val mac = macAddress.lowercase()
+                        val speed = rateLimits[mac] ?: policyStates[mac]?.rateLimit
+                        val result = QuotaManager.setQuota(interfaceName, address, macAddress, quotaBytes, speed, tcPreference, period, action)
+                        if (result.success) {
+                            policyStates = QuotaManager.readAll()
+                            val savedSpeed = policyStates[mac]?.rateLimit ?: speed
+                            if (savedSpeed != null) {
+                                rateLimits = rateLimits + (mac to savedSpeed)
+                                saveRateLimit(context, savedSpeed)
+                            }
+                            showFeedback("Kota kaydedildi (${period.label} · ${action.label}).")
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onResetQuotaPeriod = { interfaceName, address, macAddress, tcPreference ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = QuotaManager.resetPeriodUsage(interfaceName, address, macAddress, tcPreference)
+                        if (result.success) {
+                            policyStates = QuotaManager.readAll()
+                            showFeedback("Dönem sayacı sıfırlandı; toplam kullanım korundu.")
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onRemoveQuota = { macAddress, address, tcPreference ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val mac = macAddress.lowercase()
+                        val quota = QuotaManager.readAll()[mac]
+                        if (quota != null) {
+                            val retainSpeed = rateLimits[mac] ?: quota.rateLimit
+                            val result = QuotaManager.clear(quota.interfaceName, address, mac, tcPreference, keepSpeedRule = retainSpeed != null, speedLimit = retainSpeed)
+                            if (result.success) {
+                                policyStates = QuotaManager.readAll()
+                                showFeedback("Kota kaldırıldı.")
+                            } else {
+                                showFeedback(result.message, isError = true)
+                            }
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onToggleBlock = { client, blocked, tcPreference ->
+                    val interfaceName = scanResult?.hotspotInterfaceName
+                    if (!isApplyingRateLimit && interfaceName != null) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = QuotaManager.setBlocked(interfaceName, client.address, client.mac, blocked, tcPreference)
+                        if (result.success) {
+                            policyStates = QuotaManager.readAll()
+                            showFeedback(
+                                if (blocked) "${client.displayName ?: client.address} internet erişimi kesildi."
+                                else "${client.displayName ?: client.address} internet erişimi açıldı.",
+                            )
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onSaveClientTtl = { override ->
+                    if (!isApplyingTtl) scope.launch {
+                        isApplyingTtl = true
+                        val (result, refreshed) = TtlManager.setClientOverride(
+                            override = override,
+                            hotspotInterfaceName = scanResult?.hotspotInterfaceName,
+                            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+                        )
+                        if (refreshed != null) ttlState = refreshed
+                        showFeedback(result.message, isError = !result.success)
+                        isApplyingTtl = false
+                    }
+                },
+                isApplyingTtl = isApplyingTtl,
+                onSaveDeviceName = { mac, name ->
+                    val cleanedName = name?.trim()?.takeIf(String::isNotEmpty)?.take(40)
+                    deviceNames = deviceNames.toMutableMap().apply {
+                        if (cleanedName == null) remove(mac) else put(mac, cleanedName)
+                    }
+                    saveDeviceName(context, mac, cleanedName)
+                    selectedDeviceClient = selectedDeviceClient?.copy(customName = cleanedName)
+                },
+                modifier = Modifier.padding(innerPadding),
+            )
+            Destination.System -> SystemScreen(
+                result = scanResult,
+                isScanning = isScanning,
+                ttlState = ttlState,
+                isApplyingTtl = isApplyingTtl,
+                webPanelStatus = webPanelStatus,
+                webPasswordConfigured = webPasswordConfigured,
+                onSaveWebPassword = { password ->
+                    val error = WebPanelAuth.setPassword(context, password)
+                    if (error == null) {
+                        webPasswordConfigured = true
+                        WebPanelService.invalidateSessions(context)
+                        showFeedback("Web paneli parolası kaydedildi.")
+                    } else {
+                        showFeedback(error, isError = true)
+                    }
+                    error == null
+                },
+                onToggleWebPanel = { enabled, port ->
+                    if (enabled) {
+                        if (!WebPanelAuth.setPort(context, port)) {
+                            showFeedback("Port 1024 ile 65535 arasında olmalı.", isError = true)
+                        } else {
+                            WebPanelService.start(context, scanResult?.hotspotInterfaceName)
+                        }
+                    } else {
+                        WebPanelService.stop(context)
+                    }
+                },
+                onCopyWebUrl = { url ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router Web Paneli", url))
+                    showFeedback("Yönetim adresi kopyalandı: $url")
+                },
+                onApplyTtl = { ipv4Enabled, ipv4Ttl, ipv6Enabled, ipv6HopLimit ->
+                    if (!isApplyingTtl) scope.launch {
+                        isApplyingTtl = true
+                        val (result, refreshed) = TtlManager.applyGlobal(
+                            ipv4Enabled = ipv4Enabled,
+                            ipv4Ttl = ipv4Ttl,
+                            ipv6Enabled = ipv6Enabled,
+                            ipv6HopLimit = ipv6HopLimit,
+                            hotspotInterfaceName = scanResult?.hotspotInterfaceName,
+                            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+                        )
+                        if (refreshed != null) ttlState = refreshed
+                        showFeedback(result.message, isError = !result.success)
+                        isApplyingTtl = false
+                    }
+                },
+                onScan = {
+                    if (!isScanning) {
+                        scope.launch { scanAndRefreshPolicies() }
+                    }
+                },
+                modifier = Modifier.padding(innerPadding),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RouterScreen(
+    result: RootScanResult?,
+    isScanning: Boolean,
+    liveHotspotRate: LiveTrafficRate?,
+    liveHotspotCounters: InterfaceCounters?,
+    liveWanRate: LiveTrafficRate?,
+    liveWanCounters: InterfaceCounters?,
+    webPanelStatus: WebPanelStatus,
+    onCopyWebUrl: (String) -> Unit,
+    onScan: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+    ) {
+        Spacer(Modifier.height(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pocket Router", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Telefonunu yönetilebilir router’a dönüştür", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        HeroCard(result = result, isScanning = isScanning, onScan = onScan)
+        Spacer(Modifier.height(18.dp))
+
+        Text("İlk kontroller", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatusTile(
+                title = "Root erişimi",
+                value = when {
+                    isScanning -> "Kontrol ediliyor"
+                    result == null -> "Bekliyor"
+                    result.rootGranted -> "Açık"
+                    else -> "Yok"
+                },
+                icon = Icons.Outlined.Security,
+                positive = result?.rootGranted == true,
+                modifier = Modifier.weight(1f),
+            )
+            StatusTile(
+                title = "Hotspot arayüzü",
+                value = when {
+                    isScanning -> "Taranıyor"
+                    result == null -> "Bekliyor"
+                    result.hotspotInterfaceName == null -> "Bulunamadı"
+                    else -> result.hotspotInterfaceName
+                },
+                icon = Icons.Outlined.WifiTethering,
+                positive = result?.hotspotInterfaceName != null,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (result?.rootGranted == true && (liveHotspotCounters != null || liveWanCounters != null)) {
+            Spacer(Modifier.height(18.dp))
+            Text("Canlı trafik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (liveHotspotCounters != null) {
+                    TrafficSummaryTile(
+                        title = "Hotspot (${result.hotspotInterfaceName ?: "LAN"})",
+                        rate = liveHotspotRate,
+                        counters = liveHotspotCounters,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (liveWanCounters != null) {
+                    TrafficSummaryTile(
+                        title = "WAN (${result.upstreamInterfaceName ?: "Mobil"})",
+                        rate = liveWanRate,
+                        counters = liveWanCounters,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        if (webPanelStatus.running && webPanelStatus.url != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "Yerel web paneli etkin",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Text(
+                            "${webPanelStatus.url} (yalnızca ${webPanelStatus.interfaceName ?: "LAN"})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
+                        )
+                    }
+                    FilledTonalButton(onClick = { onCopyWebUrl(webPanelStatus.url) }) {
+                        Text("Kopyala")
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        if (result?.error != null) {
+            Spacer(Modifier.height(14.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(result.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(36.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(22.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text("Router hazırlığı", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        when {
+                            isScanning -> "Telefonu inceliyorum…"
+                            result == null -> "Önce cihazı tanıyalım"
+                            result.rootGranted && result.interfaces.isNotEmpty() -> "İlk kontroller tamam"
+                            result.rootGranted -> "Root var, arayüz bekleniyor"
+                            else -> "Root izni gerekli"
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                result?.let { "Son tarama ${it.scannedAt}" } ?: "Root yöneticisiyle salt-okuma kontrolü başlat.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .82f),
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onScan, enabled = !isScanning) {
+                if (isScanning) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Taranıyor")
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (result == null) "Root & ağ taraması" else "Yeniden tara")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusTile(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    positive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Icon(icon, contentDescription = null, tint = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(3.dp))
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DevicesScreen(
+    selectedClient: HotspotClient?,
+    onOpenClient: (HotspotClient) -> Unit,
+    onCloseClient: () -> Unit,
+    hotspotClients: List<HotspotClient>,
+    scanDone: Boolean,
+    isRefreshing: Boolean,
+    onRefreshDevices: () -> Unit,
+    hotspotInterfaceName: String?,
+    rateLimits: Map<String, RateLimitConfig>,
+    usedTcPreferences: Set<Int>,
+    trafficUsage: Map<String, TrafficUsage>,
+    policyStates: Map<String, QuotaState>,
+    liveClientRates: Map<String, LiveTrafficRate>,
+    ttlState: TtlState?,
+    isReadingUsage: Boolean,
+    onRefreshUsage: (RateLimitConfig?) -> Unit,
+    isApplyingRateLimit: Boolean,
+    onApplyRateLimit: (RateLimitConfig) -> Unit,
+    onRemoveRateLimit: (RateLimitConfig) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction) -> Unit,
+    onRemoveQuota: (String, String, Int) -> Unit,
+    onResetQuotaPeriod: (String, String, String, Int) -> Unit,
+    onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSaveClientTtl: (ClientTtlOverride) -> Unit,
+    isApplyingTtl: Boolean,
+    onSaveDeviceName: (String, String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motionScheme = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = selectedClient,
+        modifier = modifier.fillMaxSize(),
+        contentKey = { it?.mac },
+        transitionSpec = {
+            val spatialSpec = motionScheme.defaultSpatialSpec<IntOffset>()
+            val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
+            val isForward = targetState != null
+            val enterSlide = slideInHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) fullWidth / 2 else -fullWidth / 4
+            }
+            val exitSlide = slideOutHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) -fullWidth / 4 else fullWidth / 2
+            }
+            (enterSlide + fadeIn(animationSpec = effectsSpec)) togetherWith
+                    (exitSlide + fadeOut(animationSpec = effectsSpec)) using null
+        },
+        label = "device_detail_transition",
+    ) { client ->
+        if (client != null) {
+            ClientSettingsScreen(
+                client = client,
+                hotspotInterfaceName = hotspotInterfaceName,
+                rateLimits = rateLimits,
+                usedTcPreferences = usedTcPreferences,
+                trafficUsage = trafficUsage,
+                policyStates = policyStates,
+                liveClientRates = liveClientRates,
+                ttlState = ttlState,
+                isReadingUsage = isReadingUsage,
+                onRefreshUsage = onRefreshUsage,
+                isApplyingRateLimit = isApplyingRateLimit,
+                onApplyRateLimit = onApplyRateLimit,
+                onRemoveRateLimit = onRemoveRateLimit,
+                onSetQuota = onSetQuota,
+                onRemoveQuota = onRemoveQuota,
+                onResetQuotaPeriod = onResetQuotaPeriod,
+                onToggleBlock = onToggleBlock,
+                onSaveClientTtl = onSaveClientTtl,
+                isApplyingTtl = isApplyingTtl,
+                onSaveDeviceName = onSaveDeviceName,
+                onBack = onCloseClient,
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            )
+        } else {
+            val verifiedClientsAvailable = hotspotClients.isNotEmpty()
+            val refreshState = rememberPullToRefreshState()
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 20.dp),
+            ) {
+                Spacer(Modifier.height(22.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Bağlı cihazlar",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (scanDone && verifiedClientsAvailable) {
+                        BadgedBox(badge = { Badge { Text(hotspotClients.size.toString()) } }) {
+                            Icon(
+                                Icons.Outlined.Devices,
+                                contentDescription = "${hotspotClients.size} hotspot istemcisi",
+                                modifier = Modifier.size(26.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Android hotspot istemcileri",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = onRefreshDevices,
+                    state = refreshState,
+                    modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+                    indicator = {
+                        PullToRefreshDefaults.LoadingIndicator(
+                            state = refreshState,
+                            isRefreshing = isRefreshing,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    },
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().pullToRefreshContentOffset(refreshState),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    ) {
+                        if (!scanDone || hotspotClients.isEmpty()) {
+                            item(key = "devices_empty_state") {
+                                EmptyState(
+                                    icon = Icons.Outlined.Devices,
+                                    title = if (scanDone) "Bağlı cihaz bulunmadı" else "Önce sistem taraması yap",
+                                    body = "Bu listeyi aşağı çekerek hotspot istemcilerini tara.",
+                                )
+                            }
+                        } else {
+                            items(hotspotClients, key = { "${it.address}-${it.mac}" }) { client ->
+                                val mac = client.mac.lowercase()
+                                val clientPolicy = policyStates[mac]
+                                val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
+                                val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
+                                val clientRate = liveClientRates[mac]
+                                val isManuallyBlocked = clientPolicy?.blocked == true
+                                val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
+                                ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
+
+                                Card(
+                                    onClick = { onOpenClient(client) },
+                                    enabled = !isApplyingRateLimit,
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                                                Icon(Icons.Outlined.Devices, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            }
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    client.displayName ?: client.address,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    if (client.displayName != null) "${client.address} · ${client.mac}" else "${client.mac} · Ad bildirilmiyor",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            val statusLabel = when {
+                                                isManuallyBlocked -> "Engelli"
+                                                clientQuota?.exhausted == true -> if (clientQuota.quotaAction == QuotaAction.BLOCK) "Kota doldu" else "Kota aşıldı"
+                                                else -> "Bağlı"
+                                            }
+                                            val statusColor = if (isManuallyBlocked || clientQuota?.exhausted == true) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Surface(Modifier.size(8.dp), shape = CircleShape, color = statusColor) {}
+                                                Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                                            }
+                                            Icon(
+                                                Icons.Outlined.ChevronRight,
+                                                contentDescription = "Cihaz ayrıntılarını aç",
+                                                modifier = Modifier.size(20.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+
+                                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("İnternet erişimi", style = MaterialTheme.typography.labelLarge)
+                                                Text(
+                                                    when {
+                                                        isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
+                                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
+                                                        clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
+                                                        else -> "Açık"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (isManuallyBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            InternetAccessSwitch(
+                                                allowed = !isManuallyBlocked,
+                                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                                onAllowedChange = { allowed ->
+                                                    onToggleBlock(client, !allowed, clientPreference)
+                                                },
+                                            )
+                                        }
+
+                                        if (clientRate != null) {
+                                            val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "Anlık hız",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    "↓ ${formatSpeed(clientRate.downloadBytesPerSec)}   ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientSettingsScreen(
+    client: HotspotClient,
+    hotspotInterfaceName: String?,
+    rateLimits: Map<String, RateLimitConfig>,
+    usedTcPreferences: Set<Int>,
+    trafficUsage: Map<String, TrafficUsage>,
+    policyStates: Map<String, QuotaState>,
+    liveClientRates: Map<String, LiveTrafficRate>,
+    ttlState: TtlState?,
+    isReadingUsage: Boolean,
+    onRefreshUsage: (RateLimitConfig?) -> Unit,
+    isApplyingRateLimit: Boolean,
+    onApplyRateLimit: (RateLimitConfig) -> Unit,
+    onRemoveRateLimit: (RateLimitConfig) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction) -> Unit,
+    onRemoveQuota: (String, String, Int) -> Unit,
+    onResetQuotaPeriod: (String, String, String, Int) -> Unit,
+    onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSaveClientTtl: (ClientTtlOverride) -> Unit,
+    isApplyingTtl: Boolean,
+    onSaveDeviceName: (String, String?) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isEditingDeviceName by remember(client.mac) { mutableStateOf(false) }
+    var isConfirmingPeriodReset by remember(client.mac) { mutableStateOf(false) }
+    var deviceNameDraft by remember(client.mac, client.customName, client.name) {
+        mutableStateOf(client.customName ?: client.name.orEmpty())
+    }
+    val mac = client.mac.lowercase()
+    val clientPolicy = policyStates[mac]
+    val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
+    val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
+    val clientTraffic = trafficUsage[mac]
+    val clientRate = liveClientRates[mac]
+    val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
+    ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
+    var downloadLimit by remember(client.mac, clientLimit?.downloadMbps) {
+        mutableStateOf(clientLimit?.downloadMbps?.toString() ?: "")
+    }
+    var uploadLimit by remember(client.mac, clientLimit?.uploadMbps) {
+        mutableStateOf(clientLimit?.uploadMbps?.toString() ?: "")
+    }
+    var quotaAmount by remember(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(
+            when {
+                clientQuota == null -> "10"
+                clientQuota.quotaBytes % 1_073_741_824L == 0L -> (clientQuota.quotaBytes / 1_073_741_824L).toString()
+                else -> (clientQuota.quotaBytes / 1_048_576L).toString()
+            },
+        )
+    }
+    var quotaUnit by remember(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(
+            if (clientQuota == null || clientQuota.quotaBytes % 1_073_741_824L == 0L) "GB" else "MB",
+        )
+    }
+    var quotaUnitMenuOpen by remember { mutableStateOf(false) }
+    var selectedPeriod by remember(client.mac, clientQuota?.quotaPeriod) {
+        mutableStateOf(clientQuota?.quotaPeriod ?: QuotaPeriod.DAILY)
+    }
+    var selectedAction by remember(client.mac, clientQuota?.quotaAction) {
+        mutableStateOf(clientQuota?.quotaAction ?: QuotaAction.BLOCK)
+    }
+    val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
+    val refreshState = rememberPullToRefreshState()
+
+    Column(modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Cihaz ayarları") },
+            navigationIcon = {
+                IconButton(onClick = onBack, enabled = !isApplyingRateLimit) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cihaz listesine dön")
+                }
+            },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        )
+        PullToRefreshBox(
+            isRefreshing = isReadingUsage,
+            onRefresh = { onRefreshUsage(clientLimit) },
+            state = refreshState,
+            modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+            indicator = {
+                PullToRefreshDefaults.LoadingIndicator(
+                    state = refreshState,
+                    isRefreshing = isReadingUsage,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .pullToRefreshContentOffset(refreshState)
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .12f)) {
+                            Icon(
+                                Icons.Outlined.Devices,
+                                contentDescription = null,
+                                modifier = Modifier.padding(12.dp).size(24.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Hotspot cihazı", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                client.displayName ?: client.address,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (client.displayName != null) {
+                                Text(client.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
+                            }
+                            Text(client.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
+                        }
+                        IconButton(
+                            onClick = {
+                                deviceNameDraft = client.customName ?: client.name.orEmpty()
+                                isEditingDeviceName = true
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = "Cihaz adını düzenle",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                val isManuallyBlocked = clientPolicy?.blocked == true
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isManuallyBlocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "İnternet erişimi",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isManuallyBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                when {
+                                    isManuallyBlocked -> "Engellendi — IPv4 trafiği anında kesildi"
+                                    clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için erişim durduruldu"
+                                    clientQuota?.exhausted == true -> "Açık — kota aşıldı (uyarı modu)"
+                                    else -> "Açık — IPv4 trafiğine izin veriliyor"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isManuallyBlocked) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        InternetAccessSwitch(
+                            allowed = !isManuallyBlocked,
+                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                            onAllowedChange = { allowed ->
+                                onToggleBlock(client, !allowed, clientPreference)
+                            },
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Hız sınırı", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("İndirme ve yüklemeyi ayarla", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (clientLimit != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (clientLimit != null) "Etkin" else "Kapalı",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (clientLimit != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextField(
+                            value = downloadLimit,
+                            onValueChange = { downloadLimit = it.filter(Char::isDigit).take(4) },
+                            label = { Text("İndirme") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextField(
+                            value = uploadLimit,
+                            onValueChange = { uploadLimit = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Yükleme") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (hotspotInterfaceName != null) {
+                                    onApplyRateLimit(
+                                        RateLimitConfig(
+                                            interfaceName = hotspotInterfaceName,
+                                            address = client.address,
+                                            downloadMbps = downloadLimit.toInt(),
+                                            uploadMbps = uploadLimit.toInt(),
+                                            macAddress = client.mac,
+                                            tcPreference = clientPreference,
+                                        ),
+                                    )
+                                }
+                            },
+                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
+                                    downloadLimit.toIntOrNull()?.let { it in 1..1000 } == true &&
+                                    uploadLimit.toIntOrNull()?.let { it in 1..1000 } == true,
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }
+                        if (clientLimit != null) {
+                            TextButton(onClick = { onRemoveRateLimit(clientLimit) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                        }
+                    }
+                    if (clientTraffic != null && clientLimit != null) {
+                        Text(
+                            "Düşen paket  ↓ ${clientTraffic.downloadDroppedPackets} · ↑ ${clientTraffic.uploadDroppedPackets}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Trafik kotası", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("Toplam indirme + yükleme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (clientQuota != null) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (clientQuota != null) "Etkin" else "Kapalı",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (clientQuota != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (clientPolicy != null) {
+                        val lifetimeUsed = clientPolicy.lifetimeUsedBytes
+                        val periodUsed = clientPolicy.periodUsedBytes
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (clientQuota != null) {
+                                    val periodLabel = if (clientQuota.quotaPeriod == QuotaPeriod.TOTAL) "Toplam kota" else "${clientQuota.quotaPeriod.label} kota (${clientQuota.periodKey})"
+                                    Text(
+                                        "$periodLabel: ${formatBytes(periodUsed)} / ${formatBytes(clientQuota.quotaBytes)}${
+                                            if (clientQuota.exhausted) {
+                                                if (clientQuota.quotaAction == QuotaAction.BLOCK) " · doldu" else " · aşıldı (uyarı)"
+                                            } else ""
+                                        }",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { (periodUsed.toDouble() / clientQuota.quotaBytes).toFloat().coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                                    )
+                                    Text(
+                                        "Kalan: ${formatBytes((clientQuota.quotaBytes - periodUsed).coerceAtLeast(0L))} · Eylem: ${clientQuota.quotaAction.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    "Toplam cihaz kullanımı: ${formatBytes(lifetimeUsed)}  (↓ ${formatBytes(clientPolicy.downloadedBytes)} · ↑ ${formatBytes(clientPolicy.uploadedBytes)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (clientRate != null) {
+                                    Text(
+                                        "Anlık hız  ↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Kota dönemi", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            QuotaPeriod.entries.forEach { period ->
+                                FilterChip(
+                                    selected = selectedPeriod == period,
+                                    onClick = { selectedPeriod = period },
+                                    label = { Text(period.label) },
+                                )
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Kota dolunca eylem", style = MaterialTheme.typography.labelLarge)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            QuotaAction.entries.forEachIndexed { index, action ->
+                                SegmentedButton(
+                                    selected = selectedAction == action,
+                                    onClick = { selectedAction = action },
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = QuotaAction.entries.size),
+                                    label = { Text(action.label) },
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = quotaAmount,
+                            onValueChange = { quotaAmount = it.filter(Char::isDigit).take(9) },
+                            label = { Text("Kota miktarı") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            FilledTonalButton(onClick = { quotaUnitMenuOpen = true }) { Text(quotaUnit) }
+                            DropdownMenu(expanded = quotaUnitMenuOpen, onDismissRequest = { quotaUnitMenuOpen = false }) {
+                                listOf("MB", "GB").forEach { unit ->
+                                    DropdownMenuItem(
+                                        text = { Text(unit) },
+                                        onClick = { quotaUnit = unit; quotaUnitMenuOpen = false },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Kota yalnızca IPv4 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                requestedQuotaBytes?.let { bytes ->
+                                    hotspotInterfaceName?.let { iface ->
+                                        onSetQuota(iface, client.address, client.mac, bytes, clientPreference, selectedPeriod, selectedAction)
+                                    }
+                                }
+                            },
+                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null,
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
+                        if (clientQuota != null) {
+                            TextButton(onClick = { isConfirmingPeriodReset = true }, enabled = !isApplyingRateLimit && hotspotInterfaceName != null) {
+                                Text("Sıfırla")
+                            }
+                            TextButton(onClick = { onRemoveQuota(client.mac, client.address, clientPreference) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                        }
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
+                val ttlCaps = ttlState?.capabilities
+                var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
+                var v4TtlText by remember(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
+                var v6HlMode by remember(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
+                var v6HlText by remember(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
+                val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
+                val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Cihaz TTL & Hop-Limit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (!currentTtlOverride.isDefault) "Bu cihaza özel kural etkin"
+                                else if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) "Genel hotspot TTL kuralı uygulanıyor"
+                                else "Genel ayar ile yönetiliyor (kapalı)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (!currentTtlOverride.isDefault) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (!currentTtlOverride.isDefault) "Özel" else "Genel",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (!currentTtlOverride.isDefault) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Text("IPv4 TTL (${ttlCaps?.ipv4Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        ClientTtlMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = v4TtlMode == mode,
+                                onClick = { v4TtlMode = mode },
+                                enabled = !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv4Supported == true),
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ClientTtlMode.entries.size),
+                                label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                    if (v4TtlMode == ClientTtlMode.CUSTOM) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
+                                FilterChip(
+                                    selected = parsedClientV4Ttl == preset,
+                                    onClick = { v4TtlText = preset.toString() },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        TextField(
+                            value = v4TtlText,
+                            onValueChange = { v4TtlText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Özel IPv4 TTL (1–255)") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Text("IPv6 Hop-Limit (${ttlCaps?.ipv6Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        ClientTtlMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = v6HlMode == mode,
+                                onClick = { v6HlMode = mode },
+                                enabled = !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv6Supported == true),
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ClientTtlMode.entries.size),
+                                label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                    if (v6HlMode == ClientTtlMode.CUSTOM) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
+                                FilterChip(
+                                    selected = parsedClientV6Hl == preset,
+                                    onClick = { v6HlText = preset.toString() },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        TextField(
+                            value = v6HlText,
+                            onValueChange = { v6HlText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Özel IPv6 Hop-Limit (1–255)") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                onSaveClientTtl(
+                                    ClientTtlOverride(
+                                        macAddress = mac,
+                                        ipv4Mode = v4TtlMode,
+                                        ipv4Ttl = parsedClientV4Ttl ?: currentTtlOverride.ipv4Ttl,
+                                        ipv6Mode = v6HlMode,
+                                        ipv6HopLimit = parsedClientV6Hl ?: currentTtlOverride.ipv6HopLimit,
+                                    ),
+                                )
+                            },
+                            enabled = !isApplyingTtl && hotspotInterfaceName != null &&
+                                    (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
+                                    (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (isApplyingTtl) "Kaydediliyor…" else "Cihaz TTL'ini kaydet") }
+                        if (!currentTtlOverride.isDefault) {
+                            TextButton(
+                                onClick = {
+                                    v4TtlMode = ClientTtlMode.INHERIT
+                                    v6HlMode = ClientTtlMode.INHERIT
+                                    onSaveClientTtl(ClientTtlOverride(mac))
+                                },
+                                enabled = !isApplyingTtl,
+                            ) { Text("Genel'e dön") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+    if (isConfirmingPeriodReset && hotspotInterfaceName != null) {
+        AlertDialog(
+            onDismissRequest = { isConfirmingPeriodReset = false },
+            title = { Text("Dönem kotasını sıfırla") },
+            text = {
+                Text(
+                    "Bu cihazın mevcut dönem kota sayacı sıfırlanacak ve varsa kota engeli kaldırılacak. Toplam cihaz kullanımı korunur.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isConfirmingPeriodReset = false
+                        onResetQuotaPeriod(hotspotInterfaceName, client.address, client.mac, clientPreference)
+                    },
+                ) { Text("Sıfırla") }
+            },
+            dismissButton = {
+                TextButton(onClick = { isConfirmingPeriodReset = false }) { Text("İptal") }
+            },
+        )
+    }
+    if (isEditingDeviceName) {
+        AlertDialog(
+            onDismissRequest = { isEditingDeviceName = false },
+            title = { Text("Cihaz adını düzenle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bu ad yalnızca bu telefonda saklanır ve cihaza bağlı kalır.", style = MaterialTheme.typography.bodyMedium)
+                    TextField(
+                        value = deviceNameDraft,
+                        onValueChange = { deviceNameDraft = it.take(40) },
+                        label = { Text("Cihaz adı") },
+                        supportingText = { Text("En fazla 40 karakter") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (client.customName != null) {
+                        TextButton(
+                            onClick = {
+                                onSaveDeviceName(client.mac, null)
+                                deviceNameDraft = client.name.orEmpty()
+                                isEditingDeviceName = false
+                            },
+                        ) { Text("Otomatik ada dön") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveDeviceName(client.mac, deviceNameDraft.trim())
+                        isEditingDeviceName = false
+                    },
+                    enabled = deviceNameDraft.trim().isNotEmpty(),
+                ) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { isEditingDeviceName = false }) { Text("İptal") }
+            },
+        )
+    }
+}
+
+
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SystemScreen(
+    result: RootScanResult?,
+    isScanning: Boolean,
+    ttlState: TtlState?,
+    isApplyingTtl: Boolean,
+    webPanelStatus: WebPanelStatus,
+    webPasswordConfigured: Boolean,
+    onSaveWebPassword: (String) -> Boolean,
+    onToggleWebPanel: (Boolean, Int) -> Unit,
+    onCopyWebUrl: (String) -> Unit,
+    onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
+    onScan: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedDiagnosticsOpen by remember { mutableStateOf(false) }
+    val motionScheme = MaterialTheme.motionScheme
+
+    BackHandler(enabled = selectedDiagnosticsOpen) { selectedDiagnosticsOpen = false }
+
+    AnimatedContent(
+        targetState = selectedDiagnosticsOpen,
+        modifier = modifier.fillMaxSize(),
+        contentKey = { it },
+        transitionSpec = {
+            val spatialSpec = motionScheme.defaultSpatialSpec<IntOffset>()
+            val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
+            val isForward = targetState
+            val enterSlide = slideInHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) fullWidth / 2 else -fullWidth / 4
+            }
+            val exitSlide = slideOutHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) -fullWidth / 4 else fullWidth / 2
+            }
+            (enterSlide + fadeIn(animationSpec = effectsSpec)) togetherWith
+                    (exitSlide + fadeOut(animationSpec = effectsSpec)) using null
+        },
+        label = "system_diagnostics_transition",
+    ) { isOpen ->
+        if (isOpen) {
+            SystemDiagnosticsScreen(
+                result = result,
+                isScanning = isScanning,
+                ttlState = ttlState,
+                onScan = onScan,
+                onBack = { selectedDiagnosticsOpen = false },
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            )
+        } else {
+            SystemMainContent(
+                ttlState = ttlState,
+                isApplyingTtl = isApplyingTtl,
+                webPanelStatus = webPanelStatus,
+                webPasswordConfigured = webPasswordConfigured,
+                onSaveWebPassword = onSaveWebPassword,
+                onToggleWebPanel = onToggleWebPanel,
+                onCopyWebUrl = onCopyWebUrl,
+                onApplyTtl = onApplyTtl,
+                onOpenDiagnostics = { selectedDiagnosticsOpen = true },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SystemMainContent(
+    ttlState: TtlState?,
+    isApplyingTtl: Boolean,
+    webPanelStatus: WebPanelStatus,
+    webPasswordConfigured: Boolean,
+    onSaveWebPassword: (String) -> Boolean,
+    onToggleWebPanel: (Boolean, Int) -> Unit,
+    onCopyWebUrl: (String) -> Unit,
+    onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
+    onOpenDiagnostics: () -> Unit,
+) {
+    val context = LocalContext.current
+    var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
+    var webPortDraft by remember(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
+    val parsedWebPort = webPortDraft.toIntOrNull()?.takeIf { it in 1024..65535 }
+    val caps = ttlState?.capabilities
+    var ipv4EnabledDraft by remember(ttlState?.ipv4Enabled, caps?.ipv4Supported) {
+        mutableStateOf(ttlState?.ipv4Enabled == true && caps?.ipv4Supported == true)
+    }
+    var ipv4TtlText by remember(ttlState?.ipv4Ttl) {
+        mutableStateOf((ttlState?.ipv4Ttl ?: 65).toString())
+    }
+    var ipv6EnabledDraft by remember(ttlState?.ipv6Enabled, caps?.ipv6Supported) {
+        mutableStateOf(ttlState?.ipv6Enabled == true && caps?.ipv6Supported == true)
+    }
+    var ipv6HlText by remember(ttlState?.ipv6HopLimit) {
+        mutableStateOf((ttlState?.ipv6HopLimit ?: 65).toString())
+    }
+    val parsedV4Ttl = ipv4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
+    val parsedV6Hl = ipv6HlText.toIntOrNull()?.takeIf { it in 1..255 }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+    ) {
+        Spacer(Modifier.height(22.dp))
+        Text("Sistem ayarları", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+
+        SectionLabel("Yerel Web Yönetim Paneli")
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (webPanelStatus.running) "Web paneli çalışıyor" else "Web paneli kapalı",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (webPanelStatus.running && webPanelStatus.url != null) {
+                                "${webPanelStatus.url} · Yalnızca hotspot LAN"
+                            } else {
+                                "Hotspot'a bağlı cihazlardan tarayıcıyla yönetim."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (webPanelStatus.running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = webPanelStatus.running,
+                        onCheckedChange = { wantRunning ->
+                            onToggleWebPanel(wantRunning, parsedWebPort ?: WebPanelAuth.DEFAULT_PORT)
+                        },
+                        enabled = webPanelStatus.running || (webPasswordConfigured && parsedWebPort != null),
+                    )
+                }
+
+                if (webPanelStatus.running && webPanelStatus.url != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = { onCopyWebUrl(webPanelStatus.url) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Adresi kopyala") }
+                        TextButton(onClick = { onToggleWebPanel(false, webPanelStatus.port) }) {
+                            Text("Durdur")
+                        }
+                    }
+                }
+
+                webPanelStatus.error?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                TextField(
+                    value = webPortDraft,
+                    onValueChange = { webPortDraft = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    enabled = !webPanelStatus.running,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Açılışta otomatik başlat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (webPasswordConfigured) "Uygulamayı açtığında, hotspot hazır olunca başlar."
+                            else "Önce yönetici parolası oluştur.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = webAutoStart,
+                        onCheckedChange = {
+                            webAutoStart = it
+                            WebPanelAuth.setAutoStartEnabled(context, it)
+                        },
+                        enabled = webPasswordConfigured,
+                    )
+                }
+
+                WebPasswordSection(
+                    configured = webPasswordConfigured,
+                    onSave = onSaveWebPassword,
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
+        SectionLabel("Genel Hotspot TTL ve Hop-Limit")
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Tüm hotspot istemcilerine uygulanır. Cihaz bazında ayarı Cihazlar ekranından yapabilirsin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                val v4Supported = caps?.ipv4Supported == true
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("IPv4 TTL değiştirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                caps == null -> "Root taraması bekleniyor"
+                                !v4Supported -> caps.ipv4Reason
+                                ttlState?.ipv4Active == true -> "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})"
+                                else -> "${caps.ipv4Reason} · Kapalı"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (v4Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Switch(
+                        checked = ipv4EnabledDraft,
+                        onCheckedChange = { ipv4EnabledDraft = it },
+                        enabled = v4Supported && !isApplyingTtl,
+                    )
+                }
+                if (v4Supported && ipv4EnabledDraft) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
+                            FilterChip(
+                                selected = parsedV4Ttl == preset,
+                                onClick = { ipv4TtlText = preset.toString() },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    TextField(
+                        value = ipv4TtlText,
+                        onValueChange = { ipv4TtlText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("IPv4 TTL değeri (1–255)") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                val v6Supported = caps?.ipv6Supported == true
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("IPv6 Hop-Limit değiştirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                caps == null -> "Root taraması bekleniyor"
+                                !v6Supported -> caps.ipv6Reason
+                                ttlState?.ipv6Active == true -> "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})"
+                                else -> "${caps.ipv6Reason} · Kapalı"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (v6Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Switch(
+                        checked = ipv6EnabledDraft,
+                        onCheckedChange = { ipv6EnabledDraft = it },
+                        enabled = v6Supported && !isApplyingTtl,
+                    )
+                }
+                if (v6Supported && ipv6EnabledDraft) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
+                            FilterChip(
+                                selected = parsedV6Hl == preset,
+                                onClick = { ipv6HlText = preset.toString() },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    TextField(
+                        value = ipv6HlText,
+                        onValueChange = { ipv6HlText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("IPv6 Hop-Limit değeri (1–255)") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                val overrideCount = ttlState?.clientOverrides?.size ?: 0
+                if (overrideCount > 0) {
+                    Text(
+                        "$overrideCount cihaz için özel TTL/Hop-Limit kuralı tanımlı (Cihazlar sekmesinden düzenlenebilir).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+
+                ttlState?.lastError?.let { errorMsg ->
+                    Text(errorMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                if (v4Supported || v6Supported) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                onApplyTtl(
+                                    ipv4EnabledDraft && v4Supported,
+                                    parsedV4Ttl ?: 65,
+                                    ipv6EnabledDraft && v6Supported,
+                                    parsedV6Hl ?: 65,
+                                )
+                            },
+                            enabled = !isApplyingTtl &&
+                                    (!ipv4EnabledDraft || parsedV4Ttl != null) &&
+                                    (!ipv6EnabledDraft || parsedV6Hl != null),
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (isApplyingTtl) "Uygulanıyor…" else "Genel TTL uygula") }
+                        if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) {
+                            TextButton(
+                                onClick = {
+                                    ipv4EnabledDraft = false
+                                    ipv6EnabledDraft = false
+                                    onApplyTtl(false, parsedV4Ttl ?: 65, false, parsedV6Hl ?: 65)
+                                },
+                                enabled = !isApplyingTtl,
+                            ) { Text("Kapat") }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
+        Card(
+            onClick = onOpenDiagnostics,
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Icon(Icons.AutoMirrored.Outlined.FactCheck, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Sistem tanılama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Ağ araçları, arayüzler ve komşu tablosu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun WebPasswordSection(
+    configured: Boolean,
+    onSave: (String) -> Boolean,
+) {
+    var draft by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val expanded = !configured || editing
+    val valid = draft.length >= 6
+
+    fun reset() {
+        draft = ""
+        visible = false
+        editing = false
+    }
+
+    fun save() {
+        if (valid && onSave(draft)) reset()
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.padding(12.dp).size(24.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Yönetici parolası", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (configured) "Ayarlandı" else "Web paneli için gerekli",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (configured) {
+                    FilledTonalButton(onClick = { if (editing) reset() else editing = true }) {
+                        Text(if (editing) "Vazgeç" else "Değiştir")
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(128) },
+                        label = { Text(if (configured) "Yeni parola" else "Parola") },
+                        supportingText = {
+                            Text(
+                                if (configured) "En az 6 karakter. Açık web oturumları kapatılır."
+                                else "En az 6 karakter",
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { visible = !visible }) {
+                                Icon(
+                                    if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (visible) "Parolayı gizle" else "Parolayı göster",
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None
+                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { save() },
+                        enabled = valid,
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) {
+                        Icon(Icons.Outlined.Check, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (configured) "Parolayı güncelle" else "Parolayı kaydet",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SystemDiagnosticsScreen(
+    result: RootScanResult?,
+    isScanning: Boolean,
+    ttlState: TtlState?,
+    onScan: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Column(modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Sistem tanılama") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri dön")
+                }
+            },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Cihazda bulunan root ve ağ yetenekleri", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = onScan, enabled = !isScanning) {
+                Icon(Icons.Outlined.Refresh, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (isScanning) "Taranıyor…" else "Taramayı çalıştır")
+            }
+
+            if (result == null) {
+                EmptyState(Icons.AutoMirrored.Outlined.FactCheck, "Henüz tanılama yok", "Tarama henüz yapılmadı.")
+            } else {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel("Ağ araçları")
+                        listOf("ip", "tc", "nft", "iptables", "ip6tables").forEach { name ->
+                            val status = result.tools[name] ?: "Bilinmiyor"
+                            ToolRow(name, status)
+                        }
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel("Ağ arayüzleri")
+                        if (result.interfaces.isEmpty()) {
+                            Text("Arayüz bilgisi alınamadı.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            result.interfaces.forEach { info ->
+                                ToolRow(info.name, info.addresses.joinToString().ifBlank { "IP adresi yok" })
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel("Komşu tablosu")
+                        Text(
+                            "${result.neighbors.size} IPv4 kaydı. Hepsi hotspot istemcisi olmayabilir.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        result.neighbors.forEach { neighbor ->
+                            ToolRow(neighbor.address, "${neighbor.mac ?: "MAC yok"} · ${neighbor.interfaceName ?: "?"} · ${neighbor.state}")
+                        }
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel("Hotspot istemcileri")
+                        Text(
+                            if (result.hotspotClients.isNotEmpty()) "${result.hotspotClients.size} bağlı istemci Android tethering servisinden doğrulandı."
+                            else "Android tethering servisinden istemci bilgisi alınamadı.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { copyReport(context, result, ttlState) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Tanı özetini kopyala")
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+
+
+@Composable
+private fun ToolRow(name: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Speed, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SectionLabel(label: String) {
+    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(4.dp))
+}
+
+@Composable
+private fun EmptyState(icon: ImageVector, title: String, body: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(32.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(icon, null, Modifier.padding(18.dp).size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun copyReport(context: Context, result: RootScanResult, ttlState: TtlState?) {
+    val report = buildString {
+        appendLine("Pocket Router v${context.packageManager.getPackageInfo(context.packageName, 0).versionName} tanı özeti (${result.scannedAt})")
+        appendLine("Root: ${if (result.rootGranted) "verildi" else "yok"}")
+        appendLine("Araçlar: ${result.tools.entries.joinToString { "${it.key}=${it.value}" }}")
+        appendLine("Arayüzler: ${result.interfaces.joinToString { "${it.name}(${it.addresses.joinToString()})" }}")
+        appendLine("Hotspot arayüzü: ${result.hotspotInterfaceName ?: "bilinmiyor"}")
+        ttlState?.capabilities?.let { caps ->
+            appendLine("IPv4 TTL desteği: ${if (caps.ipv4Supported) "Var" else "Yok (${caps.ipv4Reason})"}")
+            appendLine("IPv6 Hop-Limit desteği: ${if (caps.ipv6Supported) "Var" else "Yok (${caps.ipv6Reason})"}")
+        }
+        appendLine("IPv4 komşu sayısı: ${result.neighbors.size}")
+        appendLine("Doğrulanmış hotspot istemcisi: ${result.hotspotClients.size}")
+        result.error?.let { appendLine("Hata: $it") }
+        appendLine("Bu özet tarama verilerini içerir; hız sınırı durumu cihaz kartında gösterilir.")
+    }
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router tanı özeti", report))
+}
+
+@Composable
+private fun TrafficSummaryTile(
+    title: String,
+    rate: LiveTrafficRate?,
+    counters: InterfaceCounters,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (rate != null) "↓ ${formatSpeed(rate.downloadBytesPerSec)}" else "↓ —",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                if (rate != null) "↑ ${formatSpeed(rate.uploadBytesPerSec)}" else "↑ —",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                "Toplam ↓ ${formatBytes(counters.downloadBytes)} · ↑ ${formatBytes(counters.uploadBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Shifts pull-to-refresh content down in sync with the M3 Expressive loading indicator. */
+private fun Modifier.pullToRefreshContentOffset(state: PullToRefreshState): Modifier =
+    graphicsLayer {
+        translationY = state.distanceFraction * PullToRefreshDefaults.PositionalThreshold.toPx()
+    }
+
+/** Shared M3 Expressive switch for instant per-client internet access control. */
+@Composable
+private fun InternetAccessSwitch(
+    allowed: Boolean,
+    enabled: Boolean,
+    onAllowedChange: (Boolean) -> Unit,
+) {
+    Switch(
+        checked = allowed,
+        onCheckedChange = onAllowedChange,
+        enabled = enabled,
+        thumbContent = {
+            Icon(
+                imageVector = if (allowed) Icons.Outlined.Check else Icons.Outlined.Close,
+                contentDescription = if (allowed) "İnternet erişimi açık" else "İnternet erişimi engelli",
+                modifier = Modifier.size(SwitchDefaults.IconSize),
+            )
+        },
+    )
+}
