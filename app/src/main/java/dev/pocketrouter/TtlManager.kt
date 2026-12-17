@@ -71,6 +71,7 @@ object TtlManager {
     private const val IPV4_CHAIN = "PR_TTL_FWD"
     private const val IPV6_CHAIN = "PR_HL_FWD"
     private const val QUEUE_BASE = 60000
+    private const val PROBE_QUEUE = 60999
 
     suspend fun probeAndReadStatus(
         hotspotInterfaceName: String?,
@@ -117,7 +118,7 @@ object TtlManager {
               echo V4_NATIVE=0
             fi
             iptables -t mangle -F PR_TTL_PROBE 2>/dev/null || true
-            if iptables -t mangle -A PR_TTL_PROBE -j NFQUEUE --queue-num 60065 --queue-bypass 2>/dev/null; then
+            if iptables -t mangle -A PR_TTL_PROBE -j NFQUEUE --queue-num $PROBE_QUEUE --queue-bypass 2>/dev/null; then
               echo V4_NFQ=1
             else
               echo V4_NFQ=0
@@ -145,7 +146,7 @@ object TtlManager {
               echo V6_NATIVE=0
             fi
             ip6tables -t mangle -F PR_HL_PROBE 2>/dev/null || true
-            if ip6tables -t mangle -A PR_HL_PROBE -j NFQUEUE --queue-num 60065 --queue-bypass 2>/dev/null; then
+            if ip6tables -t mangle -A PR_HL_PROBE -j NFQUEUE --queue-num $PROBE_QUEUE --queue-bypass 2>/dev/null; then
               echo V6_NFQ=1
             else
               echo V6_NFQ=0

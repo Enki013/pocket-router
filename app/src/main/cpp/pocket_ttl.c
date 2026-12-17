@@ -153,6 +153,9 @@ static void process_message(int fd, struct nlmsghdr *nlh) {
     if (nlh->nlmsg_type != ((NFNL_SUBSYS_QUEUE << 8) | NFQNL_MSG_PACKET)) {
         return;
     }
+    if (nlh->nlmsg_len < NLMSG_LENGTH(sizeof(struct nfgenmsg))) {
+        return;
+    }
     struct nfgenmsg *nfg = (struct nfgenmsg *)NLMSG_DATA(nlh);
     uint16_t queue_num = ntohs(nfg->res_id);
     int target_ttl = (int)queue_num - QUEUE_BASE;
@@ -163,7 +166,7 @@ static void process_message(int fd, struct nlmsghdr *nlh) {
 
     int attr_space = (int)nlh->nlmsg_len - (int)NLMSG_LENGTH(sizeof(struct nfgenmsg));
     struct nlattr *attr = (struct nlattr *)((uint8_t *)nfg + NLMSG_ALIGN(sizeof(struct nfgenmsg)));
-    while (attr_space >= (int)sizeof(struct nlattr) && attr->nla_len >= sizeof(struct nlattr) &&
+    while (attr_space >= NLA_HDRLEN && attr->nla_len >= NLA_HDRLEN &&
            (int)attr->nla_len <= attr_space) {
         uint16_t type = attr->nla_type & NLA_TYPE_MASK;
         uint16_t dlen = attr->nla_len - NLA_HDRLEN;
@@ -175,6 +178,9 @@ static void process_message(int fd, struct nlmsghdr *nlh) {
             payload_len = dlen;
         }
         int step = (int)NLA_ALIGN(attr->nla_len);
+        if (step > attr_space) {
+            break;
+        }
         attr_space -= step;
         attr = (struct nlattr *)((uint8_t *)attr + step);
     }
@@ -285,10 +291,20 @@ int main(int argc, char **argv) {
             if (errno == EINTR || errno == ENOBUFS) continue;
             break;
         }
-        struct nlmsghdr *nlh = (struct nlmsghdr *)rx_buf;
-        while (NLMSG_OK(nlh, (size_t)len)) {
+        size_t remaining = (size_t)len;
+        uint8_t *cursor = rx_buf;
+        while (remaining >= sizeof(struct nlmsghdr)) {
+            struct nlmsghdr *nlh = (struct nlmsghdr *)cursor;
+            if (nlh->nlmsg_len < sizeof(struct nlmsghdr) || nlh->nlmsg_len > remaining) {
+                break;
+            }
             process_message(fd, nlh);
-            nlh = NLMSG_NEXT(nlh, len);
+            size_t step = NLMSG_ALIGN(nlh->nlmsg_len);
+            if (step > remaining) {
+                break;
+            }
+            cursor += step;
+            remaining -= step;
         }
     }
 

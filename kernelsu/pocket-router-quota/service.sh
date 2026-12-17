@@ -193,7 +193,7 @@ probe_ttl_caps() {
   if iptables -t mangle -N PR_TTL_PROBE 2>/dev/null; then
     if iptables -t mangle -A PR_TTL_PROBE -j TTL --ttl-set 65 2>/dev/null; then
       V4_BACKEND=native
-    elif iptables -t mangle -A PR_TTL_PROBE -j NFQUEUE --queue-num 60065 --queue-bypass 2>/dev/null; then
+    elif iptables -t mangle -A PR_TTL_PROBE -j NFQUEUE --queue-num 60999 --queue-bypass 2>/dev/null; then
       V4_BACKEND=nfqueue
     fi
     iptables -t mangle -F PR_TTL_PROBE 2>/dev/null || true
@@ -206,7 +206,7 @@ probe_ttl_caps() {
   if ip6tables -t mangle -N PR_HL_PROBE 2>/dev/null; then
     if ip6tables -t mangle -A PR_HL_PROBE -j HL --hl-set 65 2>/dev/null; then
       V6_BACKEND=native
-    elif ip6tables -t mangle -A PR_HL_PROBE -j NFQUEUE --queue-num 60065 --queue-bypass 2>/dev/null; then
+    elif ip6tables -t mangle -A PR_HL_PROBE -j NFQUEUE --queue-num 60999 --queue-bypass 2>/dev/null; then
       V6_BACKEND=nfqueue
     fi
     ip6tables -t mangle -F PR_HL_PROBE 2>/dev/null || true
