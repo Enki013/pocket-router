@@ -460,18 +460,7 @@ object QuotaManager {
         val preference = pref
         val uploadMatch = macMatchLine(mac, source = true)
         val downloadMatch = macMatchLine(mac, source = false)
-        val legacyDelete = if (removeLegacy) {
-            val old = readAll().values.firstOrNull { it.tcPreference == 1 && it.address == config.address }
-            old?.let { legacy ->
-                val oldUpload = ipv4MatchLine(legacy.address, true)
-                val oldDownload = ipv4MatchLine(legacy.address, false)
-                """
-                if /system/bin/tc filter show dev '${legacy.interfaceName}' ingress pref 1 2>/dev/null | grep -Fq '$oldUpload'; then /system/bin/tc filter del dev '${legacy.interfaceName}' ingress pref 1 2>/dev/null || true; fi
-                if /system/bin/tc filter show dev '${legacy.interfaceName}' egress pref 1 2>/dev/null | grep -Fq '$oldDownload'; then /system/bin/tc filter del dev '${legacy.interfaceName}' egress pref 1 2>/dev/null || true; fi
-                rm -f '$BASE/quota.conf' '$BASE/quota.state'
-                """.trimIndent()
-            }.orEmpty()
-        } else ""
+        val legacyDelete = if (removeLegacy) "rm -f '$BASE/quota.conf' '$BASE/quota.state'" else ""
         val blockedExpr = when (blocked) {
             true -> "new_blocked=1"
             false -> "new_blocked=0"
@@ -527,18 +516,19 @@ object QuotaManager {
             if [ -r '$CLIENTS/$mac.state' ]; then
               read -r cur_down cur_up prev_down prev_up cur_status period_base period_key < '$CLIENTS/$mac.state' || true
             fi
-            in_now=0; out_now=0
+                        in_now=0; out_now=0; counters_read=0
             if [ "${'$'}{old_blocked:-0}" != "1" ] && { [ "${'$'}{cur_status:-active}" != "exhausted" ] || [ "${'$'}old_action" = "warn" ]; }; then
               in_now=$(/system/bin/tc -s filter show dev '${config.interfaceName}' ingress pref '$preference' protocol ip 2>/dev/null | awk -v m='$uploadMatch' 'index(${'$'}0,m){found=1} found && /Sent [0-9]+ bytes/{if(match(${'$'}0,/Sent [0-9]+ bytes/)){print substr(${'$'}0,RSTART+5,RLENGTH-11); exit}}')
               out_now=$(/system/bin/tc -s filter show dev '${config.interfaceName}' egress pref '$preference' protocol ip 2>/dev/null | awk -v m='$downloadMatch' 'index(${'$'}0,m){found=1} found && /Sent [0-9]+ bytes/{if(match(${'$'}0,/Sent [0-9]+ bytes/)){print substr(${'$'}0,RSTART+5,RLENGTH-11); exit}}')
               case "${'$'}{in_now:-0}" in ''|*[!0-9]*) in_now=0 ;; esac
               case "${'$'}{out_now:-0}" in ''|*[!0-9]*) out_now=0 ;; esac
+                            counters_read=1
             fi
             [ -n "${'$'}period_key" ] || period_key="${'$'}now_key"
-            read -r cur_down cur_up period_base period_key new_status <<EOF
+            read -r cur_down cur_up period_base period_key new_status prev_down prev_up <<EOF
 $(awk -v cd="${'$'}{cur_down:-0}" -v cu="${'$'}{cur_up:-0}" -v pd="${'$'}{prev_down:-0}" -v pu="${'$'}{prev_up:-0}" \
   -v pb="${'$'}{period_base:-0}" -v in_now="${'$'}{in_now:-0}" -v out_now="${'$'}{out_now:-0}" \
-  -v q='$quotaBytes' -v op="${'$'}{old_period:-total}" -v np="${'$'}new_period" \
+    -v read_counters="${'$'}counters_read" -v q='$quotaBytes' -v op="${'$'}{old_period:-total}" -v np="${'$'}new_period" \
   -v pk="${'$'}period_key" -v nk="${'$'}now_key" -v rp='$resetPeriodFlag' '
 function fix32(v) {
   v = v + 0
@@ -558,24 +548,15 @@ BEGIN {
     if (op != "total") pb = 0
     pk = "total"
   }
+  if (read_counters == "1") { pd = out_now; pu = in_now }
   used = cd + cu - pb
   if (used < 0) used = 0
   st = (q > 0 && used >= q) ? "exhausted" : "active"
-  printf "%.0f %.0f %.0f %s %s\n", cd, cu, pb, pk, st
+  printf "%.0f %.0f %.0f %s %s %.0f %.0f\n", cd, cu, pb, pk, st, pd, pu
 }')
 EOF
-            state_line="${'$'}cur_down ${'$'}cur_up 0 0 ${'$'}new_status ${'$'}period_base ${'$'}period_key"
+            state_line="${'$'}cur_down ${'$'}cur_up ${'$'}prev_down ${'$'}prev_up ${'$'}new_status ${'$'}period_base ${'$'}period_key"
             """.trimIndent()
-        }
-        val activeIngressFilter = if (config.uploadMbps > 0) {
-            "/system/bin/tc filter add dev '${config.interfaceName}' ingress protocol ip pref '$preference' handle 0x5052 u32 match ether src '$mac' action police rate '${config.uploadMbps}mbit' burst 128kb drop >/dev/null 2>&1 || true"
-        } else {
-            "/system/bin/tc filter add dev '${config.interfaceName}' ingress protocol ip pref '$preference' handle 0x5052 u32 match ether src '$mac' action police rate 1mbit burst 128kb conform-exceed ok/ok >/dev/null 2>&1 || true"
-        }
-        val activeEgressFilter = if (config.downloadMbps > 0) {
-            "/system/bin/tc filter add dev '${config.interfaceName}' egress protocol ip pref '$preference' handle 0x5052 u32 match ether dst '$mac' action police rate '${config.downloadMbps}mbit' burst 128kb drop >/dev/null 2>&1 || true"
-        } else {
-            "/system/bin/tc filter add dev '${config.interfaceName}' egress protocol ip pref '$preference' handle 0x5052 u32 match ether dst '$mac' action police rate 1mbit burst 128kb conform-exceed ok/ok >/dev/null 2>&1 || true"
         }
         val script = """
             set -eu
@@ -590,17 +571,6 @@ EOF
             done
             trap 'rmdir "${'$'}lock" 2>/dev/null || true' EXIT
             $stateScript
-            if /system/bin/tc filter show dev '${config.interfaceName}' ingress pref '$preference' 2>/dev/null | grep -Fq '$uploadMatch'; then /system/bin/tc filter del dev '${config.interfaceName}' ingress pref '$preference' 2>/dev/null || true; fi
-            if /system/bin/tc filter show dev '${config.interfaceName}' egress pref '$preference' 2>/dev/null | grep -Fq '$downloadMatch'; then /system/bin/tc filter del dev '${config.interfaceName}' egress pref '$preference' 2>/dev/null || true; fi
-            if /system/bin/tc qdisc show dev '${config.interfaceName}' 2>/dev/null | grep -q clsact; then
-              if [ "${'$'}new_blocked" = "1" ] || { [ "${'$'}new_status" = "exhausted" ] && [ "${'$'}new_action" = "block" ]; }; then
-                /system/bin/tc filter add dev '${config.interfaceName}' ingress protocol ip pref '$preference' handle 0x5052 u32 match ether src '$mac' action police rate 1kbit burst 1 conform-exceed drop/drop >/dev/null 2>&1 || true
-                /system/bin/tc filter add dev '${config.interfaceName}' egress protocol ip pref '$preference' handle 0x5052 u32 match ether dst '$mac' action police rate 1kbit burst 1 conform-exceed drop/drop >/dev/null 2>&1 || true
-              else
-                $activeIngressFilter
-                $activeEgressFilter
-              fi
-            fi
             printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' '${config.interfaceName}' '${config.address}' '$mac' '${config.downloadMbps}' '${config.uploadMbps}' '$quotaBytes' '$preference' "${'$'}new_blocked" "${'$'}new_period" "${'$'}new_action" > '$CLIENTS/$mac.conf.tmp'
             printf '%s\n' "${'$'}state_line" > '$CLIENTS/$mac.state.tmp'
             chmod 600 '$CLIENTS/$mac.conf.tmp' '$CLIENTS/$mac.state.tmp'

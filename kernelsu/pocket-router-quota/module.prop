@@ -1,6 +1,6 @@
 id=pocket_router_quota
 name=Pocket Router Quota
-version=0.4.3
-versionCode=10
+version=0.6.0
+versionCode=13
 author=Pocket Router
-description=Independent per-device MAC speed and quota policies for Pocket Router
+description=Go-managed per-device MAC speed, quota, blocking, and TTL policies

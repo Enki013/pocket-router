@@ -128,6 +128,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -272,8 +273,11 @@ private fun PocketRouterApp() {
                     ruleVersion = 3,
                     tcPreference = preference,
                 )
-                val removed = TcRateLimiter.remove(saved)
-                val applied = if (removed.success && quotaProfile?.rateLimit == null) QuotaManager.saveSpeedProfile(macRule) else removed
+                val applied = if (quotaProfile?.rateLimit == null) {
+                    QuotaManager.saveSpeedProfile(macRule)
+                } else {
+                    RateLimitResult(true, "Hız profili daemon tarafından yönetiliyor.")
+                }
                 if (!applied.success) {
                     showFeedback("${client.displayName ?: client.address} hız kuralı taşınamadı: ${applied.message}", isError = true)
                     return@forEach
@@ -317,6 +321,13 @@ private fun PocketRouterApp() {
             showFeedback(error.localizedMessage ?: "Cihazlar yenilenemedi.", isError = true)
         } finally {
             isScanning = false
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            scanAndRefreshPolicies()
+            awaitCancellation()
         }
     }
 
@@ -500,8 +511,16 @@ private fun PocketRouterApp() {
                             QuotaManager.updateSpeed(mac, config.address, null)
                         } else if (state != null) {
                             QuotaManager.clear(state.interfaceName, state.address, mac, state.tcPreference, keepSpeedRule = false)
+                        } else if (mac.isBlank()) {
+                            RateLimitResult(false, "Kuralı daemon'a devretmek için cihazın MAC adresi gerekli.")
                         } else {
-                            TcRateLimiter.remove(config)
+                            QuotaManager.clear(
+                                config.interfaceName,
+                                config.address,
+                                mac,
+                                config.tcPreference ?: TcRateLimiter.allocateTcPreference(mac, emptySet()),
+                                keepSpeedRule = false,
+                            )
                         }
                         if (result.success) {
                             rateLimits = rateLimits - mac
@@ -2322,13 +2341,20 @@ private fun SystemDiagnosticsScreen(
 @Composable
 private fun ToolRow(name: String, value: String) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Icons.Outlined.Speed, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.width(12.dp))
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(
+            Icons.Outlined.Speed,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 2.dp).size(19.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

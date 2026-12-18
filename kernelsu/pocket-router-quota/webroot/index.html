@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket Router</title>
+<style>
+:root{color-scheme:light dark;--bg:#fdf8ff;--fg:#1d1b20;--pri:#435e9c;--on:#fff;--ton:#e0e2ec}
+@media(prefers-color-scheme:dark){:root{--bg:#121318;--fg:#e4e1e9;--pri:#adc6ff;--on:#102f68;--ton:#3f4759}}
+body{margin:0;padding:48px 20px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;display:flex;flex-direction:column;gap:12px}
+h1{margin:0 0 12px;font-size:28px}
+button{border:0;border-radius:999px;min-height:56px;font:600 16px system-ui,sans-serif;background:var(--pri);color:var(--on)}
+button.tonal{background:var(--ton);color:var(--fg)}
+p{margin:4px 0;text-align:center}
+</style>
+</head>
+<body>
+<h1>Pocket Router</h1>
+<button onclick="run('app')">Uygulamayı aç</button>
+<button class="tonal" onclick="run('web')">Web panelini aç</button>
+<p id="msg" role="status"></p>
+<script>
+const msg = document.getElementById('msg');
+function done(errno, stdout, stderr) { msg.textContent = (stdout || stderr || 'İşlem başarısız.').trim(); }
+function run(target) {
+  if (typeof ksu === 'undefined') { msg.textContent = 'Bu sayfa KernelSU içinden açılmalı.'; return; }
+  ksu.exec('sh /data/adb/modules/pocket_router_quota/open.sh ' + target, '{}', 'done');
+}
+</script>
+</body>
+</html>

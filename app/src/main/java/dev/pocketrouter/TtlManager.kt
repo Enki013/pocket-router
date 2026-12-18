@@ -63,6 +63,7 @@ data class TtlState(
 
 object TtlManager {
     private const val BASE = "/data/adb/pocket-router"
+    private const val MODULE = "/data/adb/modules/pocket_router_quota"
     private const val BIN_DIR = "$BASE/bin"
     private const val HELPER_BIN = "$BIN_DIR/pocket_ttl"
     private const val TTL_PID = "$BASE/ttl.pid"
@@ -70,7 +71,6 @@ object TtlManager {
     private const val CLIENTS_CONF = "$BASE/ttl_clients.conf"
     private const val IPV4_CHAIN = "PR_TTL_FWD"
     private const val IPV6_CHAIN = "PR_HL_FWD"
-    private const val QUEUE_BASE = 60000
     private const val PROBE_QUEUE = 60999
 
     suspend fun probeAndReadStatus(
@@ -378,64 +378,7 @@ object TtlManager {
             return RateLimitResult(false, "Hotspot arayüzü bulunamadı. Önce hotspot'u açıp tarama yap.") to current
         }
 
-        val neededQueues = linkedSetOf<Int>()
-        if (caps.ipv4Backend == TtlBackend.NFQUEUE) {
-            if (ipv4Enabled) neededQueues += QUEUE_BASE + ipv4Ttl
-            overrides.values.filter { it.ipv4Mode == ClientTtlMode.CUSTOM }.forEach {
-                neededQueues += QUEUE_BASE + it.ipv4Ttl
-            }
-        }
-        if (caps.ipv6Backend == TtlBackend.NFQUEUE) {
-            if (ipv6Enabled) neededQueues += QUEUE_BASE + ipv6HopLimit
-            overrides.values.filter { it.ipv6Mode == ClientTtlMode.CUSTOM }.forEach {
-                neededQueues += QUEUE_BASE + it.ipv6HopLimit
-            }
-        }
-
         val safeIface = iface.orEmpty()
-        val v4Rules = buildChainRules(
-            tableCmd = "iptables",
-            chain = IPV4_CHAIN,
-            iface = safeIface,
-            backend = caps.ipv4Backend,
-            matchSupported = caps.ipv4MatchSupported,
-            isIpv6 = false,
-            globalEnabled = ipv4Enabled,
-            globalTtl = ipv4Ttl,
-            overrides = overrides.values.toList(),
-        )
-        val v6Rules = buildChainRules(
-            tableCmd = "ip6tables",
-            chain = IPV6_CHAIN,
-            iface = safeIface,
-            backend = caps.ipv6Backend,
-            matchSupported = caps.ipv6MatchSupported,
-            isIpv6 = true,
-            globalEnabled = ipv6Enabled,
-            globalTtl = ipv6HopLimit,
-            overrides = overrides.values.toList(),
-        )
-
-        val helperBlock = if (neededQueues.isNotEmpty()) {
-            val queueArgs = neededQueues.sorted().joinToString(" ")
-            """
-            if [ -r '$TTL_PID' ]; then
-              old_pid=$(cat '$TTL_PID' 2>/dev/null || true)
-              [ -n "${'$'}old_pid" ] && kill "${'$'}old_pid" 2>/dev/null || true
-            fi
-            '$HELPER_BIN' --pid '$TTL_PID' $queueArgs >/dev/null 2>&1 </dev/null &
-            sleep 0.2
-            """.trimIndent()
-        } else {
-            """
-            if [ -r '$TTL_PID' ]; then
-              old_pid=$(cat '$TTL_PID' 2>/dev/null || true)
-              [ -n "${'$'}old_pid" ] && kill "${'$'}old_pid" 2>/dev/null || true
-              rm -f '$TTL_PID'
-            fi
-            """.trimIndent()
-        }
-
         val clientsLines = overrides.values
             .filter { !it.isDefault }
             .sortedBy { it.macAddress }
@@ -458,28 +401,14 @@ object TtlManager {
         val script = """
             set -eu
             mkdir -p '$BASE'
-            while iptables -t mangle -S FORWARD 2>/dev/null | grep -Fq ' -j $IPV4_CHAIN'; do
-              rule=$(iptables -t mangle -S FORWARD 2>/dev/null | grep -F ' -j $IPV4_CHAIN' | head -n 1 | sed 's/^-A /-D /')
-              [ -n "${'$'}rule" ] && iptables -t mangle ${'$'}rule 2>/dev/null || break
-            done
-            iptables -t mangle -F '$IPV4_CHAIN' 2>/dev/null || true
-            iptables -t mangle -X '$IPV4_CHAIN' 2>/dev/null || true
-
-            while ip6tables -t mangle -S FORWARD 2>/dev/null | grep -Fq ' -j $IPV6_CHAIN'; do
-              rule=$(ip6tables -t mangle -S FORWARD 2>/dev/null | grep -F ' -j $IPV6_CHAIN' | head -n 1 | sed 's/^-A /-D /')
-              [ -n "${'$'}rule" ] && ip6tables -t mangle ${'$'}rule 2>/dev/null || break
-            done
-            ip6tables -t mangle -F '$IPV6_CHAIN' 2>/dev/null || true
-            ip6tables -t mangle -X '$IPV6_CHAIN' 2>/dev/null || true
-
-            $helperBlock
-            $v4Rules
-            $v6Rules
-
             printf '%s|%s|%s|%s|%s\n' '${if (ipv4Enabled) 1 else 0}' '$ipv4Ttl' '${if (ipv6Enabled) 1 else 0}' '$ipv6HopLimit' '$safeIface' > '$CONF.tmp'
             chmod 600 '$CONF.tmp'
             mv '$CONF.tmp' '$CONF'
             $writeClientsConf
+                        if [ -r '$BASE/quota.pid' ]; then service_pid=$(cat '$BASE/quota.pid' 2>/dev/null); else service_pid=; fi
+                        if [ -z "${'$'}service_pid" ] || [ ! -r "/proc/${'$'}service_pid/cmdline" ] || ! tr '\000' ' ' < "/proc/${'$'}service_pid/cmdline" | grep -Fq '$MODULE/service.sh'; then
+                            /system/bin/sh '$MODULE/service.sh' >/dev/null 2>&1 </dev/null &
+                        fi
             echo '__TTL_SAVED__'
         """.trimIndent()
 
@@ -487,66 +416,6 @@ object TtlManager {
         val refreshed = probeAndReadStatus(iface, nativeLibraryDir)
         val finalResult = if (result.success) RateLimitResult(true, successMessage) else result
         return finalResult to refreshed
-    }
-
-    private fun buildChainRules(
-        tableCmd: String,
-        chain: String,
-        iface: String,
-        backend: TtlBackend,
-        matchSupported: Boolean,
-        isIpv6: Boolean,
-        globalEnabled: Boolean,
-        globalTtl: Int,
-        overrides: List<ClientTtlOverride>,
-    ): String {
-        if (iface.isBlank() || backend == TtlBackend.UNSUPPORTED) return ""
-        val lines = mutableListOf<String>()
-        val targetFlag = if (isIpv6) "--hl-set" else "--ttl-set"
-        val targetName = if (isIpv6) "HL" else "TTL"
-        val matchExpr = { value: Int ->
-            if (!matchSupported) "" else if (isIpv6) "-m hl ! --hl-eq $value" else "-m ttl ! --ttl-eq $value"
-        }
-        val actionExpr = { value: Int ->
-            if (backend == TtlBackend.NATIVE) "-j $targetName $targetFlag $value"
-            else "-j NFQUEUE --queue-num ${QUEUE_BASE + value} --queue-bypass"
-        }
-
-        val relevantOverrides = overrides.filter {
-            val mode = if (isIpv6) it.ipv6Mode else it.ipv4Mode
-            mode != ClientTtlMode.INHERIT
-        }
-
-        if (!globalEnabled && relevantOverrides.none { (if (isIpv6) it.ipv6Mode else it.ipv4Mode) == ClientTtlMode.CUSTOM }) {
-            return ""
-        }
-
-        lines += "$tableCmd -t mangle -N '$chain' 2>/dev/null || true"
-        lines += "$tableCmd -t mangle -F '$chain'"
-
-        relevantOverrides.forEach { entry ->
-            val mode = if (isIpv6) entry.ipv6Mode else entry.ipv4Mode
-            val ttl = if (isIpv6) entry.ipv6HopLimit else entry.ipv4Ttl
-            when (mode) {
-                ClientTtlMode.CUSTOM -> {
-                    val m = matchExpr(ttl)
-                    lines += "$tableCmd -t mangle -A '$chain' -m mac --mac-source '${entry.macAddress}' $m ${actionExpr(ttl)}"
-                    lines += "$tableCmd -t mangle -A '$chain' -m mac --mac-source '${entry.macAddress}' -j RETURN"
-                }
-                ClientTtlMode.BYPASS -> {
-                    lines += "$tableCmd -t mangle -A '$chain' -m mac --mac-source '${entry.macAddress}' -j RETURN"
-                }
-                ClientTtlMode.INHERIT -> Unit
-            }
-        }
-
-        if (globalEnabled) {
-            val m = matchExpr(globalTtl)
-            lines += "$tableCmd -t mangle -A '$chain' $m ${actionExpr(globalTtl)}"
-        }
-
-        lines += "$tableCmd -t mangle -A FORWARD -i '$iface' -j '$chain'"
-        return lines.joinToString("\n")
     }
 
     private fun parseClientOverrides(section: String): Map<String, ClientTtlOverride> {

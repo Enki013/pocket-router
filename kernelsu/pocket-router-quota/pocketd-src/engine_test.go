@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type fakeRunner struct {
+	calls        [][]string
+	qdiscMissing bool
+}
+
+func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	call := append([]string{name}, args...)
+	f.calls = append(f.calls, call)
+	if name == "tc" && len(args) > 1 && args[0] == "qdisc" {
+		if args[1] == "add" && len(args) > 4 && args[4] == "clsact" {
+			f.qdiscMissing = false
+		}
+		if args[1] == "show" && f.qdiscMissing {
+			return "", nil
+		}
+		return "qdisc clsact ffff: parent ffff:fff1", nil
+	}
+	if name == "tc" && len(args) > 1 && args[0] == "-s" {
+		if containsArg(args, "ingress") {
+			return "match aabbccdd/ffffffff at -8\n Sent 500 bytes 5 pkt", nil
+		}
+		return "match 0000aabb/0000ffff at -16\n Sent 200 bytes 2 pkt", nil
+	}
+	return "", nil
+}
+
+func containsArg(args []string, expected string) bool {
+	for _, arg := range args {
+		if arg == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMACMatches(t *testing.T) {
+	up1, up2, down1, down2 := macMatches("aa:bb:cc:dd:ee:ff")
+	want := []string{
+		"match aabbccdd/ffffffff at -8",
+		"match eeff0000/ffff0000 at -4",
+		"match 0000aabb/0000ffff at -16",
+		"match ccddeeff/ffffffff at -12",
+	}
+	got := []string{up1, up2, down1, down2}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("mac match %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestParseFilterCounter(t *testing.T) {
+	output := `filter protocol ip pref 1200 u32 chain 0
+  match aabbccdd/ffffffff at -8
+  match eeff0000/ffff0000 at -4
+  action order 1: police rate 10Mbit burst 128Kb
+  Sent 123456 bytes 123 pkt (dropped 3, overlimits 2)`
+	got, ok := parseFilterCounter(output, "match aabbccdd/ffffffff at -8")
+	if !ok || got != 123456 {
+		t.Fatalf("counter = %d, ok = %v", got, ok)
+	}
+}
+
+func TestCounterDeltaAndSaturatingAdd(t *testing.T) {
+	if got := counterDelta(10, 15); got != 10 {
+		t.Fatalf("counter reset delta = %d", got)
+	}
+	if got := counterDelta(20, 15); got != 5 {
+		t.Fatalf("counter delta = %d", got)
+	}
+	if got := saturatingAdd(int64(^uint64(0)>>1), 1); got != int64(^uint64(0)>>1) {
+		t.Fatalf("saturating add overflowed: %d", got)
+	}
+}
+
+func TestTTLRuleArguments(t *testing.T) {
+	got := ttlActionArgs("nfqueue", 65)
+	want := []string{"-j", "NFQUEUE", "--queue-num", "60065", "--queue-bypass"}
+	if len(got) != len(want) {
+		t.Fatalf("args = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("args = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|10|5|700|1200|0|total|block\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.state"), []byte("0 0 0 0 active 0 total\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{qdiscMissing: true}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.processProfile(context.Background(), profilePath)
+
+	stateData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimSpace(string(stateData))
+	wantState := "200 500 200 500 exhausted 0 total"
+	if state != wantState {
+		t.Fatalf("state = %q, want %q", state, wantState)
+	}
+	dropAdds := 0
+	for _, call := range runner.calls {
+		if strings.Join(call, " ") != "" && containsArg(call, "drop/drop") && containsArg(call, "add") {
+			dropAdds++
+		}
+	}
+	if dropAdds != 2 {
+		t.Fatalf("installed %d drop filters, want 2; calls: %s", dropAdds, fmt.Sprint(runner.calls))
+	}
+	if !hasCall(runner.calls, "tc", "qdisc", "add", "dev", "ap0", "clsact") {
+		t.Fatal("pocketd did not add clsact for an active profile")
+	}
+}
+
+func TestPeriodChangeSetsNewBaseAndPreservesTotals(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|10|5|1000|1200|0|daily|warn\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.state")
+	if err := os.WriteFile(statePath, []byte("500 500 500 500 active 0 2020-01-01\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.processProfile(context.Background(), profilePath)
+
+	stateData, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := parseQuotaState(string(stateData))
+	if state.Downloaded != 700 || state.Uploaded != 500 || state.PeriodBase != 1000 || state.PeriodKey == "2020-01-01" || state.Status != "active" {
+		t.Fatalf("period rollover lost totals or failed to reset usage: %+v", state)
+	}
+}
+
+func hasCall(calls [][]string, expected ...string) bool {
+	for _, call := range calls {
+		if len(call) != len(expected) {
+			continue
+		}
+		match := true
+		for i := range expected {
+			if call[i] != expected[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}

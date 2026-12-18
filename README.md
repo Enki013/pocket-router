@@ -59,7 +59,16 @@ Tanı özeti yerel IP ve arayüz adlarını içerebilir. Paylaşmadan önce iste
 
 ## Kota modülü
 
-`kernelsu/pocket-router-quota/` KernelSU late-start `service.sh` daemon’ını içerir. Yeni modül biçiminde hız ve kota filtreleri doğrudan istemcinin MAC adresine eşleşir; cihazın IPv4 adresi değişse de kural aynı istemcide kalır. Modül, uygulamanın yazdığı kota ayarını izler, hotspot arayüzü yeniden oluştuğunda filtreleri kurar, sayaçları kalıcı dosyaya ekler ve kota dolunca IPv4 filtrelerini engelleme kuralına çevirir. Modülün ilk kurulumu ve güncellemeleri KernelSU Manager’dan yapılmalı; güncellemeden sonra servis yeni sürümle başlasın diye reboot gerekir. 0.3.0 sürümünden başlayarak profiller `/data/adb/pocket-router/clients/` içinde MAC başına ayrı yapılandırma ve sayaç dosyalarında tutulur. Her profilin `tc` önceliği ayrıdır; eski tek cihaz kaydı bağlı cihazın MAC adresi bulununca aktarılır. Uygulama ve modül aynı profil deposunu kullanır.
+`kernelsu/pocket-router-quota/` KernelSU modülünü içerir. 0.6.0 sürümünde `service.sh` yalnızca `pocketd.sh` supervisor’ını başlatır; kota, hız, engelleme ve TTL kurallarını Go daemon’ı `pocketd` uygular. `pocket_ttl` değişmeden modülle taşınır ve yalnız NFQUEUE backend’inde kullanılır. Android uygulaması mevcut ayar dosyalarına yazmaya devam eder; `clients/*.conf`, `clients/*.state`, `ttl.conf` ve `ttl_clients.conf` biçimleri korunmuştur. Günlük/haftalık/aylık sayaç dönemleri Android’in saat dilimini izleyen `date` komutuyla hesaplanır. Modül ARM64 cihazları hedefler; kurulum ve güncelleme KernelSU Manager’dan yapılmalı ve reboot sonrası telefonda doğrulanmalıdır.
+
+Go daemon testleri ve ARM64 ikilisi proje kökünden şu şekilde üretilebilir:
+
+```sh
+go -C kernelsu/pocket-router-quota/pocketd-src test ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C kernelsu/pocket-router-quota/pocketd-src build -trimpath -ldflags='-s -w' -o ../bin/pocketd .
+```
+
+Daemon’ın sağlık adresi `127.0.0.1:47800/api/health` şeklindedir. Modülün quota/filter davranışları fiziksel rootlu telefonda, hotspot istemcisi bağlıyken ayrıca test edilmelidir.
 
 ## Sonraki geliştirme adımları
 
