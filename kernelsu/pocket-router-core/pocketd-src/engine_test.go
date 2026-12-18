@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeRunner struct {
@@ -159,6 +160,74 @@ func TestTTLQueueNumbersStayInFamilyRanges(t *testing.T) {
 	}
 	if ttlQueueFamilyKnown(queueBase) || ttlQueueFamilyKnown(queueV6Base) {
 		t.Fatal("a family base queue must not be addressable as a target value")
+	}
+}
+
+func TestStaleProfileLockIsRecovered(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|10|5|700|1200|0|total|block\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.lock")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// pocketd SIGKILL ile öldüğünde kalan kilit: sahibi yok, yaşı eşiğin üstünde.
+	old := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = &fakeRunner{qdiscMissing: true}
+	engine.processProfile(context.Background(), profilePath, "ap0")
+
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("stale lock was not released: %v", err)
+	}
+	statusData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.status.json"))
+	if err != nil {
+		t.Fatalf("profile was not synchronised after stale lock recovery: %v", err)
+	}
+	var status policyRuntimeStatus
+	if err := json.Unmarshal(statusData, &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "applied" {
+		t.Fatalf("state = %q, want applied", status.State)
+	}
+}
+
+func TestFreshProfileLockStillBlocksConcurrentSync(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|10|5|700|1200|0|total|block\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Yaşayan bir senkronizasyonun kilidi taze olur ve devralınmamalıdır.
+	lock := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.lock")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		t.Fatal(err)
+	}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = &fakeRunner{}
+	engine.processProfile(context.Background(), profilePath, "ap0")
+
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("fresh lock should have been left alone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.status.json")); !os.IsNotExist(err) {
+		t.Fatal("a locked profile must not be synchronised")
 	}
 }
 

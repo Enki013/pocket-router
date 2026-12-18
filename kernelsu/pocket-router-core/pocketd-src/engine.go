@@ -18,6 +18,22 @@ import (
 
 var tetheredInterfacePattern = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_.-]{1,15})\s+-\s+TetheredState\b`)
 
+// staleProfileLockAge, bir profil kilidinin bayat sayılması için geçmesi gereken
+// süredir. Tek bir profil senkronizasyonu saniyelerle ölçülür; bu süreden uzun
+// yaşayan kilit, sahibi ölmüş bir süreçten kalmıştır.
+const staleProfileLockAge = 90 * time.Second
+
+// staleLockRemovable, kilit dizininin sahibi ölmüş bir süreçten kaldığını bildirir.
+// pocketd SIGKILL ile öldürülür veya cihaz sert kapanırsa dizin geride kalır ve
+// aksi halde o profil sonsuza kadar senkronize edilmez.
+func staleLockRemovable(lock string) bool {
+	info, err := os.Stat(lock)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	return time.Since(info.ModTime()) > staleProfileLockAge
+}
+
 type commandRunner interface {
 	Run(context.Context, string, ...string) (string, error)
 }
@@ -109,7 +125,16 @@ func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
 func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string) {
 	lock := strings.TrimSuffix(path, ".conf") + ".lock"
 	if err := os.Mkdir(lock, 0700); err != nil {
-		return
+		if !staleLockRemovable(lock) {
+			return
+		}
+		if removeErr := os.RemoveAll(lock); removeErr != nil {
+			logf("clear stale profile lock %s: %v", lock, removeErr)
+			return
+		}
+		if err := os.Mkdir(lock, 0700); err != nil {
+			return
+		}
 	}
 	defer os.Remove(lock)
 
