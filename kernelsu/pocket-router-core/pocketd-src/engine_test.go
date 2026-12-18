@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,13 +11,17 @@ import (
 )
 
 type fakeRunner struct {
-	calls        [][]string
-	qdiscMissing bool
+	calls           [][]string
+	qdiscMissing    bool
+	tetheringOutput string
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	call := append([]string{name}, args...)
 	f.calls = append(f.calls, call)
+	if name == "dumpsys" && len(args) == 1 && args[0] == "tethering" {
+		return f.tetheringOutput, nil
+	}
 	if name == "tc" && len(args) > 1 && args[0] == "qdisc" {
 		if args[1] == "add" && len(args) > 4 && args[4] == "clsact" {
 			f.qdiscMissing = false
@@ -114,7 +119,7 @@ func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 	runner := &fakeRunner{qdiscMissing: true}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.processProfile(context.Background(), profilePath)
+	engine.processProfile(context.Background(), profilePath, "ap0")
 
 	stateData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.state"))
 	if err != nil {
@@ -124,6 +129,17 @@ func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 	wantState := "200 500 200 500 exhausted 0 total"
 	if state != wantState {
 		t.Fatalf("state = %q, want %q", state, wantState)
+	}
+	statusData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status policyRuntimeStatus
+	if err := json.Unmarshal(statusData, &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "applied" || status.LastSyncAtMillis <= 0 || status.LastError != "" {
+		t.Fatalf("unexpected policy status: %+v", status)
 	}
 	dropAdds := 0
 	for _, call := range runner.calls {
@@ -136,6 +152,41 @@ func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 	}
 	if !hasCall(runner.calls, "tc", "qdisc", "add", "dev", "ap0", "clsact") {
 		t.Fatal("pocketd did not add clsact for an active profile")
+	}
+}
+
+func TestRunOnceMigratesProfileToActiveHotspotInterface(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|10|0|0|1200|0|total|block\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{tetheringOutput: "wlan1 - TetheredState\n"}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.runOnce(context.Background())
+
+	updated, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(updated), "wlan1|") {
+		t.Fatalf("profile interface was not migrated: %s", updated)
+	}
+	installedOnNewInterface := false
+	for _, call := range runner.calls {
+		if len(call) >= 5 && strings.Join(call[:5], " ") == "tc filter add dev wlan1" {
+			installedOnNewInterface = true
+			break
+		}
+	}
+	if !installedOnNewInterface {
+		t.Fatalf("rules were not applied to discovered interface: %v", runner.calls)
 	}
 }
 
@@ -157,7 +208,7 @@ func TestPeriodChangeSetsNewBaseAndPreservesTotals(t *testing.T) {
 	runner := &fakeRunner{}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.processProfile(context.Background(), profilePath)
+	engine.processProfile(context.Background(), profilePath, "ap0")
 
 	stateData, err := os.ReadFile(statePath)
 	if err != nil {
@@ -166,6 +217,29 @@ func TestPeriodChangeSetsNewBaseAndPreservesTotals(t *testing.T) {
 	state := parseQuotaState(string(stateData))
 	if state.Downloaded != 700 || state.Uploaded != 500 || state.PeriodBase != 1000 || state.PeriodKey == "2020-01-01" || state.Status != "active" {
 		t.Fatalf("period rollover lost totals or failed to reset usage: %+v", state)
+	}
+}
+
+func TestCustomQuotaWindowBoundaries(t *testing.T) {
+	cases := []struct {
+		today  string
+		phase  string
+		active bool
+	}{
+		{today: "2026-12-17", phase: "pending", active: false},
+		{today: "2026-12-18", phase: "active", active: true},
+		{today: "2026-12-24", phase: "active", active: true},
+		{today: "2026-12-31", phase: "active", active: true},
+		{today: "2027-01-01", phase: "expired", active: false},
+	}
+	for _, test := range cases {
+		key, active, err := customQuotaPeriodKey("2026-12-18", "2026-12-31", test.today)
+		if err != nil {
+			t.Fatalf("date %s: %v", test.today, err)
+		}
+		if active != test.active || !strings.HasSuffix(key, ":"+test.phase) {
+			t.Errorf("date %s: got key=%q active=%v, want phase=%s active=%v", test.today, key, active, test.phase, test.active)
+		}
 	}
 }
 

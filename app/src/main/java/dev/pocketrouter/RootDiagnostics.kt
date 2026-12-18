@@ -22,6 +22,10 @@ data class HotspotClient(
     val mac: String,
     val name: String? = null,
     val customName: String? = null,
+    val isOnline: Boolean = true,
+    val isPresenceKnown: Boolean = true,
+    val firstSeenAtMillis: Long? = null,
+    val lastSeenAtMillis: Long? = null,
 ) {
     val displayName: String?
         get() = customName?.takeIf(String::isNotBlank) ?: name?.takeIf(String::isNotBlank)

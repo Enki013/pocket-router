@@ -1,9 +1,86 @@
 package dev.pocketrouter
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val RATE_LIMIT_PREFERENCES = "pocket_router_rate_limit"
 private const val DEVICE_NAME_PREFERENCES = "pocket_router_device_names"
+private const val DEVICE_PRESENCE_PREFERENCES = "pocket_router_device_presence"
+private const val DEVICE_PRESENCE_KEY = "records"
+private const val MAX_KNOWN_DEVICES = 500
+
+private data class DevicePresenceRecord(
+    val mac: String,
+    val address: String,
+    val name: String?,
+    val firstSeenAtMillis: Long,
+    val lastSeenAtMillis: Long,
+)
+
+internal fun mergeKnownDevices(
+    context: Context,
+    discovered: List<HotspotClient>,
+    discoverySucceeded: Boolean = true,
+): List<HotspotClient> {
+    val preferences = context.getSharedPreferences(DEVICE_PRESENCE_PREFERENCES, Context.MODE_PRIVATE)
+    val records = linkedMapOf<String, DevicePresenceRecord>()
+    val saved = runCatching { JSONArray(preferences.getString(DEVICE_PRESENCE_KEY, "[]")) }.getOrNull() ?: JSONArray()
+    for (index in 0 until saved.length()) {
+        val item = saved.optJSONObject(index) ?: continue
+        val mac = item.optString("mac").lowercase()
+        val address = item.optString("address")
+        val lastSeen = item.optLong("lastSeenAtMillis", 0L)
+        val firstSeen = item.optLong("firstSeenAtMillis", lastSeen)
+        if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || address.isBlank() || lastSeen <= 0L) continue
+        records[mac] = DevicePresenceRecord(mac, address, item.optString("name").takeIf(String::isNotBlank), firstSeen, lastSeen)
+    }
+
+    val now = System.currentTimeMillis()
+    if (discoverySucceeded) discovered.forEach { client ->
+        val mac = client.mac.lowercase()
+        if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || client.address.isBlank()) return@forEach
+        val previous = records[mac]
+        records[mac] = DevicePresenceRecord(mac, client.address, client.name, previous?.firstSeenAtMillis ?: now, now)
+    }
+
+    val retained = records.values.sortedByDescending { it.lastSeenAtMillis }.take(MAX_KNOWN_DEVICES)
+    val json = JSONArray()
+    retained.forEach { record ->
+        json.put(
+            JSONObject()
+                .put("mac", record.mac)
+                .put("address", record.address)
+                .put("name", record.name ?: JSONObject.NULL)
+                .put("firstSeenAtMillis", record.firstSeenAtMillis)
+                .put("lastSeenAtMillis", record.lastSeenAtMillis),
+        )
+    }
+    preferences.edit().putString(DEVICE_PRESENCE_KEY, json.toString()).apply()
+
+    val currentByMac = discovered.associateBy { it.mac.lowercase() }
+    return retained.map { record ->
+        val current = currentByMac[record.mac]
+        if (current != null) {
+            current.copy(
+                isOnline = true,
+                isPresenceKnown = discoverySucceeded,
+                firstSeenAtMillis = record.firstSeenAtMillis,
+                lastSeenAtMillis = record.lastSeenAtMillis,
+            )
+        } else {
+            HotspotClient(
+                address = record.address,
+                mac = record.mac,
+                name = record.name,
+                isOnline = false,
+                isPresenceKnown = discoverySucceeded,
+                firstSeenAtMillis = record.firstSeenAtMillis,
+                lastSeenAtMillis = record.lastSeenAtMillis,
+            )
+        }
+    }.sortedWith(compareByDescending<HotspotClient> { it.isOnline }.thenByDescending { it.lastSeenAtMillis ?: 0L })
+}
 
 internal fun loadSavedDeviceNames(context: Context): Map<String, String> =
     context.getSharedPreferences(DEVICE_NAME_PREFERENCES, Context.MODE_PRIVATE).all
@@ -33,7 +110,7 @@ internal fun loadSavedRateLimits(context: Context): Map<String, RateLimitConfig>
         val down = downValue.toIntOrNull() ?: return@forEach
         val up = upValue.toIntOrNull() ?: return@forEach
         val pref = prefValue.toIntOrNull() ?: return@forEach
-        if (down !in 1..1000 || up !in 1..1000 || pref !in 1000..60000) return@forEach
+        if (down !in 0..1000 || up !in 0..1000 || down == 0 && up == 0 || pref !in 1000..60000) return@forEach
         saved[mac] = RateLimitConfig(iface, address, down, up, ruleVersion = 3, macAddress = mac, tcPreference = pref)
     }
 
@@ -42,7 +119,7 @@ internal fun loadSavedRateLimits(context: Context): Map<String, RateLimitConfig>
         val interfaceName = preferences.getString("interface", null)
         val download = preferences.getInt("download_mbps", 0)
         val upload = preferences.getInt("upload_mbps", 0)
-        if (address != null && interfaceName != null && download in 1..1000 && upload in 1..1000) {
+        if (address != null && interfaceName != null && download in 0..1000 && upload in 0..1000 && (download > 0 || upload > 0)) {
             val mac = preferences.getString("mac_address", null)
             val ruleVersion = preferences.getInt("rule_version", 1)
             val key = mac?.lowercase() ?: "legacy:$address"

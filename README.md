@@ -1,8 +1,8 @@
 # Pocket Router — ilk test sürümü
 
-Pocket Router, root erişimli Android telefonu yönetilebilir bir router’a dönüştürme projesidir. V0.7, birden fazla hotspot istemcisine MAC adresi başına bağımsız `tc` indirme/yükleme hız sınırı ve KernelSU tabanlı IPv4 trafik kotası tanımlar. Kota MB veya GB olarak girilebilir. Kota dolunca istemci IPv4 filtresiyle engellenir. IPv6 trafik bu prototipte sayılmaz ve engellenmez. Sayaçlar `/data/adb/pocket-router` altında saklanır. Tethering istemci bilgisi alınamazsa komşu tablosu yalnızca doğrulanmamış yedek liste olarak gösterilir.
+Pocket Router, root erişimli Android telefonu yönetilebilir bir router'a dönüştürür. KernelSU Core daemon'ı bağlı istemciler için bağımsız indirme/yükleme hız sınırlarını, IPv4 trafik kotasını, erişim engelini ve TTL/Hop-Limit kurallarını yönetir. Hız limitinde yönlerden biri `0` verilerek sınırsız bırakılabilir. Kota günlük, haftalık, aylık veya tarih aralıklı tanımlanabilir; kotanın IPv6/offload kapsamı hedef telefonda doğrulanmalıdır. Cihaz ve sayaç verileri yerelde saklanır; bilinen offline cihazlar son görülme bilgisiyle listelenir.
 
-Bu prototip henüz hotspot’u açıp kapatmaz; TTL/hop-limit ayarı ve uzaktaki web paneli sonraki aşamalardadır.
+Uygulama hotspot'u açıp kapatmaz; Android ayarlarından açılmalıdır. Sistem taraması uygulama öne geldiğinde otomatik çalışır ve elle yenilenebilir. Web yönetim paneli hotspot LAN'ında parola korumalı olarak açılabilir.
 
 Arayüz Jetpack Compose ve Material 3 Expressive ile hazırlanmıştır. Antigravity kurulumundaki `material-3` skill’i ve Compose referansları okundu; ayrı bir Android skill’i bulunmadı. `motion-design` ayrıca mevcut genel amaçlı bir skill’dir.
 
@@ -14,12 +14,12 @@ Arayüz Jetpack Compose ve Material 3 Expressive ile hazırlanmıştır. Antigra
 4. `app` çalıştırma hedefini seç.
 5. Root erişimli Android telefonu USB ile bağla ve telefonda USB debugging’i etkinleştir. Telefonda görünen bilgisayara güven penceresini onayla.
 6. Android Studio’da **Run** düğmesine bas.
-7. Uygulamada **Router → Root & ağ taraması** düğmesine dokun. Root yöneticisi (KernelSU/Magisk/APatch) izin sorarsa bu uygulama için onay ver.
-8. Hotspot’u aç, test için başka bir cihaz bağla ve taramayı yeniden çalıştır.
+7. Root yöneticisi (KernelSU/Magisk/APatch) izin sorarsa bu uygulama için onay ver; uygulama ilk açılışta sistem taramasını otomatik başlatır.
+8. Hotspot’u aç, test için başka bir cihaz bağla; **Cihazlar** listesini yenilemek için aşağı çekebilir veya Router ekranından yeniden tarayabilirsin.
 9. **Cihazlar** sekmesinde Android tethering servisince raporlanan hotspot istemcilerini kontrol et.
 10. Her istemci kartındaki **Hız sınırı ekle** ve **Kota ekle** eylemleri bağımsızdır. Hız sınırı olmadan da MB/GB kota koyabilirsin.
 11. Hız sınırı indirme/yükleme değerlerini Mbit/s olarak alır ve aşan paketleri düşürür; işlem bir hız kuyruğu oluşturmaz.
-12. Kota 1 MB–1000 GB aralığındadır; toplam IPv4 indirme + yükleme trafiğini sayar. Kota dolunca istemcinin IPv4 erişimi durur. Yeni kota tanımlamak sayacı sıfırlar. Bu prototip IPv6 trafiğini hesaba katmaz.
+12. Kota 1 MB–1000 GB aralığındadır; toplam IPv4 indirme + yükleme trafiğini sayar. Günlük, haftalık, aylık veya özel başlangıç-bitiş tarihi seçilebilir. Kota dolunca seçilen IPv4 engelleme/uyarı eylemi uygulanır; IPv6/offload kapsamı hedef telefonda doğrulanmalıdır.
 13. Deneme bittiğinde aynı istemci kartındaki **Sınırı kaldır** düğmesini kullan.
 14. **Sistem** sekmesinde `ip`, `tc`, `nft`, `iptables`, `ip6tables` durumlarını; hotspot arayüzünü ve komşu tablosunu kontrol et. “Tanı özetini kopyala” ile sonucu panoya al.
 
@@ -59,7 +59,7 @@ Tanı özeti yerel IP ve arayüz adlarını içerebilir. Paylaşmadan önce iste
 
 ## Kota modülü
 
-`kernelsu/pocket-router-core/` KernelSU modülünü içerir. `service.sh` yalnızca `pocketd.sh` supervisor’ını başlatır; kota, hız, engelleme ve TTL kurallarını Go daemon’ı `pocketd` uygular. `pocket_ttl` değişmeden modülle taşınır ve yalnız NFQUEUE backend’inde kullanılır. Android uygulaması mevcut ayar dosyalarına yazmaya devam eder; `clients/*.conf`, `clients/*.state`, `ttl.conf` ve `ttl_clients.conf` biçimleri korunmuştur. Günlük/haftalık/aylık sayaç dönemleri Android’in saat dilimini izleyen `date` komutuyla hesaplanır. Modül ARM64 cihazları hedefler; kurulum ve güncelleme KernelSU Manager’dan yapılmalı ve reboot sonrası telefonda doğrulanmalıdır. Modül kimliği değiştiği için yeni paketi kurmadan önce eski modülü KernelSU Manager’dan kaldır; `/data/adb/pocket-router` içindeki ayar ve sayaçlara dokunma.
+`kernelsu/pocket-router-core/` KernelSU modülünü içerir. `service.sh` yalnızca `pocketd.sh` supervisor’ını başlatır; kota, hız, engelleme ve TTL kurallarını Go daemon’ı `pocketd` uygular. `pocket_ttl` değişmeden modülle taşınır ve yalnız NFQUEUE backend’inde kullanılır. Android uygulaması mevcut ayar dosyalarına yazmaya devam eder; eski `clients/*.conf` ve yedi alanlı `clients/*.state` biçimleri korunur, özel kota tarihleri config satırına ek alan olarak yazılır. Günlük/haftalık/aylık/özel dönemler cihazın yerel tarihine göre hesaplanır. Modül ARM64 cihazları hedefler; politika işlemleri için Core 0.7.0 veya üzeri gerekir. Güncellemeden sonra reboot yap. Eski modül kimliği değiştiği için eski modülü kaldır, ancak `/data/adb/pocket-router` içindeki ayar ve sayaçlara dokunma.
 
 Go daemon testleri ve ARM64 ikilisi proje kökünden şu şekilde üretilebilir:
 
@@ -70,17 +70,15 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C kernelsu/pocket-router-core/pocketd-
 
 Daemon’ın sağlık adresi `127.0.0.1:47800/api/health` şeklindedir. Modülün quota/filter davranışları fiziksel rootlu telefonda, hotspot istemcisi bağlıyken ayrıca test edilmelidir.
 
-## Sonraki geliştirme adımları
+## P0 telefon kabul testleri
 
-1. Android tethering servisinin istemci listesini farklı hotspot durumlarında doğrulama.
-2. `tc police` hız tavanını kontrollü istemcide indirme/yükleme testiyle ölçme; paket düşümü etkisini inceleme.
-3. Kotayı telefonda hotspot kapat/aç ve reboot senaryolarında gerçek trafikle doğrulama.
-4. Günlük/aylık kota yenileme döngüleri ve kota uyarıları.
-5. Daha iyi kuyruk tabanlı shaping seçeneği.
+1. İki istemcide indirme/yükleme limitlerini tek yönlü ve çift yönlü ayrı ölç; offload açık ve kapalı sonuçları karşılaştır.
+2. Kontrollü IPv4 aktarımında sayaç ve kota eşiğini doğrula; IPv6 ve tethering offload kapsamını ayrıca kontrol et.
+3. Hotspot’u kapat/aç, tethered interface adını değiştir ve telefonu reboot et; kuralların Core tarafından yeniden bağlandığını ve status/error alanlarının güncellendiğini doğrula.
+4. Özel kota için başlangıç/bitiş günü dahil kullanım, öncesindeki bekleme ve bitiş sonrası kota davranışını test et.
+5. Uygulama ekranı kapalıyken ikinci hotspot cihazından parola ile web paneline gir; değişikliklerin iki arayüzde de göründüğünü doğrula.
+6. Desteklenmeyen çekirdek/offload durumlarında politikanın “uygulandı” gösterilmediğini kontrol et.
 
-Uygulama, kurulu modülün arka plan sayaçlarını “Sayaçları yenile” ile okur. Kota muhasebesi her cihaz için toplam IPv4 indirme + yükleme byte’ıdır. IPv6 trafiği ve günlük/aylık yenileme henüz desteklenmez. MAC başına çoklu profil desteği için KernelSU modülü 0.3.0 gerekir. 0.2.0’daki tek cihaz profili yükseltme sonrası taramada uygun MAC ile eşleştirilir.
-
-6. TTL/hop-limit’i ayrı, görünür ve kapatılabilir bir test özelliği olarak doğrulama.
-7. Hotspot LAN’ında erişilen, parola korumalı web yönetim paneli.
+IPv6 kota ve engel desteği bu sürümde yok; arayüz kota/engel kapsamını IPv4 olarak belirtir. `tc police` aşan paketleri düşürür. P1/P2 backlog: ortak toplam hız/kota, zamanlanmış kurallar, bilinmeyen cihaz bildirimleri, kullanım grafikleri/CSV, yedekleme/geri yükleme, QoS, DNS/VPN ve desteklenen cihazlarda ileri yönlendirme seçenekleri.
 
 Kapsam ve kararlar için üst dizindeki [PRD](../hotspot-control-prd.md), kaynakların açıklaması için [araştırma kataloğu](../hotspot-router-research.md) dosyasına bak.

@@ -23,7 +23,7 @@ type ttlCapabilities struct {
 	macMatch    bool
 }
 
-func (e *Engine) syncTTL(ctx context.Context) {
+func (e *Engine) syncTTL(ctx context.Context, activeInterface string) {
 	confPath := filepath.Join(e.base, "ttl.conf")
 	clientsPath := filepath.Join(e.base, "ttl_clients.conf")
 	confData, confErr := os.ReadFile(confPath)
@@ -48,6 +48,37 @@ func (e *Engine) syncTTL(ctx context.Context) {
 		logf("skip invalid TTL config: %v", err)
 		return
 	}
+	if activeInterface == "" {
+		e.removeTTLChain(ctx, "iptables", "PR_TTL_FWD")
+		e.removeTTLChain(ctx, "ip6tables", "PR_HL_FWD")
+		e.stopTTLHelper()
+		e.ttlHash = ""
+		return
+	}
+	if !ifacePattern.MatchString(activeInterface) {
+		return
+	}
+	if config.Interface != activeInterface || !confExists {
+		config.Interface = activeInterface
+		v4Enabled, v6Enabled := "0", "0"
+		if config.IPv4Enabled {
+			v4Enabled = "1"
+		}
+		if config.IPv6Enabled {
+			v6Enabled = "1"
+		}
+		confData = []byte(strings.Join([]string{
+			v4Enabled,
+			strconv.Itoa(config.IPv4TTL),
+			v6Enabled,
+			strconv.Itoa(config.IPv6Hop),
+			config.Interface,
+		}, "|"))
+		if err := atomicWrite(confPath, string(confData)+"\n", 0600); err != nil {
+			logf("update TTL hotspot interface: %v", err)
+			return
+		}
+	}
 	clients := make([]TTLClient, 0)
 	for _, line := range strings.Split(string(clientsData), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -63,15 +94,6 @@ func (e *Engine) syncTTL(ctx context.Context) {
 
 	hash := sha256.Sum256(append(append([]byte(nil), confData...), clientsData...))
 	desiredHash := hex.EncodeToString(hash[:])
-	if config.Interface == "" || !ifacePattern.MatchString(config.Interface) {
-		if e.ttlHash != desiredHash {
-			e.removeTTLChain(ctx, "iptables", "PR_TTL_FWD")
-			e.removeTTLChain(ctx, "ip6tables", "PR_HL_FWD")
-			e.stopTTLHelper()
-			e.ttlHash = desiredHash
-		}
-		return
-	}
 	if _, err := e.run(ctx, "ip", "link", "show", "dev", config.Interface); err != nil {
 		return
 	}

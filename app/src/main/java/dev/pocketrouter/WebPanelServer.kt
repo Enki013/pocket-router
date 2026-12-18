@@ -9,6 +9,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -49,11 +51,18 @@ class WebPanelServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessions = ConcurrentHashMap<String, WebSession>()
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptState>()
+    private val scanMutex = Mutex()
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
 
     @Volatile
     private var lastScanResult: RootScanResult? = null
+    @Volatile
+    private var lastScanAtMs = 0L
+    @Volatile
+    private var cachedTtlState: TtlState? = null
+    @Volatile
+    private var ttlStateFetchedAtMs = 0L
     @Volatile
     private var previousSnapshot: LiveTrafficSnapshot? = null
     @Volatile
@@ -69,7 +78,7 @@ class WebPanelServer(
         serverSocket = socket
         acceptJob = scope.launch {
             try {
-                lastScanResult = RootDiagnostics.scan()
+                refreshScan(force = true)
             } catch (_: Exception) {
             }
             while (isActive && !socket.isClosed) {
@@ -238,20 +247,48 @@ class WebPanelServer(
         )
     }
 
-    private suspend fun buildStateJson(forceScan: Boolean): JSONObject {
-        val currentScan = if (forceScan || lastScanResult == null) {
-            RootDiagnostics.scan().also { scanned ->
-                lastScanResult = scanned
-                scanned.hotspotInterfaceName?.let { iface ->
-                    val states = QuotaManager.readAll()
-                    val savedLimits = loadSavedRateLimits(context)
-                    val usedPrefs = (savedLimits.values.mapNotNull { it.tcPreference } + states.values.map { it.tcPreference }).toSet()
-                    QuotaManager.ensureClientProfiles(iface, scanned.hotspotClients, usedPrefs)
-                }
-            }
-        } else {
-            lastScanResult!!
+    private suspend fun refreshScan(force: Boolean): RootScanResult = scanMutex.withLock {
+        val now = SystemClock.elapsedRealtime()
+        val cached = lastScanResult
+        if (!force && cached != null && now - lastScanAtMs < CLIENT_SCAN_INTERVAL_MS) {
+            return@withLock cached
         }
+        val rawScan = RootDiagnostics.scan()
+        val scanned = rawScan.copy(
+            hotspotClients = mergeKnownDevices(
+                context,
+                rawScan.hotspotClients,
+                discoverySucceeded = rawScan.rootGranted,
+            ),
+        )
+        lastScanResult = scanned
+        lastScanAtMs = SystemClock.elapsedRealtime()
+        scanned.hotspotInterfaceName?.let { iface ->
+            val states = QuotaManager.readAll()
+            val savedLimits = loadSavedRateLimits(context)
+            val usedPrefs = (savedLimits.values.mapNotNull { it.tcPreference } + states.values.map { it.tcPreference }).toSet()
+            QuotaManager.ensureClientProfiles(iface, scanned.hotspotClients.filter { it.isOnline }, usedPrefs)
+        }
+        scanned
+    }
+
+    private suspend fun readCachedTtlState(scan: RootScanResult): TtlState? {
+        if (!scan.rootGranted) return null
+        val now = SystemClock.elapsedRealtime()
+        if (ttlStateFetchedAtMs > 0L && now - ttlStateFetchedAtMs < TTL_STATUS_CACHE_MS) {
+            return cachedTtlState
+        }
+        val refreshed = TtlManager.probeAndReadStatus(
+            scan.hotspotInterfaceName ?: endpoint.interfaceName,
+            context.applicationInfo.nativeLibraryDir,
+        )
+        cachedTtlState = refreshed
+        ttlStateFetchedAtMs = SystemClock.elapsedRealtime()
+        return refreshed
+    }
+
+    private suspend fun buildStateJson(forceScan: Boolean): JSONObject {
+        val currentScan = refreshScan(forceScan)
 
         val live = QuotaManager.readLiveSnapshot(
             currentScan.hotspotInterfaceName ?: endpoint.interfaceName,
@@ -263,12 +300,7 @@ class WebPanelServer(
         val states = live?.states ?: QuotaManager.readAll()
         val savedLimits = loadSavedRateLimits(context)
         val deviceNames = loadSavedDeviceNames(context)
-        val ttlState = if (currentScan.rootGranted) {
-            TtlManager.probeAndReadStatus(
-                currentScan.hotspotInterfaceName ?: endpoint.interfaceName,
-                context.applicationInfo.nativeLibraryDir,
-            )
-        } else null
+        val ttlState = readCachedTtlState(currentScan)
 
         val clientsArray = JSONArray()
         currentScan.hotspotClients.forEach { client ->
@@ -288,7 +320,14 @@ class WebPanelServer(
                     .put("name", client.name ?: JSONObject.NULL)
                     .put("customName", customName ?: JSONObject.NULL)
                     .put("displayName", displayName ?: client.address)
+                    .put("isOnline", client.isOnline)
+                    .put("presenceKnown", client.isPresenceKnown)
+                    .put("firstSeenAtMillis", client.firstSeenAtMillis ?: JSONObject.NULL)
+                    .put("lastSeenAtMillis", client.lastSeenAtMillis ?: JSONObject.NULL)
                     .put("tcPreference", rateLimit?.tcPreference ?: policy?.tcPreference ?: TcRateLimiter.allocateTcPreference(mac, emptySet()))
+                    .put("policyApplyStatus", policy?.applyStatus ?: "unknown")
+                    .put("policyLastError", policy?.applyLastError ?: JSONObject.NULL)
+                    .put("policyLastSyncAtMillis", policy?.applyLastSyncAtMillis ?: JSONObject.NULL)
                     .put("blocked", policy?.blocked == true)
                     .put("downloadBytes", policy?.downloadedBytes ?: 0L)
                     .put("uploadBytes", policy?.uploadedBytes ?: 0L)
@@ -315,6 +354,8 @@ class WebPanelServer(
                                 .put("period", it.quotaPeriod.key)
                                 .put("periodLabel", it.quotaPeriod.label)
                                 .put("periodKey", it.periodKey)
+                                .put("periodStartDate", it.customPeriodStartDate ?: JSONObject.NULL)
+                                .put("periodEndDate", it.customPeriodEndDate ?: JSONObject.NULL)
                                 .put("action", it.quotaAction.key)
                                 .put("actionLabel", it.quotaAction.label)
                                 .put("exhausted", it.exhausted)
@@ -515,8 +556,21 @@ class WebPanelServer(
                 } else {
                     val period = QuotaPeriod.fromKey(json.optString("period", "daily"))
                     val action = QuotaAction.fromKey(json.optString("action", "block"))
+                    val periodStartDate = json.optString("periodStartDate", "").takeIf(String::isNotBlank)
+                    val periodEndDate = json.optString("periodEndDate", "").takeIf(String::isNotBlank)
                     val speed = savedLimits[mac] ?: existing?.rateLimit
-                    QuotaManager.setQuota(iface, address, mac, bytes, speed, pref, period, action)
+                    QuotaManager.setQuota(
+                        iface,
+                        address,
+                        mac,
+                        bytes,
+                        speed,
+                        pref,
+                        period,
+                        action,
+                        periodStartDate,
+                        periodEndDate,
+                    )
                 }
             }
         }
@@ -540,11 +594,13 @@ class WebPanelServer(
             ipv6Mode = ClientTtlMode.fromKey(json.optString("ipv6Mode", "inherit")),
             ipv6HopLimit = json.optInt("ipv6HopLimit", 65),
         )
-        val (result, _) = TtlManager.setClientOverride(
+        val (result, refreshed) = TtlManager.setClientOverride(
             override = override,
             hotspotInterfaceName = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName,
             nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
         )
+        cachedTtlState = refreshed
+        ttlStateFetchedAtMs = SystemClock.elapsedRealtime()
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -558,7 +614,7 @@ class WebPanelServer(
             writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
             return
         }
-        val (result, _) = TtlManager.applyGlobal(
+        val (result, refreshed) = TtlManager.applyGlobal(
             ipv4Enabled = json.optBoolean("ipv4Enabled", false),
             ipv4Ttl = json.optInt("ipv4Ttl", 65),
             ipv6Enabled = json.optBoolean("ipv6Enabled", false),
@@ -566,6 +622,8 @@ class WebPanelServer(
             hotspotInterfaceName = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName,
             nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
         )
+        cachedTtlState = refreshed
+        ttlStateFetchedAtMs = SystemClock.elapsedRealtime()
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -719,6 +777,8 @@ class WebPanelServer(
 
     companion object {
         private const val SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000L
+        private const val CLIENT_SCAN_INTERVAL_MS = 5_000L
+        private const val TTL_STATUS_CACHE_MS = 30_000L
 
         fun findHotspotEndpoint(hotspotInterfaceName: String?): HotspotLanEndpoint? {
             val candidates = if (!hotspotInterfaceName.isNullOrBlank()) {
@@ -876,19 +936,26 @@ function render(){
   const d=S.data;if(!d){root.innerHTML=`<div class="card">Veriler yükleniyor…</div>`;return}
 
   const clients=d.clients||[];
+    const onlineCount=clients.filter(c=>c.presenceKnown!==false&&c.isOnline).length;
+    const offlineCount=clients.filter(c=>c.presenceKnown!==false&&!c.isOnline).length;
   const clientsListHtml=clients.map((c,i)=>{
     const q=c.quota;const rl=c.rateLimit;
     const pct=q?Math.min(100,Math.round((q.periodUsedBytes/q.quotaBytes)*100)):0;
-    const status=c.blocked?'Engelli':(q&&q.exhausted?(q.action==='block'?'Kota doldu':'Kota aşıldı'):'Bağlı');
-    const isErr=c.blocked||(q&&q.exhausted);
+    const customPhase=q&&q.period==='custom'?({pending:'henüz başlamadı',active:'aktif',expired:'süresi doldu'}[q.periodKey.split(':').pop()]||'durum bilinmiyor'):'';
+    const periodText=q&&q.period==='custom'?`${'$'}{q.periodStartDate} - ${'$'}{q.periodEndDate} · ${'$'}{customPhase}`:(q?.periodKey||'');
+        const status=c.presenceKnown===false?'Durum bilinmiyor':(!c.isOnline?'Çevrimdışı':(c.blocked?'Engelli':(q&&q.exhausted?(q.action==='block'?'Kota doldu':'Kota aşıldı'):'Bağlı')));
+        const isErr=c.blocked||(q&&q.exhausted);
+        const pillClass=c.presenceKnown===false||!c.isOnline?'':(isErr?'err':'ok');
+        const policyLabels={applied:'Kurallar uygulandı',syncing:'Kurallar uygulanıyor',waiting:'Hotspot arayüzü bekleniyor',failed:'Kurallar uygulanamadı',disabled:'Politika kapalı',unknown:'Uygulama durumu henüz raporlanmadı'};
     return `<div class="client-item">
       <div class="row between">
         <div class="grow">
           <h3>${'$'}{esc(c.displayName)}</h3>
           <div class="mut">${'$'}{esc(c.address)} · ${'$'}{esc(c.mac)}</div>
+                    ${'$'}{c.presenceKnown!==false&&!c.isOnline&&c.lastSeenAtMillis?`<div class="mut">Son görülme: ${'$'}{esc(new Date(c.lastSeenAtMillis).toLocaleString())}</div>`:''}
         </div>
         <div class="row">
-          <span class="pill ${'$'}{isErr?'err':'ok'}">${'$'}{status}</span>
+                    <span class="pill ${'$'}{pillClass}">${'$'}{status}</span>
           <button class="${'$'}{c.blocked?'':'danger'}" onclick="act('/api/client/block',{mac:'${'$'}{c.mac}',address:'${'$'}{c.address}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
           <button class="tonal" onclick="openManage('${'$'}{c.mac}')">Cihazı Yönet</button>
         </div>
@@ -898,8 +965,10 @@ function render(){
         <div class="stat"><div class="mut">Toplam Kullanım</div><strong>${'$'}{fmtB(c.lifetimeUsedBytes)}</strong><div class="mut">↓ ${'$'}{fmtB(c.downloadBytes)} · ↑ ${'$'}{fmtB(c.uploadBytes)}</div></div>
         ${'$'}{rl?`<div class="stat"><div class="mut">Hız Sınırı</div><strong>↓ ${'$'}{rl.downloadMbps} · ↑ ${'$'}{rl.uploadMbps} Mbit/s</strong></div>`:''}
       </div>
+    <div class="mut">${'$'}{esc(policyLabels[c.policyApplyStatus]||policyLabels.unknown)}${'$'}{c.policyLastSyncAtMillis?' · Son kontrol '+esc(new Date(c.policyLastSyncAtMillis).toLocaleTimeString()):''}</div>
+    ${'$'}{c.policyLastError?`<div class="mut" style="color:var(--err-fg)">${'$'}{esc(c.policyLastError)}</div>`:''}
       ${'$'}{q?`<div style="margin-top:2px">
-        <div class="row between"><strong>${'$'}{esc(q.periodLabel)} Kota (${'$'}{esc(q.periodKey)})</strong><span class="mut">${'$'}{fmtB(q.periodUsedBytes)} / ${'$'}{fmtB(q.quotaBytes)}</span></div>
+        <div class="row between"><strong>${'$'}{esc(q.periodLabel)} Kota (${'$'}{esc(periodText)})</strong><span class="mut">${'$'}{fmtB(q.periodUsedBytes)} / ${'$'}{fmtB(q.quotaBytes)}</span></div>
         <div class="bar ${'$'}{q.exhausted?'over':''}"><i style="width:${'$'}{pct}%"></i></div>
       </div>`:''}
     </div>`;
@@ -950,8 +1019,8 @@ function render(){
           <div class="modal-sec">
             <div class="modal-sec-title">Hız Sınırı (Mbit/s)</div>
             <div class="row">
-              <input id="m_dl" type="number" min="1" max="1000" value="${'$'}{mrl?mrl.downloadMbps:''}" placeholder="İndirme Mbps" class="grow">
-              <input id="m_ul" type="number" min="1" max="1000" value="${'$'}{mrl?mrl.uploadMbps:''}" placeholder="Yükleme Mbps" class="grow">
+              <input id="m_dl" type="number" min="0" max="1000" value="${'$'}{mrl?mrl.downloadMbps:''}" placeholder="İndirme Mbps (0 sınırsız)" class="grow">
+              <input id="m_ul" type="number" min="0" max="1000" value="${'$'}{mrl?mrl.uploadMbps:''}" placeholder="Yükleme Mbps (0 sınırsız)" class="grow">
               <button onclick="act('/api/client/speed',{mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference},downloadMbps:+document.getElementById('m_dl').value,uploadMbps:+document.getElementById('m_ul').value})">Hızı Uygula</button>
               ${'$'}{mrl?`<button class="tonal" onclick="act('/api/client/speed',{mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference},remove:true})">Kaldır</button>`:''}
             </div>
@@ -960,10 +1029,11 @@ function render(){
           <div class="modal-sec">
             <div class="modal-sec-title">Trafik Kotası</div>
             <div class="row">
-              <select id="m_qp" style="width:auto">
+              <select id="m_qp" style="width:auto" onchange="document.getElementById('m_custom_dates').style.display=this.value==='custom'?'flex':'none'">
                 <option value="daily" ${'$'}{mq&&mq.period==='daily'?'selected':''}>Günlük</option>
                 <option value="weekly" ${'$'}{mq&&mq.period==='weekly'?'selected':''}>Haftalık</option>
                 <option value="monthly" ${'$'}{mq&&mq.period==='monthly'?'selected':''}>Aylık</option>
+                <option value="custom" ${'$'}{mq&&mq.period==='custom'?'selected':''}>Özel tarih</option>
                 <option value="total" ${'$'}{mq&&mq.period==='total'?'selected':''}>Toplam</option>
               </select>
               <select id="m_qa" style="width:auto">
@@ -976,8 +1046,12 @@ function render(){
                 <option value="MB" ${'$'}{mq&&mq.quotaBytes%1073741824!==0?'selected':''}>MB</option>
               </select>
             </div>
+                        <div class="row" id="m_custom_dates" style="display:${'$'}{mq&&mq.period==='custom'?'flex':'none'}">
+                            <input id="m_qstart" type="date" value="${'$'}{mq?.periodStartDate||new Date().toISOString().slice(0,10)}" aria-label="Kota başlangıç tarihi" class="grow">
+                            <input id="m_qend" type="date" value="${'$'}{mq?.periodEndDate||new Date().toISOString().slice(0,10)}" aria-label="Kota bitiş tarihi" class="grow">
+                        </div>
             <div class="row">
-              <button onclick="act('/api/client/quota',{op:'set',mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference},period:document.getElementById('m_qp').value,action:document.getElementById('m_qa').value,amount:+document.getElementById('m_qm').value,unit:document.getElementById('m_qu').value})">Kotayı Kaydet</button>
+                              <button onclick="const p=document.getElementById('m_qp').value,s=document.getElementById('m_qstart').value,e=document.getElementById('m_qend').value;if(p==='custom'&&(!s||!e||s>e)){toast('Tarih aralığını kontrol et',true);return}act('/api/client/quota',{op:'set',mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference},period:p,periodStartDate:s,periodEndDate:e,action:document.getElementById('m_qa').value,amount:+document.getElementById('m_qm').value,unit:document.getElementById('m_qu').value})">Kotayı Kaydet</button>
               ${'$'}{mq?`<button class="tonal" onclick="act('/api/client/quota',{op:'reset',mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference}})">Sıfırla</button><button class="danger" onclick="act('/api/client/quota',{op:'remove',mac:'${'$'}{mc.mac}',address:'${'$'}{mc.address}',tcPreference:${'$'}{mc.tcPreference}})">Kaldır</button>`:''}
             </div>
           </div>
@@ -1020,7 +1094,7 @@ function render(){
       </div>
     </div>
     <div class="grid" style="margin-top:14px">
-      <div class="stat"><div class="mut">Cihazlar</div><strong>${'$'}{clients.length} Bağlı İstemci</strong></div>
+    <div class="stat"><div class="mut">Cihazlar</div><strong>${'$'}{onlineCount} Bağlı · ${'$'}{offlineCount} Çevrimdışı</strong></div>
       <div class="stat"><div class="mut">Hotspot Trafik</div><strong>↓ ${'$'}{fmtS(d.hotspotTraffic.downloadSpeedBps)} · ↑ ${'$'}{fmtS(d.hotspotTraffic.uploadSpeedBps)}</strong><div class="mut">Toplam ↓ ${'$'}{fmtB(d.hotspotTraffic.downloadBytes)} · ↑ ${'$'}{fmtB(d.hotspotTraffic.uploadBytes)}</div></div>
       ${'$'}{d.wanTraffic?`<div class="stat"><div class="mut">WAN (${'$'}{esc(d.upstreamInterface||'Mobil')})</div><strong>↓ ${'$'}{fmtS(d.wanTraffic.downloadSpeedBps)} · ↑ ${'$'}{fmtS(d.wanTraffic.uploadSpeedBps)}</strong><div class="mut">Toplam ↓ ${'$'}{fmtB(d.wanTraffic.downloadBytes)} · ↑ ${'$'}{fmtB(d.wanTraffic.uploadBytes)}</div></div>`:''}
     </div>
@@ -1028,7 +1102,7 @@ function render(){
 
   <div class="card">
     <div class="row between" style="border-bottom:1px solid var(--bd);padding-bottom:12px;margin-bottom:14px">
-      <h2>Bağlı İstemciler (${'$'}{clients.length})</h2>
+    <h2>İstemciler (${'$'}{onlineCount} bağlı · ${'$'}{offlineCount} çevrimdışı)</h2>
     </div>
     <div style="display:flex;flex-direction:column;gap:12px">
       ${'$'}{clientsListHtml}

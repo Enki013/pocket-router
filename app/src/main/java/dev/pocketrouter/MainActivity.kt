@@ -67,6 +67,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,6 +88,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -130,6 +133,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -244,7 +249,14 @@ private fun PocketRouterApp() {
         if (isScanning) return
         isScanning = true
         try {
-            val scanned = RootDiagnostics.scan()
+            val scan = RootDiagnostics.scan()
+            val scanned = scan.copy(
+                hotspotClients = mergeKnownDevices(
+                    context,
+                    scan.hotspotClients,
+                    discoverySucceeded = scan.rootGranted,
+                ),
+            )
             scanResult = scanned
             var states = QuotaManager.readAll()
             val usedPreferences = (rateLimits.values.mapNotNull { it.tcPreference } + states.values.map { it.tcPreference }).toMutableSet()
@@ -534,12 +546,23 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = false
                     }
                 },
-                onSetQuota = { interfaceName, address, macAddress, quotaBytes, tcPreference, period, action ->
+                onSetQuota = { interfaceName, address, macAddress, quotaBytes, tcPreference, period, action, periodStartDate, periodEndDate ->
                     if (!isApplyingRateLimit) scope.launch {
                         isApplyingRateLimit = true
                         val mac = macAddress.lowercase()
                         val speed = rateLimits[mac] ?: policyStates[mac]?.rateLimit
-                        val result = QuotaManager.setQuota(interfaceName, address, macAddress, quotaBytes, speed, tcPreference, period, action)
+                        val result = QuotaManager.setQuota(
+                            interfaceName,
+                            address,
+                            macAddress,
+                            quotaBytes,
+                            speed,
+                            tcPreference,
+                            period,
+                            action,
+                            periodStartDate,
+                            periodEndDate,
+                        )
                         if (result.success) {
                             policyStates = QuotaManager.readAll()
                             val savedSpeed = policyStates[mac]?.rateLimit ?: speed
@@ -904,7 +927,7 @@ private fun DevicesScreen(
     isApplyingRateLimit: Boolean,
     onApplyRateLimit: (RateLimitConfig) -> Unit,
     onRemoveRateLimit: (RateLimitConfig) -> Unit,
-    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?) -> Unit,
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
@@ -959,7 +982,8 @@ private fun DevicesScreen(
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
         } else {
-            val verifiedClientsAvailable = hotspotClients.isNotEmpty()
+            val onlineClientCount = hotspotClients.count { it.isPresenceKnown && it.isOnline }
+            val verifiedClientsAvailable = onlineClientCount > 0
             val refreshState = rememberPullToRefreshState()
             Column(
                 Modifier
@@ -978,10 +1002,10 @@ private fun DevicesScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (scanDone && verifiedClientsAvailable) {
-                        BadgedBox(badge = { Badge { Text(hotspotClients.size.toString()) } }) {
+                        BadgedBox(badge = { Badge { Text(onlineClientCount.toString()) } }) {
                             Icon(
                                 Icons.Outlined.Devices,
-                                contentDescription = "${hotspotClients.size} hotspot istemcisi",
+                                contentDescription = "$onlineClientCount bağlı hotspot istemcisi",
                                 modifier = Modifier.size(26.dp),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -1064,16 +1088,25 @@ private fun DevicesScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                if (client.isPresenceKnown && !client.isOnline) {
+                                                    Text(
+                                                        "Son görülme: ${client.lastSeenAtMillis?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "bilinmiyor"}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                             val statusLabel = when {
+                                                !client.isPresenceKnown -> "Durum bilinmiyor"
+                                                !client.isOnline -> "Çevrimdışı"
                                                 isManuallyBlocked -> "Engelli"
                                                 clientQuota?.exhausted == true -> if (clientQuota.quotaAction == QuotaAction.BLOCK) "Kota doldu" else "Kota aşıldı"
                                                 else -> "Bağlı"
                                             }
-                                            val statusColor = if (isManuallyBlocked || clientQuota?.exhausted == true) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
+                                            val statusColor = when {
+                                                isManuallyBlocked || clientQuota?.exhausted == true -> MaterialTheme.colorScheme.error
+                                                !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                else -> MaterialTheme.colorScheme.primary
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Surface(Modifier.size(8.dp), shape = CircleShape, color = statusColor) {}
@@ -1094,6 +1127,8 @@ private fun DevicesScreen(
                                                 Text("İnternet erişimi", style = MaterialTheme.typography.labelLarge)
                                                 Text(
                                                     when {
+                                                        !client.isPresenceKnown -> "Bağlantı durumu yenilenemedi"
+                                                        !client.isOnline -> "Çevrimdışı · politika yeniden bağlanınca uygulanır"
                                                         isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
                                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
                                                         clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
@@ -1109,6 +1144,22 @@ private fun DevicesScreen(
                                                 onAllowedChange = { allowed ->
                                                     onToggleBlock(client, !allowed, clientPreference)
                                                 },
+                                            )
+                                        }
+
+                                        clientPolicy?.let { policy ->
+                                            val applyLabel = when (policy.applyStatus) {
+                                                "applied" -> "Kurallar uygulandı"
+                                                "syncing" -> "Kurallar uygulanıyor"
+                                                "waiting" -> "Hotspot bekleniyor"
+                                                "failed" -> "Kurallar uygulanamadı"
+                                                "disabled" -> "Politika kapalı"
+                                                else -> "Uygulama durumu bekleniyor"
+                                            }
+                                            Text(
+                                                policy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
 
@@ -1159,7 +1210,7 @@ private fun ClientSettingsScreen(
     isApplyingRateLimit: Boolean,
     onApplyRateLimit: (RateLimitConfig) -> Unit,
     onRemoveRateLimit: (RateLimitConfig) -> Unit,
-    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?) -> Unit,
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
@@ -1209,6 +1260,19 @@ private fun ClientSettingsScreen(
     var selectedAction by remember(client.mac, clientQuota?.quotaAction) {
         mutableStateOf(clientQuota?.quotaAction ?: QuotaAction.BLOCK)
     }
+    var customStartDate by remember(client.mac, clientQuota?.customPeriodStartDate) {
+        mutableStateOf(clientQuota?.customPeriodStartDate ?: LocalDate.now().toString())
+    }
+    var customEndDate by remember(client.mac, clientQuota?.customPeriodEndDate) {
+        mutableStateOf(clientQuota?.customPeriodEndDate ?: LocalDate.now().toString())
+    }
+    var selectingCustomStartDate by remember { mutableStateOf(false) }
+    var selectingCustomEndDate by remember { mutableStateOf(false) }
+    val customStartDatePicker = rememberDatePickerState(initialSelectedDateMillis = customStartDate.toDatePickerMillis())
+    val customEndDatePicker = rememberDatePickerState(initialSelectedDateMillis = customEndDate.toDatePickerMillis())
+    val customDateRangeValid = runCatching {
+        !LocalDate.parse(customStartDate).isAfter(LocalDate.parse(customEndDate))
+    }.getOrDefault(false)
     val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
     val refreshState = rememberPullToRefreshState()
 
@@ -1278,6 +1342,15 @@ private fun ClientSettingsScreen(
                                 Text(client.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
                             }
                             Text(client.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
+                            Text(
+                                when {
+                                    !client.isPresenceKnown -> "Bağlantı durumu bilinmiyor"
+                                    !client.isOnline -> "Çevrimdışı · son görülme ${client.lastSeenAtMillis?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "bilinmiyor"}"
+                                    else -> "Şu an bağlı"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f),
+                            )
                         }
                         IconButton(
                             onClick = {
@@ -1313,6 +1386,8 @@ private fun ClientSettingsScreen(
                             )
                             Text(
                                 when {
+                                    !client.isPresenceKnown -> "Bağlantı durumu alınamadı"
+                                    !client.isOnline -> "Çevrimdışı — kural yeniden bağlanınca uygulanır"
                                     isManuallyBlocked -> "Engellendi — IPv4 trafiği anında kesildi"
                                     clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için erişim durduruldu"
                                     clientQuota?.exhausted == true -> "Açık — kota aşıldı (uyarı modu)"
@@ -1329,6 +1404,38 @@ private fun ClientSettingsScreen(
                                 onToggleBlock(client, !allowed, clientPreference)
                             },
                         )
+                    }
+                }
+
+                clientPolicy?.let { policy ->
+                    val applicationLabel = when (policy.applyStatus) {
+                        "applied" -> "Kurallar uygulandı"
+                        "syncing" -> "Kurallar uygulanıyor"
+                        "waiting" -> "Hotspot arayüzü bekleniyor"
+                        "failed" -> "Kurallar uygulanamadı"
+                        "disabled" -> "Politika kapalı"
+                        else -> "Uygulama durumu henüz raporlanmadı"
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("Kural durumu: $applicationLabel", style = MaterialTheme.typography.labelLarge)
+                            policy.applyLastError?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            policy.applyLastSyncAtMillis?.let { syncedAt ->
+                                Text(
+                                    "Son kontrol: ${java.text.DateFormat.getTimeInstance().format(java.util.Date(syncedAt))}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1373,6 +1480,7 @@ private fun ClientSettingsScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Text("Bir yönde 0 girerek yalnızca diğer yönü sınırla.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(
                             onClick = {
@@ -1390,8 +1498,9 @@ private fun ClientSettingsScreen(
                                 }
                             },
                             enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
-                                    downloadLimit.toIntOrNull()?.let { it in 1..1000 } == true &&
-                                    uploadLimit.toIntOrNull()?.let { it in 1..1000 } == true,
+                                    downloadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
+                                    uploadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
+                                    (downloadLimit.toIntOrNull() ?: 0) + (uploadLimit.toIntOrNull() ?: 0) > 0,
                             modifier = Modifier.weight(1f),
                         ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }
                         if (clientLimit != null) {
@@ -1439,7 +1548,15 @@ private fun ClientSettingsScreen(
                         ) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (clientQuota != null) {
-                                    val periodLabel = if (clientQuota.quotaPeriod == QuotaPeriod.TOTAL) "Toplam kota" else "${clientQuota.quotaPeriod.label} kota (${clientQuota.periodKey})"
+                                    val periodDescription = if (clientQuota.quotaPeriod == QuotaPeriod.CUSTOM) {
+                                        val phaseLabel = when (clientQuota.periodKey.substringAfterLast(':')) {
+                                            "pending" -> "henüz başlamadı"
+                                            "expired" -> "süresi doldu"
+                                            else -> "aktif"
+                                        }
+                                        "${clientQuota.customPeriodStartDate ?: "?"} - ${clientQuota.customPeriodEndDate ?: "?"} · $phaseLabel"
+                                    } else clientQuota.periodKey
+                                    val periodLabel = "${clientQuota.quotaPeriod.label} kota ($periodDescription)"
                                     Text(
                                         "$periodLabel: ${formatBytes(periodUsed)} / ${formatBytes(clientQuota.quotaBytes)}${
                                             if (clientQuota.exhausted) {
@@ -1494,6 +1611,21 @@ private fun ClientSettingsScreen(
                             }
                         }
                     }
+                    if (selectedPeriod == QuotaPeriod.CUSTOM) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { selectingCustomStartDate = true },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Başlangıç\n$customStartDate") }
+                            FilledTonalButton(
+                                onClick = { selectingCustomEndDate = true },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Bitiş\n$customEndDate") }
+                        }
+                        if (!customDateRangeValid) {
+                            Text("Bitiş tarihi başlangıç tarihinden önce olamaz.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Kota dolunca eylem", style = MaterialTheme.typography.labelLarge)
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -1538,11 +1670,22 @@ private fun ClientSettingsScreen(
                             onClick = {
                                 requestedQuotaBytes?.let { bytes ->
                                     hotspotInterfaceName?.let { iface ->
-                                        onSetQuota(iface, client.address, client.mac, bytes, clientPreference, selectedPeriod, selectedAction)
+                                        onSetQuota(
+                                            iface,
+                                            client.address,
+                                            client.mac,
+                                            bytes,
+                                            clientPreference,
+                                            selectedPeriod,
+                                            selectedAction,
+                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
+                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
+                                        )
                                     }
                                 }
                             },
-                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null,
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
+                                    (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid),
                             modifier = Modifier.weight(1f),
                         ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
                         if (clientQuota != null) {
@@ -1714,6 +1857,38 @@ private fun ClientSettingsScreen(
             },
         )
     }
+    if (selectingCustomStartDate) {
+        DatePickerDialog(
+            onDismissRequest = { selectingCustomStartDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customStartDatePicker.selectedDateMillis?.let { customStartDate = it.toIsoDateString() }
+                        selectingCustomStartDate = false
+                    },
+                ) { Text("Seç") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectingCustomStartDate = false }) { Text("İptal") }
+            },
+        ) { DatePicker(state = customStartDatePicker) }
+    }
+    if (selectingCustomEndDate) {
+        DatePickerDialog(
+            onDismissRequest = { selectingCustomEndDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customEndDatePicker.selectedDateMillis?.let { customEndDate = it.toIsoDateString() }
+                        selectingCustomEndDate = false
+                    },
+                ) { Text("Seç") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectingCustomEndDate = false }) { Text("İptal") }
+            },
+        ) { DatePicker(state = customEndDatePicker) }
+    }
     if (isEditingDeviceName) {
         AlertDialog(
             onDismissRequest = { isEditingDeviceName = false },
@@ -1755,6 +1930,13 @@ private fun ClientSettingsScreen(
         )
     }
 }
+
+private fun String.toDatePickerMillis(): Long? = runCatching {
+    LocalDate.parse(this).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+}.getOrNull()
+
+private fun Long.toIsoDateString(): String =
+    java.time.Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate().toString()
 
 
 
@@ -2313,9 +2495,16 @@ private fun SystemDiagnosticsScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionLabel("Hotspot istemcileri")
+                        val onlineCount = result.hotspotClients.count { it.isPresenceKnown && it.isOnline }
+                        val offlineCount = result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }
+                        val unknownCount = result.hotspotClients.count { !it.isPresenceKnown }
                         Text(
-                            if (result.hotspotClients.isNotEmpty()) "${result.hotspotClients.size} bağlı istemci Android tethering servisinden doğrulandı."
-                            else "Android tethering servisinden istemci bilgisi alınamadı.",
+                            when {
+                                onlineCount > 0 -> "$onlineCount bağlı istemci doğrulandı; $offlineCount bilinen cihaz çevrimdışı."
+                                offlineCount > 0 -> "Şu an bağlı cihaz yok; $offlineCount bilinen cihaz çevrimdışı."
+                                unknownCount > 0 -> "Bağlantı durumu alınamadı; $unknownCount cihazın son kaydı gösteriliyor."
+                                else -> "Android tethering servisinden istemci bilgisi alınamadı."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2395,7 +2584,8 @@ private fun copyReport(context: Context, result: RootScanResult, ttlState: TtlSt
             appendLine("IPv6 Hop-Limit desteği: ${if (caps.ipv6Supported) "Var" else "Yok (${caps.ipv6Reason})"}")
         }
         appendLine("IPv4 komşu sayısı: ${result.neighbors.size}")
-        appendLine("Doğrulanmış hotspot istemcisi: ${result.hotspotClients.size}")
+        appendLine("Doğrulanmış bağlı hotspot istemcisi: ${result.hotspotClients.count { it.isPresenceKnown && it.isOnline }}")
+        appendLine("Bilinen çevrimdışı cihaz: ${result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }}")
         result.error?.let { appendLine("Hata: $it") }
         appendLine("Bu özet tarama verilerini içerir; hız sınırı durumu cihaz kartında gösterilir.")
     }

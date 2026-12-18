@@ -3,7 +3,9 @@ package dev.pocketrouter
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.time.LocalDate
 
 data class InterfaceCounters(
     val downloadBytes: Long,
@@ -27,7 +29,8 @@ enum class QuotaPeriod(val key: String, val label: String) {
     TOTAL("total", "Toplam"),
     DAILY("daily", "Günlük"),
     WEEKLY("weekly", "Haftalık"),
-    MONTHLY("monthly", "Aylık");
+    MONTHLY("monthly", "Aylık"),
+    CUSTOM("custom", "Özel tarih");
 
     companion object {
         fun fromKey(key: String?): QuotaPeriod = entries.firstOrNull { it.key == key } ?: TOTAL
@@ -57,6 +60,11 @@ data class QuotaState(
     val quotaAction: QuotaAction = QuotaAction.BLOCK,
     val periodBaseBytes: Long = 0L,
     val periodKey: String = "total",
+    val customPeriodStartDate: String? = null,
+    val customPeriodEndDate: String? = null,
+    val applyStatus: String = "unknown",
+    val applyLastError: String? = null,
+    val applyLastSyncAtMillis: Long? = null,
     val rateLimit: RateLimitConfig?,
 ) {
     val lifetimeUsedBytes: Long
@@ -70,6 +78,7 @@ object QuotaManager {
     private const val BASE = "/data/adb/pocket-router"
     private const val CLIENTS = "$BASE/clients"
     private const val MODULE = "/data/adb/modules/pocket_router_core"
+    private const val MINIMUM_MODULE_VERSION_CODE = 16
     private const val MIN_QUOTA_BYTES = 1_048_576L
     private const val MAX_QUOTA_BYTES = 1_073_741_824_000L
 
@@ -158,10 +167,13 @@ object QuotaManager {
           [ -r "${'$'}conf" ] || continue
           mac=${'$'}{conf##*/}; mac=${'$'}{mac%.conf}
           state=${'$'}{conf%.conf}.state
+          status=${'$'}{conf%.conf}.status.json
           printf 'PROFILE\t%s\t' "${'$'}mac"
           tr -d '\n' < "${'$'}conf"
           printf '\t'
           tr -d '\n' < "${'$'}state" 2>/dev/null || printf '0 0 0 0 active'
+          printf '\t'
+          tr -d '\n' < "${'$'}status" 2>/dev/null || printf '{}'
           printf '\n'
         done
         if [ -r '$BASE/quota.conf' ]; then
@@ -182,7 +194,7 @@ object QuotaManager {
                     profiles["legacy:${it.address}"] = Triple(it, 0L, 0L)
                 }
             } else if (fields.firstOrNull() == "PROFILE") {
-                parseProfileEntry(fields.getOrNull(1), fields.getOrNull(2), fields.getOrNull(3))?.let { entry ->
+                parseProfileEntry(fields.getOrNull(1), fields.getOrNull(2), fields.getOrNull(3), fields.getOrNull(4))?.let { entry ->
                     profiles[entry.first.macAddress!!.lowercase()] = entry
                 }
             }
@@ -233,11 +245,20 @@ object QuotaManager {
         tcPreference: Int,
         period: QuotaPeriod = QuotaPeriod.TOTAL,
         action: QuotaAction = QuotaAction.BLOCK,
+        periodStartDate: String? = null,
+        periodEndDate: String? = null,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         validateTarget(interfaceName, address, macAddress, tcPreference)?.let { return@withContext RateLimitResult(false, it) }
         macModuleReadiness()?.let { return@withContext RateLimitResult(false, it) }
         if (quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
             return@withContext RateLimitResult(false, "Kota 1 MB ile 1000 GB arasında olmalı.")
+        }
+        if (period == QuotaPeriod.CUSTOM) {
+            val start = runCatching { LocalDate.parse(periodStartDate) }.getOrNull()
+            val end = runCatching { LocalDate.parse(periodEndDate) }.getOrNull()
+            if (start == null || end == null || start.isAfter(end)) {
+                return@withContext RateLimitResult(false, "Özel kota için geçerli başlangıç ve bitiş tarihleri seç.")
+            }
         }
         if (rateLimit != null && (rateLimit.interfaceName != interfaceName || !sameClient(rateLimit.macAddress, macAddress))) {
             return@withContext RateLimitResult(false, "Hız kuralı kota tanımlanan cihazla eşleşmiyor.")
@@ -245,7 +266,7 @@ object QuotaManager {
         val current = readAll()[macAddress.lowercase()]
         val down = rateLimit?.downloadMbps ?: current?.rateLimit?.downloadMbps ?: 0
         val up = rateLimit?.uploadMbps ?: current?.rateLimit?.uploadMbps ?: 0
-        if ((down == 0) != (up == 0) || down !in 0..1000 || up !in 0..1000) {
+        if (down !in 0..1000 || up !in 0..1000) {
             return@withContext RateLimitResult(false, "İndirme ve yükleme hız sınırları geçersiz.")
         }
         val config = rateLimit ?: RateLimitConfig(
@@ -261,6 +282,8 @@ object QuotaManager {
             quotaBytes,
             period = period,
             action = action,
+            periodStartDate = periodStartDate,
+            periodEndDate = periodEndDate,
         )
     }
 
@@ -445,13 +468,15 @@ object QuotaManager {
         resetPeriod: Boolean = false,
         carriedState: String? = null,
         removeLegacy: Boolean = false,
+        periodStartDate: String? = null,
+        periodEndDate: String? = null,
     ): RateLimitResult {
         val configMac = config.macAddress ?: return RateLimitResult(false, "Cihaz MAC adresi alınamadı.")
         val pref = config.tcPreference ?: TcRateLimiter.allocateTcPreference(configMac, emptySet())
         validateTarget(config.interfaceName, config.address, configMac, pref)?.let { return RateLimitResult(false, it) }
         val speedIsOff = config.downloadMbps == 0 && config.uploadMbps == 0
-        if (!speedIsOff && (config.downloadMbps !in 1..1000 || config.uploadMbps !in 1..1000)) {
-            return RateLimitResult(false, "Hız değerleri 1–1000 Mbit/s arasında olmalı.")
+        if (!speedIsOff && (config.downloadMbps !in 0..1000 || config.uploadMbps !in 0..1000)) {
+            return RateLimitResult(false, "Hız değerleri 0–1000 Mbit/s arasında olmalı; 0 sınırsızdır.")
         }
         if (quotaBytes != 0L && quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
             return RateLimitResult(false, "Kota miktarı geçersiz.")
@@ -473,7 +498,16 @@ object QuotaManager {
             "new_period='${period.key}'"
         } else {
             """
-            case "${'$'}{old_period:-total}" in total|daily|weekly|monthly) new_period="${'$'}old_period" ;; *) new_period=total ;; esac
+            case "${'$'}{old_period:-total}" in total|daily|weekly|monthly|custom) new_period="${'$'}old_period" ;; *) new_period=total ;; esac
+            """.trimIndent()
+        }
+        val periodDatesExpr = if (period == QuotaPeriod.CUSTOM) {
+            "new_period_start='$periodStartDate'; new_period_end='$periodEndDate'"
+        } else {
+            """
+            new_period_start="${'$'}{old_period_start:-}"
+            new_period_end="${'$'}{old_period_end:-}"
+            if [ "${'$'}new_period" != "custom" ]; then new_period_start=; new_period_end=; fi
             """.trimIndent()
         }
         val actionExpr = if (action != null) {
@@ -488,11 +522,12 @@ object QuotaManager {
             """
             old_blocked=0; old_period=total; old_action=block
             if [ -r '$CLIENTS/$mac.conf' ]; then
-              IFS='|' read -r _ _ _ _ _ _ _ old_blocked old_period old_action < '$CLIENTS/$mac.conf' || true
+              IFS='|' read -r _ _ _ _ _ _ _ old_blocked old_period old_action old_period_start old_period_end < '$CLIENTS/$mac.conf' || true
             fi
             $blockedExpr
             $periodExpr
             $actionExpr
+            $periodDatesExpr
             new_status=${if (carriedState.endsWith("exhausted")) "exhausted" else "active"}
             state_line='$carriedState 0 total'
             """.trimIndent()
@@ -500,12 +535,13 @@ object QuotaManager {
             """
             old_blocked=0; old_period=total; old_action=block
             if [ -r '$CLIENTS/$mac.conf' ]; then
-              IFS='|' read -r _ _ _ _ _ _ _ old_blocked old_period old_action < '$CLIENTS/$mac.conf' || true
+              IFS='|' read -r _ _ _ _ _ _ _ old_blocked old_period old_action old_period_start old_period_end < '$CLIENTS/$mac.conf' || true
             fi
             case "${'$'}{old_action:-block}" in block|warn) ;; *) old_action=block ;; esac
             $blockedExpr
             $periodExpr
             $actionExpr
+            $periodDatesExpr
             case "${'$'}new_period" in
               daily) now_key=$(date +%Y-%m-%d) ;;
               weekly) now_key=$(date +%G-W%V) ;;
@@ -571,7 +607,7 @@ EOF
             done
             trap 'rmdir "${'$'}lock" 2>/dev/null || true' EXIT
             $stateScript
-            printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' '${config.interfaceName}' '${config.address}' '$mac' '${config.downloadMbps}' '${config.uploadMbps}' '$quotaBytes' '$preference' "${'$'}new_blocked" "${'$'}new_period" "${'$'}new_action" > '$CLIENTS/$mac.conf.tmp'
+            printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' '${config.interfaceName}' '${config.address}' '$mac' '${config.downloadMbps}' '${config.uploadMbps}' '$quotaBytes' '$preference' "${'$'}new_blocked" "${'$'}new_period" "${'$'}new_action" "${'$'}new_period_start" "${'$'}new_period_end" > '$CLIENTS/$mac.conf.tmp'
             printf '%s\n' "${'$'}state_line" > '$CLIENTS/$mac.state.tmp'
             chmod 600 '$CLIENTS/$mac.conf.tmp' '$CLIENTS/$mac.state.tmp'
             mv '$CLIENTS/$mac.conf.tmp' '$CLIENTS/$mac.conf'
@@ -587,10 +623,10 @@ EOF
         return root(script, "Cihaz profili kaydedilemedi.", "__PROFILE_SAVED__")
     }
 
-    private fun parseProfileEntry(macValue: String?, configValue: String?, stateValue: String?): Triple<QuotaState, Long, Long>? {
+    private fun parseProfileEntry(macValue: String?, configValue: String?, stateValue: String?, statusValue: String?): Triple<QuotaState, Long, Long>? {
         val mac = macValue?.lowercase() ?: return null
         val config = configValue?.split('|') ?: return null
-        if (config.size !in 7..10) return null
+        if (config.size !in 7..12) return null
         val iface = config[0]
         val address = config[1]
         val savedMac = config[2].lowercase()
@@ -603,8 +639,16 @@ EOF
         val blocked = blockedRaw == "1"
         val period = QuotaPeriod.fromKey(config.getOrNull(8))
         val action = QuotaAction.fromKey(config.getOrNull(9))
+        val customStart = config.getOrNull(10)?.takeIf(String::isNotBlank)
+        val customEnd = config.getOrNull(11)?.takeIf(String::isNotBlank)
         val state = stateValue.orEmpty().trim().split(Regex("\\s+"))
-        if (mac != savedMac || validateTarget(iface, address, mac, pref) != null || down !in 0..1000 || up !in 0..1000 || (down == 0) != (up == 0) || quota < 0L) return null
+        val runtimeStatus = statusValue?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (mac != savedMac || validateTarget(iface, address, mac, pref) != null || down !in 0..1000 || up !in 0..1000 || quota < 0L) return null
+        if (period == QuotaPeriod.CUSTOM) {
+            val start = runCatching { LocalDate.parse(customStart) }.getOrNull() ?: return null
+            val end = runCatching { LocalDate.parse(customEnd) }.getOrNull() ?: return null
+            if (start.isAfter(end)) return null
+        }
         val downloaded = state.getOrNull(0)?.toLongOrNull() ?: 0L
         val uploaded = state.getOrNull(1)?.toLongOrNull() ?: 0L
         val prevDown = state.getOrNull(2)?.toLongOrNull() ?: 0L
@@ -625,7 +669,12 @@ EOF
             quotaAction = action,
             periodBaseBytes = periodBase,
             periodKey = periodKey,
-            rateLimit = if (down > 0 && up > 0) RateLimitConfig(iface, address, down, up, macAddress = mac, tcPreference = pref) else null,
+            customPeriodStartDate = customStart,
+            customPeriodEndDate = customEnd,
+            applyStatus = runtimeStatus?.optString("state")?.takeIf { it in setOf("syncing", "applied", "waiting", "failed", "disabled") } ?: "unknown",
+            applyLastError = runtimeStatus?.optString("lastError")?.takeIf(String::isNotBlank),
+            applyLastSyncAtMillis = runtimeStatus?.optLong("lastSyncAtMillis")?.takeIf { it > 0L },
+            rateLimit = if (down > 0 || up > 0) RateLimitConfig(iface, address, down, up, macAddress = mac, tcPreference = pref) else null,
         )
         return Triple(quotaState, prevDown, prevUp)
     }
@@ -660,7 +709,9 @@ EOF
         val mac = config.macAddress ?: return "Cihaz MAC adresi alınamadı."
         val pref = config.tcPreference ?: 1000
         return validateTarget(config.interfaceName, config.address, mac, pref).takeIf { it != null }
-            ?: if (config.downloadMbps !in 1..1000 || config.uploadMbps !in 1..1000) "Hız değerleri 1–1000 Mbit/s arasında olmalı." else null
+            ?: if (config.downloadMbps !in 0..1000 || config.uploadMbps !in 0..1000 || config.downloadMbps == 0 && config.uploadMbps == 0) {
+                "Hızlardan en az biri 1–1000 Mbit/s olmalı; 0 sınırsızdır."
+            } else null
     }
 
     private fun validateTarget(interfaceName: String, address: String, macAddress: String, tcPreference: Int = 1000): String? {
@@ -678,8 +729,8 @@ EOF
         val status = runRootOutput("cat '$MODULE/module.prop' 2>/dev/null; [ -e '$MODULE/update' ] && echo __REBOOT_PENDING__; [ -e '$MODULE/disable' ] && echo __MODULE_DISABLED__; echo __STATUS_READ__")
             ?: return "KernelSU kota modülü okunamadı."
         val version = Regex("(?m)^versionCode=(\\d+)$").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        return if (version < 3 || "__REBOOT_PENDING__" in status || "__MODULE_DISABLED__" in status) {
-            "Çoklu cihaz politikaları için KernelSU modülü 0.3.0 gerekli. Modülü güncelledikten sonra telefonu yeniden başlat."
+        return if (version < MINIMUM_MODULE_VERSION_CODE || "__REBOOT_PENDING__" in status || "__MODULE_DISABLED__" in status) {
+            "Pocket Router Core 0.7.0 veya üzeri gerekli. Modülü güncelledikten sonra telefonu yeniden başlat."
         } else null
     }
 

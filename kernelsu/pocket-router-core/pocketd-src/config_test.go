@@ -23,6 +23,32 @@ func TestProfileRoundTripKeepsPersistedFields(t *testing.T) {
 	}
 }
 
+func TestCustomQuotaProfileRoundTrip(t *testing.T) {
+	input := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|20|0|1000000|1200|0|custom|block|2026-12-18|2026-12-31"
+	profile, err := parseProfile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.PeriodStartDate != "2026-12-18" || profile.PeriodEndDate != "2026-12-31" {
+		t.Fatalf("custom dates were not parsed: %+v", profile)
+	}
+	if got := profile.line(); got != input {
+		t.Fatalf("round trip changed custom config: got %q, want %q", got, input)
+	}
+}
+
+func TestRejectInvalidCustomQuotaDates(t *testing.T) {
+	for _, input := range []string{
+		"ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|0|20|1000000|1200|0|custom|block|2026-02-30|2026-12-31",
+		"ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|0|20|1000000|1200|0|custom|block|2026-12-31|2026-12-18",
+		"ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|0|20|1000000|1200|0|custom|block",
+	} {
+		if _, err := parseProfile(input); err == nil {
+			t.Errorf("expected invalid custom quota profile to be rejected: %q", input)
+		}
+	}
+}
+
 func TestRejectInvalidProfile(t *testing.T) {
 	for _, input := range []string{
 		"bad iface|192.168.43.2|aa:bb:cc:dd:ee:ff|20|5|1000|1200",

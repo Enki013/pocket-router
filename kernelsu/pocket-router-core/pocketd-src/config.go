@@ -6,22 +6,25 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var ifacePattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
 var macPattern = regexp.MustCompile(`^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$`)
 
 type Profile struct {
-	Interface  string
-	IPv4       string
-	MAC        string
-	DownMbps   int64
-	UpMbps     int64
-	Quota      int64
-	Preference int
-	Blocked    bool
-	Period     string
-	Action     string
+	Interface       string
+	IPv4            string
+	MAC             string
+	DownMbps        int64
+	UpMbps          int64
+	Quota           int64
+	Preference      int
+	Blocked         bool
+	Period          string
+	Action          string
+	PeriodStartDate string
+	PeriodEndDate   string
 }
 
 type QuotaState struct {
@@ -52,8 +55,8 @@ type TTLClient struct {
 
 func parseProfile(line string) (Profile, error) {
 	fields := strings.Split(strings.TrimSpace(line), "|")
-	if len(fields) < 7 || len(fields) > 10 {
-		return Profile{}, fmt.Errorf("profile must contain 7 to 10 fields")
+	if len(fields) < 7 || len(fields) > 12 {
+		return Profile{}, fmt.Errorf("profile must contain 7 to 12 fields")
 	}
 
 	iface := fields[0]
@@ -92,7 +95,7 @@ func parseProfile(line string) (Profile, error) {
 	if len(fields) > 8 && fields[8] != "" {
 		period = fields[8]
 	}
-	if period != "total" && period != "daily" && period != "weekly" && period != "monthly" {
+	if period != "total" && period != "daily" && period != "weekly" && period != "monthly" && period != "custom" {
 		return Profile{}, fmt.Errorf("invalid quota period")
 	}
 	if len(fields) > 9 && fields[9] != "" {
@@ -101,18 +104,32 @@ func parseProfile(line string) (Profile, error) {
 	if action != "block" && action != "warn" {
 		return Profile{}, fmt.Errorf("invalid quota action")
 	}
+	startDate, endDate := "", ""
+	if period == "custom" {
+		if len(fields) != 12 {
+			return Profile{}, fmt.Errorf("custom quota needs start and end dates")
+		}
+		startDate, endDate = fields[10], fields[11]
+		start, startErr := time.Parse("2006-01-02", startDate)
+		end, endErr := time.Parse("2006-01-02", endDate)
+		if startErr != nil || endErr != nil || start.After(end) {
+			return Profile{}, fmt.Errorf("invalid custom quota date range")
+		}
+	}
 
 	return Profile{
-		Interface:  iface,
-		IPv4:       address.To4().String(),
-		MAC:        mac,
-		DownMbps:   int64(down),
-		UpMbps:     int64(up),
-		Quota:      quota,
-		Preference: pref,
-		Blocked:    blocked,
-		Period:     period,
-		Action:     action,
+		Interface:       iface,
+		IPv4:            address.To4().String(),
+		MAC:             mac,
+		DownMbps:        int64(down),
+		UpMbps:          int64(up),
+		Quota:           quota,
+		Preference:      pref,
+		Blocked:         blocked,
+		Period:          period,
+		Action:          action,
+		PeriodStartDate: startDate,
+		PeriodEndDate:   endDate,
 	}, nil
 }
 
@@ -121,7 +138,7 @@ func (p Profile) line() string {
 	if p.Blocked {
 		blocked = "1"
 	}
-	return strings.Join([]string{
+	fields := []string{
 		p.Interface,
 		p.IPv4,
 		p.MAC,
@@ -132,7 +149,11 @@ func (p Profile) line() string {
 		blocked,
 		p.Period,
 		p.Action,
-	}, "|")
+	}
+	if p.Period == "custom" {
+		fields = append(fields, p.PeriodStartDate, p.PeriodEndDate)
+	}
+	return strings.Join(fields, "|")
 }
 
 func parseQuotaState(line string) QuotaState {
