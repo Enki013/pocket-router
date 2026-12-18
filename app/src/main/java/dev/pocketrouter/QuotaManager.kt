@@ -69,7 +69,7 @@ data class QuotaState(
 object QuotaManager {
     private const val BASE = "/data/adb/pocket-router"
     private const val CLIENTS = "$BASE/clients"
-    private const val MODULE = "/data/adb/modules/pocket_router_quota"
+    private const val MODULE = "/data/adb/modules/pocket_router_core"
     private const val MIN_QUOTA_BYTES = 1_048_576L
     private const val MAX_QUOTA_BYTES = 1_073_741_824_000L
 

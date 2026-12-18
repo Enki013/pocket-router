@@ -63,7 +63,7 @@ data class TtlState(
 
 object TtlManager {
     private const val BASE = "/data/adb/pocket-router"
-    private const val MODULE = "/data/adb/modules/pocket_router_quota"
+    private const val MODULE = "/data/adb/modules/pocket_router_core"
     private const val BIN_DIR = "$BASE/bin"
     private const val HELPER_BIN = "$BIN_DIR/pocket_ttl"
     private const val TTL_PID = "$BASE/ttl.pid"

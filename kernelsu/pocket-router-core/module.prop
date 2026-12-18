@@ -1,6 +1,6 @@
-id=pocket_router_quota
-name=Pocket Router Quota
-version=0.6.0
-versionCode=13
+id=pocket_router_core
+name=Pocket Router Core
+version=0.6.2
+versionCode=15
 author=Pocket Router
 description=Go-managed per-device MAC speed, quota, blocking, and TTL policies

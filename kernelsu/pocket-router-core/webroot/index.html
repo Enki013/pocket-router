@@ -24,7 +24,7 @@ const msg = document.getElementById('msg');
 function done(errno, stdout, stderr) { msg.textContent = (stdout || stderr || 'İşlem başarısız.').trim(); }
 function run(target) {
   if (typeof ksu === 'undefined') { msg.textContent = 'Bu sayfa KernelSU içinden açılmalı.'; return; }
-  ksu.exec('sh /data/adb/modules/pocket_router_quota/open.sh ' + target, '{}', 'done');
+  ksu.exec('sh /data/adb/modules/pocket_router_core/open.sh ' + target, '{}', 'done');
 }
 </script>
 </body>
