@@ -162,6 +162,40 @@ func TestTTLQueueNumbersStayInFamilyRanges(t *testing.T) {
 	}
 }
 
+func TestHelperQueueFamilySplitting(t *testing.T) {
+	if !requiresV6Queues([]int{60065, 60321}) {
+		t.Fatal("ipv6 queue was not detected")
+	}
+	if requiresV6Queues([]int{60065, 60128}) {
+		t.Fatal("ipv4-only queue list reported as needing ipv6")
+	}
+	ipv4Only := ipv4QueuesOnly([]int{60065, 60128, 60321, 60450})
+	want := []int{60065, 60128}
+	if len(ipv4Only) != len(want) {
+		t.Fatalf("ipv4QueuesOnly = %v, want %v", ipv4Only, want)
+	}
+	for i := range want {
+		if ipv4Only[i] != want[i] {
+			t.Fatalf("ipv4QueuesOnly = %v, want %v", ipv4Only, want)
+		}
+	}
+}
+
+func TestQueueFamiliesReportsServedFamilies(t *testing.T) {
+	both := queueFamilies([]int{60065, 60321})
+	if !both.ipv4 || !both.ipv6 {
+		t.Fatalf("both families expected, got %+v", both)
+	}
+	onlyV4 := queueFamilies([]int{60065})
+	if !onlyV4.ipv4 || onlyV4.ipv6 {
+		t.Fatalf("only ipv4 expected, got %+v", onlyV4)
+	}
+	none := queueFamilies(nil)
+	if none.ipv4 || none.ipv6 {
+		t.Fatalf("no families expected, got %+v", none)
+	}
+}
+
 func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 	base := t.TempDir()
 	clients := filepath.Join(base, "clients")

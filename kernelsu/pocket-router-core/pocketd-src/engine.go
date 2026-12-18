@@ -52,6 +52,13 @@ type Engine struct {
 	ttlHash    string
 	ttlChecked bool
 	ttlCaps    ttlCapabilities
+	// Yardımcı sürümü dosya değişmedikçe sabittir; her tick'te yeniden
+	// yürütmemek için yol/boyut/mtime ile birlikte önbelleklenir.
+	helperVersionCached bool
+	helperVersionValue  int
+	helperVersionPath   string
+	helperVersionSize   int64
+	helperVersionMod    time.Time
 }
 
 func newEngine(base, module string) *Engine {
