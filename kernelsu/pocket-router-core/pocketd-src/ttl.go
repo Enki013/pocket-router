@@ -134,6 +134,7 @@ func (e *Engine) syncTTL(ctx context.Context, activeInterface string) {
 
 	rules4 := need4 && e.ttlCaps.ipv4Backend != ""
 	rules6 := need6 && e.ttlCaps.ipv6Backend != ""
+
 	if desiredHash == e.ttlHash && e.ttlRulesPresent(ctx, config.Interface, rules4, rules6) {
 		return
 	}
@@ -212,7 +213,7 @@ func (e *Engine) applyTTLFamily(ctx context.Context, tool, chain, iface string, 
 		} else if mode == "custom" && caps.macMatch {
 			args := []string{"-t", "mangle", "-A", chain, "-m", "mac", "--mac-source", client.MAC}
 			args = append(args, ttlMatchArgs(ipv6, matchSupported, value)...)
-			args = append(args, ttlActionArgs(backend, value)...)
+			args = append(args, ttlActionArgs(ipv6, backend, value)...)
 			if _, err := e.run(ctx, tool, args...); err != nil {
 				logf("install client TTL rule for %s: %v", client.MAC, err)
 			}
@@ -226,7 +227,7 @@ func (e *Engine) applyTTLFamily(ctx context.Context, tool, chain, iface string, 
 	if globalEnabled {
 		args := []string{"-t", "mangle", "-A", chain}
 		args = append(args, ttlMatchArgs(ipv6, matchSupported, globalValue)...)
-		args = append(args, ttlActionArgs(backend, globalValue)...)
+		args = append(args, ttlActionArgs(ipv6, backend, globalValue)...)
 		if _, err := e.run(ctx, tool, args...); err != nil {
 			logf("install global TTL rule for %s: %v", chain, err)
 		}
@@ -245,8 +246,11 @@ func ttlMatchArgs(ipv6, supported bool, value int) []string {
 	return []string{"-m", module, "!", flag, strconv.Itoa(value)}
 }
 
-func ttlActionArgs(backend string, value int) []string {
+func ttlActionArgs(ipv6 bool, backend string, value int) []string {
 	if backend == "native" {
+		if ipv6 {
+			return []string{"-j", "HL", "--hl-set", strconv.Itoa(value)}
+		}
 		return []string{"-j", "TTL", "--ttl-set", strconv.Itoa(value)}
 	}
 	return []string{"-j", "NFQUEUE", "--queue-num", strconv.Itoa(queueBase + value), "--queue-bypass"}

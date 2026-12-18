@@ -90,14 +90,43 @@ func TestCounterDeltaAndSaturatingAdd(t *testing.T) {
 }
 
 func TestTTLRuleArguments(t *testing.T) {
-	got := ttlActionArgs("nfqueue", 65)
-	want := []string{"-j", "NFQUEUE", "--queue-num", "60065", "--queue-bypass"}
-	if len(got) != len(want) {
-		t.Fatalf("args = %v, want %v", got, want)
+	cases := []struct {
+		name    string
+		ipv6    bool
+		backend string
+		value   int
+		want    []string
+	}{
+		{
+			name:    "ipv4 nfqueue",
+			backend: "nfqueue",
+			value:   65,
+			want:    []string{"-j", "NFQUEUE", "--queue-num", "60065", "--queue-bypass"},
+		},
+		{
+			name:    "ipv4 native target",
+			backend: "native",
+			value:   65,
+			want:    []string{"-j", "TTL", "--ttl-set", "65"},
+		},
+		{
+			// IPv6 için HL hedefi zorunludur; TTL hedefi ip6tables'ta yoktur.
+			name:    "ipv6 native target uses HL",
+			ipv6:    true,
+			backend: "native",
+			value:   65,
+			want:    []string{"-j", "HL", "--hl-set", "65"},
+		},
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("args = %v, want %v", got, want)
+	for _, test := range cases {
+		got := ttlActionArgs(test.ipv6, test.backend, test.value)
+		if len(got) != len(test.want) {
+			t.Fatalf("%s: args = %v, want %v", test.name, got, test.want)
+		}
+		for i := range test.want {
+			if got[i] != test.want[i] {
+				t.Fatalf("%s: args = %v, want %v", test.name, got, test.want)
+			}
 		}
 	}
 }

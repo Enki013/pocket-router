@@ -262,6 +262,7 @@ object TtlManager {
             anyV6Configured && v6Backend == TtlBackend.UNSUPPORTED -> "IPv6 Hop-Limit yapılandırılmış ancak desteklenmiyor (${capabilities.ipv6Reason})."
             needsNfq && !helperRunning && savedIface.isNotBlank() -> "NFQUEUE TTL servisi şu an çalışmıyor."
             ipv4Enabled && !ipv4Active && savedIface.isNotBlank() -> "IPv4 TTL kuralı çekirdekte etkin değil."
+ ipv6Enabled && !ipv6Active && savedIface.isNotBlank() -> "IPv6 Hop-Limit kuralı çekirdekte etkin değil."
             else -> null
         }
 
