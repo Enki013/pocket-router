@@ -59,13 +59,36 @@ Tanı özeti yerel IP ve arayüz adlarını içerebilir. Paylaşmadan önce iste
 
 ## Kota modülü
 
-`kernelsu/pocket-router-core/` KernelSU modülünü içerir. `service.sh` yalnızca `pocketd.sh` supervisor’ını başlatır; kota, hız, engelleme ve TTL kurallarını Go daemon’ı `pocketd` uygular. `pocket_ttl` değişmeden modülle taşınır ve yalnız NFQUEUE backend’inde kullanılır. Android uygulaması mevcut ayar dosyalarına yazmaya devam eder; eski `clients/*.conf` ve yedi alanlı `clients/*.state` biçimleri korunur, özel kota tarihleri config satırına ek alan olarak yazılır. Günlük/haftalık/aylık/özel dönemler cihazın yerel tarihine göre hesaplanır. Modül ARM64 cihazları hedefler; politika işlemleri için Core 0.7.0 veya üzeri gerekir. Güncellemeden sonra reboot yap. Eski modül kimliği değiştiği için eski modülü kaldır, ancak `/data/adb/pocket-router` içindeki ayar ve sayaçlara dokunma.
+`kernelsu/pocket-router-core/` KernelSU modülünü içerir. `service.sh` yalnızca `pocketd.sh` supervisor’ını başlatır; kota, hız, engelleme ve TTL kurallarını Go daemon’ı `pocketd` uygular. `pocket_ttl` modülle taşınır ve yalnız NFQUEUE backend’inde kullanılır; sürüm 2'den itibaren IPv4 ve IPv6 kuyruklarını ayrı aralıklarda ve doğru adres ailesiyle bağlar. Daemon, IPv6 kuyruğu gerektiğinde yardımcının sürümünü doğrular ve eski ikilide IPv6 kurallarını kurmayıp IPv4 ile devam eder. Android uygulaması mevcut ayar dosyalarına yazmaya devam eder; eski `clients/*.conf` ve yedi alanlı `clients/*.state` biçimleri korunur, özel kota tarihleri config satırına ek alan olarak yazılır. Günlük/haftalık/aylık/özel dönemler cihazın yerel tarihine göre hesaplanır. Modül ARM64 cihazları hedefler; politika işlemleri için Core 0.7.0 veya üzeri gerekir. Güncellemeden sonra reboot yap. Eski modül kimliği değiştiği için eski modülü kaldır, ancak `/data/adb/pocket-router` içindeki ayar ve sayaçlara dokunma.
 
-Go daemon testleri ve ARM64 ikilisi proje kökünden şu şekilde üretilebilir:
+Tüm zinciri (testler, daemon, yardımcı, modül zip'i) tek komutla üretmek için:
+
+```sh
+./tools/build_core.sh
+```
+
+Bu betik Go ve Android NDK'yı host'ta arar; Claude masaüstü uygulamasının sandbox'ında çalışmaz.
+
+Adım adım üretmek için:
 
 ```sh
 go -C kernelsu/pocket-router-core/pocketd-src test ./...
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go -C kernelsu/pocket-router-core/pocketd-src build -trimpath -ldflags='-s -w' -o ../bin/pocketd .
+```
+
+Go araç zinciri `pocketd-src/go.mod` dosyasındaki `toolchain go1.27.1` satırıyla sabitlenmiştir; derlemeyi bu sürümle yap.
+
+`pocket_ttl` C kaynağı `app/src/main/cpp/pocket_ttl.c` dosyasındadır ve NDK ile derlenir. Çıktılar ABI dizinlerine `libpocket_ttl.so` adıyla yazılır (paylaşımlı kütüphane değil, PIE yürütülebilir). Derleme betiği:
+
+```sh
+ANDROID_NDK_ROOT=/yol/ndk ./tools/build_pocket_ttl.sh
+# tek ABI: ./tools/build_pocket_ttl.sh --ndk /yol/ndk --abi arm64-v8a
+```
+
+Modülle taşınan kopyayı güncellemek için:
+
+```sh
+cp app/src/main/jniLibs/arm64-v8a/libpocket_ttl.so kernelsu/pocket-router-core/bin/pocket_ttl
 ```
 
 Daemon’ın sağlık adresi `127.0.0.1:47800/api/health` şeklindedir. Modülün quota/filter davranışları fiziksel rootlu telefonda, hotspot istemcisi bağlıyken ayrıca test edilmelidir.
