@@ -13,7 +13,27 @@ import (
 	"strings"
 )
 
-const queueBase = 60000
+// NFQUEUE numaraları hedef TTL/Hop-Limit değerini taşır. IPv4 ve IPv6 ayrı
+// aralıklar kullanır; böylece aynı değer iki ailede aynı kuyruğa düşmez.
+const (
+	queueBase       = 60000
+	queueFamilySpan = 256
+	queueV6Base     = queueBase + queueFamilySpan
+)
+
+func ttlQueueNumber(ipv6 bool, value int) int {
+	if ipv6 {
+		return queueV6Base + value
+	}
+	return queueBase + value
+}
+
+// ttlQueueFamilyKnown, yardımcının komut satırında gördüğü kuyruk numarasının
+// bilinen bir aile aralığına düşüp düşmediğini söyler.
+func ttlQueueFamilyKnown(queue int) bool {
+	return (queue > queueBase && queue <= queueBase+255) ||
+		(queue > queueV6Base && queue <= queueV6Base+255)
+}
 
 type ttlCapabilities struct {
 	ipv4Backend string
@@ -107,21 +127,21 @@ func (e *Engine) syncTTL(ctx context.Context, activeInterface string) {
 	queues := make([]int, 0)
 	if need4 && e.ttlCaps.ipv4Backend == "nfqueue" {
 		if config.IPv4Enabled {
-			queues = append(queues, queueBase+config.IPv4TTL)
+			queues = append(queues, ttlQueueNumber(false, config.IPv4TTL))
 		}
 		for _, client := range clients {
 			if client.IPv4Mode == "custom" {
-				queues = append(queues, queueBase+client.IPv4TTL)
+				queues = append(queues, ttlQueueNumber(false, client.IPv4TTL))
 			}
 		}
 	}
 	if need6 && e.ttlCaps.ipv6Backend == "nfqueue" {
 		if config.IPv6Enabled {
-			queues = append(queues, queueBase+config.IPv6Hop)
+			queues = append(queues, ttlQueueNumber(true, config.IPv6Hop))
 		}
 		for _, client := range clients {
 			if client.IPv6Mode == "custom" {
-				queues = append(queues, queueBase+client.IPv6Hop)
+				queues = append(queues, ttlQueueNumber(true, client.IPv6Hop))
 			}
 		}
 	}
@@ -253,7 +273,7 @@ func ttlActionArgs(ipv6 bool, backend string, value int) []string {
 		}
 		return []string{"-j", "TTL", "--ttl-set", strconv.Itoa(value)}
 	}
-	return []string{"-j", "NFQUEUE", "--queue-num", strconv.Itoa(queueBase + value), "--queue-bypass"}
+	return []string{"-j", "NFQUEUE", "--queue-num", strconv.Itoa(ttlQueueNumber(ipv6, value)), "--queue-bypass"}
 }
 
 func hasCustomTTL(clients []TTLClient, ipv6 bool) bool {
@@ -401,7 +421,10 @@ func readTTLHelper(pidPath string) (int, []int, bool) {
 	queues := make([]int, 0)
 	for _, arg := range args[1:] {
 		queue, parseErr := strconv.Atoi(arg)
-		if parseErr == nil && queue > queueBase && queue <= queueBase+255 {
+		if parseErr != nil {
+			continue
+		}
+		if ttlQueueFamilyKnown(queue) {
 			queues = append(queues, queue)
 		}
 	}

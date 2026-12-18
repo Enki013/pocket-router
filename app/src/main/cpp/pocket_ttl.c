@@ -12,9 +12,27 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define QUEUE_BASE 60000
+/* Kuyruk numarası hedef değeri taşır. IPv4 ve IPv6 ayrı aralıklardadır, böylece
+ * aynı TTL/Hop-Limit değeri iki ailede çakışmaz ve aile numaradan türetilebilir.
+ *   60001..60255 -> IPv4 TTL, hedef = numara - QUEUE_V4_BASE
+ *   60257..60511 -> IPv6 Hop-Limit, hedef = numara - QUEUE_V6_BASE          */
+#define QUEUE_V4_BASE 60000
+#define QUEUE_V6_BASE 60256
 #define MAX_QUEUES 64
 #define PKT_BUF_SIZE 70000
+
+/* Daemon bu sürümü `--version` çıktısından doğrular. Eski ikili IPv6
+ * kuyruklarını bilmez ve aile bağlamasını yalnız AF_INET yapar; daemon bu
+ * yüzden uyumsuz yardımcıyı başlatmayı reddeder. */
+#define POCKET_TTL_VERSION 2
+
+static int queue_is_ipv6(uint16_t queue_num) { return queue_num > QUEUE_V6_BASE && queue_num <= QUEUE_V6_BASE + 255; }
+
+static int queue_target_value(uint16_t queue_num) {
+    return queue_is_ipv6(queue_num) ? (int)queue_num - QUEUE_V6_BASE : (int)queue_num - QUEUE_V4_BASE;
+}
+
+static uint16_t queue_family(uint16_t queue_num) { return queue_is_ipv6(queue_num) ? AF_INET6 : AF_INET; }
 
 static volatile sig_atomic_t running = 1;
 
@@ -158,7 +176,7 @@ static void process_message(int fd, struct nlmsghdr *nlh) {
     }
     struct nfgenmsg *nfg = (struct nfgenmsg *)NLMSG_DATA(nlh);
     uint16_t queue_num = ntohs(nfg->res_id);
-    int target_ttl = (int)queue_num - QUEUE_BASE;
+    int target_ttl = queue_target_value(queue_num);
 
     struct nfqnl_msg_packet_hdr *ph = NULL;
     uint8_t *payload = NULL;
@@ -220,13 +238,21 @@ int main(int argc, char **argv) {
     const char *pid_path = NULL;
 
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--version") == 0) {
+            printf("%d\n", POCKET_TTL_VERSION);
+            return 0;
+        }
         if (strcmp(argv[i], "--pid") == 0 && i + 1 < argc) {
             pid_path = argv[++i];
             continue;
         }
         long q = strtol(argv[i], NULL, 10);
-        if (q > QUEUE_BASE && q <= QUEUE_BASE + 255 && queue_count < MAX_QUEUES) {
-            queues[queue_count++] = (uint16_t)q;
+        if (q <= 0 || q > 65535 || queue_count >= MAX_QUEUES) {
+            continue;
+        }
+        uint16_t queue_num = (uint16_t)q;
+        if (queue_is_ipv6(queue_num) || (q > QUEUE_V4_BASE && q <= QUEUE_V4_BASE + 255)) {
+            queues[queue_count++] = queue_num;
         }
     }
 
@@ -263,9 +289,10 @@ int main(int argc, char **argv) {
 
     for (int i = 0; i < queue_count; i++) {
         uint16_t q = queues[i];
-        send_cfg_cmd(fd, q, NFQNL_CFG_CMD_UNBIND, AF_INET);
-        if (send_cfg_cmd(fd, q, NFQNL_CFG_CMD_BIND, AF_INET) < 0) {
-            fprintf(stderr, "failed to bind queue %u\n", q);
+        uint16_t pf = queue_family(q);
+        send_cfg_cmd(fd, q, NFQNL_CFG_CMD_UNBIND, pf);
+        if (send_cfg_cmd(fd, q, NFQNL_CFG_CMD_BIND, pf) < 0) {
+            fprintf(stderr, "failed to bind queue %u for family %u\n", q, pf);
             close(fd);
             return 1;
         }
@@ -309,7 +336,7 @@ int main(int argc, char **argv) {
     }
 
     for (int i = 0; i < queue_count; i++) {
-        send_cfg_cmd(fd, queues[i], NFQNL_CFG_CMD_UNBIND, AF_INET);
+        send_cfg_cmd(fd, queues[i], NFQNL_CFG_CMD_UNBIND, queue_family(queues[i]));
     }
     if (pid_path != NULL) {
         unlink(pid_path);

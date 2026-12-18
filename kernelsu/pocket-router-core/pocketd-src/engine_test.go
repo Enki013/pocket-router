@@ -104,6 +104,13 @@ func TestTTLRuleArguments(t *testing.T) {
 			want:    []string{"-j", "NFQUEUE", "--queue-num", "60065", "--queue-bypass"},
 		},
 		{
+			name:    "ipv6 nfqueue uses separate queue range",
+			ipv6:    true,
+			backend: "nfqueue",
+			value:   65,
+			want:    []string{"-j", "NFQUEUE", "--queue-num", "60321", "--queue-bypass"},
+		},
+		{
 			name:    "ipv4 native target",
 			backend: "native",
 			value:   65,
@@ -128,6 +135,30 @@ func TestTTLRuleArguments(t *testing.T) {
 				t.Fatalf("%s: args = %v, want %v", test.name, got, test.want)
 			}
 		}
+	}
+}
+
+func TestTTLQueueNumbersStayInFamilyRanges(t *testing.T) {
+	if queueBase+255 >= queueV6Base {
+		t.Fatalf("ipv4 range %d..%d overlaps ipv6 base %d",
+			queueBase+1, queueBase+255, queueV6Base)
+	}
+	if queueV6Base+255 > 65535 {
+		t.Fatalf("ipv6 queue range %d..%d exceeds the 16-bit queue limit",
+			queueV6Base, queueV6Base+255)
+	}
+	for value := 1; value <= 255; value++ {
+		v4 := ttlQueueNumber(false, value)
+		v6 := ttlQueueNumber(true, value)
+		if v4 == v6 {
+			t.Fatalf("value %d maps both families to queue %d", value, v4)
+		}
+		if !ttlQueueFamilyKnown(v4) || !ttlQueueFamilyKnown(v6) {
+			t.Fatalf("value %d produced an unknown queue range (v4=%d v6=%d)", value, v4, v6)
+		}
+	}
+	if ttlQueueFamilyKnown(queueBase) || ttlQueueFamilyKnown(queueV6Base) {
+		t.Fatal("a family base queue must not be addressable as a target value")
 	}
 }
 
