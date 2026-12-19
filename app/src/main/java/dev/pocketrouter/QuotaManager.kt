@@ -96,9 +96,9 @@ object QuotaManager {
         val tcBlock = if (validHotspot != null) {
             """
             echo __TC_INGRESS__
-            /system/bin/tc -s filter show dev '$validHotspot' ingress protocol ip 2>/dev/null || true
+            tc -s filter show dev '$validHotspot' ingress protocol ip 2>/dev/null || true
             echo __TC_EGRESS__
-            /system/bin/tc -s filter show dev '$validHotspot' egress protocol ip 2>/dev/null || true
+            tc -s filter show dev '$validHotspot' egress protocol ip 2>/dev/null || true
             """.trimIndent()
         } else ""
         val script = """

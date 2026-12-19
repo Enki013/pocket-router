@@ -114,8 +114,7 @@ object TcRateLimiter {
         val lines = output.lineSequence().toList()
         val matchIndex = lines.indexOfFirst { it.contains(matchLine, ignoreCase = true) }
         if (matchIndex < 0) return null
-        val actionIndex = (matchIndex until lines.size).firstOrNull { "Action statistics:" in lines[it] } ?: return null
-        val statsLine = (actionIndex + 1 until lines.size).asSequence().map { lines[it] }.firstOrNull { "Sent " in it } ?: return null
+        val statsLine = (matchIndex + 1 until lines.size).asSequence().map { lines[it] }.firstOrNull { "Sent " in it } ?: return null
         val stats = Regex("Sent (\\d+) bytes \\d+ pkt \\(dropped (\\d+),").find(statsLine) ?: return null
         val bytes = stats.groupValues[1].toLongOrNull() ?: return null
         val dropped = stats.groupValues[2].toLongOrNull() ?: return null

@@ -198,12 +198,6 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		setStatus("waiting", fmt.Sprintf("Hotspot interface %s is not active.", profile.Interface))
 		return
 	}
-	if profile.Quota == 0 && profile.DownMbps == 0 && profile.UpMbps == 0 && !profile.Blocked {
-		e.deleteOwnedFilters(ctx, profile)
-		_ = atomicWrite(signaturePath, signature+"\n", 0600)
-		setStatus("disabled", "")
-		return
-	}
 	qdisc, err := e.run(ctx, "tc", "qdisc", "show", "dev", profile.Interface)
 	if err != nil {
 		setStatus("failed", fmt.Sprintf("Read clsact qdisc: %v", err))

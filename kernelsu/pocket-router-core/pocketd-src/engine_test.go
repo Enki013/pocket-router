@@ -90,6 +90,46 @@ func TestCounterDeltaAndSaturatingAdd(t *testing.T) {
 	}
 }
 
+func TestNoPolicyProfileInstallsPassThroughCounters(t *testing.T) {
+	base := t.TempDir()
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clients, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.conf")
+	profile := "ap0|192.168.43.2|aa:bb:cc:dd:ee:ff|0|0|0|1200|0|total|block\n"
+	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.processProfile(context.Background(), profilePath, "ap0")
+
+	var addedPassThrough bool
+	for _, call := range runner.calls {
+		if len(call) >= 8 && strings.Join(call[:5], " ") == "tc filter add dev ap0" &&
+			containsArg(call, "conform-exceed") && containsArg(call, "ok/ok") {
+			addedPassThrough = true
+			break
+		}
+	}
+	if !addedPassThrough {
+		t.Fatalf("no pass-through filter installed: %v", runner.calls)
+	}
+	statusData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status policyRuntimeStatus
+	if err := json.Unmarshal(statusData, &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "applied" {
+		t.Fatalf("state = %q, want applied", status.State)
+	}
+}
+
 func TestTTLRuleArguments(t *testing.T) {
 	cases := []struct {
 		name    string
