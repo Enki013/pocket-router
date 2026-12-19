@@ -64,6 +64,7 @@ func (systemRunner) Run(ctx context.Context, name string, args ...string) (strin
 type Engine struct {
 	base       string
 	module     string
+	netDevPath string
 	runner     commandRunner
 	ttlHash    string
 	ttlChecked bool
@@ -78,7 +79,7 @@ type Engine struct {
 }
 
 func newEngine(base, module string) *Engine {
-	return &Engine{base: base, module: module, runner: systemRunner{}}
+	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}}
 }
 
 func (e *Engine) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -105,6 +106,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 		}
 		e.processProfile(ctx, path, hotspotInterface)
 	}
+	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles)
 }
 
 func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
