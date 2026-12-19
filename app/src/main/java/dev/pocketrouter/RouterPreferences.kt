@@ -98,6 +98,14 @@ internal fun saveDeviceName(context: Context, mac: String, name: String?) {
     }.apply()
 }
 
+internal fun saveDeviceNames(context: Context, names: Map<String, String>) {
+    val preferences = context.getSharedPreferences(DEVICE_NAME_PREFERENCES, Context.MODE_PRIVATE)
+    preferences.edit().apply {
+        clear()
+        names.forEach { (mac, name) -> if (name.isNotBlank()) putString("device_name_${mac.lowercase()}", name) }
+    }.apply()
+}
+
 internal fun loadSavedRateLimits(context: Context): Map<String, RateLimitConfig> {
     val preferences = context.getSharedPreferences(RATE_LIMIT_PREFERENCES, Context.MODE_PRIVATE)
     val saved = linkedMapOf<String, RateLimitConfig>()
