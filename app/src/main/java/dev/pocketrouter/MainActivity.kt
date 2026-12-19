@@ -8,6 +8,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
+import java.util.Locale
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -84,6 +89,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
@@ -192,6 +199,11 @@ private fun PocketRouterApp() {
     var isReadingUsage by remember { mutableStateOf(false) }
     var ttlState by remember { mutableStateOf<TtlState?>(null) }
     var isApplyingTtl by remember { mutableStateOf(false) }
+    var globalPolicyState by remember { mutableStateOf<GlobalPolicyManager.State?>(null) }
+    var isApplyingGlobalPolicy by remember { mutableStateOf(false) }
+    var usageHistorySnapshot by remember { mutableStateOf(UsageHistory.Snapshot()) }
+    var unknownBlockEnabled by remember(context) { mutableStateOf(UnknownClientManager.isBlockEnabled(context)) }
+    var isBackupBusy by remember { mutableStateOf(false) }
     val webPanelStatus by WebPanelService.status.collectAsState()
     val webMutationRevision by WebPanelService.mutationRevision.collectAsState()
     var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
@@ -243,6 +255,44 @@ private fun PocketRouterApp() {
                 duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short,
             )
         }
+    }
+
+    // Bilinmeyen cihazlar: yeni MAC görüldüğünde bildirir; kullanıcı politikayı
+    // açtıysa cihazı profile yazıp engeller. İlk tarama bildirim üretmez.
+    suspend fun handleUnknownClients(scanned: RootScanResult) {
+        if (!scanned.rootGranted) return
+        val online = scanned.hotspotClients.filter { it.isOnline }
+        val baseline = scanned.hotspotClients.map { it.mac } +
+            deviceNames.keys +
+            policyStates.values.mapNotNull { it.macAddress }
+        val newMacs = UnknownClientManager.trackNewClients(
+            context = context,
+            onlineMacs = online.map { it.mac },
+            knownBaseline = baseline,
+        )
+        if (newMacs.isEmpty()) return
+        val newClients = newMacs.mapNotNull { mac ->
+            online.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+                ?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
+        }
+        if (newClients.isEmpty()) return
+        val interfaceName = scanned.hotspotInterfaceName
+        if (UnknownClientManager.isBlockEnabled(context) && interfaceName != null) {
+            val used = (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toMutableSet()
+            val blockedMacs = mutableListOf<String>()
+            newClients.forEach { client ->
+                // Profil zaten varsa (ör. ensureClientProfiles) kendi tercihini koru.
+                val pref = policyStates[client.mac.lowercase()]?.tcPreference
+                    ?: TcRateLimiter.allocateTcPreference(client.mac, used)
+                if (QuotaManager.setBlocked(interfaceName, client.address, client.mac, true, pref).success) {
+                    used += pref
+                    blockedMacs += client.mac
+                }
+            }
+            UnknownClientManager.recordAutoBlocked(context, blockedMacs)
+            policyStates = QuotaManager.readAll()
+        }
+        UnknownClientManager.notifyNewClients(context, newClients)
     }
 
     suspend fun scanAndRefreshPolicies() {
@@ -329,6 +379,9 @@ private fun PocketRouterApp() {
             } else {
                 ttlState = null
             }
+            globalPolicyState = GlobalPolicyManager.read()
+            UsageHistory.read()?.let { usageHistorySnapshot = it }
+            handleUnknownClients(scanned)
         } catch (error: Exception) {
             showFeedback(error.localizedMessage ?: "Cihazlar yenilenemedi.", isError = true)
         } finally {
@@ -401,6 +454,97 @@ private fun PocketRouterApp() {
                 scanResult?.hotspotInterfaceName,
                 context.applicationInfo.nativeLibraryDir,
             )
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, selectedDestination, scanResult?.rootGranted) {
+        if (Destination.entries[selectedDestination] != Destination.System || scanResult?.rootGranted != true) {
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (!isScanning && !isApplyingGlobalPolicy && !isBackupBusy) {
+                    GlobalPolicyManager.read()?.let { globalPolicyState = it }
+                    UsageHistory.read()?.let { usageHistorySnapshot = it }
+                }
+                delay(3000L)
+            }
+        }
+    }
+
+    // Android 13+: bilinmeyen cihaz bildirimleri için çalışma zamanı izni.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Dışa aktarma/geri yükleme dosya seçicileri. Hangi belgenin yazılacağını
+    // bekleyen işlem `pendingExport` ile taşınır (csv | backup).
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    var pendingBackupDocument by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    val documentCreator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val target = uri
+        val kind = pendingExport
+        pendingExport = null
+        if (target == null || kind == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            if (kind == "csv") {
+                val snapshot = UsageHistory.read() ?: UsageHistory.Snapshot()
+                val csv = UsageHistory.toCsv(snapshot, policyStates, deviceNames)
+                val written = runCatching {
+                    context.contentResolver.openOutputStream(target)?.use { stream ->
+                        stream.write(csv.toByteArray(Charsets.UTF_8))
+                    }
+                }.isSuccess
+                showFeedback(if (written) "Kullanım CSV dosyası kaydedildi." else "CSV yazılamadı.", isError = !written)
+            } else if (kind == "backup") {
+                val document = pendingBackupDocument
+                pendingBackupDocument = null
+                val result = if (document == null) {
+                    BackupManager.Result(false, "Yedek belgesi hazırlanamadı.")
+                } else {
+                    BackupManager.writeDocumentTo(context, document, target)
+                }
+                showFeedback(result.message, isError = !result.success)
+            }
+        }
+    }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            val document = text?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            val result = if (document == null) {
+                BackupManager.Result(false, "Seçilen dosya geçerli bir Pocket Router yedeği değil.")
+            } else {
+                BackupManager.restore(context, document)
+            }
+            if (result.success) {
+                deviceNames = loadSavedDeviceNames(context)
+                policyStates = QuotaManager.readAll()
+                globalPolicyState = GlobalPolicyManager.read()
+                UsageHistory.read()?.let { usageHistorySnapshot = it }
+                rateLimits = loadSavedRateLimits(context)
+                unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+                if (scanResult?.rootGranted == true) {
+                    ttlState = TtlManager.probeAndReadStatus(
+                        scanResult?.hotspotInterfaceName,
+                        context.applicationInfo.nativeLibraryDir,
+                    )
+                }
+                selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
+                showFeedback(result.message)
+            } else {
+                showFeedback(result.message, isError = true)
+            }
+            isBackupBusy = false
         }
     }
 
@@ -704,6 +848,70 @@ private fun PocketRouterApp() {
                         scope.launch { scanAndRefreshPolicies() }
                     }
                 },
+                hiddenClientsBlocked = unknownBlockEnabled,
+                onToggleHiddenClientsBlock = { enabled ->
+                    UnknownClientManager.setBlockEnabled(context, enabled)
+                    unknownBlockEnabled = enabled
+                    if (!enabled) {
+                        // Politikayı kapatırken yalnızca bu politikanın kurduğu
+                        // engelleri kaldır; elle engellenen cihazlara dokunma.
+                        val interfaceName = scanResult?.hotspotInterfaceName
+                        if (interfaceName != null) scope.launch {
+                            isApplyingRateLimit = true
+                            val autoBlocked = UnknownClientManager.takeAutoBlocked(context)
+                            var released = 0
+                            policyStates.values.filter { state ->
+                                state.blocked && state.macAddress?.lowercase() in autoBlocked
+                            }.forEach { state ->
+                                val result = QuotaManager.setBlocked(interfaceName, state.address, state.macAddress.orEmpty(), false, state.tcPreference)
+                                if (result.success) released++
+                            }
+                            policyStates = QuotaManager.readAll()
+                            isApplyingRateLimit = false
+                            if (released > 0) showFeedback("Otomatik engellenen $released cihazın erişimi açıldı.")
+                        }
+                    }
+                },
+                globalPolicy = globalPolicyState,
+                isApplyingGlobalPolicy = isApplyingGlobalPolicy,
+                onSaveGlobalPolicy = { quotaBytes, period, action, startDate, endDate, enabled ->
+                    if (!isApplyingGlobalPolicy) scope.launch {
+                        isApplyingGlobalPolicy = true
+                        val result = GlobalPolicyManager.save(enabled, quotaBytes, period, action, startDate, endDate)
+                        if (result.success) {
+                            globalPolicyState = GlobalPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingGlobalPolicy = false
+                    }
+                },
+                usageHistory = usageHistorySnapshot,
+                clientStates = policyStates,
+                deviceNames = deviceNames,
+                onExportUsageCsv = {
+                    pendingExport = "csv"
+                    documentCreator.launch(UsageHistory.defaultFileName())
+                },
+                onBackupExport = { includeCounters ->
+                    scope.launch {
+                        isBackupBusy = true
+                        val result = BackupManager.export(context, includeCounters)
+                        isBackupBusy = false
+                        when {
+                            !result.success -> showFeedback(result.message, isError = true)
+                            result.document == null -> showFeedback(result.message, isError = true)
+                            else -> {
+                                pendingBackupDocument = result.document
+                                pendingExport = "backup"
+                                documentCreator.launch(BackupManager.defaultFileName())
+                            }
+                        }
+                    }
+                },
+                onBackupRestore = { documentPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                isBackupBusy = isBackupBusy,
                 modifier = Modifier.padding(innerPadding),
             )
         }
@@ -1953,6 +2161,18 @@ private fun SystemScreen(
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onCopyWebUrl: (String) -> Unit,
     onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
+    hiddenClientsBlocked: Boolean,
+    onToggleHiddenClientsBlock: (Boolean) -> Unit,
+    globalPolicy: GlobalPolicyManager.State?,
+    isApplyingGlobalPolicy: Boolean,
+    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    usageHistory: UsageHistory.Snapshot,
+    clientStates: Map<String, QuotaState>,
+    deviceNames: Map<String, String>,
+    onExportUsageCsv: () -> Unit,
+    onBackupExport: (Boolean) -> Unit,
+    onBackupRestore: () -> Unit,
+    isBackupBusy: Boolean,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1999,6 +2219,18 @@ private fun SystemScreen(
                 onToggleWebPanel = onToggleWebPanel,
                 onCopyWebUrl = onCopyWebUrl,
                 onApplyTtl = onApplyTtl,
+                hiddenClientsBlocked = hiddenClientsBlocked,
+                onToggleHiddenClientsBlock = onToggleHiddenClientsBlock,
+                globalPolicy = globalPolicy,
+                isApplyingGlobalPolicy = isApplyingGlobalPolicy,
+                onSaveGlobalPolicy = onSaveGlobalPolicy,
+                usageHistory = usageHistory,
+                clientStates = clientStates,
+                deviceNames = deviceNames,
+                onExportUsageCsv = onExportUsageCsv,
+                onBackupExport = onBackupExport,
+                onBackupRestore = onBackupRestore,
+                isBackupBusy = isBackupBusy,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
             )
         }
@@ -2017,6 +2249,18 @@ private fun SystemMainContent(
     onCopyWebUrl: (String) -> Unit,
     onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
     onOpenDiagnostics: () -> Unit,
+    hiddenClientsBlocked: Boolean,
+    onToggleHiddenClientsBlock: (Boolean) -> Unit,
+    globalPolicy: GlobalPolicyManager.State?,
+    isApplyingGlobalPolicy: Boolean,
+    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    usageHistory: UsageHistory.Snapshot,
+    clientStates: Map<String, QuotaState>,
+    deviceNames: Map<String, String>,
+    onExportUsageCsv: () -> Unit,
+    onBackupExport: (Boolean) -> Unit,
+    onBackupRestore: () -> Unit,
+    isBackupBusy: Boolean,
 ) {
     val context = LocalContext.current
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
@@ -2272,6 +2516,38 @@ private fun SystemMainContent(
                 }
             }
         }
+        SectionLabel("Ortak hotspot kotası ve kullanım")
+        GlobalQuotaSection(
+            globalPolicy = globalPolicy,
+            isApplying = isApplyingGlobalPolicy,
+            clientStates = clientStates,
+            deviceNames = deviceNames,
+            usageHistory = usageHistory,
+            onSave = onSaveGlobalPolicy,
+            onExportCsv = onExportUsageCsv,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Bilinmeyen cihazlar")
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Yeni cihazları otomatik engelle", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Ağa ilk kez bağlanan cihaz her durumda bildirimle duyurulur. Bu anahtar açıksa cihaz aynı anda engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = hiddenClientsBlocked, onCheckedChange = onToggleHiddenClientsBlock)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Ayar yedekleme")
+        BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)
         Spacer(Modifier.height(18.dp))
 
         Card(
@@ -2656,3 +2932,267 @@ private fun InternetAccessSwitch(
         },
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GlobalQuotaSection(
+    globalPolicy: GlobalPolicyManager.State?,
+    isApplying: Boolean,
+    clientStates: Map<String, QuotaState>,
+    deviceNames: Map<String, String>,
+    usageHistory: UsageHistory.Snapshot,
+    onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    onExportCsv: () -> Unit,
+) {
+    // Taslaklar yalnızca kayıtlı ayar değişince sıfırlanır; her taramada
+    // gelen kullanım değeri düzenlemeyi bozmaz.
+    val policyKey = globalPolicy?.copy(usedBytes = 0L, periodKey = "", exhausted = false, lastEvaluatedAtMillis = 0L)
+    var enabled by remember(policyKey) { mutableStateOf(globalPolicy?.enabled == true) }
+    var quotaText by remember(policyKey) {
+        mutableStateOf(if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20")
+    }
+    var period by remember(policyKey) { mutableStateOf(globalPolicy?.period ?: QuotaPeriod.MONTHLY) }
+    var action by remember(policyKey) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
+    var startText by remember(policyKey) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
+    var endText by remember(policyKey) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
+
+    val quotaBytes = parseGigabytes(quotaText)
+    val used = globalPolicy?.usedBytes ?: 0L
+    val limit = globalPolicy?.quotaBytes ?: 0L
+    val progress = if (limit > 0L) (used.toDouble() / limit).coerceIn(0.0, 1.0).toFloat() else 0f
+    val knownClients = clientStates.values.filter { it.lifetimeUsedBytes > 0L }
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ortak kota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Hotspot ağındaki tüm cihazların toplam kullanımı. Cihaz başına hız sınırları ayrıca korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it })
+            }
+            if (globalPolicy?.quotaConfigured == true) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(8.dp),
+                    color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "${formatBytes(used)} / ${formatBytes(limit)} · ${progress.formatPercent()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Dönem: ${globalPolicy.periodKey.takeIf(String::isNotBlank) ?: "—"} · " +
+                        if (globalPolicy.exhausted) "Kota doldu" else "Kota açık",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (enabled) {
+                TextField(
+                    value = quotaText,
+                    onValueChange = { quotaText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
+                    label = { Text("Toplam kota (GB)") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5L, 20L, 50L, 100L).forEach { preset ->
+                        FilterChip(
+                            selected = quotaBytes == preset * 1_073_741_824L,
+                            onClick = { quotaText = preset.toString() },
+                            label = { Text("$preset GB") },
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuotaPeriod.entries.forEach { option ->
+                        FilterChip(
+                            selected = period == option,
+                            onClick = { period = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                if (period == QuotaPeriod.CUSTOM) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = startText,
+                            onValueChange = { startText = it.take(10) },
+                            label = { Text("Başlangıç (YYYY-AA-GG)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = endText,
+                            onValueChange = { endText = it.take(10) },
+                            label = { Text("Bitiş") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QuotaAction.entries.forEach { option ->
+                        FilterChip(
+                            selected = action == option,
+                            onClick = { action = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        quotaBytes ?: 0L,
+                        period,
+                        action,
+                        startText.takeIf(String::isNotBlank),
+                        endText.takeIf(String::isNotBlank),
+                        enabled,
+                    )
+                },
+                enabled = !isApplying && (!enabled || quotaBytes != null) &&
+                    (period != QuotaPeriod.CUSTOM || !enabled || (startText.length == 10 && endText.length == 10)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (isApplying) "Uygulanıyor…" else "Ortak kotayı kaydet")
+            }
+            if (knownClients.isNotEmpty()) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Cihaz başına kullanım", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                knownClients.sortedByDescending { it.lifetimeUsedBytes }.take(5).forEach { state ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            state.macAddress?.let { deviceNames[it.lowercase()] } ?: state.macAddress ?: state.address,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${formatBytes(state.downloadedBytes)} ↓ · ${formatBytes(state.uploadedBytes)} ↑",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (usageHistory.hasData) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Son 24 saat (saatlik) ve son 30 gün (günlük) toplam trafik.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                UsageSparkline(usageHistory.hourly.takeLast(24).map { it.totalBytes }, Modifier.fillMaxWidth().height(64.dp))
+                usageHistory.daily.takeLast(3).reversed().forEach { bucket ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(bucket.key, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(
+                            "${formatBytes(bucket.downloadBytes)} ↓ · ${formatBytes(bucket.uploadBytes)} ↑",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                TextButton(onClick = onExportCsv) { Text("CSV olarak dışa aktar") }
+            } else {
+                Text(
+                    "Kullanım geçmişi için henüz veri yok. Daemon trafik ölçtükçe burada birikir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageSparkline(values: List<Long>, modifier: Modifier = Modifier) {
+    if (values.isEmpty()) return
+    val maxValue = values.max().coerceAtLeast(1L)
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+        values.forEach { value ->
+            val fraction = (value.toFloat() / maxValue).coerceIn(0.02f, 1f)
+            Box(
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(top = 60.dp * (1f - fraction)),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestore: () -> Unit) {
+    var includeCounters by remember { mutableStateOf(true) }
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Cihaz adları, profiller, ortak kota, TTL ve bilinmeyen cihaz politikası tek bir JSON dosyasına yedeklenir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Sayaçları da yedekle", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Kapalıysa geri yüklemede bu telefondaki mevcut sayaçlar korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = includeCounters, onCheckedChange = { includeCounters = it })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = { onExport(includeCounters) },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (isBusy) "İşleniyor…" else "Yedek oluştur") }
+                OutlinedButton(onClick = onRestore, enabled = !isBusy, modifier = Modifier.weight(1f)) {
+                    Text("Geri yükle")
+                }
+            }
+        }
+    }
+}
+
+private fun formatGigabytes(bytes: Long): String {
+    val gigabytes = bytes.toDouble() / 1_073_741_824.0
+    return if (gigabytes >= 10 || gigabytes % 1.0 == 0.0) {
+        String.format(Locale.ROOT, "%.0f", gigabytes)
+    } else {
+        String.format(Locale.ROOT, "%.1f", gigabytes)
+    }
+}
+
+private fun parseGigabytes(text: String): Long? {
+    val value = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+    val bytes = (value * 1_073_741_824.0).toLong()
+    return bytes.takeIf { it in 1_048_576L..1_073_741_824_000L }
+}
+
+private fun Float.formatPercent(): String = String.format(Locale.ROOT, "%.0f%%", this * 100)
