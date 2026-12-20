@@ -71,6 +71,7 @@ type Engine struct {
 	module        string
 	netDevPath    string
 	runner        commandRunner
+	dnsProxy      *DNSProxy
 	nowFn         func(context.Context) deviceTime
 	globalRateSig string
 	networkHash   string
@@ -87,7 +88,7 @@ type Engine struct {
 }
 
 func newEngine(base, module string) *Engine {
-	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}}
+	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}, dnsProxy: newDNSProxy()}
 }
 
 func (e *Engine) run(ctx context.Context, name string, args ...string) (string, error) {

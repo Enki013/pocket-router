@@ -221,6 +221,14 @@ class WebPanelServer(
                     handleDnsTest(out, request.body)
                 }
 
+                request.method == "GET" && request.path == "/api/dns/queries" -> {
+                    handleDnsQueriesList(out)
+                }
+
+                request.method == "POST" && request.path == "/api/dns/queries/clear" -> {
+                    handleDnsQueriesClear(out)
+                }
+
                 request.method == "POST" && request.path == "/api/tools/ping" -> {
                     handleToolPing(out, request.body)
                 }
@@ -585,6 +593,9 @@ class WebPanelServer(
                         .put("interfaceName", net.status.interfaceName)
                         .put("dnsApplied", net.status.dnsApplied)
                         .put("dnsEnforceApplied", net.status.dnsEnforceApplied)
+                        .put("dnsFilterActive", net.status.dnsFilterActive)
+                        .put("dnsFilterPort", net.status.dnsFilterPort)
+                        .put("dnsFilterRulesCount", net.status.dnsFilterRulesCount)
                         .put("isolationApplied", net.status.isolationApplied)
                         .put("routerGuardApplied", net.status.routerGuardApplied)
                         .put("ipv6BlockedApplied", net.status.ipv6BlockedApplied)
@@ -1061,11 +1072,17 @@ class WebPanelServer(
             }
             else -> current.firewall.blockedPorts
         }
+        val filter = if (dnsJson.has("filter")) {
+            NetworkPolicyManager.parseDnsFilter(dnsJson.optJSONObject("filter"))
+        } else {
+            current.dns.filter
+        }
         val dns = NetworkPolicyManager.DnsPolicy(
             enabled = dnsJson.optBoolean("enabled", current.dns.enabled),
             server = if (dnsJson.has("server")) dnsJson.optString("server", "").trim() else current.dns.server,
             enforce = dnsJson.optBoolean("enforce", current.dns.enforce),
             clients = current.dns.clients,
+            filter = filter,
         )
         val firewall = NetworkPolicyManager.FirewallPolicy(
             clientIsolation = fwJson.optBoolean("clientIsolation", current.firewall.clientIsolation),
@@ -1158,6 +1175,47 @@ class WebPanelServer(
         val server = json.optString("server", "").trim()
         val (ok, message) = NetworkPolicyManager.testDnsReachability(server)
         writeJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok).put("message", message))
+    }
+
+    private suspend fun handleDnsQueriesList(out: OutputStream) {
+        val snap = DnsQueryManager.fetch()
+        val names = loadSavedDeviceNames(context)
+        val entriesJson = JSONArray().apply {
+            snap.entries.forEach { e ->
+                val obj = e.toJson()
+                val label = names[e.clientMac]
+                if (!label.isNullOrBlank()) obj.put("clientName", label)
+                put(obj)
+            }
+        }
+        writeJson(
+            out,
+            if (snap.ok) 200 else 500,
+            JSONObject()
+                .put("ok", snap.ok)
+                .put("running", snap.running)
+                .put("listenPort", snap.listenPort)
+                .put("upstreamMode", snap.upstreamMode)
+                .put("upstreamTarget", snap.upstreamTarget)
+                .put("totalQueries", snap.totalQueries)
+                .put("blockedQueries", snap.blockedQueries)
+                .put("localQueries", snap.localQueries)
+                .put("cachedQueries", snap.cachedQueries)
+                .put("rulesCount", snap.rulesCount)
+                .put("entries", entriesJson)
+                .apply { snap.error?.let { put("error", it) } },
+        )
+    }
+
+    private suspend fun handleDnsQueriesClear(out: OutputStream) {
+        val res = DnsQueryManager.clear()
+        AuditLogManager.record(context, "Web", "DNS sorgu günlüğü temizleme", res.message, res.success)
+        if (res.success) onStateMutated()
+        writeJson(
+            out,
+            if (res.success) 200 else 400,
+            JSONObject().put("ok", res.success).put("message", res.message),
+        )
     }
 
     private fun writeToolResult(out: OutputStream, res: NetworkToolsManager.ToolResult) {
@@ -1713,7 +1771,20 @@ label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-siz
 <div class="wrap" id="app"><div class="card">Yükleniyor…</div></div>
 <div class="toast" id="toast"></div>
 <script>
-const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null};
+const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null,dnsLog:null,dnsLogBusy:false};
+async function loadDnsLog(){
+  S.dnsLogBusy=true;render();
+  try{S.dnsLog=await api('/api/dns/queries');}catch(e){S.dnsLog={ok:false,entries:[],error:e.message};toast(e.message,true);}finally{S.dnsLogBusy=false;render();}
+}
+async function clearDnsLog(){
+  try{const r=await api('/api/dns/queries/clear',{});toast(r.message||'Temizlendi');await loadDnsLog();}catch(e){toast(e.message,true);}
+}
+function parseDomainLines(raw){
+  return String(raw||'').split(/[,;\s\n]+/).map(x=>x.trim().toLowerCase().replace(/^\*\./,'').replace(/^\.+|\.+$/g,'')).filter(Boolean);
+}
+function parseLocalRecordLines(raw){
+  return String(raw||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(/[\s=]+/);return p.length>=2?{domain:p[0].toLowerCase(),ipv4:p[1]}:null;}).filter(Boolean);
+}
 async function loadConntrack(mac){
   S.ctBusy=true;
   if(mac!==undefined)S.ctMac=mac;
@@ -1848,7 +1919,17 @@ function saveNetwork(){
     dns:{
       enabled:g('dns_en').checked,
       server:g('dns_srv').value.trim(),
-      enforce:g('dns_enf').checked
+      enforce:g('dns_enf').checked,
+      filter:{
+        enabled:g('df_en')?g('df_en').checked:false,
+        upstreamMode:g('df_mode')?g('df_mode').value:'udp',
+        upstreamUrl:g('df_url')?g('df_url').value.trim():'',
+        categories:[...document.querySelectorAll('.df_cat:checked')].map(el=>el.value),
+        customBlock:parseDomainLines(g('df_blk')?.value),
+        customAllow:parseDomainLines(g('df_alw')?.value),
+        localRecords:parseLocalRecordLines(g('df_loc')?.value),
+        autoRouterLan:g('df_lan')?g('df_lan').checked:true
+      }
     },
     firewall:{
       clientIsolation:g('fw_iso').checked,
@@ -2290,6 +2371,56 @@ function render(){
       <label class="chk"><input id="dns_enf" type="checkbox" ${'$'}{net.dns.enforce!==false?'checked':''}> DoT (853) ve IPv6 DNS (53) atlamalarını engelle</label>
       ${'$'}{ns.lastError?`<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(ns.lastError)}</div>`:''}
     </div>
+
+    ${'$'}{(()=>{
+      const df=net.dns.filter||{enabled:false,upstreamMode:'udp',upstreamUrl:'',categories:['ads','malware'],customBlock:[],customAllow:[],localRecords:[],autoRouterLan:true};
+      const dfCats=df.categories||[];
+      const catDefs=[['ads','Reklam & İzleyici'],['malware','Zararlı / Madenci'],['adult','Yetişkin'],['social','Sosyal Medya'],['gambling','Bahis']];
+      const locTxt=(df.localRecords||[]).map(r=>r.domain+' '+r.ipv4).join('\n');
+      return `<div class="card">
+        <div class="row between">
+          <div><h2>Yerel DNS &amp; Reklam Engelleme</h2><div class="mut">Yerleşik :5354 DNS sunucusu, kategori engelleme, *.lan kayıtları ve DoT/DoH</div></div>
+          <span class="pill ${'$'}{ns.dnsFilterActive?'ok':''}">${'$'}{ns.dnsFilterActive?'Aktif (:'+(ns.dnsFilterPort||5354)+') · '+(ns.dnsFilterRulesCount||0)+' kural':'Pasif'}</span>
+        </div>
+        <label class="chk"><input id="df_en" type="checkbox" ${'$'}{df.enabled?'checked':''}> Yerel DNS ve reklam engellemeyi etkinleştir</label>
+        <div class="row">
+          <select id="df_mode" style="width:160px">
+            <option value="udp" ${'$'}{!df.upstreamMode||df.upstreamMode==='udp'?'selected':''}>Standart UDP</option>
+            <option value="dot" ${'$'}{df.upstreamMode==='dot'?'selected':''}>DoT (TLS 853)</option>
+            <option value="doh" ${'$'}{df.upstreamMode==='doh'?'selected':''}>DoH (HTTPS)</option>
+          </select>
+          <input id="df_url" value="${'$'}{esc(df.upstreamUrl||'')}" placeholder="Örn: https://cloudflare-dns.com/dns-query veya 1.1.1.1" class="grow">
+        </div>
+        <div class="day-row">
+          ${'$'}{catDefs.map(([k,lbl])=>`<label class="day-lbl"><input class="df_cat" type="checkbox" value="${'$'}{k}" ${'$'}{dfCats.includes(k)?'checked':''}>${'$'}{lbl}</label>`).join('')}
+        </div>
+        <div class="grid">
+          <div style="display:flex;flex-direction:column;gap:4px"><label class="mut sm" for="df_blk">Özel engel (satır/virgülle)</label><textarea id="df_blk" rows="3" placeholder="ornek-reklam.com">${'$'}{esc((df.customBlock||[]).join('\n'))}</textarea></div>
+          <div style="display:flex;flex-direction:column;gap:4px"><label class="mut sm" for="df_alw">İzin listesi (allowlist)</label><textarea id="df_alw" rows="3" placeholder="izinli.ornek.com">${'$'}{esc((df.customAllow||[]).join('\n'))}</textarea></div>
+        </div>
+        <label class="chk"><input id="df_lan" type="checkbox" ${'$'}{df.autoRouterLan!==false?'checked':''}> router.lan → hotspot geçidine otomatik çöz</label>
+        <div style="display:flex;flex-direction:column;gap:4px"><label class="mut sm" for="df_loc">Özel yerel kayıtlar (her satırda: domain IPv4)</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50">${'$'}{esc(locTxt)}</textarea></div>
+        <div class="row"><button class="tonal" onclick="saveNetwork()">Yerel DNS Ayarlarını Kaydet</button></div>
+        <div class="divider"></div>
+        <div class="row between">
+          <strong>DNS Sorgu Günlüğü</strong>
+          <div class="row">
+            <button class="tonal sm-btn" onclick="loadDnsLog()" ${'$'}{S.dnsLogBusy?'disabled':''}>${'$'}{S.dnsLogBusy?'Yükleniyor…':'Yenile'}</button>
+            <button class="danger sm-btn" onclick="clearDnsLog()">Temizle</button>
+          </div>
+        </div>
+        ${'$'}{(()=>{
+          if(!S.dnsLog)return `<div class="mut sm">Sorgu geçmişi için "Yenile"ye tıkla.</div>`;
+          if(!S.dnsLog.ok)return `<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(S.dnsLog.error||'Okunamadı')}</div>`;
+          const hdr=`<div class="mut sm">Toplam: ${'$'}{S.dnsLog.totalQueries||0} · Engellenen: ${'$'}{S.dnsLog.blockedQueries||0} · Yerel: ${'$'}{S.dnsLog.localQueries||0} · Önbellek: ${'$'}{S.dnsLog.cachedQueries||0}</div>`;
+          const rows=(S.dnsLog.entries||[]).slice(0,30).map(e=>{
+            const cls=e.action==='blocked'?'err':(e.action==='local'?'warn':(e.action==='cached'?'':'ok'));
+            return `<div class="row between sm"><span><span class="pill ${'$'}{cls}">${'$'}{esc(e.action)}</span> <strong>${'$'}{esc(e.domain)}</strong> (${'$'}{esc(e.qtype)})</span><span class="mut">${'$'}{esc(e.clientName||e.clientIp)} · ${'$'}{e.latencyMs||0}ms</span></div>`;
+          }).join('')||`<div class="mut sm">Henüz sorgu yok.</div>`;
+          return hdr+rows;
+        })()}
+      </div>`;
+    })()}
 
     <div class="card">
       <div class="row between">

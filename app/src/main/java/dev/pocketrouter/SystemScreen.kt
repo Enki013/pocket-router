@@ -603,6 +603,24 @@ private fun SystemMainContent(
             onTest = onTestDns,
         )
         Spacer(Modifier.height(18.dp))
+        SectionLabel("Yerel DNS ve reklam engelleme")
+        DnsFilterSection(
+            networkState = networkState,
+            deviceNames = deviceNames,
+            isApplying = isApplyingNetwork,
+            onSave = { updatedFilter ->
+                val curDns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
+                onSaveNetworkPolicy(
+                    curDns.copy(filter = updatedFilter),
+                    networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
+                    networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                    networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                    networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
+                )
+            },
+            onFeedback = onFeedback,
+        )
+        Spacer(Modifier.height(18.dp))
         SectionLabel("QoS ve öncelik profilleri")
         QosPolicySection(
             networkState = networkState,

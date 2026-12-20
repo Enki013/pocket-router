@@ -12,7 +12,7 @@
 
 ## Faz 2 — Görünürlük ve Yerel DNS / İçerik Kontrolü
 - [x] **Canlı Bağlantı İzleyici (`conntrack`):** Hangi cihazın hangi hedef IP:porta bağlı olduğunu, protokolünü ve aktarımını canlı listeleme; tek tıkla oturum sonlandırma.
-- [ ] **Yerel DNS Sunucusu & Domain / Reklam Engelleme:** AdGuard/Pi-hole benzeri domain listesi engelleme (reklam, izleyici, ebeveyn/sosyal medya kategorileri), özel yerel DNS kayıtları (`*.lan`), DoH/DoT upstream ve DNS sorgu günlüğü.
+- [x] **Yerel DNS Sunucusu & Domain / Reklam Engelleme:** AdGuard/Pi-hole benzeri domain listesi engelleme (reklam, izleyici, ebeveyn/sosyal medya kategorileri), özel yerel DNS kayıtları (`*.lan`), DoH/DoT upstream ve DNS sorgu günlüğü.
 
 ## Faz 3 — Seyahat Router'ı Güvenilirliği ve Toplu Yönetim
 - [ ] **Otomatik WAN Failover & Watchdog:** Birincil WAN (Wi-Fi/USB) koptuğunda otomatik mobil veriye geçiş, bağlantı geri gelince dönüş ve periyodik sağlık kontrolü (`ping` watchdog).

@@ -46,15 +46,61 @@ object NetworkPolicyManager {
             .apply { if (mode == DnsClientMode.CUSTOM && server.isNotBlank()) put("server", server.trim()) }
     }
 
+    enum class DnsUpstreamMode(val key: String, val label: String) {
+        UDP("udp", "Standart UDP"),
+        DOT("dot", "DoT (TLS 853)"),
+        DOH("doh", "DoH (HTTPS)");
+
+        companion object {
+            fun fromKey(key: String?): DnsUpstreamMode = entries.firstOrNull { it.key == key } ?: UDP
+        }
+    }
+
+    @Immutable
+    data class LocalDnsRecord(
+        val domain: String,
+        val ipv4: String,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("domain", domain.lowercase().trim())
+            .put("ipv4", ipv4.trim())
+    }
+
+    @Immutable
+    data class DnsFilterPolicy(
+        val enabled: Boolean = false,
+        val upstreamMode: DnsUpstreamMode = DnsUpstreamMode.UDP,
+        val upstreamUrl: String = "",
+        val categories: List<String> = listOf("ads", "malware"),
+        val customBlock: List<String> = emptyList(),
+        val customAllow: List<String> = emptyList(),
+        val localRecords: List<LocalDnsRecord> = emptyList(),
+        val autoRouterLan: Boolean = true,
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && upstreamUrl.isBlank() && customBlock.isEmpty() && customAllow.isEmpty() && localRecords.isEmpty()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("upstreamMode", upstreamMode.key)
+            .put("upstreamUrl", upstreamUrl.trim())
+            .put("categories", JSONArray().apply { categories.distinct().sorted().forEach { put(it) } })
+            .put("customBlock", JSONArray().apply { customBlock.distinct().sorted().forEach { put(it) } })
+            .put("customAllow", JSONArray().apply { customAllow.distinct().sorted().forEach { put(it) } })
+            .put("localRecords", JSONArray().apply { localRecords.forEach { put(it.toJson()) } })
+            .put("autoRouterLan", autoRouterLan)
+    }
+
     @Immutable
     data class DnsPolicy(
         val enabled: Boolean = false,
         val server: String = "",
         val enforce: Boolean = true,
         val clients: List<DnsClientOverride> = emptyList(),
+        val filter: DnsFilterPolicy = DnsFilterPolicy(),
     ) {
         val isDefault: Boolean
-            get() = !enabled && server.isBlank() && clients.isEmpty()
+            get() = !enabled && server.isBlank() && clients.isEmpty() && filter.isDefault
 
         fun clientOverride(mac: String): DnsClientOverride {
             val normalized = mac.lowercase()
@@ -69,6 +115,7 @@ object NetworkPolicyManager {
             .put("clients", JSONArray().apply {
                 clients.filter { it.mode != DnsClientMode.INHERIT }.forEach { put(it.toJson()) }
             })
+            .put("filter", filter.toJson())
     }
 
     @Immutable
@@ -317,6 +364,9 @@ object NetworkPolicyManager {
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
         val dnsEnforceApplied: Boolean = false,
+        val dnsFilterActive: Boolean = false,
+        val dnsFilterPort: Int = 0,
+        val dnsFilterRulesCount: Int = 0,
         val isolationApplied: Boolean = false,
         val routerGuardApplied: Boolean = false,
         val ipv6BlockedApplied: Boolean = false,
@@ -383,6 +433,54 @@ object NetworkPolicyManager {
         return true
     }
 
+    fun isValidDomain(raw: String): Boolean {
+        val s = raw.trim().lowercase().removePrefix("*.").trim('.')
+        return s.isNotEmpty() && s.length <= 253 &&
+            s.matches(Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"))
+    }
+
+    fun parseDomainList(raw: String): List<String> = raw
+        .split(Regex("[,;\\s\\n]+"))
+        .map { it.trim().lowercase().removePrefix("*.").trim('.') }
+        .filter { it.isNotEmpty() && isValidDomain(it) }
+        .distinct()
+        .sorted()
+        .take(256)
+
+    fun parseDnsFilter(json: JSONObject?): DnsFilterPolicy {
+        if (json == null) return DnsFilterPolicy()
+        fun readStrings(key: String): List<String> {
+            val arr = json.optJSONArray(key) ?: return emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) out += v
+            }
+            return out
+        }
+        val localList = mutableListOf<LocalDnsRecord>()
+        json.optJSONArray("localRecords")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val d = item.optString("domain").trim().lowercase()
+                val ip = item.optString("ipv4").trim()
+                if (isValidDomain(d) && isValidDnsIpv4(ip)) {
+                    localList += LocalDnsRecord(d, ip)
+                }
+            }
+        }
+        return DnsFilterPolicy(
+            enabled = json.optBoolean("enabled", false),
+            upstreamMode = DnsUpstreamMode.fromKey(json.optString("upstreamMode", "udp")),
+            upstreamUrl = json.optString("upstreamUrl", "").trim(),
+            categories = if (json.has("categories")) readStrings("categories") else listOf("ads", "malware"),
+            customBlock = readStrings("customBlock").filter(::isValidDomain).distinct().sorted(),
+            customAllow = readStrings("customAllow").filter(::isValidDomain).distinct().sorted(),
+            localRecords = localList.distinctBy { it.domain }.take(64),
+            autoRouterLan = json.optBoolean("autoRouterLan", true),
+        )
+    }
+
     fun parsePorts(raw: String): List<Int>? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
@@ -419,6 +517,7 @@ object NetworkPolicyManager {
             server = dnsJson.optString("server").trim().takeIf(::isValidDnsIpv4).orEmpty(),
             enforce = dnsJson.optBoolean("enforce", true),
             clients = clients,
+            filter = parseDnsFilter(dnsJson.optJSONObject("filter")),
         )
 
         val fwJson = json.optJSONObject("firewall") ?: JSONObject()
@@ -586,6 +685,9 @@ object NetworkPolicyManager {
             interfaceName = json.optString("interface"),
             dnsApplied = json.optBoolean("dnsApplied", false),
             dnsEnforceApplied = json.optBoolean("dnsEnforceApplied", false),
+            dnsFilterActive = json.optBoolean("dnsFilterActive", false),
+            dnsFilterPort = json.optInt("dnsFilterPort", 0),
+            dnsFilterRulesCount = json.optInt("dnsFilterRulesCount", 0),
             isolationApplied = json.optBoolean("isolationApplied", false),
             routerGuardApplied = json.optBoolean("routerGuardApplied", false),
             ipv6BlockedApplied = json.optBoolean("ipv6BlockedApplied", false),

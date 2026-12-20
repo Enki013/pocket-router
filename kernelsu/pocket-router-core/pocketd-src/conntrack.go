@@ -511,6 +511,37 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Bağlantı sonlandırıldı."})
 	})
 
+	mux.HandleFunc("/api/dns/queries", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, DNSQueriesResponse{OK: true, Entries: []DNSQueryEntry{}})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, engine.dnsProxy.SnapshotQueries())
+	})
+
+	mux.HandleFunc("/api/dns/queries/clear", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.dnsProxy != nil {
+			engine.dnsProxy.ClearQueries()
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "DNS sorgu günlüğü temizlendi."})
+	})
+
 	return mux
 }
 

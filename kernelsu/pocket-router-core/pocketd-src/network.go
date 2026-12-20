@@ -29,12 +29,13 @@ type DNSClientRule struct {
 	Server string `json:"server,omitempty"` // mode == "custom" iken IPv4
 }
 
-// DNSConfig, hotspot genelindeki DNS yönlendirmesini ve DoT/IPv6 korumasını tutar.
+// DNSConfig, hotspot genelindeki DNS yönlendirmesini, yerel filtreyi ve DoT/IPv6 korumasını tutar.
 type DNSConfig struct {
 	Enabled bool            `json:"enabled"`
 	Server  string          `json:"server,omitempty"`
 	Enforce bool            `json:"enforce"`
 	Clients []DNSClientRule `json:"clients,omitempty"`
+	Filter  DNSFilterConfig `json:"filter,omitempty"`
 }
 
 // FirewallConfig, istemci izolasyonu ve temel güvenlik duvarı ayarlarıdır.
@@ -62,6 +63,9 @@ type networkRuntimeStatus struct {
 	Interface              string             `json:"interface"`
 	DNSApplied             bool               `json:"dnsApplied"`
 	DNSEnforceApplied      bool               `json:"dnsEnforceApplied"`
+	DNSFilterActive        bool               `json:"dnsFilterActive"`
+	DNSFilterPort          int                `json:"dnsFilterPort,omitempty"`
+	DNSFilterRulesCount    int                `json:"dnsFilterRulesCount"`
 	IsolationApplied       bool               `json:"isolationApplied"`
 	RouterGuardApplied     bool               `json:"routerGuardApplied"`
 	IPv6BlockedApplied     bool               `json:"ipv6BlockedApplied"`
@@ -140,6 +144,11 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 	if out.DNS.Enabled && out.DNS.Server == "" {
 		return NetworkConfig{}, fmt.Errorf("enabled DNS policy requires a valid IPv4 server")
 	}
+	filterCfg, err := normalizeDNSFilterConfig(cfg.DNS.Filter)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.DNS.Filter = filterCfg
 
 	seenMAC := map[string]struct{}{}
 	for _, entry := range cfg.DNS.Clients {
@@ -461,8 +470,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 			bypassMACs = append(bypassMACs, client.MAC)
 		}
 	}
-	wantDNS := (cfg.DNS.Enabled && cfg.DNS.Server != "") || hasCustomDNS
-	wantGuard := cfg.DNS.Enabled && cfg.DNS.Enforce && cfg.DNS.Server != ""
+	wantDNS := (cfg.DNS.Enabled && cfg.DNS.Server != "") || cfg.DNS.Filter.Enabled || hasCustomDNS
+	wantGuard := cfg.DNS.Enforce && ((cfg.DNS.Enabled && cfg.DNS.Server != "") || cfg.DNS.Filter.Enabled)
 	wantFwdV4 := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
 	wantFwdV6 := wantFwdV4 || cfg.Firewall.BlockIPv6
 	wantInput := cfg.Firewall.BlockRouterAccess
@@ -501,6 +510,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	status.DHCPLeases = leases
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
+		if e.dnsProxy != nil && !cfg.DNS.Filter.Enabled {
+			e.dnsProxy.Stop()
+		}
 		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
@@ -510,13 +522,32 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 
 	cidr := ""
-	if cfg.Firewall.ClientIsolation {
+	hotspotIP := ""
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled {
 		cidr = e.discoverHotspotCIDR(ctx, hotspotInterface)
 	}
+	if cfg.DNS.Filter.Enabled {
+		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
+			for _, field := range strings.Fields(out) {
+				if strings.Contains(field, "/") {
+					if ip, _, perr := net.ParseCIDR(field); perr == nil && ip.To4() != nil {
+						hotspotIP = ip.To4().String()
+						break
+					}
+				}
+			}
+		}
+	}
 	var macToIP map[string]string
+	ipToMAC := map[string]string{}
 	var clientIPSig []string
-	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC {
+	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC || cfg.DNS.Filter.Enabled {
 		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
+		for mac, ip := range macToIP {
+			if ip != "" && mac != "" {
+				ipToMAC[ip] = strings.ToLower(mac)
+			}
+		}
 		for _, client := range cfg.QoS.Clients {
 			clientIPSig = append(clientIPSig, "q:"+client.MAC+"="+macToIP[client.MAC])
 		}
@@ -528,6 +559,16 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 				clientIPSig = append(clientIPSig, "pf:"+pf.TargetMAC+"="+macToIP[pf.TargetMAC])
 			}
 		}
+	}
+	for _, l := range leases {
+		if l.IPv4 != "" && l.MAC != "" {
+			if _, exists := ipToMAC[l.IPv4]; !exists {
+				ipToMAC[l.IPv4] = strings.ToLower(l.MAC)
+			}
+		}
+	}
+	if e.dnsProxy != nil && cfg.DNS.Filter.Enabled {
+		e.dnsProxy.UpdateClientMap(ipToMAC)
 	}
 	var wanSig []string
 	for _, w := range availableWANs {
@@ -547,6 +588,20 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 
 	var errs []string
 
+	// 0) Yerel DNS proxy / reklam engelleyici (0.0.0.0:5354)
+	if e.dnsProxy != nil {
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotIP, ipToMAC)
+		if dnsErr != nil {
+			errs = append(errs, "DNSProxy: "+dnsErr.Error())
+		} else {
+			status.DNSFilterActive = dnsRunning
+			if dnsRunning {
+				status.DNSFilterPort = localDNSPort
+			}
+			status.DNSFilterRulesCount = rulesCount
+		}
+	}
+
 	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
 	if wantDNS {
 		var rules [][]string
@@ -563,7 +618,13 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 				)
 			}
 		}
-		if cfg.DNS.Enabled && cfg.DNS.Server != "" {
+		if cfg.DNS.Filter.Enabled {
+			p := strconv.Itoa(localDNSPort)
+			rules = append(rules,
+				[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
+				[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
+			)
+		} else if cfg.DNS.Enabled && cfg.DNS.Server != "" {
 			rules = append(rules,
 				[]string{"-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
 				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
@@ -682,6 +743,13 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 			{"-p", "udp", "--dport", "546:547", "-j", "ACCEPT"},
 			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
 			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
+		}
+		if cfg.DNS.Filter.Enabled {
+			dp := strconv.Itoa(localDNSPort)
+			v4Rules = append(v4Rules,
+				[]string{"-p", "udp", "--dport", dp, "-j", "ACCEPT"},
+				[]string{"-p", "tcp", "--dport", dp, "-j", "ACCEPT"},
+			)
 		}
 		if cfg.Firewall.AllowWebPanel {
 			wp := strconv.Itoa(cfg.Firewall.WebPanelPort)

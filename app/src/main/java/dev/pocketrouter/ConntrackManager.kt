@@ -82,7 +82,7 @@ object ConntrackManager {
         val error: String? = null,
     )
 
-    private fun readToken(forceRefresh: Boolean = false): String? {
+    internal fun readToken(forceRefresh: Boolean = false): String? {
         if (!forceRefresh) {
             cachedToken?.takeIf { it.isNotBlank() }?.let { return it }
         }
