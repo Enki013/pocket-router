@@ -101,10 +101,11 @@ func (e *Engine) runOnce(ctx context.Context) {
 		logf("create clients directory: %v", err)
 		return
 	}
-	hotspotInterface := e.discoverHotspotInterface(ctx)
+	hotspotInterface, tetheringOutput := e.discoverHotspotState(ctx)
 	e.syncTTL(ctx, hotspotInterface)
 	e.syncNetworkPolicy(ctx, hotspotInterface)
 	dt := e.now(ctx)
+	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
 	profiles, err := filepath.Glob(filepath.Join(e.base, "clients", "*.conf"))
 	if err != nil {
 		logf("list client profiles: %v", err)
@@ -119,19 +120,24 @@ func (e *Engine) runOnce(ctx context.Context) {
 	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles, dt)
 }
 
-func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
+func (e *Engine) discoverHotspotState(ctx context.Context) (string, string) {
 	output, err := e.run(ctx, "dumpsys", "tethering")
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	iface := tetheredInterfacePattern.FindStringSubmatch(output)
 	if len(iface) != 2 || !ifacePattern.MatchString(iface[1]) {
-		return ""
+		return "", output
 	}
 	if _, err := e.run(ctx, "ip", "link", "show", "dev", iface[1]); err != nil {
-		return ""
+		return "", output
 	}
-	return iface[1]
+	return iface[1], output
+}
+
+func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
+	iface, _ := e.discoverHotspotState(ctx)
+	return iface
 }
 
 func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime) {
