@@ -141,6 +141,59 @@ object NetworkPolicyManager {
             })
     }
 
+    enum class VpnMode(val key: String, val label: String) {
+        ALL("all", "Tüm hotspot cihazları"),
+        SELECTED("selected", "Yalnızca seçili cihazlar");
+
+        companion object {
+            fun fromKey(key: String?): VpnMode = entries.firstOrNull { it.key == key } ?: ALL
+        }
+    }
+
+    enum class VpnClientAction(val key: String, val label: String) {
+        INHERIT("inherit", "Genel ayarı izle"),
+        VPN("vpn", "VPN'den geçir"),
+        BYPASS("bypass", "VPN'den muaf");
+
+        companion object {
+            fun fromKey(key: String?): VpnClientAction = entries.firstOrNull { it.key == key } ?: INHERIT
+        }
+    }
+
+    data class VpnClientOverride(
+        val mac: String,
+        val action: VpnClientAction = VpnClientAction.INHERIT,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac.lowercase())
+            .put("action", action.key)
+    }
+
+    data class VpnPolicy(
+        val enabled: Boolean = false,
+        val interfaceName: String = "",
+        val mode: VpnMode = VpnMode.ALL,
+        val killSwitch: Boolean = false,
+        val clients: List<VpnClientOverride> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && interfaceName.isBlank() && !killSwitch && clients.isEmpty()
+
+        fun clientAction(mac: String): VpnClientAction {
+            val normalized = mac.lowercase()
+            return clients.firstOrNull { it.mac.equals(normalized, ignoreCase = true) }?.action ?: VpnClientAction.INHERIT
+        }
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("interface", interfaceName.trim())
+            .put("mode", mode.key)
+            .put("killSwitch", killSwitch)
+            .put("clients", JSONArray().apply {
+                clients.filter { it.action != VpnClientAction.INHERIT }.forEach { put(it.toJson()) }
+            })
+    }
+
     data class NetworkStatus(
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
@@ -152,6 +205,11 @@ object NetworkPolicyManager {
         val qosProfile: String? = null,
         val qosFairQueueApplied: Boolean = false,
         val qosClientsCount: Int = 0,
+        val vpnApplied: Boolean = false,
+        val vpnInterface: String? = null,
+        val vpnAvailableInterfaces: List<String> = emptyList(),
+        val vpnKillSwitchActive: Boolean = false,
+        val vpnClientsCount: Int = 0,
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -160,14 +218,16 @@ object NetworkPolicyManager {
         val dns: DnsPolicy = DnsPolicy(),
         val firewall: FirewallPolicy = FirewallPolicy(),
         val qos: QosPolicy = QosPolicy(),
+        val vpn: VpnPolicy = VpnPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
-        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault
+        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
             .put("firewall", firewall.toJson())
             .put("qos", qos.toJson())
+            .put("vpn", vpn.toJson())
     }
 
     fun isValidDnsIpv4(raw: String): Boolean {
@@ -252,11 +312,39 @@ object NetworkPolicyManager {
             fairQueue = qosJson.optBoolean("fairQueue", true),
             clients = qosClients.distinctBy { it.mac }.sortedBy { it.mac },
         )
-        return NetworkState(dns = dns, firewall = firewall, qos = qos)
+
+        val vpnJson = json.optJSONObject("vpn") ?: JSONObject()
+        val vpnClients = mutableListOf<VpnClientOverride>()
+        val vpnClientsArray = vpnJson.optJSONArray("clients")
+        if (vpnClientsArray != null) {
+            for (i in 0 until vpnClientsArray.length()) {
+                val item = vpnClientsArray.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").lowercase()
+                if (!macPattern.matches(mac)) continue
+                val action = VpnClientAction.fromKey(item.optString("action"))
+                if (action == VpnClientAction.INHERIT) continue
+                vpnClients += VpnClientOverride(mac, action)
+            }
+        }
+        val vpn = VpnPolicy(
+            enabled = vpnJson.optBoolean("enabled", false),
+            interfaceName = vpnJson.optString("interface", "").trim(),
+            mode = VpnMode.fromKey(vpnJson.optString("mode", "all")),
+            killSwitch = vpnJson.optBoolean("killSwitch", false),
+            clients = vpnClients.distinctBy { it.mac }.sortedBy { it.mac },
+        )
+        return NetworkState(dns = dns, firewall = firewall, qos = qos, vpn = vpn)
     }
 
     private fun parseStatus(json: JSONObject?): NetworkStatus {
         if (json == null) return NetworkStatus()
+        val availVpns = mutableListOf<String>()
+        json.optJSONArray("vpnAvailableInterfaces")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val iface = arr.optString(i).trim()
+                if (iface.isNotEmpty()) availVpns += iface
+            }
+        }
         return NetworkStatus(
             interfaceName = json.optString("interface"),
             dnsApplied = json.optBoolean("dnsApplied", false),
@@ -268,6 +356,11 @@ object NetworkPolicyManager {
             qosProfile = json.optString("qosProfile").takeIf(String::isNotBlank),
             qosFairQueueApplied = json.optBoolean("qosFairQueueApplied", false),
             qosClientsCount = json.optInt("qosClientsCount", 0),
+            vpnApplied = json.optBoolean("vpnApplied", false),
+            vpnInterface = json.optString("vpnInterface").takeIf(String::isNotBlank),
+            vpnAvailableInterfaces = availVpns,
+            vpnKillSwitchActive = json.optBoolean("vpnKillSwitchActive", false),
+            vpnClientsCount = json.optInt("vpnClientsCount", 0),
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -296,6 +389,7 @@ object NetworkPolicyManager {
         dns: DnsPolicy,
         firewall: FirewallPolicy,
         qos: QosPolicy = QosPolicy(),
+        vpn: VpnPolicy = VpnPolicy(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -323,6 +417,15 @@ object NetworkPolicyManager {
             if (!macPattern.matches(mac) || entry.priority == QosPriority.NORMAL) return@mapNotNull null
             QosClientOverride(mac, entry.priority)
         }.distinctBy { it.mac }.sortedBy { it.mac }
+        val cleanedVpnIface = vpn.interfaceName.trim()
+        if (cleanedVpnIface.isNotEmpty() && !cleanedVpnIface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
+            return@withContext RateLimitResult(false, "Geçersiz VPN arayüz adı.")
+        }
+        val cleanedVpnClients = vpn.clients.mapNotNull { entry ->
+            val mac = entry.mac.lowercase()
+            if (!macPattern.matches(mac) || entry.action == VpnClientAction.INHERIT) return@mapNotNull null
+            VpnClientOverride(mac, entry.action)
+        }.distinctBy { it.mac }.sortedBy { it.mac }
         if (firewall.webPanelPort !in 1024..65535) {
             return@withContext RateLimitResult(false, "Web paneli portu 1024–65535 arasında olmalı.")
         }
@@ -333,6 +436,7 @@ object NetworkPolicyManager {
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
             qos = qos.copy(clients = cleanedQosClients),
+            vpn = vpn.copy(interfaceName = cleanedVpnIface, clients = cleanedVpnClients),
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -363,7 +467,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -377,8 +481,22 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated))
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
+    }
+
+    suspend fun setClientVpn(macAddress: String, action: VpnClientAction): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase()
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val current = read() ?: NetworkState()
+        val remaining = current.vpn.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
+        val updated = if (action == VpnClientAction.INHERIT) {
+            remaining
+        } else {
+            remaining + VpnClientOverride(mac, action)
+        }
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated))
+        if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
     }
 
     /**
