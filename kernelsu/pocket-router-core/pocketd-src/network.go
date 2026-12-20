@@ -51,21 +51,27 @@ type NetworkConfig struct {
 	DNS      DNSConfig      `json:"dns"`
 	Firewall FirewallConfig `json:"firewall"`
 	QoS      QoSConfig      `json:"qos"`
+	VPN      VPNConfig      `json:"vpn"`
 }
 
 type networkRuntimeStatus struct {
-	Interface           string `json:"interface"`
-	DNSApplied          bool   `json:"dnsApplied"`
-	DNSEnforceApplied   bool   `json:"dnsEnforceApplied"`
-	IsolationApplied    bool   `json:"isolationApplied"`
-	RouterGuardApplied  bool   `json:"routerGuardApplied"`
-	BlockedPortsCount   int    `json:"blockedPortsCount"`
-	QoSApplied          bool   `json:"qosApplied"`
-	QoSProfile          string `json:"qosProfile,omitempty"`
-	QoSFairQueueApplied bool   `json:"qosFairQueueApplied"`
-	QoSClientsCount     int    `json:"qosClientsCount"`
-	LastError           string `json:"lastError,omitempty"`
-	LastSyncAtMillis    int64  `json:"lastSyncAtMillis"`
+	Interface              string   `json:"interface"`
+	DNSApplied             bool     `json:"dnsApplied"`
+	DNSEnforceApplied      bool     `json:"dnsEnforceApplied"`
+	IsolationApplied       bool     `json:"isolationApplied"`
+	RouterGuardApplied     bool     `json:"routerGuardApplied"`
+	BlockedPortsCount      int      `json:"blockedPortsCount"`
+	QoSApplied             bool     `json:"qosApplied"`
+	QoSProfile             string   `json:"qosProfile,omitempty"`
+	QoSFairQueueApplied    bool     `json:"qosFairQueueApplied"`
+	QoSClientsCount        int      `json:"qosClientsCount"`
+	VPNApplied             bool     `json:"vpnApplied"`
+	VPNInterface           string   `json:"vpnInterface,omitempty"`
+	VPNAvailableInterfaces []string `json:"vpnAvailableInterfaces,omitempty"`
+	VPNKillSwitchActive    bool     `json:"vpnKillSwitchActive"`
+	VPNClientsCount        int      `json:"vpnClientsCount"`
+	LastError              string   `json:"lastError,omitempty"`
+	LastSyncAtMillis       int64    `json:"lastSyncAtMillis"`
 }
 
 func defaultNetworkConfig() NetworkConfig {
@@ -75,6 +81,7 @@ func defaultNetworkConfig() NetworkConfig {
 			WebPanelPort:  defaultPanelPort,
 		},
 		QoS: defaultQoSConfig(),
+		VPN: defaultVPNConfig(),
 	}
 }
 
@@ -174,6 +181,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.QoS = qos
+
+	vpn, err := normalizeVPNConfig(cfg.VPN)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.VPN = vpn
 
 	return out, nil
 }
@@ -320,7 +333,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -353,6 +366,12 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if wantVPNFwd {
+		out, err := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+		if err != nil || !strings.Contains(out, "-j "+vpnForwardChain) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -366,6 +385,7 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
 	e.removeChain(ctx, "iptables", "mangle", qosChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
+	e.clearVPNRouting(ctx)
 }
 
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string) {
@@ -393,9 +413,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	wantInput := cfg.Firewall.BlockRouterAccess
 	wantQoS := cfg.QoS.Enabled || len(cfg.QoS.Clients) > 0
 	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
+	wantVPN := cfg.VPN.Enabled
+	availableVPNs := e.discoverVPNInterfaces(ctx)
+	status.VPNAvailableInterfaces = availableVPNs
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
-		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS {
+		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS && !wantVPN {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
 		}
@@ -408,16 +431,20 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		cidr = e.discoverHotspotCIDR(ctx, hotspotInterface)
 	}
 	var macToIP map[string]string
-	var qosIPSig []string
-	if len(cfg.QoS.Clients) > 0 {
+	var clientIPSig []string
+	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) {
 		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
 		for _, client := range cfg.QoS.Clients {
-			qosIPSig = append(qosIPSig, client.MAC+"="+macToIP[client.MAC])
+			clientIPSig = append(clientIPSig, "q:"+client.MAC+"="+macToIP[client.MAC])
+		}
+		for _, client := range cfg.VPN.Clients {
+			clientIPSig = append(clientIPSig, "v:"+client.MAC+"="+macToIP[client.MAC])
 		}
 	}
+	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s", hotspotInterface, cidr, strings.Join(qosIPSig, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS) {
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s", hotspotInterface, cidr, strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd) {
 		return
 	}
 
@@ -587,6 +614,17 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		}
 	} else {
 		status.QoSFairQueueApplied = fqApplied
+	}
+
+	// 6) VPN tünel yönlendirme (PR_VPN_FWD, PR_VPN_NAT, ip rule + table 190)
+	vpnApplied, vpnIface, vpnKillSwitch, vpnErr := e.syncVPNPolicy(ctx, hotspotInterface, cfg.VPN, macToIP, availableVPNs)
+	if vpnErr != nil {
+		errs = append(errs, vpnErr.Error())
+	} else {
+		status.VPNApplied = vpnApplied
+		status.VPNInterface = vpnIface
+		status.VPNKillSwitchActive = vpnKillSwitch
+		status.VPNClientsCount = len(cfg.VPN.Clients)
 	}
 
 	if len(errs) > 0 {

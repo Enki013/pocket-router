@@ -61,7 +61,20 @@ for TOOL in iptables ip6tables; do
   cleanup_chain "$TOOL" mangle PR_TTL_CLIENTS_V4 POSTROUTING
   cleanup_chain "$TOOL" mangle PR_TTL_CLIENTS_V6 POSTROUTING
   cleanup_chain "$TOOL" mangle PR_QOS FORWARD
+  cleanup_chain "$TOOL" filter PR_VPN_FWD FORWARD
+  cleanup_chain "$TOOL" nat PR_VPN_NAT POSTROUTING
 done
+
+if command -v ip >/dev/null 2>&1; then
+  for PREF in 20490 20500; do
+    I=0
+    while [ "$I" -lt 16 ] && ip -4 rule show 2>/dev/null | grep -q "^${PREF}:"; do
+      ip -4 rule del pref "$PREF" 2>/dev/null || break
+      I=$((I + 1))
+    done
+  done
+  ip -4 route flush table 190 2>/dev/null || true
+fi
 
 if command -v tc >/dev/null 2>&1; then
   for IFACE in ap0 wlan1 wlan2 swlan0 softap0; do
