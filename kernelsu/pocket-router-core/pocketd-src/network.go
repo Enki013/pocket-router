@@ -48,11 +48,13 @@ type FirewallConfig struct {
 
 // NetworkConfig, `/data/adb/pocket-router/network.json` dosyasının şemasıdır.
 type NetworkConfig struct {
-	DNS      DNSConfig      `json:"dns"`
-	Firewall FirewallConfig `json:"firewall"`
-	QoS      QoSConfig      `json:"qos"`
-	VPN      VPNConfig      `json:"vpn"`
-	WAN      WANConfig      `json:"wan"`
+	DNS          DNSConfig         `json:"dns"`
+	Firewall     FirewallConfig    `json:"firewall"`
+	QoS          QoSConfig         `json:"qos"`
+	VPN          VPNConfig         `json:"vpn"`
+	WAN          WANConfig         `json:"wan"`
+	PortForwards []PortForwardRule `json:"portForwards,omitempty"`
+	StaticRoutes []StaticRouteRule `json:"staticRoutes,omitempty"`
 }
 
 type networkRuntimeStatus struct {
@@ -76,6 +78,9 @@ type networkRuntimeStatus struct {
 	WANInterface           string             `json:"wanInterface,omitempty"`
 	WANDefaultInterface    string             `json:"wanDefaultInterface,omitempty"`
 	WANAvailable           []WANInterfaceInfo `json:"wanAvailable,omitempty"`
+	PortForwardsApplied    int                `json:"portForwardsApplied"`
+	StaticRoutesApplied    int                `json:"staticRoutesApplied"`
+	DHCPLeases             []DHCPLeaseInfo    `json:"dhcpLeases,omitempty"`
 	LastError              string             `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
@@ -200,6 +205,18 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.WAN = wan
+
+	pf, err := normalizePortForwards(cfg.PortForwards)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.PortForwards = pf
+
+	sr, err := normalizeStaticRoutes(cfg.StaticRoutes)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.StaticRoutes = sr
 
 	return out, nil
 }
@@ -346,7 +363,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -391,6 +408,12 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if wantPortFwd {
+		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
+		if err != nil || !strings.Contains(out, "-j "+portFwdNATChain) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -406,6 +429,8 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
 	e.clearVPNRouting(ctx)
 	e.clearWANRouting(ctx)
+	e.clearPortForwards(ctx)
+	e.clearStaticRoutes(ctx)
 }
 
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string) {
@@ -435,6 +460,23 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
 	wantVPN := cfg.VPN.Enabled
 	wantWAN := cfg.WAN.Mode != "" && cfg.WAN.Mode != "auto"
+	wantPF := false
+	wantPFMAC := false
+	for _, pf := range cfg.PortForwards {
+		if pf.Enabled {
+			wantPF = true
+			if pf.TargetMAC != "" {
+				wantPFMAC = true
+			}
+		}
+	}
+	wantSR := false
+	for _, sr := range cfg.StaticRoutes {
+		if sr.Enabled {
+			wantSR = true
+			break
+		}
+	}
 	availableVPNs := e.discoverVPNInterfaces(ctx)
 	status.VPNAvailableInterfaces = availableVPNs
 	availableWANs := e.discoverWANInterfaces(ctx, hotspotInterface)
@@ -445,9 +487,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	status.WANAvailable = availableWANs
 	status.WANDefaultInterface = defaultUpstream
 	status.WANMode = cfg.WAN.Mode
+	leases := e.discoverDHCPLeases(ctx)
+	status.DHCPLeases = leases
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
-		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS && !wantVPN && !wantWAN {
+		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
 		}
@@ -461,7 +505,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 	var macToIP map[string]string
 	var clientIPSig []string
-	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) {
+	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC {
 		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
 		for _, client := range cfg.QoS.Clients {
 			clientIPSig = append(clientIPSig, "q:"+client.MAC+"="+macToIP[client.MAC])
@@ -469,16 +513,25 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		for _, client := range cfg.VPN.Clients {
 			clientIPSig = append(clientIPSig, "v:"+client.MAC+"="+macToIP[client.MAC])
 		}
+		for _, pf := range cfg.PortForwards {
+			if pf.Enabled && pf.TargetMAC != "" {
+				clientIPSig = append(clientIPSig, "pf:"+pf.TargetMAC+"="+macToIP[pf.TargetMAC])
+			}
+		}
 	}
 	var wanSig []string
 	for _, w := range availableWANs {
 		wanSig = append(wanSig, w.Name+"="+w.IPv4+":"+strconv.FormatBool(w.HasDefaultRoute))
 	}
+	var leaseSig []string
+	for _, l := range leases {
+		leaseSig = append(leaseSig, l.MAC+"="+l.IPv4+":"+l.Hostname)
+	}
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	wantWANFwd := wantWAN && (selectWANTarget(cfg.WAN, availableWANs, defaultUpstream) != "" || !cfg.WAN.FallbackToAuto)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd) {
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
 		return
 	}
 
@@ -668,6 +721,21 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	} else {
 		status.WANApplied = wanApplied
 		status.WANInterface = wanIface
+	}
+
+	// 8) Port yönlendirme (PR_PF_DNAT, PR_PF_FWD) ve statik rotalar (table 192, pref 20400)
+	pfApplied, pfErr := e.syncPortForwards(ctx, hotspotInterface, cfg.PortForwards, macToIP)
+	if pfErr != nil {
+		errs = append(errs, pfErr.Error())
+	} else {
+		status.PortForwardsApplied = pfApplied
+	}
+
+	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, cfg.StaticRoutes)
+	if srErr != nil {
+		errs = append(errs, srErr.Error())
+	} else {
+		status.StaticRoutesApplied = srApplied
 	}
 
 	if len(errs) > 0 {
