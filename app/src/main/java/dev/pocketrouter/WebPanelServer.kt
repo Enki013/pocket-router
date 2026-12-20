@@ -201,6 +201,14 @@ class WebPanelServer(
                     handleNetworkPolicy(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/network/port-forwards" -> {
+                    handlePortForwards(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/network/static-routes" -> {
+                    handleStaticRoutes(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/dns/test" -> {
                     handleDnsTest(out, request.body)
                 }
@@ -524,6 +532,8 @@ class WebPanelServer(
                 .put("qos", net.qos.toJson())
                 .put("vpn", net.vpn.toJson())
                 .put("wan", net.wan.toJson())
+                .put("portForwards", JSONArray().apply { net.portForwards.forEach { put(it.toJson()) } })
+                .put("staticRoutes", JSONArray().apply { net.staticRoutes.forEach { put(it.toJson()) } })
                 .put(
                     "status",
                     JSONObject()
@@ -547,6 +557,9 @@ class WebPanelServer(
                         .put("wanInterface", net.status.wanInterface ?: JSONObject.NULL)
                         .put("wanDefaultInterface", net.status.wanDefaultInterface ?: JSONObject.NULL)
                         .put("wanAvailable", JSONArray().apply { net.status.wanAvailable.forEach { put(it.toJson()) } })
+                        .put("portForwardsApplied", net.status.portForwardsApplied)
+                        .put("staticRoutesApplied", net.status.staticRoutesApplied)
+                        .put("dhcpLeases", JSONArray().apply { net.status.dhcpLeases.forEach { put(it.toJson()) } })
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -1018,7 +1031,37 @@ class WebPanelServer(
         } else {
             current.wan
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan)
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handlePortForwards(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val rules = NetworkPolicyManager.parsePortForwards(json.optJSONArray("rules"))
+        val result = NetworkPolicyManager.savePortForwards(rules)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleStaticRoutes(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val rules = NetworkPolicyManager.parseStaticRoutes(json.optJSONArray("rules"))
+        val result = NetworkPolicyManager.saveStaticRoutes(rules)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1599,6 +1642,41 @@ function saveClientVpn(mac){
     action:g('m_vpn_a').value
   },'Cihaz VPN politikası kaydedildi');
 }
+function addPortForward(){
+  const list=[...(S.data?.network?.portForwards||[])];
+  const ext=+g('pf_ext').value||0;
+  const tgt=+g('pf_tgt').value||ext;
+  const targetMac=g('pf_mac').value;
+  const targetIp=g('pf_ip').value.trim();
+  if(!ext||(!targetMac&&!targetIp)){toast('Dış port ve hedef MAC veya IP gerekli',true);return}
+  list.push({enabled:true,name:g('pf_name').value.trim(),protocol:g('pf_proto').value,externalPort:ext,targetMac,targetIp,targetPort:tgt,sourceInterface:g('pf_src').value.trim()});
+  act('/api/network/port-forwards',{rules:list},'Port yönlendirme eklendi');
+}
+function togglePortForward(idx){
+  const list=[...(S.data?.network?.portForwards||[])].map((r,i)=>i===idx?{...r,enabled:!r.enabled}:r);
+  act('/api/network/port-forwards',{rules:list},'Kural güncellendi');
+}
+function removePortForward(idx){
+  const list=[...(S.data?.network?.portForwards||[])].filter((_,i)=>i!==idx);
+  act('/api/network/port-forwards',{rules:list},'Kural silindi');
+}
+function addStaticRoute(){
+  const list=[...(S.data?.network?.staticRoutes||[])];
+  const destination=g('sr_dest').value.trim();
+  const gateway=g('sr_gw').value.trim();
+  const iface=g('sr_if').value.trim();
+  if(!destination||(!gateway&&!iface)){toast('Hedef CIDR ve ağ geçidi veya arayüz gerekli',true);return}
+  list.push({enabled:true,name:g('sr_name').value.trim(),destination,gateway,interface:iface});
+  act('/api/network/static-routes',{rules:list},'Statik rota eklendi');
+}
+function toggleStaticRoute(idx){
+  const list=[...(S.data?.network?.staticRoutes||[])].map((r,i)=>i===idx?{...r,enabled:!r.enabled}:r);
+  act('/api/network/static-routes',{rules:list},'Rota güncellendi');
+}
+function removeStaticRoute(idx){
+  const list=[...(S.data?.network?.staticRoutes||[])].filter((_,i)=>i!==idx);
+  act('/api/network/static-routes',{rules:list},'Rota silindi');
+}
 function restoreBackup(){
   const input=g('bk_file');
   const file=input&&input.files&&input.files[0];
@@ -1974,6 +2052,67 @@ function render(){
         <input id="fw_ports" value="${'$'}{esc((net.firewall.blockedPorts||[]).join(', '))}" placeholder="Örn: 445, 3389">
       </div>
       <div class="row"><button onclick="saveNetwork()">Ağ ve Güvenlik Duvarını Kaydet</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Port Yönlendirme (DNAT)</h2><div class="mut">Dış portları MAC veya IPv4 hedefli LAN cihazına yönlendirir. Not: Mobil operatör CGNAT arkasında çalışmayabilir.</div></div>
+        <span class="pill ${'$'}{ns.portForwardsApplied>0?'ok':''}">${'$'}{ns.portForwardsApplied||0} aktif</span>
+      </div>
+      ${'$'}{(net.portForwards||[]).map((r,i)=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(r.name||r.protocol.toUpperCase())}</strong> · ${'$'}{esc(r.protocol.toUpperCase())} ${'$'}{r.externalPort} → ${'$'}{esc(r.targetMac||r.targetIp)}:${'$'}{r.targetPort}</span>
+        <span class="row">
+          <button class="chip ${'$'}{r.enabled?'active':''}" onclick="togglePortForward(${'$'}{i})">${'$'}{r.enabled?'Açık':'Kapalı'}</button>
+          <button class="danger sm-btn" onclick="removePortForward(${'$'}{i})">Sil</button>
+        </span>
+      </div>`).join('')||`<div class="mut sm">Henüz port yönlendirme kuralı yok.</div>`}
+      <div class="divider"></div>
+      <div class="grid">
+        <input id="pf_name" placeholder="Kural adı (örn: Web)">
+        <select id="pf_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option></select>
+        <input id="pf_ext" type="number" min="1" max="65535" placeholder="Dış port">
+        <input id="pf_tgt" type="number" min="1" max="65535" placeholder="Hedef port">
+        <select id="pf_mac"><option value="">MAC seç (önerilen)</option>${'$'}{clients.map(c=>`<option value="${'$'}{esc(c.mac)}">${'$'}{esc(c.displayName)} (${'$'}{esc(c.mac)})</option>`).join('')}</select>
+        <input id="pf_ip" placeholder="veya Hedef IPv4">
+        <input id="pf_src" placeholder="Kaynak arayüz (opsiyonel)">
+      </div>
+      <div class="row"><button class="tonal" onclick="addPortForward()">Kural Ekle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Statik Rotalar</h2><div class="mut">Hotspot alt ağından belirli CIDR hedefleri için özel yönlendirme tablosu (192)</div></div>
+        <span class="pill ${'$'}{ns.staticRoutesApplied>0?'ok':''}">${'$'}{ns.staticRoutesApplied||0} aktif</span>
+      </div>
+      ${'$'}{(net.staticRoutes||[]).map((r,i)=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(r.name||r.destination)}</strong> · ${'$'}{esc(r.destination)}${'$'}{r.gateway?' via '+esc(r.gateway):''}${'$'}{r.interface?' dev '+esc(r.interface):''}</span>
+        <span class="row">
+          <button class="chip ${'$'}{r.enabled?'active':''}" onclick="toggleStaticRoute(${'$'}{i})">${'$'}{r.enabled?'Açık':'Kapalı'}</button>
+          <button class="danger sm-btn" onclick="removeStaticRoute(${'$'}{i})">Sil</button>
+        </span>
+      </div>`).join('')||`<div class="mut sm">Henüz statik rota yok.</div>`}
+      <div class="divider"></div>
+      <div class="grid">
+        <input id="sr_name" placeholder="Rota adı (örn: Ofis)">
+        <input id="sr_dest" placeholder="CIDR (örn: 192.168.50.0/24)">
+        <input id="sr_gw" placeholder="Ağ geçidi IPv4 (opsiyonel)">
+        <input id="sr_if" placeholder="Arayüz (örn: tun0 / wlan0)">
+      </div>
+      <div class="row"><button class="tonal" onclick="addStaticRoute()">Rota Ekle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Aktif DHCP Kiraları</h2><div class="mut">Android network_stack tarafından dağıtılan güncel kiralar (salt okunur)</div></div>
+        <span class="pill">${'$'}{(ns.dhcpLeases||[]).length} kira</span>
+      </div>
+      ${'$'}{(ns.dhcpLeases||[]).map(l=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(l.hostname||l.mac)}</strong> · ${'$'}{esc(l.mac)}</span>
+        <span class="pill ok">${'$'}{esc(l.ipv4)}</span>
+      </div>`).join('')||`<div class="mut sm">Aktif DHCP kirası kaydı bulunamadı.</div>`}
     </div>
 
     ${'$'}{ttl&&ttl.capabilities?`

@@ -1034,7 +1034,42 @@ private fun PocketRouterApp() {
                 onSaveNetworkPolicy = { dns, firewall, qos, vpn, wan ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
-                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos, vpn, wan)
+                        val current = networkState ?: NetworkPolicyManager.NetworkState()
+                        val result = NetworkPolicyManager.save(
+                            dns,
+                            firewall.copy(webPanelPort = webPanelStatus.port),
+                            qos,
+                            vpn,
+                            wan,
+                            current.portForwards,
+                            current.staticRoutes,
+                        )
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSavePortForwards = { rules ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.savePortForwards(rules)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveStaticRoutes = { rules ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveStaticRoutes(rules)
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
@@ -2497,6 +2532,8 @@ private fun SystemScreen(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
+    onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2565,6 +2602,8 @@ private fun SystemScreen(
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
+                onSavePortForwards = onSavePortForwards,
+                onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
                 onOpenHotspotSettings = onOpenHotspotSettings,
                 coreModule = coreModule,
@@ -2605,6 +2644,8 @@ private fun SystemMainContent(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
+    onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2974,6 +3015,24 @@ private fun SystemMainContent(
                 )
             },
         )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Port yönlendirme (DNAT)")
+        PortForwardSection(
+            networkState = networkState,
+            knownMacs = deviceNames.ifEmpty { clientStates.mapNotNull { it.value.macAddress?.let { m -> m to m } }.toMap() },
+            isApplying = isApplyingNetwork,
+            onSave = onSavePortForwards,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Statik rotalar")
+        StaticRoutesSection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = onSaveStaticRoutes,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Aktif DHCP kiraları")
+        DhcpLeasesSection(leases = networkState?.status?.dhcpLeases.orEmpty())
         Spacer(Modifier.height(18.dp))
         SectionLabel("Ayar yedekleme")
         BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)
@@ -4714,6 +4773,219 @@ private fun WanPolicySection(
                 enabled = !isApplying && (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "WAN politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortForwardSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    knownMacs: Map<String, String>,
+    isApplying: Boolean,
+    onSave: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
+) {
+    val rules = networkState?.portForwards.orEmpty()
+    val applied = networkState?.status?.portForwardsApplied ?: 0
+    var name by remember { mutableStateOf("") }
+    var proto by remember { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
+    var extPortText by remember { mutableStateOf("") }
+    var tgtPortText by remember { mutableStateOf("") }
+    var targetMac by remember { mutableStateOf("") }
+    var targetIp by remember { mutableStateOf("") }
+
+    val extPort = extPortText.toIntOrNull()?.takeIf { it in 1..65535 }
+    val tgtPort = tgtPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: extPort
+    val canAdd = !isApplying && extPort != null && tgtPort != null &&
+        (targetMac.isNotBlank() || NetworkPolicyManager.isValidDnsIpv4(targetIp))
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Dış portları seçili cihaza (MAC veya IPv4) yönlendirir. Mobil operatör CGNAT arkasında çalışmayabilir. Aktif: $applied",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            rules.forEachIndexed { idx, rule ->
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                rule.name.ifBlank { rule.protocol.label },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "${rule.protocol.label} ${rule.externalPort} → ${rule.targetMac.ifBlank { rule.targetIp }}:${rule.targetPort}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = rule.enabled,
+                            onCheckedChange = { checked ->
+                                onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
+                            },
+                            enabled = !isApplying,
+                        )
+                        TextButton(
+                            onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
+                            enabled = !isApplying,
+                        ) { Text("Sil") }
+                    }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Kural adı (opsiyonel)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NetworkPolicyManager.PortForwardProtocol.entries.forEach { option ->
+                    FilterChip(selected = proto == option, onClick = { proto = option }, label = { Text(option.label) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = extPortText, onValueChange = { extPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Dış port") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Hedef port") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            if (knownMacs.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    knownMacs.entries.take(6).forEach { (mac, label) ->
+                        FilterChip(selected = targetMac == mac, onClick = { targetMac = if (targetMac == mac) "" else mac }, label = { Text(label.take(18)) })
+                    }
+                }
+            }
+            OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text("veya Hedef IPv4") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            FilledTonalButton(
+                onClick = {
+                    val newRule = NetworkPolicyManager.PortForwardRule(
+                        enabled = true,
+                        name = name.trim(),
+                        protocol = proto,
+                        externalPort = extPort!!,
+                        targetIp = if (targetMac.isBlank()) targetIp.trim() else "",
+                        targetMac = targetMac,
+                        targetPort = tgtPort!!,
+                    )
+                    onSave(rules + newRule)
+                    name = ""; extPortText = ""; tgtPortText = ""; targetIp = ""
+                },
+                enabled = canAdd,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Port yönlendirme ekle") }
+        }
+    }
+}
+
+@Composable
+private fun StaticRoutesSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
+) {
+    val rules = networkState?.staticRoutes.orEmpty()
+    val applied = networkState?.status?.staticRoutesApplied ?: 0
+    var name by remember { mutableStateOf("") }
+    var destination by remember { mutableStateOf("") }
+    var gateway by remember { mutableStateOf("") }
+    var iface by remember { mutableStateOf("") }
+
+    val canAdd = !isApplying && NetworkPolicyManager.isValidIpv4Cidr(destination) &&
+        (NetworkPolicyManager.isValidDnsIpv4(gateway) || iface.isNotBlank())
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Hotspot alt ağı için özel yönlendirme tablosu (192). Aktif: $applied",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            rules.forEachIndexed { idx, route ->
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(route.name.ifBlank { route.destination }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                buildString {
+                                    append(route.destination)
+                                    if (route.gateway.isNotBlank()) append(" via ${route.gateway}")
+                                    if (route.interfaceName.isNotBlank()) append(" dev ${route.interfaceName}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = route.enabled,
+                            onCheckedChange = { checked ->
+                                onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
+                            },
+                            enabled = !isApplying,
+                        )
+                        TextButton(
+                            onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
+                            enabled = !isApplying,
+                        ) { Text("Sil") }
+                    }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Rota adı (opsiyonel)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = destination, onValueChange = { destination = it.trim() }, label = { Text("Hedef CIDR (örn: 192.168.50.0/24)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = gateway, onValueChange = { gateway = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text("Ağ geçidi") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = iface, onValueChange = { iface = it.trim().take(15) }, label = { Text("Arayüz") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(rules + NetworkPolicyManager.StaticRouteRule(true, name.trim(), destination.trim(), gateway.trim(), iface.trim()))
+                    name = ""; destination = ""; gateway = ""; iface = ""
+                },
+                enabled = canAdd,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Statik rota ekle") }
+        }
+    }
+}
+
+@Composable
+private fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (leases.isEmpty()) {
+                Text(
+                    "Aktif DHCP kirası kaydı bulunamadı. Android network_stack yeni kira verdikçe burada görünür.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                leases.forEach { lease ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(lease.hostname.ifBlank { lease.mac }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(lease.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                lease.ipv4,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
