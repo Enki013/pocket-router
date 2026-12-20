@@ -40,7 +40,9 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +113,13 @@ internal fun SystemScreen(
     coreModule: CoreModuleStatus?,
     isRestartingCore: Boolean,
     onRestartCore: () -> Unit,
+    isClearingAllPolicies: Boolean,
+    onClearAllPolicies: () -> Unit,
+    auditEntries: List<AuditLogManager.AuditEntry>,
+    daemonEvents: List<UnknownClientManager.DaemonUnknownEvent>,
+    daemonErrTail: String,
+    onRefreshLogs: () -> Unit,
+    onClearAuditLog: () -> Unit,
     onScan: () -> Unit,
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
@@ -143,6 +153,11 @@ internal fun SystemScreen(
                 result = result,
                 isScanning = isScanning,
                 ttlState = ttlState,
+                auditEntries = auditEntries,
+                daemonEvents = daemonEvents,
+                daemonErrTail = daemonErrTail,
+                onRefreshLogs = onRefreshLogs,
+                onClearAuditLog = onClearAuditLog,
                 onScan = onScan,
                 onBack = { selectedDiagnosticsOpen = false },
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -181,6 +196,8 @@ internal fun SystemScreen(
                 coreModule = coreModule,
                 isRestartingCore = isRestartingCore,
                 onRestartCore = onRestartCore,
+                isClearingAllPolicies = isClearingAllPolicies,
+                onClearAllPolicies = onClearAllPolicies,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
                 scrollState = scrollState,
             )
@@ -224,9 +241,12 @@ private fun SystemMainContent(
     coreModule: CoreModuleStatus?,
     isRestartingCore: Boolean,
     onRestartCore: () -> Unit,
+    isClearingAllPolicies: Boolean,
+    onClearAllPolicies: () -> Unit,
     scrollState: ScrollState,
 ) {
     val context = LocalContext.current
+    var showClearAllDialog by remember { mutableStateOf(false) }
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
     var webPortDraft by remember(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
     val parsedWebPort = webPortDraft.toIntOrNull()?.takeIf { it in 1024..65535 }
@@ -628,6 +648,39 @@ private fun SystemMainContent(
         )
         Spacer(Modifier.height(18.dp))
 
+        SectionLabel("Acil kurtarma ve temizlik")
+        Card(
+            shape = MaterialTheme.shapes.largeIncreased,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Tüm kuralları kaldır",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    "Tüm cihaz hız/kota/engel kurallarını, ortak politikayı, TTL, DNS, güvenlik duvarı, QoS, VPN, WAN, port yönlendirme ve statik rotaları temizleyip hotspot'u varsayılan davranışa döndürür. Cihaz adları, web parolası ve kullanım geçmişi korunur.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .9f),
+                )
+                Button(
+                    onClick = { showClearAllDialog = true },
+                    enabled = !isClearingAllPolicies,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isClearingAllPolicies) "Kurallar temizleniyor…" else "Tüm kuralları kaldır")
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
         Card(
             onClick = onOpenDiagnostics,
             shape = MaterialTheme.shapes.largeIncreased,
@@ -643,14 +696,41 @@ private fun SystemMainContent(
                     Icon(Icons.AutoMirrored.Outlined.FactCheck, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Sistem tanılama", style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text("Ağ araçları, arayüzler ve komşu tablosu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Sistem tanılama ve günlükler", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text("Ağ araçları, arayüzler, komşu tablosu ve yerel işlem günlüğü", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(28.dp))
         }
+    }
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            title = { Text("Tüm kurallar kaldırılsın mı?") },
+            text = {
+                Text(
+                    "Bu işlem tüm cihaz hız/kota/engel profillerini ve Pocket Router ağ kurallarını temizler. Cihaz adları, web parolası ve kullanım geçmişi silinmez.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllDialog = false
+                        onClearAllPolicies()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Evet, temizle") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) { Text("Vazgeç") }
+            },
+        )
     }
 }
 
@@ -773,15 +853,22 @@ private fun SystemDiagnosticsScreen(
     result: RootScanResult?,
     isScanning: Boolean,
     ttlState: TtlState?,
+    auditEntries: List<AuditLogManager.AuditEntry>,
+    daemonEvents: List<UnknownClientManager.DaemonUnknownEvent>,
+    daemonErrTail: String,
+    onRefreshLogs: () -> Unit,
+    onClearAuditLog: () -> Unit,
     onScan: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM) }
+    LaunchedEffect(Unit) { onRefreshLogs() }
     Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         TopAppBar(
-            title = { Text("Sistem tanılama") },
+            title = { Text("Tanılama ve günlükler") },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri dön")
@@ -882,6 +969,136 @@ private fun SystemDiagnosticsScreen(
                     Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Tanı özetini kopyala")
+                }
+            }
+
+            if (daemonErrTail.isNotBlank()) {
+                Card(
+                    shape = MaterialTheme.shapes.largeIncreased,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "pocketd.err hata günlüğü",
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            daemonErrTail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+
+            if (daemonEvents.isNotEmpty()) {
+                Card(
+                    shape = MaterialTheme.shapes.largeIncreased,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionLabel("Bilinmeyen cihaz olayları")
+                        daemonEvents.takeLast(10).reversed().forEach { ev ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${ev.mac} · ${ev.ip}", style = MaterialTheme.typography.bodySmallEmphasized)
+                                    Text(
+                                        if (ev.seenAtMillis > 0L) dateTimeFormatter.format(java.util.Date(ev.seenAtMillis)) else "—",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (ev.blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        if (ev.blocked) "Engellendi" else "Algılandı",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ev.blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                shape = MaterialTheme.shapes.largeIncreased,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Yerel işlem günlüğü", style = MaterialTheme.typography.titleMediumEmphasized)
+                            Text("Yalnızca bu cihazda saklanır", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = onRefreshLogs) { Text("Yenile") }
+                    }
+                    if (auditEntries.isEmpty()) {
+                        Text(
+                            "Henüz kaydedilmiş bir politika veya kurtarma işlemi yok.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        auditEntries.take(25).forEach { entry ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = when {
+                                        !entry.success -> MaterialTheme.colorScheme.errorContainer
+                                        entry.source == "Web" -> MaterialTheme.colorScheme.tertiaryContainer
+                                        else -> MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                ) {
+                                    Text(
+                                        entry.source,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            !entry.success -> MaterialTheme.colorScheme.onErrorContainer
+                                            entry.source == "Web" -> MaterialTheme.colorScheme.onTertiaryContainer
+                                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        entry.action,
+                                        style = MaterialTheme.typography.bodySmallEmphasized,
+                                        color = if (entry.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                                    )
+                                    if (entry.detail.isNotBlank()) {
+                                        Text(
+                                            entry.detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (entry.timestampMillis > 0L) {
+                                        Text(
+                                            dateTimeFormatter.format(java.util.Date(entry.timestampMillis)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        TextButton(onClick = onClearAuditLog) { Text("Günlüğü temizle") }
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))

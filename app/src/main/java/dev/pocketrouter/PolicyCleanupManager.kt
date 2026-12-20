@@ -1,0 +1,157 @@
+package dev.pocketrouter
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+/**
+ * FR-11 & Kabul Koşulu #7: Pocket Router tarafından eklenen tüm politika
+ * dosyalarını, yalnızca `PR_*` isim alanındaki iptables/ip6tables zincirlerini,
+ * `table 190/191/192` rotalarını ve `clsact`/`fq_codel` kurallarını güvenli
+ * biçimde temizler. Cihaz adları, web parolası ve kullanım geçmişi korunur.
+ */
+object PolicyCleanupManager {
+    private const val BASE = "/data/adb/pocket-router"
+    private val VALID_IFACE = Regex("^[a-zA-Z0-9._-]{1,15}$")
+
+    suspend fun clearAllPolicies(
+        context: Context,
+        hotspotInterfaceName: String?,
+        nativeLibraryDir: String,
+        source: String = "Uygulama",
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        clearAllSavedRateLimits(context)
+        UnknownClientManager.setBlockEnabled(context, false)
+        UnknownClientManager.takeAutoBlocked(context)
+
+        // TTL ve Hop-Limit kurallarını önce standart yol ile kapat.
+        val ttlDisable = TtlManager.applyGlobal(
+            ipv4Enabled = false,
+            ipv4Ttl = 65,
+            ipv6Enabled = false,
+            ipv6HopLimit = 65,
+            hotspotInterfaceName = hotspotInterfaceName,
+            nativeLibraryDir = nativeLibraryDir,
+        )
+
+        val extraIface = hotspotInterfaceName?.takeIf { VALID_IFACE.matches(it) }.orEmpty()
+        val script = buildCleanupScript(extraIface)
+        val output = runRootScript(script)
+        val result = when {
+            output == null -> RateLimitResult(
+                false,
+                "Root komutu çalıştırılamadı. Cihazdaki kurallar temizlenemedi.",
+            )
+            output.contains("__ALL_POLICIES_CLEARED__") -> {
+                if (ttlDisable.first.success) {
+                    RateLimitResult(
+                        true,
+                        "Tüm kurallar kaldırıldı; cihaz adları, web parolası ve kullanım geçmişi korundu.",
+                    )
+                } else {
+                    RateLimitResult(
+                        true,
+                        "Politika ve ağ kuralları temizlendi (TTL notu: ${ttlDisable.first.message}).",
+                    )
+                }
+            }
+            else -> RateLimitResult(
+                false,
+                output.lineSequence().lastOrNull { it.isNotBlank() }?.take(180)
+                    ?: "Kurallar temizlenirken hata oluştu.",
+            )
+        }
+        AuditLogManager.record(context, source, "Tüm kuralları kaldır", result.message, result.success)
+        result
+    }
+
+    private fun buildCleanupScript(extraIface: String): String = """
+        set -u
+        BASE='$BASE'
+        PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:${'$'}PATH"
+        export PATH
+
+        rm -f "${'$'}BASE"/clients/*.conf "${'$'}BASE"/clients/*.rules.json 2>/dev/null || true
+        rm -f "${'$'}BASE/global.conf" "${'$'}BASE/network.json" "${'$'}BASE/ttl.conf" "${'$'}BASE/ttl_clients.conf" "${'$'}BASE/unknown_policy.json" "${'$'}BASE/unknown_events.json" 2>/dev/null || true
+
+        cleanup_chain() {
+          TOOL=${'$'}1
+          TABLE=${'$'}2
+          CHAIN=${'$'}3
+          PARENT=${'$'}4
+          if [ -n "${'$'}PARENT" ]; then
+            while "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -C "${'$'}PARENT" -j "${'$'}CHAIN" 2>/dev/null; do
+              "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -D "${'$'}PARENT" -j "${'$'}CHAIN" 2>/dev/null || break
+            done
+          fi
+          "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -F "${'$'}CHAIN" 2>/dev/null || true
+          "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -X "${'$'}CHAIN" 2>/dev/null || true
+        }
+
+        for TOOL in iptables ip6tables; do
+          command -v "${'$'}TOOL" >/dev/null 2>&1 || continue
+          cleanup_chain "${'$'}TOOL" nat PR_DNS PREROUTING
+          cleanup_chain "${'$'}TOOL" filter PR_DNS_GUARD FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_LAN_FWD FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_LAN_INPUT INPUT
+          cleanup_chain "${'$'}TOOL" filter PR_GLOBAL_QUOTA FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_GLOBAL_QUOTA INPUT
+          cleanup_chain "${'$'}TOOL" filter PR_GLOBAL_QUOTA OUTPUT
+          cleanup_chain "${'$'}TOOL" filter PR_BLOCK_MAC FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_BLOCK_MAC INPUT
+          cleanup_chain "${'$'}TOOL" filter PR_BLOCK_MAC OUTPUT
+          cleanup_chain "${'$'}TOOL" mangle PR_TTL_V4 POSTROUTING
+          cleanup_chain "${'$'}TOOL" mangle PR_TTL_V6 POSTROUTING
+          cleanup_chain "${'$'}TOOL" mangle PR_TTL_CLIENTS_V4 POSTROUTING
+          cleanup_chain "${'$'}TOOL" mangle PR_TTL_CLIENTS_V6 POSTROUTING
+          cleanup_chain "${'$'}TOOL" mangle PR_QOS FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_VPN_FWD FORWARD
+          cleanup_chain "${'$'}TOOL" nat PR_VPN_NAT POSTROUTING
+          cleanup_chain "${'$'}TOOL" filter PR_WAN_FWD FORWARD
+          cleanup_chain "${'$'}TOOL" nat PR_WAN_NAT POSTROUTING
+          cleanup_chain "${'$'}TOOL" nat PR_PF_DNAT PREROUTING
+          cleanup_chain "${'$'}TOOL" filter PR_PF_FWD FORWARD
+        done
+
+        if command -v ip >/dev/null 2>&1; then
+          for PREF in 20400 20490 20500 20700; do
+            I=0
+            while [ "${'$'}I" -lt 16 ] && ip -4 rule show 2>/dev/null | grep -q "^${'$'}{PREF}:"; do
+              ip -4 rule del pref "${'$'}PREF" 2>/dev/null || break
+              I=${'$'}((I + 1))
+            done
+          done
+          ip -4 route flush table 190 2>/dev/null || true
+          ip -4 route flush table 191 2>/dev/null || true
+          ip -4 route flush table 192 2>/dev/null || true
+        fi
+
+        if command -v tc >/dev/null 2>&1; then
+          IFACES="ap0 wlan1 wlan2 swlan0 softap0"
+          [ -n '$extraIface' ] && IFACES="${'$'}IFACES $extraIface"
+          for IFACE in ${'$'}IFACES; do
+            if tc qdisc show dev "${'$'}IFACE" 2>/dev/null | grep -q "clsact"; then
+              tc qdisc del dev "${'$'}IFACE" clsact 2>/dev/null || true
+            fi
+            if tc qdisc show dev "${'$'}IFACE" 2>/dev/null | grep -q "fq_codel"; then
+              for PARENT in 1:1 1:2 1:3 1:4; do
+                tc qdisc replace dev "${'$'}IFACE" parent "${'$'}PARENT" pfifo_fast 2>/dev/null || true
+              done
+            fi
+          done
+        fi
+
+        echo __ALL_POLICIES_CLEARED__
+    """.trimIndent()
+
+    private fun runRootScript(script: String): String? = runCatching {
+        val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        if (!process.waitFor(20, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return@runCatching null
+        }
+        output
+    }.getOrNull()
+}

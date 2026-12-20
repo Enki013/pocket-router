@@ -181,12 +181,21 @@ private fun PocketRouterApp() {
     var hotspotInfo by remember { mutableStateOf<HotspotConfigManager.HotspotInfo?>(null) }
     var isTestingDns by remember { mutableStateOf(false) }
     var isRestartingCore by remember { mutableStateOf(false) }
+    var isClearingAllPolicies by remember { mutableStateOf(false) }
+    var auditEntries by remember(context) { mutableStateOf(AuditLogManager.read(context)) }
+    var daemonEvents by remember { mutableStateOf<List<UnknownClientManager.DaemonUnknownEvent>>(emptyList()) }
+    var daemonErrTail by remember { mutableStateOf("") }
     val webPanelStatus by WebPanelService.status.collectAsStateWithLifecycle()
     val webMutationRevision by WebPanelService.mutationRevision.collectAsStateWithLifecycle()
     var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    fun logAction(action: String, detail: String, success: Boolean = true) {
+        AuditLogManager.record(context, "Uygulama", action, detail, success)
+        auditEntries = AuditLogManager.read(context)
+    }
 
     fun showFeedback(message: String, isError: Boolean = false) {
         scope.launch {
@@ -402,6 +411,7 @@ private fun PocketRouterApp() {
         globalPolicyState = GlobalPolicyManager.read()
         networkState = NetworkPolicyManager.read()
         unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+        auditEntries = AuditLogManager.read(context)
         UsageHistory.read()?.let { usageHistorySnapshot = it }
         if (scanResult?.rootGranted == true) {
             ttlState = TtlManager.probeAndReadStatus(
@@ -465,6 +475,7 @@ private fun PocketRouterApp() {
                     BackupManager.writeDocumentTo(context, document, target)
                 }
                 showFeedback(result.message, isError = !result.success)
+                logAction("Yedek dışa aktar", result.message, result.success)
             }
         }
     }
@@ -497,8 +508,10 @@ private fun PocketRouterApp() {
                 }
                 selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
                 showFeedback(result.message)
+                logAction("Yedek geri yükle", result.message, true)
             } else {
                 showFeedback(result.message, isError = true)
+                logAction("Yedek geri yükle", result.message, false)
             }
             isBackupBusy = false
         }
@@ -658,8 +671,10 @@ private fun PocketRouterApp() {
                             telemetry.policyStates = QuotaManager.readAll()
                             TcRateLimiter.readUsage(macConfig)?.let { telemetry.trafficUsage = telemetry.trafficUsage + (mac to it) }
                             showFeedback("Hız sınırı güncellendi.")
+                            logAction("Hız sınırı", "$mac · ↓${macConfig.downloadMbps} / ↑${macConfig.uploadMbps} Mbit/s", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Hız sınırı", "$mac · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -690,8 +705,10 @@ private fun PocketRouterApp() {
                             telemetry.trafficUsage = telemetry.trafficUsage - mac
                             telemetry.policyStates = QuotaManager.readAll()
                             showFeedback("Hız sınırı kaldırıldı.")
+                            logAction("Hız sınırı kaldırıldı", mac, true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Hız sınırı kaldırılamadı", "$mac · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -732,8 +749,10 @@ private fun PocketRouterApp() {
                             }
                             val actionNote = if (action == QuotaAction.THROTTLE) "${action.label} · ${throttleMbps.coerceIn(1, 1000)} Mbit/s" else action.label
                             showFeedback("Kota kaydedildi (${period.label} · $actionNote).")
+                            logAction("Cihaz kotası", "$mac · ${formatBytes(quotaBytes)} (${period.label} · $actionNote)", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Cihaz kotası", "$mac · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -745,8 +764,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             telemetry.policyStates = QuotaManager.readAll()
                             showFeedback("Dönem sayacı sıfırlandı; toplam kullanım korundu.")
+                            logAction("Kota sayacı sıfırlandı", macAddress.lowercase(), true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Kota sayacı sıfırlama", "${macAddress.lowercase()} · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -762,8 +783,10 @@ private fun PocketRouterApp() {
                             if (result.success) {
                                 telemetry.policyStates = QuotaManager.readAll()
                                 showFeedback("Kota kaldırıldı.")
+                                logAction("Cihaz kotası kaldırıldı", mac, true)
                             } else {
                                 showFeedback(result.message, isError = true)
+                                logAction("Cihaz kotası kaldırılamadı", "$mac · ${result.message}", false)
                             }
                         }
                         isApplyingRateLimit = false
@@ -780,8 +803,14 @@ private fun PocketRouterApp() {
                                 if (blocked) "${client.displayName ?: client.address} internet erişimi kesildi."
                                 else "${client.displayName ?: client.address} internet erişimi açıldı.",
                             )
+                            logAction(
+                                if (blocked) "Cihaz engellendi" else "Cihaz engeli kaldırıldı",
+                                client.displayName ?: client.mac,
+                                true,
+                            )
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Erişim değişikliği", "${client.mac} · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -800,8 +829,10 @@ private fun PocketRouterApp() {
                                 "${client.displayName ?: client.address} süreli engeli kaldırıldı."
                             }
                             showFeedback(label)
+                            logAction("Süreli engelleme", label, true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Süreli engelleme", "${client.mac} · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -817,8 +848,15 @@ private fun PocketRouterApp() {
                                 if (rules.schedule.enabled) "Zaman planı kaydedildi (${rules.schedule.startTime}–${rules.schedule.endTime})."
                                 else "Zaman planı kapatıldı.",
                             )
+                            logAction(
+                                "Zaman planı",
+                                if (rules.schedule.enabled) "${client.mac} · ${rules.schedule.startTime}–${rules.schedule.endTime}"
+                                else "${client.mac} · kapalı",
+                                true,
+                            )
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Zaman planı", "${client.mac} · ${result.message}", false)
                         }
                         isApplyingRateLimit = false
                     }
@@ -832,8 +870,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Cihaz DNS", "${override.mac} · ${override.mode.label}", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Cihaz DNS", "${override.mac} · ${result.message}", false)
                         }
                         isApplyingNetwork = false
                     }
@@ -845,8 +885,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Cihaz QoS", "$mac · ${priority.label}", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Cihaz QoS", "$mac · ${result.message}", false)
                         }
                         isApplyingNetwork = false
                     }
@@ -858,8 +900,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Cihaz VPN", "$mac · ${action.label}", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Cihaz VPN", "$mac · ${result.message}", false)
                         }
                         isApplyingNetwork = false
                     }
@@ -874,6 +918,7 @@ private fun PocketRouterApp() {
                         )
                         if (refreshed != null) ttlState = refreshed
                         showFeedback(result.message, isError = !result.success)
+                        logAction("Cihaz TTL", "${override.macAddress} · ${result.message}", result.success)
                         isApplyingTtl = false
                     }
                 },
@@ -935,6 +980,7 @@ private fun PocketRouterApp() {
                         )
                         if (refreshed != null) ttlState = refreshed
                         showFeedback(result.message, isError = !result.success)
+                        logAction("Genel TTL", result.message, result.success)
                         isApplyingTtl = false
                     }
                 },
@@ -947,6 +993,7 @@ private fun PocketRouterApp() {
                 onToggleHiddenClientsBlock = { enabled ->
                     UnknownClientManager.setBlockEnabled(context, enabled)
                     unknownBlockEnabled = enabled
+                    logAction("Bilinmeyen cihaz politikası", if (enabled) "Otomatik engel açıldı" else "Otomatik engel kapatıldı", true)
                     scope.launch {
                         UnknownClientManager.syncDaemonPolicy(context, telemetry.policyStates.keys + deviceNames.keys)
                         if (!enabled) {
@@ -979,8 +1026,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             globalPolicyState = GlobalPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Ortak politika", if (enabled) "Kota ${formatBytes(quotaBytes)} (${period.label})" else "Ortak kota kapalı", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Ortak politika", result.message, false)
                         }
                         isApplyingGlobalPolicy = false
                     }
@@ -1030,8 +1079,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Ağ politikası", result.message, true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Ağ politikası", result.message, false)
                         }
                         isApplyingNetwork = false
                     }
@@ -1043,8 +1094,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Port yönlendirme", "${rules.size} kural kaydedildi", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Port yönlendirme", result.message, false)
                         }
                         isApplyingNetwork = false
                     }
@@ -1056,8 +1109,10 @@ private fun PocketRouterApp() {
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
+                            logAction("Statik rotalar", "${rules.size} rota kaydedildi", true)
                         } else {
                             showFeedback(result.message, isError = true)
+                            logAction("Statik rotalar", result.message, false)
                         }
                         isApplyingNetwork = false
                     }
@@ -1082,10 +1137,57 @@ private fun PocketRouterApp() {
                         isRestartingCore = true
                         val res = QuotaManager.restartCoreDaemon()
                         showFeedback(res.message, isError = !res.success)
+                        logAction("Core servis yeniden başlatma", res.message, res.success)
                         val refreshed = RootDiagnostics.scan()
                         scanResult = refreshed
                         isRestartingCore = false
                     }
+                },
+                isClearingAllPolicies = isClearingAllPolicies,
+                onClearAllPolicies = {
+                    if (!isClearingAllPolicies) scope.launch {
+                        isClearingAllPolicies = true
+                        val res = PolicyCleanupManager.clearAllPolicies(
+                            context = context,
+                            hotspotInterfaceName = scanResult?.hotspotInterfaceName,
+                            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+                            source = "Uygulama",
+                        )
+                        rateLimits = loadSavedRateLimits(context)
+                        unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+                        telemetry.policyStates = QuotaManager.readAll()
+                        telemetry.trafficUsage = emptyMap()
+                        globalPolicyState = GlobalPolicyManager.read()
+                        networkState = NetworkPolicyManager.read()
+                        if (scanResult?.rootGranted == true) {
+                            ttlState = TtlManager.probeAndReadStatus(
+                                scanResult?.hotspotInterfaceName,
+                                context.applicationInfo.nativeLibraryDir,
+                            )
+                            daemonEvents = UnknownClientManager.readDaemonEvents().recent
+                            daemonErrTail = AuditLogManager.readDaemonErrorTail()
+                        }
+                        auditEntries = AuditLogManager.read(context)
+                        showFeedback(res.message, isError = !res.success)
+                        isClearingAllPolicies = false
+                    }
+                },
+                auditEntries = auditEntries,
+                daemonEvents = daemonEvents,
+                daemonErrTail = daemonErrTail,
+                onRefreshLogs = {
+                    scope.launch {
+                        auditEntries = AuditLogManager.read(context)
+                        if (scanResult?.rootGranted == true) {
+                            daemonEvents = UnknownClientManager.readDaemonEvents().recent
+                            daemonErrTail = AuditLogManager.readDaemonErrorTail()
+                        }
+                    }
+                },
+                onClearAuditLog = {
+                    AuditLogManager.clear(context)
+                    auditEntries = emptyList()
+                    showFeedback("Yerel işlem günlüğü temizlendi.")
                 },
                 scrollState = systemScrollState,
                 modifier = Modifier.fillMaxSize(),

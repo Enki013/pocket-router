@@ -221,6 +221,14 @@ class WebPanelServer(
                     handleCoreRestart(out)
                 }
 
+                request.method == "POST" && request.path == "/api/policies/clear-all" -> {
+                    handleClearAllPolicies(out)
+                }
+
+                request.method == "POST" && request.path == "/api/audit/clear" -> {
+                    handleClearAuditLog(out)
+                }
+
                 request.method == "POST" && request.path == "/api/client/name" -> {
                     handleSetClientName(out, request.body)
                 }
@@ -641,6 +649,29 @@ class WebPanelServer(
                 } ?: JSONObject.NULL,
             )
             .put("ttl", ttlJson)
+            .put(
+                "auditLog",
+                JSONArray().apply {
+                    AuditLogManager.read(context, 30).forEach { entry ->
+                        put(
+                            JSONObject()
+                                .put("timestampMillis", entry.timestampMillis)
+                                .put("source", entry.source)
+                                .put("action", entry.action)
+                                .put("detail", entry.detail)
+                                .put("success", entry.success),
+                        )
+                    }
+                },
+            )
+            .put(
+                "pocketdErrTail",
+                if (currentScan.rootGranted && (currentScan.coreModule?.errBytes ?: 0L) > 0L) {
+                    AuditLogManager.readDaemonErrorTail(20)
+                } else {
+                    ""
+                },
+            )
             .put("clients", clientsArray)
     }
 
@@ -693,6 +724,7 @@ class WebPanelServer(
         val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
         val pref = resolvePreference(mac, json?.optInt("tcPreference", 0))
         val result = QuotaManager.setBlocked(iface, address, mac, blocked, pref)
+        AuditLogManager.record(context, "Web", if (blocked) "Cihaz engellendi" else "Cihaz engeli kaldırıldı", mac, result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -735,6 +767,7 @@ class WebPanelServer(
             res
         }
         if (result.success) onStateMutated()
+        AuditLogManager.record(context, "Web", "Hız sınırı", "$mac · ${result.message}", result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -806,6 +839,7 @@ class WebPanelServer(
             }
         }
         if (result.success) onStateMutated()
+        AuditLogManager.record(context, "Web", "Cihaz kotası", "$mac · ${result.message}", result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -833,6 +867,7 @@ class WebPanelServer(
         cachedTtlState = refreshed
         ttlStateFetchedAtMs = SystemClock.elapsedRealtime()
         if (result.success) onStateMutated()
+        AuditLogManager.record(context, "Web", "Cihaz TTL", "${override.macAddress} · ${result.message}", result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -856,6 +891,7 @@ class WebPanelServer(
         cachedTtlState = refreshed
         ttlStateFetchedAtMs = SystemClock.elapsedRealtime()
         if (result.success) onStateMutated()
+        AuditLogManager.record(context, "Web", "Genel TTL", result.message, result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -909,6 +945,7 @@ class WebPanelServer(
             cachedTtlState = null
             onStateMutated()
         }
+        AuditLogManager.record(context, "Web", "Yedek geri yükle", result.message, result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -947,6 +984,7 @@ class WebPanelServer(
             throttleMbps = throttleMbps,
         )
         if (result.success) onStateMutated()
+        AuditLogManager.record(context, "Web", "Ortak politika", result.message, result.success)
         writeJson(
             out,
             if (result.success) 200 else 400,
@@ -1032,6 +1070,7 @@ class WebPanelServer(
             current.wan
         }
         val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes)
+        AuditLogManager.record(context, "Web", "Ağ politikası", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1047,6 +1086,7 @@ class WebPanelServer(
         }
         val rules = NetworkPolicyManager.parsePortForwards(json.optJSONArray("rules"))
         val result = NetworkPolicyManager.savePortForwards(rules)
+        AuditLogManager.record(context, "Web", "Port yönlendirme", "${rules.size} kural · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1062,6 +1102,7 @@ class WebPanelServer(
         }
         val rules = NetworkPolicyManager.parseStaticRoutes(json.optJSONArray("rules"))
         val result = NetworkPolicyManager.saveStaticRoutes(rules)
+        AuditLogManager.record(context, "Web", "Statik rotalar", "${rules.size} rota · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1101,6 +1142,7 @@ class WebPanelServer(
             }
         }
         onStateMutated()
+        AuditLogManager.record(context, "Web", "Bilinmeyen cihaz politikası", if (enabled) "Otomatik engel açıldı" else "Otomatik engel kapatıldı", true)
         val msg = when {
             enabled -> "Bilinmeyen cihazları otomatik engelleme açıldı (arka planda etkin)."
             released > 0 -> "Otomatik engelleme kapatıldı ve $released cihazın erişimi açıldı."
@@ -1120,6 +1162,7 @@ class WebPanelServer(
     private suspend fun handleCoreRestart(out: OutputStream) {
         val result = QuotaManager.restartCoreDaemon()
         lastScanAtMs = 0L
+        AuditLogManager.record(context, "Web", "Core servis yeniden başlatma", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1145,6 +1188,7 @@ class WebPanelServer(
             }
         }
         val result = QuotaManager.setTimedBlock(iface, address, mac, pref, untilEpoch)
+        AuditLogManager.record(context, "Web", "Süreli engelleme", "$mac · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1176,6 +1220,7 @@ class WebPanelServer(
         )
         val rules = (existing?.rules ?: ClientRules()).copy(schedule = schedule)
         val result = QuotaManager.saveClientRules(iface, address, mac, pref, rules)
+        AuditLogManager.record(context, "Web", "Zaman planı", "$mac · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1193,6 +1238,7 @@ class WebPanelServer(
         val mode = NetworkPolicyManager.DnsClientMode.fromKey(json.optString("mode", "inherit"))
         val server = json.optString("server", "").trim()
         val result = NetworkPolicyManager.setClientDns(NetworkPolicyManager.DnsClientOverride(mac, mode, server))
+        AuditLogManager.record(context, "Web", "Cihaz DNS", "$mac · ${mode.label}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1209,6 +1255,7 @@ class WebPanelServer(
         val mac = json.optString("mac", "").lowercase()
         val priority = NetworkPolicyManager.QosPriority.fromKey(json.optString("priority", "normal"))
         val result = NetworkPolicyManager.setClientQos(mac, priority)
+        AuditLogManager.record(context, "Web", "Cihaz QoS", "$mac · ${priority.label}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1225,11 +1272,40 @@ class WebPanelServer(
         val mac = json.optString("mac", "").lowercase()
         val action = NetworkPolicyManager.VpnClientAction.fromKey(json.optString("action", "inherit"))
         val result = NetworkPolicyManager.setClientVpn(mac, action)
+        AuditLogManager.record(context, "Web", "Cihaz VPN", "$mac · ${action.label}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
             if (result.success) 200 else 400,
             JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleClearAllPolicies(out: OutputStream) {
+        val currentScan = refreshScan(force = false)
+        val result = PolicyCleanupManager.clearAllPolicies(
+            context = context,
+            hotspotInterfaceName = currentScan.hotspotInterfaceName,
+            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+            source = "Web",
+        )
+        cachedTtlState = null
+        lastScanAtMs = 0L
+        onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 500,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private fun handleClearAuditLog(out: OutputStream) {
+        AuditLogManager.clear(context)
+        onStateMutated()
+        writeJson(
+            out,
+            200,
+            JSONObject().put("ok", true).put("message", "Yerel işlem günlüğü temizlendi."),
         )
     }
 
@@ -1676,6 +1752,10 @@ function toggleStaticRoute(idx){
 function removeStaticRoute(idx){
   const list=[...(S.data?.network?.staticRoutes||[])].filter((_,i)=>i!==idx);
   act('/api/network/static-routes',{rules:list},'Rota silindi');
+}
+function clearAllPolicies(){
+  if(!confirm('Tüm cihaz hız/kota/engel kuralları ve Pocket Router ağ kuralları temizlensin mi? Cihaz adları, web parolası ve kullanım geçmişi korunur.'))return;
+  act('/api/policies/clear-all',{},'Tüm kurallar kaldırıldı');
 }
 function restoreBackup(){
   const input=g('bk_file');
@@ -2194,6 +2274,25 @@ function render(){
       <h2>Veri Dışa Aktarma</h2>
       <div class="mut">Saatlik, günlük ve cihaz bazlı kullanım verilerini CSV dosyası olarak indir.</div>
       <div class="row"><a class="btn tonal" href="/api/usage.csv">Kullanım CSV İndir</a></div>
+    </div>
+    <div class="card">
+      <h2>Acil Kurtarma — Tüm Kuralları Kaldır</h2>
+      <div class="mut">Tüm hız/kota/engel profillerini ve Pocket Router ağ kurallarını temizleyip hotspot'u varsayılan davranışa döndürür. Cihaz adları, web parolası ve kullanım geçmişi korunur.</div>
+      <div class="row"><button class="danger" onclick="clearAllPolicies()">Tüm Kuralları Kaldır</button></div>
+    </div>
+    <div class="card">
+      <div class="row between">
+        <div><h2>Yerel İşlem Günlüğü</h2><div class="mut">Yalnızca bu telefonda saklanan son politika, sıfırlama ve kurtarma işlemleri</div></div>
+        <button class="tonal sm-btn" onclick="act('/api/audit/clear',{},'Günlük temizlendi')">Günlüğü Temizle</button>
+      </div>
+      ${'$'}{d.pocketdErrTail?`<div class="divider"></div><div class="modal-sec-title" style="color:var(--err-fg)">pocketd.err</div><pre style="white-space:pre-wrap;font-size:12px;color:var(--err-fg);margin:0">${'$'}{esc(d.pocketdErrTail)}</pre>`:''}
+      ${'$'}{(d.auditLog&&d.auditLog.length)?`
+      <div class="divider"></div>
+      ${'$'}{d.auditLog.slice(0,25).map(ev=>`
+      <div class="row between sm" style="align-items:flex-start;gap:8px">
+        <span><span class="pill ${'$'}{!ev.success?'err':(ev.source==='Web'?'warn':'ok')}">${'$'}{esc(ev.source)}</span> <strong>${'$'}{esc(ev.action)}</strong>${'$'}{ev.detail?' · '+esc(ev.detail):''}</span>
+        <span class="mut" style="white-space:nowrap">${'$'}{esc(ev.timestampMillis?new Date(ev.timestampMillis).toLocaleString():'')}</span>
+      </div>`).join('')}`:'<div class="mut sm" style="margin-top:8px">Henüz kaydedilmiş bir işlem yok.</div>'}
     </div>`;
   }
 

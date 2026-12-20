@@ -160,6 +160,12 @@ internal fun clearSavedRateLimit(context: Context, macAddress: String) {
         .apply()
 }
 
+internal fun clearAllSavedRateLimits(context: Context) {
+    context.getSharedPreferences(RATE_LIMIT_PREFERENCES, Context.MODE_PRIVATE).edit()
+        .clear()
+        .apply()
+}
+
 internal fun formatBytes(bytes: Long): String {
     val megabytes = bytes / (1024.0 * 1024.0)
     return if (megabytes >= 1024.0) "%.2f GB".format(java.util.Locale.ROOT, megabytes / 1024.0)
