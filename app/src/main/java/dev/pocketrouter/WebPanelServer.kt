@@ -523,6 +523,7 @@ class WebPanelServer(
                 .put("firewall", net.firewall.toJson())
                 .put("qos", net.qos.toJson())
                 .put("vpn", net.vpn.toJson())
+                .put("wan", net.wan.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -541,6 +542,11 @@ class WebPanelServer(
                         .put("vpnAvailableInterfaces", JSONArray().apply { net.status.vpnAvailableInterfaces.forEach { put(it) } })
                         .put("vpnKillSwitchActive", net.status.vpnKillSwitchActive)
                         .put("vpnClientsCount", net.status.vpnClientsCount)
+                        .put("wanApplied", net.status.wanApplied)
+                        .put("wanMode", net.status.wanMode ?: JSONObject.NULL)
+                        .put("wanInterface", net.status.wanInterface ?: JSONObject.NULL)
+                        .put("wanDefaultInterface", net.status.wanDefaultInterface ?: JSONObject.NULL)
+                        .put("wanAvailable", JSONArray().apply { net.status.wanAvailable.forEach { put(it.toJson()) } })
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -1002,7 +1008,17 @@ class WebPanelServer(
         } else {
             current.vpn
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn)
+        val wanJson = json.optJSONObject("wan")
+        val wan = if (wanJson != null) {
+            NetworkPolicyManager.WanPolicy(
+                mode = NetworkPolicyManager.WanMode.fromKey(wanJson.optString("mode", current.wan.mode.key)),
+                interfaceName = if (wanJson.has("interface")) wanJson.optString("interface", "").trim() else current.wan.interfaceName,
+                fallbackToAuto = wanJson.optBoolean("fallbackToAuto", current.wan.fallbackToAuto),
+            )
+        } else {
+            current.wan
+        }
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1520,6 +1536,11 @@ function saveNetwork(){
       interface:g('vpn_if').value,
       mode:g('vpn_mode').value,
       killSwitch:g('vpn_ks').checked
+    },
+    wan:{
+      mode:g('wan_mode').value,
+      interface:g('wan_if').value,
+      fallbackToAuto:g('wan_fb').checked
     }
   },'Ağ politikası kaydedildi');
 }
@@ -1803,11 +1824,14 @@ function render(){
     const gp=d.globalPolicy||{enabled:false,quotaBytes:0,period:'monthly',action:'block',downMbps:0,upMbps:0,throttleMbps:1};
     const isMb=gp.quotaBytes>0&&gp.quotaBytes%1073741824!==0;
     const gpAmt=gp.quotaBytes>0?(isMb?Math.round(gp.quotaBytes/1048576):Math.round(gp.quotaBytes/1073741824)):50;
-    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},qos:{enabled:false,profile:'balanced',fairQueue:true},vpn:{enabled:false,interface:'',mode:'all',killSwitch:false},status:{}};
+    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},qos:{enabled:false,profile:'balanced',fairQueue:true},vpn:{enabled:false,interface:'',mode:'all',killSwitch:false},wan:{mode:'auto',interface:'',fallbackToAuto:true},status:{}};
     const qos=net.qos||{enabled:false,profile:'balanced',fairQueue:true};
     const vpn=net.vpn||{enabled:false,interface:'',mode:'all',killSwitch:false};
+    const wan=net.wan||{mode:'auto',interface:'',fallbackToAuto:true};
     const ns=net.status||{};
     const vpnAvail=ns.vpnAvailableInterfaces||[];
+    const wanAvail=ns.wanAvailable||[];
+    const wanKindLabel={cellular:'Mobil',wifi:'Wi-Fi',usb:'USB/Eth',other:'Diğer'};
     const ttl=d.ttl;
     bodyHtml=`
     <div class="card">
@@ -1847,6 +1871,28 @@ function render(){
         <span class="mut sm">Kota sonrası hız (Mbit/s):</span>
         <input id="gp_thr" type="number" min="1" max="1000" value="${'$'}{gp.throttleMbps||1}" style="width:110px">
       </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>WAN İnternet Kaynağı</h2><div class="mut">Hotspot çıkış arayüzü (Mobil veri, Wi-Fi veya USB tethering)</div></div>
+        <span class="pill ${'$'}{ns.wanApplied?'ok':''}">WAN: ${'$'}{esc(ns.wanInterface||ns.wanDefaultInterface||'Otomatik')}</span>
+      </div>
+      <div class="row">
+        <select id="wan_mode" class="grow">
+          <option value="auto" ${'$'}{!wan.mode||wan.mode==='auto'?'selected':''}>Otomatik (Android)</option>
+          <option value="cellular" ${'$'}{wan.mode==='cellular'?'selected':''}>Mobil veri</option>
+          <option value="wifi" ${'$'}{wan.mode==='wifi'?'selected':''}>Wi-Fi</option>
+          <option value="usb" ${'$'}{wan.mode==='usb'?'selected':''}>USB / Ethernet</option>
+          <option value="custom" ${'$'}{wan.mode==='custom'?'selected':''}>Özel arayüz</option>
+        </select>
+        <select id="wan_if" class="grow">
+          <option value="" ${'$'}{!wan.interface?'selected':''}>Otomatik seç</option>
+          ${'$'}{wanAvail.map(w=>`<option value="${'$'}{esc(w.name)}" ${'$'}{wan.interface===w.name?'selected':''}>${'$'}{esc(w.name)} (${'$'}{esc(wanKindLabel[w.kind]||w.kind)}${'$'}{w.ipv4?' · '+esc(w.ipv4):''})</option>`).join('')}
+        </select>
+      </div>
+      <label class="chk"><input id="wan_fb" type="checkbox" ${'$'}{wan.fallbackToAuto!==false?'checked':''}> Seçilen kaynak koparsa otomatik kaynağa dön</label>
+      <div class="row"><button class="tonal" onclick="saveNetwork()">WAN ve Ağ Politikalarını Kaydet</button></div>
     </div>
 
     <div class="card">

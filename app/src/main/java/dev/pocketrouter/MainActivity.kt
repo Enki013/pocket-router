@@ -1031,10 +1031,10 @@ private fun PocketRouterApp() {
                 isApplyingNetwork = isApplyingNetwork,
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
-                onSaveNetworkPolicy = { dns, firewall, qos, vpn ->
+                onSaveNetworkPolicy = { dns, firewall, qos, vpn, wan ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
-                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos, vpn)
+                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos, vpn, wan)
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
@@ -2496,7 +2496,7 @@ private fun SystemScreen(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2604,7 +2604,7 @@ private fun SystemMainContent(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2898,6 +2898,21 @@ private fun SystemMainContent(
         SectionLabel("Hotspot ağ ayarları")
         HotspotConfigSection(hotspotInfo = hotspotInfo, onOpenSettings = onOpenHotspotSettings)
         Spacer(Modifier.height(18.dp))
+        SectionLabel("WAN internet kaynağı")
+        WanPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = { updatedWan ->
+                onSaveNetworkPolicy(
+                    networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
+                    networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
+                    networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                    networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                    updatedWan,
+                )
+            },
+        )
+        Spacer(Modifier.height(18.dp))
         SectionLabel("DNS politikası")
         DnsPolicySection(
             networkState = networkState,
@@ -2909,6 +2924,7 @@ private fun SystemMainContent(
                     networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
                     networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
                     networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                    networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                 )
             },
             onTest = onTestDns,
@@ -2924,6 +2940,7 @@ private fun SystemMainContent(
                     networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
                     updatedQos,
                     networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                    networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                 )
             },
         )
@@ -2938,6 +2955,7 @@ private fun SystemMainContent(
                     networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
                     networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
                     updatedVpn,
+                    networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                 )
             },
         )
@@ -2952,6 +2970,7 @@ private fun SystemMainContent(
                     updatedFirewall,
                     networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
                     networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                    networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                 )
             },
         )
@@ -4599,5 +4618,102 @@ private fun ClientVpnSection(
             enabled = !isApplying,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz VPN ayarını kaydet") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WanPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.WanPolicy) -> Unit,
+) {
+    val current = networkState?.wan ?: NetworkPolicyManager.WanPolicy()
+    val status = networkState?.status
+    val available = status?.wanAvailable.orEmpty()
+    var mode by remember(current.mode) { mutableStateOf(current.mode) }
+    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var fallback by remember(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Hotspot trafiğinin çıkacağı internet kaynağını (Mobil veri, Wi-Fi veya USB tethering) seçer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.WanMode.entries.forEach { option ->
+                    FilterChip(
+                        selected = mode == option,
+                        onClick = { mode = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            if (available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM) {
+                Text("Aday arayüzler", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = iface.isBlank(),
+                        onClick = { iface = "" },
+                        enabled = !isApplying,
+                        label = { Text("Otomatik seç") },
+                    )
+                    available.forEach { info ->
+                        FilterChip(
+                            selected = iface == info.name,
+                            onClick = { iface = info.name },
+                            enabled = !isApplying,
+                            label = { Text("${info.name} (${info.kindLabel()})") },
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Otomatik kaynağa dön", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Seçili kaynak koparsa Android varsayılan çıkışını kullanır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val activeLabel = buildString {
+                    append(if (status.wanApplied) "Seçili WAN aktif: " else "Varsayılan WAN: ")
+                    append(status.wanInterface ?: status.wanDefaultInterface ?: "Bilinmiyor")
+                    if (available.isNotEmpty()) {
+                        append(" · Adaylar: ")
+                        append(available.joinToString(", ") { it.name })
+                    }
+                }
+                Text(
+                    activeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.wanApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        NetworkPolicyManager.WanPolicy(
+                            mode = mode,
+                            interfaceName = iface.trim(),
+                            fallbackToAuto = fallback,
+                        ),
+                    )
+                },
+                enabled = !isApplying && (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "WAN politikasını kaydet") }
+        }
     }
 }
