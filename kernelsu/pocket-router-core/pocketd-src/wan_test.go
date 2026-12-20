@@ -3,17 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type wanNetRunner struct {
 	*vpnNetRunner
-	addrs4       string
-	netdTables   map[string]string
-	devRoutes    map[string]string
+	addrs4     string
+	netdTables map[string]string
+	devRoutes  map[string]string
+	pingOk     bool
+	pingOut    string
 }
 
 func newWANNetRunner() *wanNetRunner {
@@ -46,6 +50,15 @@ func (r *wanNetRunner) Run(ctx context.Context, name string, args ...string) (st
 		if len(args) >= 5 && args[0] == "-4" && args[1] == "route" && args[2] == "show" && args[3] == "dev" {
 			return r.devRoutes[args[4]], nil
 		}
+	}
+	if name == "ping" {
+		if r.pingOk {
+			if r.pingOut != "" {
+				return r.pingOut, nil
+			}
+			return "64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=24.3 ms", nil
+		}
+		return "Request timeout", fmt.Errorf("exit status 1")
 	}
 	return r.vpnNetRunner.Run(ctx, name, args...)
 }
@@ -131,5 +144,54 @@ func TestSyncWANSelectionFallbackAndTeardown(t *testing.T) {
 	engine.syncNetworkPolicy(context.Background(), "ap0")
 	if _, exists := runner.tables["iptables:nat"]["PR_WAN_NAT"]; exists {
 		t.Fatal("PR_WAN_NAT must be removed on teardown")
+	}
+}
+
+func TestWANFailoverAndRecovery(t *testing.T) {
+	base := t.TempDir()
+	runner := newWANNetRunner()
+	runner.pingOk = false
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+
+	cfg, err := normalizeWANConfig(WANConfig{
+		Mode:             "wifi",
+		FailoverEnabled:  true,
+		BackupMode:       "cellular",
+		WatchdogHost:     "1.1.1.1",
+		CheckIntervalSec: 10,
+		FailThreshold:    2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	available := engine.discoverWANInterfaces(context.Background(), "ap0")
+	t0 := time.Now()
+
+	// Fail 1 -> still on primary
+	target, fo, healthy, _, fails := engine.evaluateWANFailover(context.Background(), cfg, available, "ccmni2", t0)
+	if fo || healthy || fails != 1 || target != "wlan0" {
+		t.Fatalf("after 1 fail expected wlan0 healthy=false fails=1 fo=false, got target=%s fo=%v healthy=%v fails=%d", target, fo, healthy, fails)
+	}
+	// Fail 2 -> failover to cellular (ccmni2)
+	target, fo, healthy, _, fails = engine.evaluateWANFailover(context.Background(), cfg, available, "ccmni2", t0.Add(15*time.Second))
+	if !fo || healthy || fails != 2 || target != "ccmni2" {
+		t.Fatalf("after 2 fails expected failover to ccmni2, got target=%s fo=%v healthy=%v fails=%d", target, fo, healthy, fails)
+	}
+
+	// Recover after 2 consecutive successes
+	runner.pingOk = true
+	target, fo, healthy, ms, fails := engine.evaluateWANFailover(context.Background(), cfg, available, "ccmni2", t0.Add(30*time.Second))
+	if !fo || !healthy || ms != 24 || fails != 0 || target != "ccmni2" {
+		t.Fatalf("after 1 success expected still in failover pending confirmation, got target=%s fo=%v healthy=%v ms=%d", target, fo, healthy, ms)
+	}
+	target, fo, healthy, ms, _ = engine.evaluateWANFailover(context.Background(), cfg, available, "ccmni2", t0.Add(45*time.Second))
+	if fo || !healthy || ms != 24 || target != "wlan0" {
+		t.Fatalf("after 2 successes expected failback to wlan0, got target=%s fo=%v healthy=%v ms=%d", target, fo, healthy, ms)
+	}
+
+	alerts := engine.alerts.Snapshot()
+	if len(alerts) != 2 {
+		t.Fatalf("expected 2 alerts (failover + recovered), got %+v", alerts)
 	}
 }

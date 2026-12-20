@@ -542,6 +542,63 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "DNS sorgu günlüğü temizlendi."})
 	})
 
+	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var entries []AlertEvent
+		if engine.alerts != nil {
+			entries = engine.alerts.Snapshot()
+		} else {
+			entries = []AlertEvent{}
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "entries": entries})
+	})
+
+	mux.HandleFunc("/api/alerts/clear", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.alerts != nil {
+			engine.alerts.Clear()
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Bildirim geçmişi temizlendi."})
+	})
+
+	mux.HandleFunc("/api/alerts/test", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			WebhookURL string `json:"webhookUrl"`
+		}
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+		if engine.alerts == nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "alerts unavailable"})
+			return
+		}
+		if err := engine.alerts.TestWebhook(r.Context(), body.WebhookURL); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Test webhook bildirimi gönderildi."})
+	})
+
 	return mux
 }
 

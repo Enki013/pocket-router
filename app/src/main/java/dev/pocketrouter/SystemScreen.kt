@@ -107,6 +107,7 @@ internal fun SystemScreen(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -201,6 +202,7 @@ internal fun SystemScreen(
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
+                onSaveAlertPolicy = onSaveAlertPolicy,
                 onSavePortForwards = onSavePortForwards,
                 onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
@@ -256,6 +258,7 @@ private fun SystemMainContent(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -567,6 +570,14 @@ private fun SystemMainContent(
                 Switch(checked = hiddenClientsBlocked, onCheckedChange = onToggleHiddenClientsBlock)
             }
         }
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Olay bildirimleri ve Webhook")
+        AlertPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = onSaveAlertPolicy,
+            onFeedback = onFeedback,
+        )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Hotspot ağ ayarları")
         HotspotConfigSection(hotspotInfo = hotspotInfo, onOpenSettings = onOpenHotspotSettings)

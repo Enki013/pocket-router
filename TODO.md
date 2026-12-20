@@ -15,11 +15,11 @@
 - [x] **Yerel DNS Sunucusu & Domain / Reklam Engelleme:** AdGuard/Pi-hole benzeri domain listesi engelleme (reklam, izleyici, ebeveyn/sosyal medya kategorileri), özel yerel DNS kayıtları (`*.lan`), DoH/DoT upstream ve DNS sorgu günlüğü.
 
 ## Faz 3 — Seyahat Router'ı Güvenilirliği ve Toplu Yönetim
-- [ ] **Otomatik WAN Failover & Watchdog:** Birincil WAN (Wi-Fi/USB) koptuğunda otomatik mobil veriye geçiş, bağlantı geri gelince dönüş ve periyodik sağlık kontrolü (`ping` watchdog).
+- [x] **Otomatik WAN Failover & Watchdog:** Birincil WAN (Wi-Fi/USB) koptuğunda otomatik mobil veriye geçiş, bağlantı geri gelince dönüş ve periyodik sağlık kontrolü (`ping` watchdog).
 - [ ] **Cihaz Grupları / Profilleri:** Örneğin *Çocuklar*, *Misafirler*, *İş* grupları tanımlayarak toplu hız sınırı, zamanlama, DNS ve QoS atama.
 - [ ] **İleri Güvenlik Duvarı:** Cihaz bazlı IP/CIDR/port kuralları, *allowlist* ("yalnızca izin verilenlere çık") modu ve temel SYN flood / rate-limit koruması.
 - [ ] **Web Panel HTTPS (Yerel TLS):** Hotspot LAN üzerinde kendinden imzalı TLS sertifikası ile şifreli web panel erişimi.
-- [ ] **Olay Bildirimleri / Webhook:** Kota `%80` / `%100`, bilinmeyen yeni cihaz ve WAN kesintisi için yerel bildirim ve isteğe bağlı webhook desteği.
+- [x] **Olay Bildirimleri / Webhook:** Kota `%80` / `%100`, bilinmeyen yeni cihaz ve WAN kesintisi için yerel bildirim ve isteğe bağlı webhook desteği.
 
 ## Faz 4 — Gerçek Trafik Şekillendirme ve IPv6 Paritesi
 - [ ] **Gerçek Trafik Şekillendirme (`HTB` / `CAKE`):** Çekirdek desteklediğinde `tc police` yerine bant genişliği paylaşımı ve minimum hız garantisi sunan `htb`/`cake` desteği.

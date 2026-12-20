@@ -229,6 +229,18 @@ class WebPanelServer(
                     handleDnsQueriesClear(out)
                 }
 
+                request.method == "GET" && request.path == "/api/alerts" -> {
+                    handleAlertsList(out)
+                }
+
+                request.method == "POST" && request.path == "/api/alerts/clear" -> {
+                    handleAlertsClear(out)
+                }
+
+                request.method == "POST" && request.path == "/api/alerts/test" -> {
+                    handleAlertsTest(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/tools/ping" -> {
                     handleToolPing(out, request.body)
                 }
@@ -587,6 +599,7 @@ class WebPanelServer(
                 .put("wan", net.wan.toJson())
                 .put("portForwards", JSONArray().apply { net.portForwards.forEach { put(it.toJson()) } })
                 .put("staticRoutes", JSONArray().apply { net.staticRoutes.forEach { put(it.toJson()) } })
+                .put("alerts", net.alerts.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -614,6 +627,10 @@ class WebPanelServer(
                         .put("wanInterface", net.status.wanInterface ?: JSONObject.NULL)
                         .put("wanDefaultInterface", net.status.wanDefaultInterface ?: JSONObject.NULL)
                         .put("wanAvailable", JSONArray().apply { net.status.wanAvailable.forEach { put(it.toJson()) } })
+                        .put("wanFailoverActive", net.status.wanFailoverActive)
+                        .put("wanPrimaryHealthy", net.status.wanPrimaryHealthy)
+                        .put("wanLatencyMs", net.status.wanLatencyMs)
+                        .put("wanFailCount", net.status.wanFailCount)
                         .put("portForwardsApplied", net.status.portForwardsApplied)
                         .put("staticRoutesApplied", net.status.staticRoutesApplied)
                         .put("dhcpLeases", JSONArray().apply { net.status.dhcpLeases.forEach { put(it.toJson()) } })
@@ -1121,11 +1138,29 @@ class WebPanelServer(
                 mode = NetworkPolicyManager.WanMode.fromKey(wanJson.optString("mode", current.wan.mode.key)),
                 interfaceName = if (wanJson.has("interface")) wanJson.optString("interface", "").trim() else current.wan.interfaceName,
                 fallbackToAuto = wanJson.optBoolean("fallbackToAuto", current.wan.fallbackToAuto),
+                failoverEnabled = wanJson.optBoolean("failoverEnabled", current.wan.failoverEnabled),
+                backupMode = NetworkPolicyManager.WanMode.fromKey(wanJson.optString("backupMode", current.wan.backupMode.key)),
+                watchdogHost = if (wanJson.has("watchdogHost")) wanJson.optString("watchdogHost", "1.1.1.1").trim() else current.wan.watchdogHost,
+                checkIntervalSec = wanJson.optInt("checkIntervalSec", current.wan.checkIntervalSec).coerceIn(5, 120),
+                failThreshold = wanJson.optInt("failThreshold", current.wan.failThreshold).coerceIn(1, 10),
             )
         } else {
             current.wan
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes)
+        val alertsJson = json.optJSONObject("alerts")
+        val alerts = if (alertsJson != null) {
+            NetworkPolicyManager.AlertPolicy(
+                enabled = alertsJson.optBoolean("enabled", current.alerts.enabled),
+                webhookUrl = if (alertsJson.has("webhookUrl")) alertsJson.optString("webhookUrl", "").trim() else current.alerts.webhookUrl,
+                notifyQuota80 = alertsJson.optBoolean("notifyQuota80", current.alerts.notifyQuota80),
+                notifyQuota100 = alertsJson.optBoolean("notifyQuota100", current.alerts.notifyQuota100),
+                notifyUnknownClient = alertsJson.optBoolean("notifyUnknownClient", current.alerts.notifyUnknownClient),
+                notifyWanFailover = alertsJson.optBoolean("notifyWanFailover", current.alerts.notifyWanFailover),
+            )
+        } else {
+            current.alerts
+        }
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes, alerts)
         AuditLogManager.record(context, "Web", "Ağ politikası", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
@@ -1216,6 +1251,31 @@ class WebPanelServer(
             if (res.success) 200 else 400,
             JSONObject().put("ok", res.success).put("message", res.message),
         )
+    }
+
+    private suspend fun handleAlertsList(out: OutputStream) {
+        val snap = AlertManager.fetch()
+        val arr = JSONArray().apply { snap.entries.forEach { put(it.toJson()) } }
+        writeJson(
+            out,
+            if (snap.ok) 200 else 500,
+            JSONObject().put("ok", snap.ok).put("entries", arr).apply { snap.error?.let { put("error", it) } },
+        )
+    }
+
+    private suspend fun handleAlertsClear(out: OutputStream) {
+        val res = AlertManager.clear()
+        AuditLogManager.record(context, "Web", "Bildirim geçmişi temizleme", res.message, res.success)
+        if (res.success) onStateMutated()
+        writeJson(out, if (res.success) 200 else 400, JSONObject().put("ok", res.success).put("message", res.message))
+    }
+
+    private suspend fun handleAlertsTest(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+        val url = json.optString("webhookUrl", "").trim()
+        val res = AlertManager.testWebhook(url)
+        AuditLogManager.record(context, "Web", "Webhook testi", res.message, res.success)
+        writeJson(out, if (res.success) 200 else 400, JSONObject().put("ok", res.success).put("message", res.message))
     }
 
     private fun writeToolResult(out: OutputStream, res: NetworkToolsManager.ToolResult) {
@@ -1771,7 +1831,30 @@ label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-siz
 <div class="wrap" id="app"><div class="card">Yükleniyor…</div></div>
 <div class="toast" id="toast"></div>
 <script>
-const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null,dnsLog:null,dnsLogBusy:false};
+const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null,dnsLog:null,dnsLogBusy:false,alertsData:null,alertsBusy:false};
+async function loadAlerts(){
+  S.alertsBusy=true;render();
+  try{S.alertsData=await api('/api/alerts');}catch(e){S.alertsData={ok:false,entries:[],error:e.message};toast(e.message,true);}finally{S.alertsBusy=false;render();}
+}
+async function clearAlerts(){
+  try{const r=await api('/api/alerts/clear',{});toast(r.message||'Temizlendi');await loadAlerts();}catch(e){toast(e.message,true);}
+}
+async function testWebhook(){
+  const url=(g('al_url')?.value||'').trim();
+  try{const r=await api('/api/alerts/test',{webhookUrl:url});toast(r.message||'Gönderildi');}catch(e){toast(e.message,true);}
+}
+function saveAlerts(){
+  act('/api/network',{
+    alerts:{
+      enabled:g('al_en').checked,
+      webhookUrl:g('al_url').value.trim(),
+      notifyQuota80:g('al_q80').checked,
+      notifyQuota100:g('al_q100').checked,
+      notifyUnknownClient:g('al_unk').checked,
+      notifyWanFailover:g('al_wan').checked
+    }
+  },'Bildirim ayarları kaydedildi');
+}
 async function loadDnsLog(){
   S.dnsLogBusy=true;render();
   try{S.dnsLog=await api('/api/dns/queries');}catch(e){S.dnsLog={ok:false,entries:[],error:e.message};toast(e.message,true);}finally{S.dnsLogBusy=false;render();}
@@ -1952,7 +2035,12 @@ function saveNetwork(){
     wan:{
       mode:g('wan_mode').value,
       interface:g('wan_if').value,
-      fallbackToAuto:g('wan_fb').checked
+      fallbackToAuto:g('wan_fb').checked,
+      failoverEnabled:g('wan_fo')?g('wan_fo').checked:false,
+      backupMode:g('wan_bk')?g('wan_bk').value:'cellular',
+      watchdogHost:g('wan_wh')?g('wan_wh').value.trim():'1.1.1.1',
+      checkIntervalSec:g('wan_ci')?+g('wan_ci').value||15:15,
+      failThreshold:g('wan_ft')?+g('wan_ft').value||3:3
     }
   },'Ağ politikası kaydedildi');
 }
@@ -2348,6 +2436,20 @@ function render(){
         </select>
       </div>
       <label class="chk"><input id="wan_fb" type="checkbox" ${'$'}{wan.fallbackToAuto!==false?'checked':''}> Seçilen kaynak koparsa otomatik kaynağa dön</label>
+      <div class="divider"></div>
+      <label class="chk"><input id="wan_fo" type="checkbox" ${'$'}{wan.failoverEnabled?'checked':''}> Otomatik WAN Failover &amp; Watchdog etkin</label>
+      <div class="grid">
+        <select id="wan_bk">
+          <option value="cellular" ${'$'}{!wan.backupMode||wan.backupMode==='cellular'?'selected':''}>Yedek: Mobil veri</option>
+          <option value="wifi" ${'$'}{wan.backupMode==='wifi'?'selected':''}>Yedek: Wi-Fi</option>
+          <option value="usb" ${'$'}{wan.backupMode==='usb'?'selected':''}>Yedek: USB / Ethernet</option>
+          <option value="auto" ${'$'}{wan.backupMode==='auto'?'selected':''}>Yedek: Otomatik</option>
+        </select>
+        <input id="wan_wh" value="${'$'}{esc(wan.watchdogHost||'1.1.1.1')}" placeholder="Ping hedefi (1.1.1.1)">
+        <input id="wan_ci" type="number" min="5" max="120" value="${'$'}{wan.checkIntervalSec||15}" placeholder="Aralık (sn)">
+        <input id="wan_ft" type="number" min="1" max="10" value="${'$'}{wan.failThreshold||3}" placeholder="Hata eşiği">
+      </div>
+      ${'$'}{ns.wanFailoverActive||ns.wanLatencyMs>0||ns.wanFailCount>0?`<div class="mut sm" style="color:${'$'}{ns.wanFailoverActive?'var(--err-fg)':'var(--ok-fg)'}">${'$'}{ns.wanFailoverActive?'Failover aktif (yedek kullanılıyor)':'Birincil WAN sağlıklı'}${'$'}{ns.wanLatencyMs>0?' · '+ns.wanLatencyMs+' ms':''}${'$'}{ns.wanFailCount>0?' · '+ns.wanFailCount+' hata':''}</div>`:''}
       <div class="row"><button class="tonal" onclick="saveNetwork()">WAN ve Ağ Politikalarını Kaydet</button></div>
     </div>
 
@@ -2678,6 +2780,38 @@ function render(){
       <div class="mut">Tüm hız/kota/engel profillerini ve Pocket Router ağ kurallarını temizleyip hotspot'u varsayılan davranışa döndürür. Cihaz adları, web parolası ve kullanım geçmişi korunur.</div>
       <div class="row"><button class="danger" onclick="clearAllPolicies()">Tüm Kuralları Kaldır</button></div>
     </div>
+    ${'$'}{(()=>{
+      const al=(d.network&&d.network.alerts)||{enabled:false,webhookUrl:'',notifyQuota80:true,notifyQuota100:true,notifyUnknownClient:true,notifyWanFailover:true};
+      return `<div class="card">
+        <div class="row between">
+          <div><h2>Olay Bildirimleri &amp; Webhook</h2><div class="mut">Kota eşiği (%80/%100), bilinmeyen cihaz ve WAN failover uyarıları</div></div>
+          <span class="pill ${'$'}{al.enabled?'ok':''}">${'$'}{al.enabled?'Webhook Açık':'Yerel'}</span>
+        </div>
+        <label class="chk"><input id="al_en" type="checkbox" ${'$'}{al.enabled?'checked':''}> Webhook gönderimini etkinleştir</label>
+        <div class="row">
+          <input id="al_url" value="${'$'}{esc(al.webhookUrl||'')}" placeholder="https://discord.com/api/webhooks/..." class="grow">
+          <button class="tonal sm-btn" onclick="testWebhook()">Test Gönder</button>
+        </div>
+        <div class="day-row">
+          <label class="day-lbl"><input id="al_q80" type="checkbox" ${'$'}{al.notifyQuota80!==false?'checked':''}> Kota %80</label>
+          <label class="day-lbl"><input id="al_q100" type="checkbox" ${'$'}{al.notifyQuota100!==false?'checked':''}> Kota %100</label>
+          <label class="day-lbl"><input id="al_unk" type="checkbox" ${'$'}{al.notifyUnknownClient!==false?'checked':''}> Bilinmeyen cihaz</label>
+          <label class="day-lbl"><input id="al_wan" type="checkbox" ${'$'}{al.notifyWanFailover!==false?'checked':''}> WAN failover</label>
+        </div>
+        <div class="row">
+          <button class="tonal" onclick="saveAlerts()">Bildirim Ayarlarını Kaydet</button>
+          <button class="tonal sm-btn" onclick="loadAlerts()" ${'$'}{S.alertsBusy?'disabled':''}>Son Uyarıları Yükle</button>
+          <button class="danger sm-btn" onclick="clearAlerts()">Temizle</button>
+        </div>
+        ${'$'}{(()=>{
+          if(!S.alertsData)return '';
+          if(!S.alertsData.ok)return `<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(S.alertsData.error||'Okunamadı')}</div>`;
+          const list=(S.alertsData.entries||[]).slice(0,15);
+          if(!list.length)return `<div class="mut sm">Henüz uyarı olayı yok.</div>`;
+          return list.map(ev=>`<div class="row between sm"><span><span class="pill ${'$'}{ev.severity==='error'?'err':(ev.severity==='warn'?'warn':'ok')}">${'$'}{esc(ev.kind)}</span> <strong>${'$'}{esc(ev.title)}</strong> · ${'$'}{esc(ev.message)}</span><span class="mut">${'$'}{ev.webhookSent?'✓':''}</span></div>`).join('');
+        })()}
+      </div>`;
+    })()}
     <div class="card">
       <div class="row between">
         <div><h2>Yerel İşlem Günlüğü</h2><div class="mut">Yalnızca bu telefonda saklanan son politika, sıfırlama ve kurtarma işlemleri</div></div>

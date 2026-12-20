@@ -57,6 +57,7 @@ type NetworkConfig struct {
 	WAN          WANConfig         `json:"wan"`
 	PortForwards []PortForwardRule `json:"portForwards,omitempty"`
 	StaticRoutes []StaticRouteRule `json:"staticRoutes,omitempty"`
+	Alerts       AlertConfig       `json:"alerts"`
 }
 
 type networkRuntimeStatus struct {
@@ -84,6 +85,10 @@ type networkRuntimeStatus struct {
 	WANInterface           string             `json:"wanInterface,omitempty"`
 	WANDefaultInterface    string             `json:"wanDefaultInterface,omitempty"`
 	WANAvailable           []WANInterfaceInfo `json:"wanAvailable,omitempty"`
+	WANFailoverActive      bool               `json:"wanFailoverActive"`
+	WANPrimaryHealthy      bool               `json:"wanPrimaryHealthy"`
+	WANLatencyMs           int64              `json:"wanLatencyMs"`
+	WANFailCount           int                `json:"wanFailCount"`
 	PortForwardsApplied    int                `json:"portForwardsApplied"`
 	StaticRoutesApplied    int                `json:"staticRoutesApplied"`
 	DHCPLeases             []DHCPLeaseInfo    `json:"dhcpLeases,omitempty"`
@@ -97,9 +102,10 @@ func defaultNetworkConfig() NetworkConfig {
 			AllowWebPanel: true,
 			WebPanelPort:  defaultPanelPort,
 		},
-		QoS: defaultQoSConfig(),
-		VPN: defaultVPNConfig(),
-		WAN: defaultWANConfig(),
+		QoS:    defaultQoSConfig(),
+		VPN:    defaultVPNConfig(),
+		WAN:    defaultWANConfig(),
+		Alerts: defaultAlertConfig(),
 	}
 }
 
@@ -229,6 +235,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.StaticRoutes = sr
+
+	alerts, err := normalizeAlertConfig(cfg.Alerts)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.Alerts = alerts
 
 	return out, nil
 }
@@ -496,6 +508,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 			break
 		}
 	}
+	if e.alerts != nil {
+		e.alerts.SetConfig(cfg.Alerts)
+	}
 	availableVPNs := e.discoverVPNInterfaces(ctx)
 	status.VPNAvailableInterfaces = availableVPNs
 	availableWANs := e.discoverWANInterfaces(ctx, hotspotInterface)
@@ -578,10 +593,16 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	for _, l := range leases {
 		leaseSig = append(leaseSig, l.MAC+"="+l.IPv4+":"+l.Hostname)
 	}
+	wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount := e.evaluateWANFailover(ctx, cfg.WAN, availableWANs, defaultUpstream, time.Now())
+	status.WANFailoverActive = wanFailover
+	status.WANPrimaryHealthy = wanPrimaryHealthy
+	status.WANLatencyMs = wanLatencyMs
+	status.WANFailCount = wanFailCount
+
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
-	wantWANFwd := wantWAN && (selectWANTarget(cfg.WAN, availableWANs, defaultUpstream) != "" || !cfg.WAN.FallbackToAuto)
+	wantWANFwd := wantWAN && (wanTarget != "" || !cfg.WAN.FallbackToAuto)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), string(rawJSON))
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), string(rawJSON))
 	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
 		return
 	}
@@ -813,7 +834,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 
 	// 7) WAN internet kaynağı seçimi (PR_WAN_FWD, PR_WAN_NAT, ip rule pref 20700)
-	wanApplied, wanIface, wanErr := e.syncWANPolicy(ctx, hotspotInterface, cfg.WAN, availableWANs, defaultUpstream)
+	wanApplied, wanIface, wanErr := e.syncWANPolicy(ctx, hotspotInterface, cfg.WAN, availableWANs, defaultUpstream, wanTarget)
 	if wanErr != nil {
 		errs = append(errs, wanErr.Error())
 	} else {

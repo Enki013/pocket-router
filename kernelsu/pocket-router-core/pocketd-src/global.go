@@ -471,6 +471,28 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 		next.PeriodKey = key
 	}
 	used := maxInt64(0, totalUsed-next.PeriodBase)
+	if active && policy.Quota > 0 && e.alerts != nil {
+		pct := (used * 100) / policy.Quota
+		if pct >= 100 {
+			e.alerts.Emit(
+				"global_quota_100",
+				"error",
+				"Ortak Hotspot Kotası Doldu",
+				fmt.Sprintf("Ortak %s kota limiti doldu (%%%d).", policy.Period, pct),
+				"global",
+				fmt.Sprintf("global_quota_100:%s", key),
+			)
+		} else if pct >= 80 {
+			e.alerts.Emit(
+				"global_quota_80",
+				"warn",
+				"Ortak Hotspot Kotası %80 Eşiğini Aştı",
+				fmt.Sprintf("Ortak %s kotanın %%%d kadarı kullanıldı.", policy.Period, pct),
+				"global",
+				fmt.Sprintf("global_quota_80:%s", key),
+			)
+		}
+	}
 	exhausted := active && used >= policy.Quota
 	if exhausted && policy.Action == "block" {
 		if err := e.installGlobalBlock(ctx, hotspotInterface); err != nil {

@@ -535,6 +535,11 @@ internal fun WanPolicySection(
     var mode by remember(current.mode) { mutableStateOf(current.mode) }
     var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
     var fallback by remember(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
+    var failoverEnabled by remember(current.failoverEnabled) { mutableStateOf(current.failoverEnabled) }
+    var backupMode by remember(current.backupMode) { mutableStateOf(current.backupMode) }
+    var watchdogHost by remember(current.watchdogHost) { mutableStateOf(current.watchdogHost) }
+    var checkIntervalText by remember(current.checkIntervalSec) { mutableStateOf(current.checkIntervalSec.toString()) }
+    var failThresholdText by remember(current.failThreshold) { mutableStateOf(current.failThreshold.toString()) }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -587,10 +592,69 @@ internal fun WanPolicySection(
                 }
                 Switch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Otomatik WAN Failover & Watchdog", style = MaterialTheme.typography.bodyMediumEmphasized)
+                    Text(
+                        "Birincil WAN ping yanıtı kesilince otomatik yedek kaynağa geçer; düzelince geri döner.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = failoverEnabled, onCheckedChange = { failoverEnabled = it }, enabled = !isApplying)
+            }
+            ExpressiveExpandable(visible = failoverEnabled, verticalSpacing = 8.dp) {
+                Text("Yedek WAN kaynağı", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        NetworkPolicyManager.WanMode.CELLULAR,
+                        NetworkPolicyManager.WanMode.WIFI,
+                        NetworkPolicyManager.WanMode.USB,
+                        NetworkPolicyManager.WanMode.AUTO,
+                    ).forEach { opt ->
+                        FilterChip(
+                            selected = backupMode == opt,
+                            onClick = { backupMode = opt },
+                            enabled = !isApplying,
+                            label = { Text(opt.label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = watchdogHost,
+                    onValueChange = { watchdogHost = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                    label = { Text("Watchdog ping hedefi (IPv4)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = checkIntervalText,
+                        onValueChange = { checkIntervalText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Aralık (sn)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = failThresholdText,
+                        onValueChange = { failThresholdText = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Hata eşiği") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
             if (status != null) {
                 val activeLabel = buildString {
-                    append(if (status.wanApplied) "Seçili WAN aktif: " else "Varsayılan WAN: ")
+                    when {
+                        status.wanFailoverActive -> append("Failover aktif (yedek): ")
+                        status.wanApplied -> append("Seçili WAN aktif: ")
+                        else -> append("Varsayılan WAN: ")
+                    }
                     append(status.wanInterface ?: status.wanDefaultInterface ?: "Bilinmiyor")
+                    if (status.wanLatencyMs > 0L) append(" · ${status.wanLatencyMs} ms")
+                    if (status.wanFailCount > 0) append(" · ${status.wanFailCount} hata")
                     if (available.isNotEmpty()) {
                         append(" · Adaylar: ")
                         append(available.joinToString(", ") { it.name })
@@ -599,7 +663,11 @@ internal fun WanPolicySection(
                 Text(
                     activeLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (status.wanApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        status.wanFailoverActive -> MaterialTheme.colorScheme.error
+                        status.wanApplied -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
             Button(
@@ -609,6 +677,11 @@ internal fun WanPolicySection(
                             mode = mode,
                             interfaceName = iface.trim(),
                             fallbackToAuto = fallback,
+                            failoverEnabled = failoverEnabled,
+                            backupMode = backupMode,
+                            watchdogHost = watchdogHost.trim().ifBlank { "1.1.1.1" },
+                            checkIntervalSec = checkIntervalText.toIntOrNull()?.coerceIn(5, 120) ?: 15,
+                            failThreshold = failThresholdText.toIntOrNull()?.coerceIn(1, 10) ?: 3,
                         ),
                     )
                 },
@@ -1493,6 +1566,141 @@ internal fun DnsFilterSection(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AlertPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.AlertPolicy) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val current = networkState?.alerts ?: NetworkPolicyManager.AlertPolicy()
+    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
+    var webhookUrl by remember(current.webhookUrl) { mutableStateOf(current.webhookUrl) }
+    var notifyQuota80 by remember(current.notifyQuota80) { mutableStateOf(current.notifyQuota80) }
+    var notifyQuota100 by remember(current.notifyQuota100) { mutableStateOf(current.notifyQuota100) }
+    var notifyUnknown by remember(current.notifyUnknownClient) { mutableStateOf(current.notifyUnknownClient) }
+    var notifyFailover by remember(current.notifyWanFailover) { mutableStateOf(current.notifyWanFailover) }
+    var isTesting by remember { mutableStateOf(false) }
+    var alertsSnap by remember { mutableStateOf<AlertManager.AlertsSnapshot?>(null) }
+    var showFeed by remember { mutableStateOf(false) }
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Webhook ile olay gönder", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Discord, Slack, ntfy veya özel HTTP uç noktasına JSON bildirimi gönderir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            ExpressiveExpandable(visible = enabled, verticalSpacing = 8.dp) {
+                OutlinedTextField(
+                    value = webhookUrl,
+                    onValueChange = { webhookUrl = it.trim().take(512) },
+                    label = { Text("Webhook URL (https://...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isTesting = true
+                            val res = AlertManager.testWebhook(webhookUrl)
+                            onFeedback(res.message, !res.success)
+                            isTesting = false
+                        }
+                    },
+                    enabled = !isTesting && webhookUrl.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (isTesting) "Gönderiliyor…" else "Test webhook gönder") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Kota %80 uyarısı", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = notifyQuota80, onCheckedChange = { notifyQuota80 = it }, enabled = !isApplying)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Kota %100 doldu uyarısı", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = notifyQuota100, onCheckedChange = { notifyQuota100 = it }, enabled = !isApplying)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Bilinmeyen yeni cihaz", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = notifyUnknown, onCheckedChange = { notifyUnknown = it }, enabled = !isApplying)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("WAN failover / kurtarma", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = notifyFailover, onCheckedChange = { notifyFailover = it }, enabled = !isApplying)
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        NetworkPolicyManager.AlertPolicy(
+                            enabled = enabled,
+                            webhookUrl = webhookUrl.trim(),
+                            notifyQuota80 = notifyQuota80,
+                            notifyQuota100 = notifyQuota100,
+                            notifyUnknownClient = notifyUnknown,
+                            notifyWanFailover = notifyFailover,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "Bildirim ayarlarını kaydet") }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Son uyarı olayları", style = MaterialTheme.typography.titleSmallEmphasized)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showFeed = true
+                            scope.launch { alertsSnap = AlertManager.fetch() }
+                        },
+                    ) { Text("Yenile") }
+                    if (showFeed) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val res = AlertManager.clear()
+                                    onFeedback(res.message, !res.success)
+                                    alertsSnap = AlertManager.fetch()
+                                }
+                            },
+                        ) { Text("Temizle") }
+                    }
+                }
+            }
+            if (showFeed) {
+                val snap = alertsSnap
+                when {
+                    snap == null -> Text("Yükleniyor…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    !snap.ok -> Text(snap.error ?: "Okunamadı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    snap.entries.isEmpty() -> Text("Henüz kaydedilen bir uyarı yok.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> snap.entries.take(15).forEach { ev ->
+                        Text(
+                            "${ev.title} · ${ev.message}" + if (ev.webhookSent) " ✓" else if (ev.webhookError.isNotBlank()) " (webhook hata)" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ev.severity == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

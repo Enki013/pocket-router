@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"hash/fnv"
 	"net"
 	"os"
@@ -265,6 +266,17 @@ func (e *Engine) evaluateUnknownClients(ctx context.Context, hotspotInterface, t
 			Blocked:      blockedNow,
 			SeenAtMillis: dt.Unix * 1000,
 		})
+		if e.alerts != nil {
+			title := "Yeni Bilinmeyen Cihaz Bağlandı"
+			msg := fmt.Sprintf("%s (%s) hotspot ağına katıldı.", client.MAC, client.IP)
+			sev := "warn"
+			if blockedNow {
+				title = "Bilinmeyen Cihaz Otomatik Engellendi"
+				msg = fmt.Sprintf("%s (%s) otomatik olarak engellendi.", client.MAC, client.IP)
+				sev = "error"
+			}
+			e.alerts.Emit("unknown_client", sev, title, msg, client.MAC, "unknown:"+client.MAC)
+		}
 	}
 
 	if !changed {

@@ -333,6 +333,8 @@ private fun PocketRouterApp() {
                 )
                 networkState = NetworkPolicyManager.read()
                 hotspotInfo = HotspotConfigManager.read(scanned.hotspotInterfaceName)
+                val alertSnap = AlertManager.fetch()
+                if (alertSnap.ok) AlertManager.notifyNewAlerts(context, alertSnap.entries)
             } else {
                 ttlState = null
                 networkState = null
@@ -1092,6 +1094,7 @@ private fun PocketRouterApp() {
                             wan,
                             current.portForwards,
                             current.staticRoutes,
+                            current.alerts,
                         )
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
@@ -1100,6 +1103,21 @@ private fun PocketRouterApp() {
                         } else {
                             showFeedback(result.message, isError = true)
                             logAction("Ağ politikası", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveAlertPolicy = { alerts ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveAlerts(alerts)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Bildirim ayarları", if (alerts.enabled) "Webhook etkin" else "Webhook kapalı", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Bildirim ayarları", result.message, false)
                         }
                         isApplyingNetwork = false
                     }

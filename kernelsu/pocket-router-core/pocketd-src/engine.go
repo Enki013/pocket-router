@@ -72,6 +72,8 @@ type Engine struct {
 	netDevPath    string
 	runner        commandRunner
 	dnsProxy      *DNSProxy
+	alerts        *AlertManager
+	wanWatchdog   wanWatchdogState
 	nowFn         func(context.Context) deviceTime
 	globalRateSig string
 	networkHash   string
@@ -88,7 +90,7 @@ type Engine struct {
 }
 
 func newEngine(base, module string) *Engine {
-	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}, dnsProxy: newDNSProxy()}
+	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}, dnsProxy: newDNSProxy(), alerts: newAlertManager(base)}
 }
 
 func (e *Engine) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -389,6 +391,28 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	state.PreviousUp = inNow
 	state.PreviousDown = outNow
 	used := maxInt64(0, state.Downloaded+state.Uploaded-state.PeriodBase)
+	if profile.Quota > 0 && (profile.Period != "custom" || customQuotaActive) && e.alerts != nil {
+		pct := (used * 100) / profile.Quota
+		if pct >= 100 {
+			e.alerts.Emit(
+				"quota_100",
+				"error",
+				"Cihaz Kotası Doldu",
+				fmt.Sprintf("%s cihazının %s kotası doldu (%d%%).", profile.MAC, profile.Period, pct),
+				profile.MAC,
+				fmt.Sprintf("quota_100:%s:%s", profile.MAC, nowKey),
+			)
+		} else if pct >= 80 {
+			e.alerts.Emit(
+				"quota_80",
+				"warn",
+				"Cihaz Kotası %80 Eşiğini Aştı",
+				fmt.Sprintf("%s cihazı %s kotasının %%%d kadarını kullandı.", profile.MAC, profile.Period, pct),
+				profile.MAC,
+				fmt.Sprintf("quota_80:%s:%s", profile.MAC, nowKey),
+			)
+		}
+	}
 	if profile.Quota > 0 && used >= profile.Quota && (profile.Period != "custom" || customQuotaActive) {
 		state.Status = "exhausted"
 	} else {

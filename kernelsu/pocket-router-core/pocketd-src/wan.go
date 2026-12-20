@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -15,11 +18,28 @@ const (
 	wanRulePref     = "20700"
 )
 
+var pingLatencyPattern = regexp.MustCompile(`time=([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
 // WANConfig, hotspot trafiğinin çıkacağı internet kaynağı (upstream) seçimidir.
 type WANConfig struct {
-	Mode           string `json:"mode,omitempty"`      // "auto" | "cellular" | "wifi" | "usb" | "custom"
-	Interface      string `json:"interface,omitempty"` // opsiyonel; mode == "custom" iken zorunlu
-	FallbackToAuto bool   `json:"fallbackToAuto"`
+	Mode             string `json:"mode,omitempty"`      // "auto" | "cellular" | "wifi" | "usb" | "custom"
+	Interface        string `json:"interface,omitempty"` // opsiyonel; mode == "custom" iken zorunlu
+	FallbackToAuto   bool   `json:"fallbackToAuto"`
+	FailoverEnabled  bool   `json:"failoverEnabled"`
+	BackupMode       string `json:"backupMode,omitempty"`   // "cellular" | "wifi" | "usb" | "auto"
+	WatchdogHost     string `json:"watchdogHost,omitempty"` // IPv4 ping hedefi
+	CheckIntervalSec int    `json:"checkIntervalSec,omitempty"`
+	FailThreshold    int    `json:"failThreshold,omitempty"`
+}
+
+type wanWatchdogState struct {
+	lastCheckAt          time.Time
+	primaryHealthy       bool
+	consecutiveFails     int
+	consecutiveSuccesses int
+	failoverActive       bool
+	lastLatencyMs        int64
+	lastCheckError       string
 }
 
 // WANInterfaceInfo, sistemde tespit edilen aday WAN arayüzü özetidir.
@@ -32,8 +52,12 @@ type WANInterfaceInfo struct {
 
 func defaultWANConfig() WANConfig {
 	return WANConfig{
-		Mode:           "auto",
-		FallbackToAuto: true,
+		Mode:             "auto",
+		FallbackToAuto:   true,
+		BackupMode:       "cellular",
+		WatchdogHost:     "1.1.1.1",
+		CheckIntervalSec: 15,
+		FailThreshold:    3,
 	}
 }
 
@@ -69,10 +93,51 @@ func normalizeWANConfig(cfg WANConfig) (WANConfig, error) {
 	if mode == "custom" && iface == "" {
 		return WANConfig{}, fmt.Errorf("custom WAN mode requires an interface name")
 	}
+	backupMode := strings.ToLower(strings.TrimSpace(cfg.BackupMode))
+	if backupMode == "" {
+		backupMode = "cellular"
+	}
+	switch backupMode {
+	case "auto", "cellular", "wifi", "usb":
+	default:
+		backupMode = "cellular"
+	}
+	watchdogHost := strings.TrimSpace(cfg.WatchdogHost)
+	if watchdogHost == "" {
+		watchdogHost = "1.1.1.1"
+	}
+	if valid, ok := validDNSIPv4(watchdogHost); ok {
+		watchdogHost = valid
+	} else {
+		watchdogHost = "1.1.1.1"
+	}
+	interval := cfg.CheckIntervalSec
+	if interval == 0 {
+		interval = 15
+	}
+	if interval < 5 {
+		interval = 5
+	} else if interval > 120 {
+		interval = 120
+	}
+	threshold := cfg.FailThreshold
+	if threshold == 0 {
+		threshold = 3
+	}
+	if threshold < 1 {
+		threshold = 1
+	} else if threshold > 10 {
+		threshold = 10
+	}
 	return WANConfig{
-		Mode:           mode,
-		Interface:      iface,
-		FallbackToAuto: cfg.FallbackToAuto,
+		Mode:             mode,
+		Interface:        iface,
+		FallbackToAuto:   cfg.FallbackToAuto,
+		FailoverEnabled:  cfg.FailoverEnabled,
+		BackupMode:       backupMode,
+		WatchdogHost:     watchdogHost,
+		CheckIntervalSec: interval,
+		FailThreshold:    threshold,
 	}, nil
 }
 
@@ -222,19 +287,179 @@ func selectWANTarget(cfg WANConfig, available []WANInterfaceInfo, defaultUpstrea
 	return ""
 }
 
+func (e *Engine) probeWANInterface(ctx context.Context, iface, host string) (ok bool, latencyMs int64, err error) {
+	if iface == "" || !ifacePattern.MatchString(iface) {
+		return false, 0, fmt.Errorf("invalid interface")
+	}
+	target := host
+	if target == "" {
+		target = "1.1.1.1"
+	}
+	out, runErr := e.run(ctx, "ping", "-I", iface, "-c", "1", "-W", "2", target)
+	if runErr != nil {
+		return false, 0, runErr
+	}
+	if m := pingLatencyPattern.FindStringSubmatch(out); len(m) == 2 {
+		if f, perr := strconv.ParseFloat(m[1], 64); perr == nil {
+			ms := int64(f + 0.5)
+			if ms == 0 && f > 0 {
+				ms = 1
+			}
+			return true, ms, nil
+		}
+	}
+	return true, 0, nil
+}
+
+func selectBackupWAN(backupMode, excludeIface string, available []WANInterfaceInfo, defaultUpstream string) string {
+	if backupMode == "auto" {
+		if defaultUpstream != "" && defaultUpstream != excludeIface {
+			return defaultUpstream
+		}
+		for _, item := range available {
+			if item.Name != excludeIface && item.HasDefaultRoute {
+				return item.Name
+			}
+		}
+		return ""
+	}
+	for _, item := range available {
+		if item.Name != excludeIface && item.Kind == backupMode && item.HasDefaultRoute {
+			return item.Name
+		}
+	}
+	for _, item := range available {
+		if item.Name != excludeIface && item.Kind == backupMode {
+			return item.Name
+		}
+	}
+	if defaultUpstream != "" && defaultUpstream != excludeIface {
+		return defaultUpstream
+	}
+	for _, item := range available {
+		if item.Name != excludeIface && item.HasDefaultRoute {
+			return item.Name
+		}
+	}
+	return ""
+}
+
+func (e *Engine) evaluateWANFailover(
+	ctx context.Context,
+	cfg WANConfig,
+	available []WANInterfaceInfo,
+	defaultUpstream string,
+	now time.Time,
+) (activeTarget string, failoverActive bool, primaryHealthy bool, latencyMs int64, failCount int) {
+	primary := selectWANTarget(cfg, available, defaultUpstream)
+	if !cfg.FailoverEnabled {
+		e.wanWatchdog = wanWatchdogState{primaryHealthy: primary != ""}
+		return primary, false, primary != "", 0, 0
+	}
+
+	ws := &e.wanWatchdog
+	if primary == "" {
+		wasFailover := ws.failoverActive
+		ws.primaryHealthy = false
+		ws.consecutiveSuccesses = 0
+		ws.failoverActive = true
+		ws.lastLatencyMs = 0
+		backup := selectBackupWAN(cfg.BackupMode, "", available, defaultUpstream)
+		if !wasFailover && e.alerts != nil {
+			e.alerts.Emit(
+				"wan_failover",
+				"warn",
+				"WAN Yedek Bağlantıya Geçti",
+				fmt.Sprintf("Birincil WAN (%s) bulunamadı; yedek: %s", cfg.Mode, backup),
+				backup,
+				"",
+			)
+		}
+		return backup, true, false, 0, ws.consecutiveFails
+	}
+
+	interval := time.Duration(cfg.CheckIntervalSec) * time.Second
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+	shouldProbe := ws.lastCheckAt.IsZero() || now.Sub(ws.lastCheckAt) >= interval
+	if shouldProbe {
+		ok, ms, err := e.probeWANInterface(ctx, primary, cfg.WatchdogHost)
+		ws.lastCheckAt = now
+		if ok {
+			ws.lastLatencyMs = ms
+			ws.lastCheckError = ""
+			ws.consecutiveFails = 0
+			ws.consecutiveSuccesses++
+			ws.primaryHealthy = true
+			if ws.failoverActive && ws.consecutiveSuccesses >= 2 {
+				ws.failoverActive = false
+				if e.alerts != nil {
+					e.alerts.Emit(
+						"wan_recovered",
+						"info",
+						"Birincil WAN Geri Döndü",
+						fmt.Sprintf("%s tekrar erişilebilir (%d ms)", primary, ms),
+						primary,
+						"",
+					)
+				}
+			}
+		} else {
+			ws.lastLatencyMs = 0
+			ws.consecutiveSuccesses = 0
+			ws.consecutiveFails++
+			if err != nil {
+				ws.lastCheckError = err.Error()
+			}
+			ws.primaryHealthy = false
+			threshold := cfg.FailThreshold
+			if threshold < 1 {
+				threshold = 3
+			}
+			if !ws.failoverActive && ws.consecutiveFails >= threshold {
+				ws.failoverActive = true
+				backup := selectBackupWAN(cfg.BackupMode, primary, available, defaultUpstream)
+				if e.alerts != nil {
+					e.alerts.Emit(
+						"wan_failover",
+						"warn",
+						"WAN Yedek Bağlantıya Geçti",
+						fmt.Sprintf("%s yanıt vermedi (%d hata); yedek: %s", primary, ws.consecutiveFails, backup),
+						primary,
+						"",
+					)
+				}
+			}
+		}
+	}
+
+	if ws.failoverActive {
+		backup := selectBackupWAN(cfg.BackupMode, primary, available, defaultUpstream)
+		if backup != "" {
+			return backup, true, ws.primaryHealthy, ws.lastLatencyMs, ws.consecutiveFails
+		}
+	}
+	return primary, ws.failoverActive, ws.primaryHealthy, ws.lastLatencyMs, ws.consecutiveFails
+}
+
 func (e *Engine) syncWANPolicy(
 	ctx context.Context,
 	hotspotIface string,
 	cfg WANConfig,
 	available []WANInterfaceInfo,
 	defaultUpstream string,
+	targetOverride string,
 ) (applied bool, activeIface string, err error) {
 	if cfg.Mode == "" || cfg.Mode == "auto" {
 		e.clearWANRouting(ctx)
 		return false, defaultUpstream, nil
 	}
 
-	target := selectWANTarget(cfg, available, defaultUpstream)
+	target := targetOverride
+	if target == "" {
+		target = selectWANTarget(cfg, available, defaultUpstream)
+	}
 	if target == "" {
 		e.deleteWANIPRules(ctx)
 		_, _ = e.run(ctx, "ip", "-4", "route", "flush", "table", wanRouteTable)

@@ -289,14 +289,45 @@ object NetworkPolicyManager {
         val mode: WanMode = WanMode.AUTO,
         val interfaceName: String = "",
         val fallbackToAuto: Boolean = true,
+        val failoverEnabled: Boolean = false,
+        val backupMode: WanMode = WanMode.CELLULAR,
+        val watchdogHost: String = "1.1.1.1",
+        val checkIntervalSec: Int = 15,
+        val failThreshold: Int = 3,
     ) {
         val isDefault: Boolean
-            get() = mode == WanMode.AUTO && interfaceName.isBlank()
+            get() = mode == WanMode.AUTO && interfaceName.isBlank() && !failoverEnabled
 
         fun toJson(): JSONObject = JSONObject()
             .put("mode", mode.key)
             .put("interface", interfaceName.trim())
             .put("fallbackToAuto", fallbackToAuto)
+            .put("failoverEnabled", failoverEnabled)
+            .put("backupMode", backupMode.key)
+            .put("watchdogHost", watchdogHost.trim().ifBlank { "1.1.1.1" })
+            .put("checkIntervalSec", checkIntervalSec.coerceIn(5, 120))
+            .put("failThreshold", failThreshold.coerceIn(1, 10))
+    }
+
+    @Immutable
+    data class AlertPolicy(
+        val enabled: Boolean = false,
+        val webhookUrl: String = "",
+        val notifyQuota80: Boolean = true,
+        val notifyQuota100: Boolean = true,
+        val notifyUnknownClient: Boolean = true,
+        val notifyWanFailover: Boolean = true,
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && webhookUrl.isBlank()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("webhookUrl", webhookUrl.trim())
+            .put("notifyQuota80", notifyQuota80)
+            .put("notifyQuota100", notifyQuota100)
+            .put("notifyUnknownClient", notifyUnknownClient)
+            .put("notifyWanFailover", notifyWanFailover)
     }
 
     enum class PortForwardProtocol(val key: String, val label: String) {
@@ -385,6 +416,10 @@ object NetworkPolicyManager {
         val wanInterface: String? = null,
         val wanDefaultInterface: String? = null,
         val wanAvailable: List<WanInterfaceInfo> = emptyList(),
+        val wanFailoverActive: Boolean = false,
+        val wanPrimaryHealthy: Boolean = true,
+        val wanLatencyMs: Long = 0L,
+        val wanFailCount: Int = 0,
         val portForwardsApplied: Int = 0,
         val staticRoutesApplied: Int = 0,
         val dhcpLeases: List<DhcpLeaseInfo> = emptyList(),
@@ -401,11 +436,12 @@ object NetworkPolicyManager {
         val wan: WanPolicy = WanPolicy(),
         val portForwards: List<PortForwardRule> = emptyList(),
         val staticRoutes: List<StaticRouteRule> = emptyList(),
+        val alerts: AlertPolicy = AlertPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
         val isDefault: Boolean
             get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
-                wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty()
+                wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
@@ -415,6 +451,7 @@ object NetworkPolicyManager {
             .put("wan", wan.toJson())
             .put("portForwards", JSONArray().apply { portForwards.forEach { put(it.toJson()) } })
             .put("staticRoutes", JSONArray().apply { staticRoutes.forEach { put(it.toJson()) } })
+            .put("alerts", alerts.toJson())
     }
 
     fun isValidIpv4Cidr(raw: String): Boolean {
@@ -584,6 +621,20 @@ object NetworkPolicyManager {
             mode = WanMode.fromKey(wanJson.optString("mode", "auto")),
             interfaceName = wanJson.optString("interface", "").trim(),
             fallbackToAuto = wanJson.optBoolean("fallbackToAuto", true),
+            failoverEnabled = wanJson.optBoolean("failoverEnabled", false),
+            backupMode = WanMode.fromKey(wanJson.optString("backupMode", "cellular")),
+            watchdogHost = wanJson.optString("watchdogHost", "1.1.1.1").trim().ifBlank { "1.1.1.1" },
+            checkIntervalSec = wanJson.optInt("checkIntervalSec", 15).coerceIn(5, 120),
+            failThreshold = wanJson.optInt("failThreshold", 3).coerceIn(1, 10),
+        )
+        val alertsJson = json.optJSONObject("alerts") ?: JSONObject()
+        val alerts = AlertPolicy(
+            enabled = alertsJson.optBoolean("enabled", false),
+            webhookUrl = alertsJson.optString("webhookUrl", "").trim(),
+            notifyQuota80 = alertsJson.optBoolean("notifyQuota80", true),
+            notifyQuota100 = alertsJson.optBoolean("notifyQuota100", true),
+            notifyUnknownClient = alertsJson.optBoolean("notifyUnknownClient", true),
+            notifyWanFailover = alertsJson.optBoolean("notifyWanFailover", true),
         )
         val portForwards = parsePortForwards(json.optJSONArray("portForwards"))
         val staticRoutes = parseStaticRoutes(json.optJSONArray("staticRoutes"))
@@ -595,6 +646,7 @@ object NetworkPolicyManager {
             wan = wan,
             portForwards = portForwards,
             staticRoutes = staticRoutes,
+            alerts = alerts,
         )
     }
 
@@ -706,6 +758,10 @@ object NetworkPolicyManager {
             wanInterface = json.optString("wanInterface").takeIf(String::isNotBlank),
             wanDefaultInterface = json.optString("wanDefaultInterface").takeIf(String::isNotBlank),
             wanAvailable = availWans,
+            wanFailoverActive = json.optBoolean("wanFailoverActive", false),
+            wanPrimaryHealthy = json.optBoolean("wanPrimaryHealthy", true),
+            wanLatencyMs = json.optLong("wanLatencyMs", 0L),
+            wanFailCount = json.optInt("wanFailCount", 0),
             portForwardsApplied = json.optInt("portForwardsApplied", 0),
             staticRoutesApplied = json.optInt("staticRoutesApplied", 0),
             dhcpLeases = leases,
@@ -741,6 +797,7 @@ object NetworkPolicyManager {
         wan: WanPolicy = WanPolicy(),
         portForwards: List<PortForwardRule> = emptyList(),
         staticRoutes: List<StaticRouteRule> = emptyList(),
+        alerts: AlertPolicy = AlertPolicy(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -829,6 +886,10 @@ object NetworkPolicyManager {
             }
             route.copy(name = route.name.trim().take(40), destination = dest, gateway = gw, interfaceName = iface)
         }
+        val cleanedWebhook = alerts.webhookUrl.trim()
+        if (cleanedWebhook.isNotEmpty() && !cleanedWebhook.startsWith("https://") && !cleanedWebhook.startsWith("http://")) {
+            return@withContext RateLimitResult(false, "Webhook URL http:// veya https:// ile başlamalı.")
+        }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
@@ -837,6 +898,7 @@ object NetworkPolicyManager {
             wan = wan.copy(interfaceName = cleanedWanIface),
             portForwards = cleanedPf,
             staticRoutes = cleanedSr,
+            alerts = alerts.copy(webhookUrl = cleanedWebhook),
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -867,7 +929,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -881,7 +943,7 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes)
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
@@ -895,20 +957,26 @@ object NetworkPolicyManager {
         } else {
             remaining + VpnClientOverride(mac, action)
         }
-        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes)
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts)
         if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
     }
 
     suspend fun savePortForwards(rules: List<PortForwardRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts)
         if (res.success) RateLimitResult(true, "Port yönlendirme kuralları kaydedildi.") else res
     }
 
     suspend fun saveStaticRoutes(rules: List<StaticRouteRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts)
         if (res.success) RateLimitResult(true, "Statik rotalar kaydedildi.") else res
+    }
+
+    suspend fun saveAlerts(alerts: AlertPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts)
+        if (res.success) RateLimitResult(true, "Bildirim ayarları kaydedildi.") else res
     }
 
     /**
