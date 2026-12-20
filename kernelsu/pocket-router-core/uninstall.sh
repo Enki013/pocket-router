@@ -60,6 +60,7 @@ for TOOL in iptables ip6tables; do
   cleanup_chain "$TOOL" mangle PR_TTL_V6 POSTROUTING
   cleanup_chain "$TOOL" mangle PR_TTL_CLIENTS_V4 POSTROUTING
   cleanup_chain "$TOOL" mangle PR_TTL_CLIENTS_V6 POSTROUTING
+  cleanup_chain "$TOOL" mangle PR_QOS FORWARD
 done
 
 if command -v tc >/dev/null 2>&1; then

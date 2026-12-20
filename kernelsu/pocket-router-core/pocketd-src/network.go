@@ -50,17 +50,22 @@ type FirewallConfig struct {
 type NetworkConfig struct {
 	DNS      DNSConfig      `json:"dns"`
 	Firewall FirewallConfig `json:"firewall"`
+	QoS      QoSConfig      `json:"qos"`
 }
 
 type networkRuntimeStatus struct {
-	Interface          string `json:"interface"`
-	DNSApplied         bool   `json:"dnsApplied"`
-	DNSEnforceApplied  bool   `json:"dnsEnforceApplied"`
-	IsolationApplied   bool   `json:"isolationApplied"`
-	RouterGuardApplied bool   `json:"routerGuardApplied"`
-	BlockedPortsCount  int    `json:"blockedPortsCount"`
-	LastError          string `json:"lastError,omitempty"`
-	LastSyncAtMillis   int64  `json:"lastSyncAtMillis"`
+	Interface           string `json:"interface"`
+	DNSApplied          bool   `json:"dnsApplied"`
+	DNSEnforceApplied   bool   `json:"dnsEnforceApplied"`
+	IsolationApplied    bool   `json:"isolationApplied"`
+	RouterGuardApplied  bool   `json:"routerGuardApplied"`
+	BlockedPortsCount   int    `json:"blockedPortsCount"`
+	QoSApplied          bool   `json:"qosApplied"`
+	QoSProfile          string `json:"qosProfile,omitempty"`
+	QoSFairQueueApplied bool   `json:"qosFairQueueApplied"`
+	QoSClientsCount     int    `json:"qosClientsCount"`
+	LastError           string `json:"lastError,omitempty"`
+	LastSyncAtMillis    int64  `json:"lastSyncAtMillis"`
 }
 
 func defaultNetworkConfig() NetworkConfig {
@@ -69,6 +74,7 @@ func defaultNetworkConfig() NetworkConfig {
 			AllowWebPanel: true,
 			WebPanelPort:  defaultPanelPort,
 		},
+		QoS: defaultQoSConfig(),
 	}
 }
 
@@ -162,6 +168,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 	if len(out.Firewall.BlockedPorts) > maxBlockedPorts {
 		out.Firewall.BlockedPorts = out.Firewall.BlockedPorts[:maxBlockedPorts]
 	}
+
+	qos, err := normalizeQoSConfig(cfg.QoS)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.QoS = qos
 
 	return out, nil
 }
@@ -308,7 +320,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -333,6 +345,14 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if wantQoS {
+		out, err := e.run(ctx, "iptables", "-t", "mangle", "-S", "FORWARD")
+		if err != nil ||
+			!strings.Contains(out, "-A FORWARD -i "+iface+" -j "+qosChain) ||
+			!strings.Contains(out, "-A FORWARD -o "+iface+" -j "+qosChain) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -344,6 +364,8 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
 	e.removeChain(ctx, "iptables", "filter", lanInputChain, "INPUT")
 	e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
+	e.removeChain(ctx, "iptables", "mangle", qosChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
 }
 
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string) {
@@ -369,9 +391,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	wantGuard := cfg.DNS.Enabled && cfg.DNS.Enforce && cfg.DNS.Server != ""
 	wantFwd := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
 	wantInput := cfg.Firewall.BlockRouterAccess
+	wantQoS := cfg.QoS.Enabled || len(cfg.QoS.Clients) > 0
+	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
-		if !wantDNS && !wantGuard && !wantFwd && !wantInput {
+		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
 		}
@@ -383,9 +407,17 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	if cfg.Firewall.ClientIsolation {
 		cidr = e.discoverHotspotCIDR(ctx, hotspotInterface)
 	}
+	var macToIP map[string]string
+	var qosIPSig []string
+	if len(cfg.QoS.Clients) > 0 {
+		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
+		for _, client := range cfg.QoS.Clients {
+			qosIPSig = append(qosIPSig, client.MAC+"="+macToIP[client.MAC])
+		}
+	}
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s", hotspotInterface, cidr, string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput) {
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s", hotspotInterface, cidr, strings.Join(qosIPSig, ","), string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS) {
 		return
 	}
 
@@ -525,6 +557,36 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	} else {
 		e.removeChain(ctx, "iptables", "filter", lanInputChain, "INPUT")
 		e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
+	}
+
+	// 5) QoS öncelik profilleri ve cihaz öncelikleri (PR_QOS / mangle FORWARD)
+	if wantQoS {
+		v4Rules, v6Rules := buildQoSRules(hotspotInterface, cfg.QoS, macToIP)
+		if err := e.ensureBidirectionalChain(ctx, "iptables", "mangle", qosChain, "FORWARD", hotspotInterface, v4Rules); err != nil {
+			errs = append(errs, "PR_QOS v4: "+err.Error())
+		} else {
+			status.QoSApplied = true
+			if cfg.QoS.Enabled {
+				status.QoSProfile = cfg.QoS.Profile
+			}
+			status.QoSClientsCount = len(cfg.QoS.Clients)
+		}
+		if err := e.ensureBidirectionalChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
+			logf("PR_QOS v6: %v", err)
+		}
+	} else {
+		e.removeChain(ctx, "iptables", "mangle", qosChain, "FORWARD")
+		e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
+	}
+
+	if fqApplied, fqErr := e.syncFairQueue(ctx, hotspotInterface, wantFairQueue); fqErr != nil {
+		if wantFairQueue {
+			errs = append(errs, "fq_codel: "+fqErr.Error())
+		} else {
+			logf("fq_codel restore: %v", fqErr)
+		}
+	} else {
+		status.QoSFairQueueApplied = fqApplied
 	}
 
 	if len(errs) > 0 {
