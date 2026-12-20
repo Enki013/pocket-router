@@ -237,6 +237,10 @@ class WebPanelServer(
                     handleClientQos(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/client/vpn" -> {
+                    handleClientVpn(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/client/speed" -> {
                     handleSpeedClient(out, request.body)
                 }
@@ -412,6 +416,7 @@ class WebPanelServer(
                             .put("server", dnsOverride.server),
                     )
                     .put("qosPriority", (networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL).key)
+                    .put("vpnAction", (networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT).key)
                     .put("downloadBytes", policy?.downloadedBytes ?: 0L)
                     .put("uploadBytes", policy?.uploadedBytes ?: 0L)
                     .put("lifetimeUsedBytes", policy?.lifetimeUsedBytes ?: 0L)
@@ -517,6 +522,7 @@ class WebPanelServer(
                 .put("dns", net.dns.toJson())
                 .put("firewall", net.firewall.toJson())
                 .put("qos", net.qos.toJson())
+                .put("vpn", net.vpn.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -530,6 +536,11 @@ class WebPanelServer(
                         .put("qosProfile", net.status.qosProfile ?: JSONObject.NULL)
                         .put("qosFairQueueApplied", net.status.qosFairQueueApplied)
                         .put("qosClientsCount", net.status.qosClientsCount)
+                        .put("vpnApplied", net.status.vpnApplied)
+                        .put("vpnInterface", net.status.vpnInterface ?: JSONObject.NULL)
+                        .put("vpnAvailableInterfaces", JSONArray().apply { net.status.vpnAvailableInterfaces.forEach { put(it) } })
+                        .put("vpnKillSwitchActive", net.status.vpnKillSwitchActive)
+                        .put("vpnClientsCount", net.status.vpnClientsCount)
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -979,7 +990,19 @@ class WebPanelServer(
         } else {
             current.qos
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos)
+        val vpnJson = json.optJSONObject("vpn")
+        val vpn = if (vpnJson != null) {
+            NetworkPolicyManager.VpnPolicy(
+                enabled = vpnJson.optBoolean("enabled", current.vpn.enabled),
+                interfaceName = if (vpnJson.has("interface")) vpnJson.optString("interface", "").trim() else current.vpn.interfaceName,
+                mode = NetworkPolicyManager.VpnMode.fromKey(vpnJson.optString("mode", current.vpn.mode.key)),
+                killSwitch = vpnJson.optBoolean("killSwitch", current.vpn.killSwitch),
+                clients = current.vpn.clients,
+            )
+        } else {
+            current.vpn
+        }
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1127,6 +1150,22 @@ class WebPanelServer(
         val mac = json.optString("mac", "").lowercase()
         val priority = NetworkPolicyManager.QosPriority.fromKey(json.optString("priority", "normal"))
         val result = NetworkPolicyManager.setClientQos(mac, priority)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleClientVpn(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase()
+        val action = NetworkPolicyManager.VpnClientAction.fromKey(json.optString("action", "inherit"))
+        val result = NetworkPolicyManager.setClientVpn(mac, action)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1475,6 +1514,12 @@ function saveNetwork(){
       enabled:g('qos_en').checked,
       profile:g('qos_prof').value,
       fairQueue:g('qos_fq').checked
+    },
+    vpn:{
+      enabled:g('vpn_en').checked,
+      interface:g('vpn_if').value,
+      mode:g('vpn_mode').value,
+      killSwitch:g('vpn_ks').checked
     }
   },'Ağ politikası kaydedildi');
 }
@@ -1526,6 +1571,12 @@ function saveClientQos(mac){
     mac,
     priority:g('m_qos_p').value
   },'Cihaz QoS önceliği kaydedildi');
+}
+function saveClientVpn(mac){
+  act('/api/client/vpn',{
+    mac,
+    action:g('m_vpn_a').value
+  },'Cihaz VPN politikası kaydedildi');
 }
 function restoreBackup(){
   const input=g('bk_file');
@@ -1723,6 +1774,7 @@ function render(){
           <div class="row">
             <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
             ${'$'}{c.qosPriority==='high'?`<span class="pill ok">Yüksek öncelik</span>`:(c.qosPriority==='low'?`<span class="pill warn">Düşük öncelik</span>`:'')}
+            ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
             <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
             <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
           </div>
@@ -1751,9 +1803,11 @@ function render(){
     const gp=d.globalPolicy||{enabled:false,quotaBytes:0,period:'monthly',action:'block',downMbps:0,upMbps:0,throttleMbps:1};
     const isMb=gp.quotaBytes>0&&gp.quotaBytes%1073741824!==0;
     const gpAmt=gp.quotaBytes>0?(isMb?Math.round(gp.quotaBytes/1048576):Math.round(gp.quotaBytes/1073741824)):50;
-    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},qos:{enabled:false,profile:'balanced',fairQueue:true},status:{}};
+    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},qos:{enabled:false,profile:'balanced',fairQueue:true},vpn:{enabled:false,interface:'',mode:'all',killSwitch:false},status:{}};
     const qos=net.qos||{enabled:false,profile:'balanced',fairQueue:true};
+    const vpn=net.vpn||{enabled:false,interface:'',mode:'all',killSwitch:false};
     const ns=net.status||{};
+    const vpnAvail=ns.vpnAvailableInterfaces||[];
     const ttl=d.ttl;
     bodyHtml=`
     <div class="card">
@@ -1836,6 +1890,26 @@ function render(){
       </div>
       <label class="chk"><input id="qos_fq" type="checkbox" ${'$'}{qos.fairQueue!==false?'checked':''}> fq_codel adil kuyruk (gecikme azaltma / anti-bufferbloat)</label>
       <div class="row"><button class="tonal" onclick="saveNetwork()">QoS ve Ağ Politikalarını Kaydet</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>VPN Tünel Yönlendirme</h2><div class="mut">Hotspot trafiğini aktif VPN tünelinden geçir (split-tunnel ve kill-switch)</div></div>
+        <span class="pill ${'$'}{ns.vpnApplied?'ok':(ns.vpnKillSwitchActive?'err':'')}">VPN: ${'$'}{ns.vpnApplied?esc(ns.vpnInterface||'Aktif'):(ns.vpnKillSwitchActive?'Kill-Switch':'Pasif')}</span>
+      </div>
+      <label class="chk"><input id="vpn_en" type="checkbox" ${'$'}{vpn.enabled?'checked':''}> VPN tünel yönlendirmesini etkinleştir</label>
+      <div class="row">
+        <select id="vpn_if" class="grow">
+          <option value="" ${'$'}{!vpn.interface?'selected':''}>Otomatik tespit (${'$'}{vpnAvail.length?esc(vpnAvail.join(', ')):'aktif VPN yok'})</option>
+          ${'$'}{[...new Set([...vpnAvail,...(vpn.interface?[vpn.interface]:[])])].map(iface=>`<option value="${'$'}{esc(iface)}" ${'$'}{vpn.interface===iface?'selected':''}>${'$'}{esc(iface)}</option>`).join('')}
+        </select>
+        <select id="vpn_mode" class="grow">
+          <option value="all" ${'$'}{vpn.mode!=='selected'?'selected':''}>Tüm hotspot cihazları</option>
+          <option value="selected" ${'$'}{vpn.mode==='selected'?'selected':''}>Yalnızca seçili cihazlar</option>
+        </select>
+      </div>
+      <label class="chk"><input id="vpn_ks" type="checkbox" ${'$'}{vpn.killSwitch?'checked':''}> Kill-Switch (VPN koparsa sızıntıyı önlemek için trafiği kes)</label>
+      <div class="row"><button class="tonal" onclick="saveNetwork()">VPN ve Ağ Politikalarını Kaydet</button></div>
     </div>
 
     <div class="card">
@@ -2062,6 +2136,18 @@ function render(){
                 <option value="low" ${'$'}{mc.qosPriority==='low'?'selected':''}>Düşük öncelik (CS1)</option>
               </select>
               <button class="tonal" onclick="saveClientQos('${'$'}{esc(mc.mac)}')">Öncelik Kaydet</button>
+            </div>
+          </div>
+
+          <div class="modal-sec">
+            <div class="modal-sec-title">Cihaz VPN Politikası</div>
+            <div class="row">
+              <select id="m_vpn_a" class="grow">
+                <option value="inherit" ${'$'}{!mc.vpnAction||mc.vpnAction==='inherit'?'selected':''}>Genel ayarı izle</option>
+                <option value="vpn" ${'$'}{mc.vpnAction==='vpn'?'selected':''}>VPN'den geçir</option>
+                <option value="bypass" ${'$'}{mc.vpnAction==='bypass'?'selected':''}>VPN'den muaf</option>
+              </select>
+              <button class="tonal" onclick="saveClientVpn('${'$'}{esc(mc.mac)}')">VPN Kaydet</button>
             </div>
           </div>
 

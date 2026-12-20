@@ -868,6 +868,19 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveClientVpn = { mac, action ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.setClientVpn(mac, action)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true
@@ -1018,10 +1031,10 @@ private fun PocketRouterApp() {
                 isApplyingNetwork = isApplyingNetwork,
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
-                onSaveNetworkPolicy = { dns, firewall, qos ->
+                onSaveNetworkPolicy = { dns, firewall, qos, vpn ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
-                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos)
+                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos, vpn)
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
@@ -1289,6 +1302,7 @@ private fun DevicesScreen(
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
+    onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -1339,6 +1353,7 @@ private fun DevicesScreen(
                 isApplyingNetwork = isApplyingNetwork,
                 onSaveClientDns = onSaveClientDns,
                 onSaveClientQos = onSaveClientQos,
+                onSaveClientVpn = onSaveClientVpn,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 onSaveDeviceName = onSaveDeviceName,
@@ -1605,6 +1620,7 @@ private fun ClientSettingsScreen(
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
+    onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -2201,6 +2217,15 @@ private fun ClientSettingsScreen(
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                ClientVpnSection(
+                    mac = mac,
+                    currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientVpn,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
                 val ttlCaps = ttlState?.capabilities
                 var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
@@ -2471,7 +2496,7 @@ private fun SystemScreen(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2579,7 +2604,7 @@ private fun SystemMainContent(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2883,6 +2908,7 @@ private fun SystemMainContent(
                     updatedDns,
                     networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
                     networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                    networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
                 )
             },
             onTest = onTestDns,
@@ -2897,6 +2923,21 @@ private fun SystemMainContent(
                     networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
                     networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
                     updatedQos,
+                    networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
+                )
+            },
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("VPN tünel yönlendirme")
+        VpnPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = { updatedVpn ->
+                onSaveNetworkPolicy(
+                    networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
+                    networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
+                    networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                    updatedVpn,
                 )
             },
         )
@@ -2910,6 +2951,7 @@ private fun SystemMainContent(
                     networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
                     updatedFirewall,
                     networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                    networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
                 )
             },
         )
@@ -4418,5 +4460,144 @@ private fun ClientQosSection(
             enabled = !isApplying,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz önceliğini kaydet") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VpnPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.VpnPolicy) -> Unit,
+) {
+    val current = networkState?.vpn ?: NetworkPolicyManager.VpnPolicy()
+    val status = networkState?.status
+    val available = status?.vpnAvailableInterfaces.orEmpty()
+    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
+    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var mode by remember(current.mode) { mutableStateOf(current.mode) }
+    var killSwitch by remember(current.killSwitch) { mutableStateOf(current.killSwitch) }
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hotspot VPN tüneli", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Telefondaki aktif VPN arayüzü (tun0/wg0) üzerinden istemci trafiğini yönlendirir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            Text("VPN arayüzü", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = iface.isBlank(),
+                    onClick = { iface = "" },
+                    enabled = !isApplying,
+                    label = { Text(if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik") },
+                )
+                (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().forEach { name ->
+                    FilterChip(
+                        selected = iface == name,
+                        onClick = { iface = name },
+                        enabled = !isApplying,
+                        label = { Text(name) },
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.VpnMode.entries.forEach { option ->
+                    FilterChip(
+                        selected = mode == option,
+                        onClick = { mode = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Kill-Switch", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "VPN bağlantısı koparsa trafiğin normal ağa sızmasını engeller.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = killSwitch, onCheckedChange = { killSwitch = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val label = when {
+                    status.vpnApplied -> "VPN aktif: ${status.vpnInterface ?: "?"}"
+                    status.vpnKillSwitchActive -> "VPN kapalı · Kill-Switch etkin (trafik engelli)"
+                    available.isNotEmpty() -> "Pasif · Algılanan VPN: ${available.joinToString(", ")}"
+                    else -> "Pasif · Aktif VPN arayüzü bulunamadı"
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        status.vpnApplied -> MaterialTheme.colorScheme.primary
+                        status.vpnKillSwitchActive -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            enabled = enabled,
+                            interfaceName = iface.trim(),
+                            mode = mode,
+                            killSwitch = killSwitch,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "VPN politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClientVpnSection(
+    mac: String,
+    currentAction: NetworkPolicyManager.VpnClientAction,
+    isApplying: Boolean,
+    onSave: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+) {
+    var action by remember(mac, currentAction) { mutableStateOf(currentAction) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cihaz VPN politikası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Bu cihaz için split-tunnel kuralı belirler (genel moda göre muafiyet veya zorunlu VPN).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            NetworkPolicyManager.VpnClientAction.entries.forEach { option ->
+                FilterChip(
+                    selected = action == option,
+                    onClick = { action = option },
+                    enabled = !isApplying,
+                    label = { Text(option.label) },
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = { onSave(mac, action) },
+            enabled = !isApplying,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz VPN ayarını kaydet") }
     }
 }
