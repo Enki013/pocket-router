@@ -579,6 +579,22 @@ class WebPanelServer(
             .put("hotspot", hotspotJson)
             .put("unknownClientBlock", unknownClientBlock)
             .put(
+                "unknownEvents",
+                JSONArray().apply {
+                    if (currentScan.rootGranted) {
+                        UnknownClientManager.readDaemonEvents().recent.forEach { ev ->
+                            put(
+                                JSONObject()
+                                    .put("mac", ev.mac)
+                                    .put("ip", ev.ip)
+                                    .put("blocked", ev.blocked)
+                                    .put("seenAtMillis", ev.seenAtMillis),
+                            )
+                        }
+                    }
+                },
+            )
+            .put(
                 "coreModule",
                 currentScan.coreModule?.let { cm ->
                     JSONObject()
@@ -982,21 +998,40 @@ class WebPanelServer(
         writeJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok).put("message", message))
     }
 
-    private fun handleUnknownBlock(out: OutputStream, body: String) {
+    private suspend fun handleUnknownBlock(out: OutputStream, body: String) {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
             writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
             return
         }
         val enabled = json.optBoolean("enabled", false)
         UnknownClientManager.setBlockEnabled(context, enabled)
+        val states = QuotaManager.readAll()
+        UnknownClientManager.syncDaemonPolicy(context, states.keys)
+        var released = 0
+        if (!enabled) {
+            val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
+            val autoBlocked = UnknownClientManager.takeAutoBlocked(context) + UnknownClientManager.takeDaemonAutoBlocked()
+            states.values.filter { state ->
+                state.blocked && state.macAddress?.lowercase() in autoBlocked
+            }.forEach { state ->
+                val res = QuotaManager.setBlocked(iface, state.address, state.macAddress.orEmpty(), false, state.tcPreference)
+                if (res.success) released++
+            }
+        }
         onStateMutated()
+        val msg = when {
+            enabled -> "Bilinmeyen cihazları otomatik engelleme açıldı (arka planda etkin)."
+            released > 0 -> "Otomatik engelleme kapatıldı ve $released cihazın erişimi açıldı."
+            else -> "Bilinmeyen cihazları otomatik engelleme kapatıldı."
+        }
         writeJson(
             out,
             200,
             JSONObject()
                 .put("ok", true)
                 .put("enabled", enabled)
-                .put("message", if (enabled) "Bilinmeyen cihazları otomatik engelleme açıldı." else "Bilinmeyen cihazları otomatik engelleme kapatıldı."),
+                .put("released", released)
+                .put("message", msg),
         )
     }
 
@@ -1864,12 +1899,23 @@ function render(){
     </div>`:''}
     <div class="card">
       <div class="row between">
-        <div><h2>Bilinmeyen Cihaz Politikası</h2><div class="mut">Hotspot'a ilk kez bağlanan MAC adreslerini otomatik engelle</div></div>
+        <div><h2>Bilinmeyen Cihaz Politikası</h2><div class="mut">Hotspot'a ilk kez bağlanan MAC adreslerini arka planda (pocketd) algıla / engelle</div></div>
         <span class="pill ${'$'}{unk?'warn':''}">${'$'}{unk?'Otomatik Engel Açık':'Sadece Bildir'}</span>
       </div>
       <div class="row">
         <button class="${'$'}{unk?'tonal':'danger'}" onclick="act('/api/unknown-block',{enabled:${'$'}{!unk}})">${'$'}{unk?'Otomatik Engellemeyi Kapat':'Otomatik Engellemeyi Aç'}</button>
       </div>
+      ${'$'}{(d.unknownEvents&&d.unknownEvents.length)?`
+      <div class="divider"></div>
+      <div class="modal-sec-title">Son Algılanan Cihazlar</div>
+      ${'$'}{[...d.unknownEvents].slice(-5).reverse().map(ev=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(ev.mac)}</strong> · ${'$'}{esc(ev.ip)}</span>
+        <span class="row">
+          <span class="pill ${'$'}{ev.blocked?'err':'warn'}">${'$'}{ev.blocked?'Otomatik engellendi':'Algılandı'}</span>
+          <span class="mut">${'$'}{esc(ev.seenAtMillis?new Date(ev.seenAtMillis).toLocaleString():'')}</span>
+        </span>
+      </div>`).join('')}`:''}
     </div>
     <div class="card">
       <h2>Yedekleme &amp; Geri Yükleme</h2>

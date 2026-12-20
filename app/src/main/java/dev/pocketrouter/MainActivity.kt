@@ -277,6 +277,9 @@ private fun PocketRouterApp() {
             onlineMacs = online.map { it.mac },
             knownBaseline = baseline,
         )
+        UnknownClientManager.syncDaemonPolicy(context, baseline)
+        val daemonEvents = UnknownClientManager.readDaemonEvents()
+        UnknownClientManager.notifyDaemonEvents(context, daemonEvents.recent, deviceNames)
         if (newMacs.isEmpty()) return
         val newClients = newMacs.mapNotNull { mac ->
             online.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
@@ -948,23 +951,26 @@ private fun PocketRouterApp() {
                 onToggleHiddenClientsBlock = { enabled ->
                     UnknownClientManager.setBlockEnabled(context, enabled)
                     unknownBlockEnabled = enabled
-                    if (!enabled) {
-                        // Politikayı kapatırken yalnızca bu politikanın kurduğu
-                        // engelleri kaldır; elle engellenen cihazlara dokunma.
-                        val interfaceName = scanResult?.hotspotInterfaceName
-                        if (interfaceName != null) scope.launch {
-                            isApplyingRateLimit = true
-                            val autoBlocked = UnknownClientManager.takeAutoBlocked(context)
-                            var released = 0
-                            policyStates.values.filter { state ->
-                                state.blocked && state.macAddress?.lowercase() in autoBlocked
-                            }.forEach { state ->
-                                val result = QuotaManager.setBlocked(interfaceName, state.address, state.macAddress.orEmpty(), false, state.tcPreference)
-                                if (result.success) released++
+                    scope.launch {
+                        UnknownClientManager.syncDaemonPolicy(context, policyStates.keys + deviceNames.keys)
+                        if (!enabled) {
+                            // Politikayı kapatırken yalnızca bu politikanın kurduğu
+                            // engelleri kaldır; elle engellenen cihazlara dokunma.
+                            val interfaceName = scanResult?.hotspotInterfaceName
+                            if (interfaceName != null) {
+                                isApplyingRateLimit = true
+                                val autoBlocked = UnknownClientManager.takeAutoBlocked(context) + UnknownClientManager.takeDaemonAutoBlocked()
+                                var released = 0
+                                policyStates.values.filter { state ->
+                                    state.blocked && state.macAddress?.lowercase() in autoBlocked
+                                }.forEach { state ->
+                                    val result = QuotaManager.setBlocked(interfaceName, state.address, state.macAddress.orEmpty(), false, state.tcPreference)
+                                    if (result.success) released++
+                                }
+                                policyStates = QuotaManager.readAll()
+                                isApplyingRateLimit = false
+                                if (released > 0) showFeedback("Otomatik engellenen $released cihazın erişimi açıldı.")
                             }
-                            policyStates = QuotaManager.readAll()
-                            isApplyingRateLimit = false
-                            if (released > 0) showFeedback("Otomatik engellenen $released cihazın erişimi açıldı.")
                         }
                     }
                 },
@@ -2855,7 +2861,7 @@ private fun SystemMainContent(
                 Column(Modifier.weight(1f)) {
                     Text("Yeni cihazları otomatik engelle", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Ağa ilk kez bağlanan cihaz her durumda bildirimle duyurulur. Bu anahtar açıksa cihaz aynı anda engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
+                        "Ağa ilk kez bağlanan cihazlar pocketd tarafından arka planda (uygulama kapalıyken de) algılanır. Bu anahtar açıksa yeni MAC otomatik engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

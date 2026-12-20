@@ -269,6 +269,7 @@ object BackupManager {
         if (document.has("unknownClientBlock")) {
             UnknownClientManager.setBlockEnabled(context, document.optBoolean("unknownClientBlock", false))
         }
+        UnknownClientManager.syncDaemonPolicy(context, restoredMacs + restoredNames.keys)
         Result(true, "${restored.size} cihaz profili geri yüklendi.")
     }
 
