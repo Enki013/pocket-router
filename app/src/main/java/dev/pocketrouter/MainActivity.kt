@@ -852,6 +852,19 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveClientQos = { mac, priority ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.setClientQos(mac, priority)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true
@@ -999,10 +1012,10 @@ private fun PocketRouterApp() {
                 isApplyingNetwork = isApplyingNetwork,
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
-                onSaveNetworkPolicy = { dns, firewall ->
+                onSaveNetworkPolicy = { dns, firewall, qos ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
-                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port))
+                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port), qos)
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)
@@ -1269,6 +1282,7 @@ private fun DevicesScreen(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -1318,6 +1332,7 @@ private fun DevicesScreen(
                 networkState = networkState,
                 isApplyingNetwork = isApplyingNetwork,
                 onSaveClientDns = onSaveClientDns,
+                onSaveClientQos = onSaveClientQos,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 onSaveDeviceName = onSaveDeviceName,
@@ -1583,6 +1598,7 @@ private fun ClientSettingsScreen(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -2170,6 +2186,15 @@ private fun ClientSettingsScreen(
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                ClientQosSection(
+                    mac = mac,
+                    currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientQos,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
                 val ttlCaps = ttlState?.capabilities
                 var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
@@ -2440,7 +2465,7 @@ private fun SystemScreen(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2548,7 +2573,7 @@ private fun SystemMainContent(
     isApplyingNetwork: Boolean,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
-    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
     coreModule: CoreModuleStatus?,
@@ -2848,9 +2873,26 @@ private fun SystemMainContent(
             isApplying = isApplyingNetwork,
             isTesting = isTestingDns,
             onSave = { updatedDns ->
-                onSaveNetworkPolicy(updatedDns, networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy())
+                onSaveNetworkPolicy(
+                    updatedDns,
+                    networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
+                    networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                )
             },
             onTest = onTestDns,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("QoS ve öncelik profilleri")
+        QosPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = { updatedQos ->
+                onSaveNetworkPolicy(
+                    networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
+                    networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
+                    updatedQos,
+                )
+            },
         )
         Spacer(Modifier.height(18.dp))
         SectionLabel("LAN izolasyonu ve güvenlik duvarı")
@@ -2858,7 +2900,11 @@ private fun SystemMainContent(
             networkState = networkState,
             isApplying = isApplyingNetwork,
             onSave = { updatedFirewall ->
-                onSaveNetworkPolicy(networkState?.dns ?: NetworkPolicyManager.DnsPolicy(), updatedFirewall)
+                onSaveNetworkPolicy(
+                    networkState?.dns ?: NetworkPolicyManager.DnsPolicy(),
+                    updatedFirewall,
+                    networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
+                )
             },
         )
         Spacer(Modifier.height(18.dp))
@@ -4250,5 +4296,121 @@ private fun ClientDnsSection(
             enabled = !isApplying && (mode != NetworkPolicyManager.DnsClientMode.CUSTOM || validServer),
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz DNS'ini kaydet") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QosPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.QosPolicy) -> Unit,
+) {
+    val current = networkState?.qos ?: NetworkPolicyManager.QosPolicy()
+    val status = networkState?.status
+    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
+    var profile by remember(current.profile) { mutableStateOf(current.profile) }
+    var fairQueue by remember(current.fairQueue) { mutableStateOf(current.fairQueue) }
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Genel QoS önceliklendirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "DSCP paket sınıflandırma ile düşük gecikmeli trafiği öne alır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.QosProfile.entries.forEach { option ->
+                    FilterChip(
+                        selected = profile == option,
+                        onClick = { profile = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("fq_codel adil kuyruklama", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Bufferbloat ve ping artışlarını azaltır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = fairQueue, onCheckedChange = { fairQueue = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val activeLabel = buildString {
+                    append(if (status.qosApplied) "QoS aktif" else "QoS pasif")
+                    status.qosProfile?.let { append(" ($it)") }
+                    append(" · fq_codel: ")
+                    append(if (status.qosFairQueueApplied) "açık" else "kapalı")
+                    if (status.qosClientsCount > 0) append(" · ${status.qosClientsCount} özel cihaz")
+                }
+                Text(
+                    activeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.qosApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            enabled = enabled,
+                            profile = profile,
+                            fairQueue = fairQueue,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "QoS politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClientQosSection(
+    mac: String,
+    currentPriority: NetworkPolicyManager.QosPriority,
+    isApplying: Boolean,
+    onSave: (String, NetworkPolicyManager.QosPriority) -> Unit,
+) {
+    var priority by remember(mac, currentPriority) { mutableStateOf(currentPriority) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cihaz önceliği (QoS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Bu cihaza özel trafik önceliği atar; genel profil kurallarından önce uygulanır.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            NetworkPolicyManager.QosPriority.entries.forEach { option ->
+                FilterChip(
+                    selected = priority == option,
+                    onClick = { priority = option },
+                    enabled = !isApplying,
+                    label = { Text(option.label) },
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = { onSave(mac, priority) },
+            enabled = !isApplying,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz önceliğini kaydet") }
     }
 }

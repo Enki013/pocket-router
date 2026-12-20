@@ -233,6 +233,10 @@ class WebPanelServer(
                     handleClientDns(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/client/qos" -> {
+                    handleClientQos(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/client/speed" -> {
                     handleSpeedClient(out, request.body)
                 }
@@ -407,6 +411,7 @@ class WebPanelServer(
                             .put("mode", dnsOverride.mode.key)
                             .put("server", dnsOverride.server),
                     )
+                    .put("qosPriority", (networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL).key)
                     .put("downloadBytes", policy?.downloadedBytes ?: 0L)
                     .put("uploadBytes", policy?.uploadedBytes ?: 0L)
                     .put("lifetimeUsedBytes", policy?.lifetimeUsedBytes ?: 0L)
@@ -511,6 +516,7 @@ class WebPanelServer(
             JSONObject()
                 .put("dns", net.dns.toJson())
                 .put("firewall", net.firewall.toJson())
+                .put("qos", net.qos.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -520,6 +526,10 @@ class WebPanelServer(
                         .put("isolationApplied", net.status.isolationApplied)
                         .put("routerGuardApplied", net.status.routerGuardApplied)
                         .put("blockedPortsCount", net.status.blockedPortsCount)
+                        .put("qosApplied", net.status.qosApplied)
+                        .put("qosProfile", net.status.qosProfile ?: JSONObject.NULL)
+                        .put("qosFairQueueApplied", net.status.qosFairQueueApplied)
+                        .put("qosClientsCount", net.status.qosClientsCount)
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -942,7 +952,18 @@ class WebPanelServer(
             webPanelPort = port,
             blockedPorts = blockedPorts,
         )
-        val result = NetworkPolicyManager.save(dns, firewall)
+        val qosJson = json.optJSONObject("qos")
+        val qos = if (qosJson != null) {
+            NetworkPolicyManager.QosPolicy(
+                enabled = qosJson.optBoolean("enabled", current.qos.enabled),
+                profile = NetworkPolicyManager.QosProfile.fromKey(qosJson.optString("profile", current.qos.profile.key)),
+                fairQueue = qosJson.optBoolean("fairQueue", current.qos.fairQueue),
+                clients = current.qos.clients,
+            )
+        } else {
+            current.qos
+        }
+        val result = NetworkPolicyManager.save(dns, firewall, qos)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1055,6 +1076,22 @@ class WebPanelServer(
         val mode = NetworkPolicyManager.DnsClientMode.fromKey(json.optString("mode", "inherit"))
         val server = json.optString("server", "").trim()
         val result = NetworkPolicyManager.setClientDns(NetworkPolicyManager.DnsClientOverride(mac, mode, server))
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleClientQos(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase()
+        val priority = NetworkPolicyManager.QosPriority.fromKey(json.optString("priority", "normal"))
+        val result = NetworkPolicyManager.setClientQos(mac, priority)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -1398,6 +1435,11 @@ function saveNetwork(){
       blockRouterAccess:g('fw_rtr').checked,
       allowWebPanel:g('fw_web').checked,
       blockedPorts:g('fw_ports').value.trim()
+    },
+    qos:{
+      enabled:g('qos_en').checked,
+      profile:g('qos_prof').value,
+      fairQueue:g('qos_fq').checked
     }
   },'Ağ politikası kaydedildi');
 }
@@ -1443,6 +1485,12 @@ function saveClientDns(mac){
     mode:g('m_dns_m').value,
     server:g('m_dns_s').value.trim()
   },'Cihaz DNS kaydedildi');
+}
+function saveClientQos(mac){
+  act('/api/client/qos',{
+    mac,
+    priority:g('m_qos_p').value
+  },'Cihaz QoS önceliği kaydedildi');
 }
 function restoreBackup(){
   const input=g('bk_file');
@@ -1639,6 +1687,7 @@ function render(){
           </div>
           <div class="row">
             <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
+            ${'$'}{c.qosPriority==='high'?`<span class="pill ok">Yüksek öncelik</span>`:(c.qosPriority==='low'?`<span class="pill warn">Düşük öncelik</span>`:'')}
             <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
             <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
           </div>
@@ -1667,7 +1716,8 @@ function render(){
     const gp=d.globalPolicy||{enabled:false,quotaBytes:0,period:'monthly',action:'block',downMbps:0,upMbps:0,throttleMbps:1};
     const isMb=gp.quotaBytes>0&&gp.quotaBytes%1073741824!==0;
     const gpAmt=gp.quotaBytes>0?(isMb?Math.round(gp.quotaBytes/1048576):Math.round(gp.quotaBytes/1073741824)):50;
-    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},status:{}};
+    const net=d.network||{dns:{enabled:false,server:'',enforce:true},firewall:{clientIsolation:false,blockRouterAccess:false,allowWebPanel:true,blockedPorts:[]},qos:{enabled:false,profile:'balanced',fairQueue:true},status:{}};
+    const qos=net.qos||{enabled:false,profile:'balanced',fairQueue:true};
     const ns=net.status||{};
     const ttl=d.ttl;
     bodyHtml=`
@@ -1729,6 +1779,28 @@ function render(){
       <div id="dns_test_out" class="mut sm"></div>
       <label class="chk"><input id="dns_enf" type="checkbox" ${'$'}{net.dns.enforce!==false?'checked':''}> DoT (853) ve IPv6 DNS (53) atlamalarını engelle</label>
       ${'$'}{ns.lastError?`<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(ns.lastError)}</div>`:''}
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>QoS &amp; Öncelik Profilleri</h2><div class="mut">DSCP önceliklendirme ve fq_codel adil kuyruklama</div></div>
+        <div class="row">
+          <span class="pill ${'$'}{ns.qosApplied?'ok':''}">QoS: ${'$'}{ns.qosApplied?'Aktif':'Pasif'}</span>
+          <span class="pill ${'$'}{ns.qosFairQueueApplied?'ok':''}">fq_codel: ${'$'}{ns.qosFairQueueApplied?'Aktif':'Pasif'}</span>
+        </div>
+      </div>
+      <label class="chk"><input id="qos_en" type="checkbox" ${'$'}{qos.enabled?'checked':''}> Genel QoS öncelik profilini etkinleştir</label>
+      <div class="row">
+        <span class="mut sm">Profil:</span>
+        <select id="qos_prof" class="grow">
+          <option value="balanced" ${'$'}{qos.profile==='balanced'||!qos.profile?'selected':''}>Dengeli</option>
+          <option value="gaming" ${'$'}{qos.profile==='gaming'?'selected':''}>Oyun / Düşük Gecikme</option>
+          <option value="streaming" ${'$'}{qos.profile==='streaming'?'selected':''}>Video / Yayın</option>
+          <option value="work" ${'$'}{qos.profile==='work'?'selected':''}>Görüntülü Görüşme &amp; İş</option>
+        </select>
+      </div>
+      <label class="chk"><input id="qos_fq" type="checkbox" ${'$'}{qos.fairQueue!==false?'checked':''}> fq_codel adil kuyruk (gecikme azaltma / anti-bufferbloat)</label>
+      <div class="row"><button class="tonal" onclick="saveNetwork()">QoS ve Ağ Politikalarını Kaydet</button></div>
     </div>
 
     <div class="card">
@@ -1932,6 +2004,18 @@ function render(){
               </select>
               <input id="m_dns_s" value="${'$'}{esc(md.server||'')}" placeholder="Örn: 1.1.1.1" class="grow">
               <button class="tonal" onclick="saveClientDns('${'$'}{esc(mc.mac)}')">DNS Kaydet</button>
+            </div>
+          </div>
+
+          <div class="modal-sec">
+            <div class="modal-sec-title">Cihaz Önceliği (QoS)</div>
+            <div class="row">
+              <select id="m_qos_p" class="grow">
+                <option value="high" ${'$'}{mc.qosPriority==='high'?'selected':''}>Yüksek öncelik (EF)</option>
+                <option value="normal" ${'$'}{!mc.qosPriority||mc.qosPriority==='normal'?'selected':''}>Normal öncelik</option>
+                <option value="low" ${'$'}{mc.qosPriority==='low'?'selected':''}>Düşük öncelik (CS1)</option>
+              </select>
+              <button class="tonal" onclick="saveClientQos('${'$'}{esc(mc.mac)}')">Öncelik Kaydet</button>
             </div>
           </div>
 
