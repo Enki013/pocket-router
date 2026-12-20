@@ -157,9 +157,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 		stateData, _ := os.ReadFile(strings.TrimSuffix(path, ".conf") + ".state")
 		st := parseQuotaState(string(stateData))
 		effBlk, effD, _, _ := effectivePolicyWithGroup(prof, rules, groupMap[prof.MAC], st.Status == "exhausted", dt)
-		if effBlk {
-			blockedMACs = append(blockedMACs, prof.MAC)
-		} else if effD > 0 {
+		if !effBlk && effD > 0 {
 			shaperTargets = append(shaperTargets, shaperClientTarget{MAC: prof.MAC, DownMbps: effD})
 		}
 	}
@@ -169,7 +167,9 @@ func (e *Engine) runOnce(ctx context.Context) {
 			return
 		}
 		mac := strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".conf"))
-		e.processProfile(ctx, path, hotspotInterface, dt, groupMap[mac])
+		if e.processProfile(ctx, path, hotspotInterface, dt, groupMap[mac]) {
+			blockedMACs = append(blockedMACs, mac)
+		}
 	}
 	e.syncClientIPv6Blocks(ctx, hotspotInterface, blockedMACs)
 	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles, dt)
@@ -195,7 +195,7 @@ func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
 	return iface
 }
 
-func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime, group ...*DeviceGroup) {
+func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime, group ...*DeviceGroup) (blocked bool) {
 	var clientGroup *DeviceGroup
 	if len(group) > 0 {
 		clientGroup = group[0]
@@ -350,6 +350,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	}
 
 	effBlocked, effDown, effUp, activeReason := effectivePolicyWithGroup(profile, rules, clientGroup, state.Status == "exhausted", dt)
+	blocked = effBlocked
 	signature := fmt.Sprintf("%s|eff=%t,%d,%d", profile.line(), effBlocked, effDown, effUp)
 	signatureChanged := previousSignatureRaw != signature
 	if signatureChanged {
@@ -486,6 +487,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	}
 
 	newBlocked, newDown, newUp, newReason := effectivePolicyWithGroup(profile, rules, clientGroup, state.Status == "exhausted", dt)
+	blocked = newBlocked
 	status.ActiveReason = newReason
 	status.EffectiveDownMbps = newDown
 	status.EffectiveUpMbps = newUp
@@ -507,6 +509,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			setStatus("failed", fmt.Sprintf("Install download quota block: %v", err))
 			return
 		}
+		_, _ = e.syncClientIPv6TC(ctx, profile, true, 0, 0, false, true)
 		_ = atomicWrite(signaturePath, newSignature+"\n", 0600)
 		setStatus("applied", "")
 		return
@@ -550,6 +553,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	}
 	_ = atomicWrite(signaturePath, newSignature+"\n", 0600)
 	setStatus("applied", "")
+	return
 }
 
 func filterOwned(output string) bool {

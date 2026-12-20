@@ -350,8 +350,8 @@ func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 			dropAdds++
 		}
 	}
-	if dropAdds != 2 {
-		t.Fatalf("installed %d drop filters, want 2; calls: %s", dropAdds, fmt.Sprint(runner.calls))
+	if dropAdds != 4 {
+		t.Fatalf("installed %d drop filters (expected 2 IPv4 + 2 IPv6), want 4; calls: %s", dropAdds, fmt.Sprint(runner.calls))
 	}
 	if !hasCall(runner.calls, "tc", "qdisc", "add", "dev", "ap0", "clsact") {
 		t.Fatal("pocketd did not add clsact for an active profile")
@@ -463,4 +463,45 @@ func hasCall(calls [][]string, expected ...string) bool {
 		}
 	}
 	return false
+}
+
+func TestRunOnceAppliesIPv6BlockOnSameTickAsQuotaExhaustion(t *testing.T) {
+	base := t.TempDir()
+	clientsDir := filepath.Join(base, "clients")
+	if err := os.MkdirAll(clientsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mac := "aa:bb:cc:dd:ee:11"
+	if err := os.WriteFile(filepath.Join(clientsDir, mac+".conf"),
+		[]byte("ap0|10.65.176.55|"+mac+"|0|0|1000|53999|0|daily|block\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Seed state as "active" with accumulated bytes already above the 1000-byte quota.
+	if err := os.WriteFile(filepath.Join(clientsDir, mac+".state"),
+		[]byte("2000 0 0 0 active 0 2026-12-21\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{
+		tetheringOutput: "  ap0 - TetheredState\n",
+	}
+	eng := newEngine(base, base)
+	eng.runner = runner
+	eng.nowFn = func(context.Context) deviceTime {
+		tm := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+		return deviceTime{Unix: tm.Unix(), Date: "2026-12-21", Hour: "01", Minute: 60, Weekday: 1, ISOWeek: "2026-W52", YearMonth: "2026-12"}
+	}
+
+	eng.runOnce(context.Background())
+
+	foundV6Block := false
+	for _, call := range runner.calls {
+		if len(call) > 0 && call[0] == "ip6tables" && containsArg(call, "PR_BLOCK_MAC") && containsArg(call, mac) && containsArg(call, "DROP") {
+			foundV6Block = true
+			break
+		}
+	}
+	if !foundV6Block {
+		t.Fatalf("expected ip6tables PR_BLOCK_MAC DROP for %s on the same tick as quota exhaustion; calls=%v", mac, runner.calls)
+	}
 }
