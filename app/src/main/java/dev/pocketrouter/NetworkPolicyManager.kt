@@ -240,6 +240,63 @@ object NetworkPolicyManager {
             .put("fallbackToAuto", fallbackToAuto)
     }
 
+    enum class PortForwardProtocol(val key: String, val label: String) {
+        TCP("tcp", "TCP"),
+        UDP("udp", "UDP"),
+        BOTH("both", "TCP + UDP");
+
+        companion object {
+            fun fromKey(key: String?): PortForwardProtocol = entries.firstOrNull { it.key == key } ?: TCP
+        }
+    }
+
+    data class PortForwardRule(
+        val enabled: Boolean = true,
+        val name: String = "",
+        val protocol: PortForwardProtocol = PortForwardProtocol.TCP,
+        val externalPort: Int,
+        val targetIp: String = "",
+        val targetMac: String = "",
+        val targetPort: Int = externalPort,
+        val sourceInterface: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("name", name.trim().take(40))
+            .put("protocol", protocol.key)
+            .put("externalPort", externalPort)
+            .put("targetIp", targetIp.trim())
+            .put("targetMac", targetMac.lowercase().trim())
+            .put("targetPort", targetPort)
+            .put("sourceInterface", sourceInterface.trim())
+    }
+
+    data class StaticRouteRule(
+        val enabled: Boolean = true,
+        val name: String = "",
+        val destination: String,
+        val gateway: String = "",
+        val interfaceName: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("name", name.trim().take(40))
+            .put("destination", destination.trim())
+            .put("gateway", gateway.trim())
+            .put("interface", interfaceName.trim())
+    }
+
+    data class DhcpLeaseInfo(
+        val mac: String,
+        val ipv4: String,
+        val hostname: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac)
+            .put("ipv4", ipv4)
+            .put("hostname", hostname)
+    }
+
     data class NetworkStatus(
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
@@ -261,6 +318,9 @@ object NetworkPolicyManager {
         val wanInterface: String? = null,
         val wanDefaultInterface: String? = null,
         val wanAvailable: List<WanInterfaceInfo> = emptyList(),
+        val portForwardsApplied: Int = 0,
+        val staticRoutesApplied: Int = 0,
+        val dhcpLeases: List<DhcpLeaseInfo> = emptyList(),
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -271,9 +331,13 @@ object NetworkPolicyManager {
         val qos: QosPolicy = QosPolicy(),
         val vpn: VpnPolicy = VpnPolicy(),
         val wan: WanPolicy = WanPolicy(),
+        val portForwards: List<PortForwardRule> = emptyList(),
+        val staticRoutes: List<StaticRouteRule> = emptyList(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
-        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault && wan.isDefault
+        val isDefault: Boolean
+            get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
+                wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty()
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
@@ -281,6 +345,16 @@ object NetworkPolicyManager {
             .put("qos", qos.toJson())
             .put("vpn", vpn.toJson())
             .put("wan", wan.toJson())
+            .put("portForwards", JSONArray().apply { portForwards.forEach { put(it.toJson()) } })
+            .put("staticRoutes", JSONArray().apply { staticRoutes.forEach { put(it.toJson()) } })
+    }
+
+    fun isValidIpv4Cidr(raw: String): Boolean {
+        val parts = raw.trim().split('/')
+        if (parts.size != 2) return false
+        if (!ipv4Pattern.matches(parts[0])) return false
+        val prefix = parts[1].toIntOrNull() ?: return false
+        return prefix in 1..32
     }
 
     fun isValidDnsIpv4(raw: String): Boolean {
@@ -393,7 +467,67 @@ object NetworkPolicyManager {
             interfaceName = wanJson.optString("interface", "").trim(),
             fallbackToAuto = wanJson.optBoolean("fallbackToAuto", true),
         )
-        return NetworkState(dns = dns, firewall = firewall, qos = qos, vpn = vpn, wan = wan)
+        val portForwards = parsePortForwards(json.optJSONArray("portForwards"))
+        val staticRoutes = parseStaticRoutes(json.optJSONArray("staticRoutes"))
+        return NetworkState(
+            dns = dns,
+            firewall = firewall,
+            qos = qos,
+            vpn = vpn,
+            wan = wan,
+            portForwards = portForwards,
+            staticRoutes = staticRoutes,
+        )
+    }
+
+    fun parsePortForwards(array: JSONArray?): List<PortForwardRule> {
+        if (array == null) return emptyList()
+        val list = mutableListOf<PortForwardRule>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val ext = item.optInt("externalPort", -1)
+            if (ext !in 1..65535) continue
+            val tgtPort = item.optInt("targetPort", ext).let { if (it == 0) ext else it }
+            if (tgtPort !in 1..65535) continue
+            val ip = item.optString("targetIp", "").trim().takeIf(::isValidDnsIpv4).orEmpty()
+            val mac = item.optString("targetMac", "").lowercase().trim().takeIf { macPattern.matches(it) }.orEmpty()
+            if (ip.isEmpty() && mac.isEmpty()) continue
+            val src = item.optString("sourceInterface", "").trim()
+                .takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }.orEmpty()
+            list += PortForwardRule(
+                enabled = item.optBoolean("enabled", true),
+                name = item.optString("name", "").trim().take(40),
+                protocol = PortForwardProtocol.fromKey(item.optString("protocol", "tcp")),
+                externalPort = ext,
+                targetIp = ip,
+                targetMac = mac,
+                targetPort = tgtPort,
+                sourceInterface = src,
+            )
+        }
+        return list.take(32)
+    }
+
+    fun parseStaticRoutes(array: JSONArray?): List<StaticRouteRule> {
+        if (array == null) return emptyList()
+        val list = mutableListOf<StaticRouteRule>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val dest = item.optString("destination", "").trim()
+            if (!isValidIpv4Cidr(dest)) continue
+            val gw = item.optString("gateway", "").trim().takeIf(::isValidDnsIpv4).orEmpty()
+            val iface = item.optString("interface", "").trim()
+                .takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }.orEmpty()
+            if (gw.isEmpty() && iface.isEmpty()) continue
+            list += StaticRouteRule(
+                enabled = item.optBoolean("enabled", true),
+                name = item.optString("name", "").trim().take(40),
+                destination = dest,
+                gateway = gw,
+                interfaceName = iface,
+            )
+        }
+        return list.take(32)
     }
 
     private fun parseStatus(json: JSONObject?): NetworkStatus {
@@ -419,6 +553,16 @@ object NetworkPolicyManager {
                 )
             }
         }
+        val leases = mutableListOf<DhcpLeaseInfo>()
+        json.optJSONArray("dhcpLeases")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").lowercase()
+                val ipv4 = item.optString("ipv4")
+                if (!macPattern.matches(mac) || ipv4.isBlank()) continue
+                leases += DhcpLeaseInfo(mac = mac, ipv4 = ipv4, hostname = item.optString("hostname"))
+            }
+        }
         return NetworkStatus(
             interfaceName = json.optString("interface"),
             dnsApplied = json.optBoolean("dnsApplied", false),
@@ -440,6 +584,9 @@ object NetworkPolicyManager {
             wanInterface = json.optString("wanInterface").takeIf(String::isNotBlank),
             wanDefaultInterface = json.optString("wanDefaultInterface").takeIf(String::isNotBlank),
             wanAvailable = availWans,
+            portForwardsApplied = json.optInt("portForwardsApplied", 0),
+            staticRoutesApplied = json.optInt("staticRoutesApplied", 0),
+            dhcpLeases = leases,
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -470,6 +617,8 @@ object NetworkPolicyManager {
         qos: QosPolicy = QosPolicy(),
         vpn: VpnPolicy = VpnPolicy(),
         wan: WanPolicy = WanPolicy(),
+        portForwards: List<PortForwardRule> = emptyList(),
+        staticRoutes: List<StaticRouteRule> = emptyList(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -519,12 +668,53 @@ object NetworkPolicyManager {
         if (wan.mode == WanMode.CUSTOM && cleanedWanIface.isEmpty()) {
             return@withContext RateLimitResult(false, "Özel WAN modu için bir arayüz seç.")
         }
+        val cleanedPf = portForwards.take(32).map { rule ->
+            if (rule.externalPort !in 1..65535 || rule.targetPort !in 1..65535) {
+                return@withContext RateLimitResult(false, "Port yönlendirme portları 1–65535 arasında olmalı.")
+            }
+            val ip = rule.targetIp.trim()
+            val mac = rule.targetMac.lowercase().trim()
+            if (ip.isNotEmpty() && !isValidDnsIpv4(ip)) {
+                return@withContext RateLimitResult(false, "Port yönlendirme hedef IP geçersiz: $ip")
+            }
+            if (mac.isNotEmpty() && !macPattern.matches(mac)) {
+                return@withContext RateLimitResult(false, "Port yönlendirme hedef MAC geçersiz: $mac")
+            }
+            if (ip.isEmpty() && mac.isEmpty()) {
+                return@withContext RateLimitResult(false, "Port yönlendirme için hedef IP veya MAC gerekli.")
+            }
+            val src = rule.sourceInterface.trim()
+            if (src.isNotEmpty() && !src.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
+                return@withContext RateLimitResult(false, "Geçersiz kaynak arayüz: $src")
+            }
+            rule.copy(name = rule.name.trim().take(40), targetIp = ip, targetMac = mac, sourceInterface = src)
+        }
+        val cleanedSr = staticRoutes.take(32).map { route ->
+            val dest = route.destination.trim()
+            if (!isValidIpv4Cidr(dest)) {
+                return@withContext RateLimitResult(false, "Geçersiz statik rota CIDR: $dest")
+            }
+            val gw = route.gateway.trim()
+            if (gw.isNotEmpty() && !isValidDnsIpv4(gw)) {
+                return@withContext RateLimitResult(false, "Geçersiz ağ geçidi IPv4: $gw")
+            }
+            val iface = route.interfaceName.trim()
+            if (iface.isNotEmpty() && !iface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
+                return@withContext RateLimitResult(false, "Geçersiz rota arayüzü: $iface")
+            }
+            if (gw.isEmpty() && iface.isEmpty()) {
+                return@withContext RateLimitResult(false, "$dest rotası için ağ geçidi veya arayüz gerekli.")
+            }
+            route.copy(name = route.name.trim().take(40), destination = dest, gateway = gw, interfaceName = iface)
+        }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
             qos = qos.copy(clients = cleanedQosClients),
             vpn = vpn.copy(interfaceName = cleanedVpnIface, clients = cleanedVpnClients),
             wan = wan.copy(interfaceName = cleanedWanIface),
+            portForwards = cleanedPf,
+            staticRoutes = cleanedSr,
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -555,7 +745,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -569,7 +759,7 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan)
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
@@ -583,8 +773,20 @@ object NetworkPolicyManager {
         } else {
             remaining + VpnClientOverride(mac, action)
         }
-        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan)
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes)
         if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
+    }
+
+    suspend fun savePortForwards(rules: List<PortForwardRule>): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes)
+        if (res.success) RateLimitResult(true, "Port yönlendirme kuralları kaydedildi.") else res
+    }
+
+    suspend fun saveStaticRoutes(rules: List<StaticRouteRule>): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules)
+        if (res.success) RateLimitResult(true, "Statik rotalar kaydedildi.") else res
     }
 
     /**
