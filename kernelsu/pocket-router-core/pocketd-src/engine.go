@@ -58,6 +58,8 @@ func (systemRunner) Run(ctx context.Context, name string, args ...string) (strin
 		executable = "/system/bin/" + name
 	case "dumpsys":
 		executable = "/system/bin/dumpsys"
+	case "iptables", "ip6tables":
+		args = append([]string{"-w", "2"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	output, err := cmd.CombinedOutput()
@@ -71,6 +73,7 @@ type Engine struct {
 	runner        commandRunner
 	nowFn         func(context.Context) deviceTime
 	globalRateSig string
+	networkHash   string
 	ttlHash       string
 	ttlChecked    bool
 	ttlCaps       ttlCapabilities
@@ -100,6 +103,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 	}
 	hotspotInterface := e.discoverHotspotInterface(ctx)
 	e.syncTTL(ctx, hotspotInterface)
+	e.syncNetworkPolicy(ctx, hotspotInterface)
 	dt := e.now(ctx)
 	profiles, err := filepath.Glob(filepath.Join(e.base, "clients", "*.conf"))
 	if err != nil {

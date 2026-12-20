@@ -1,0 +1,537 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	dnsNATChain      = "PR_DNS"
+	dnsGuardChain    = "PR_DNS_GUARD"
+	lanForwardChain  = "PR_LAN_FWD"
+	lanInputChain    = "PR_LAN_INPUT"
+	maxBlockedPorts  = 16
+	defaultPanelPort = 8080
+)
+
+// DNSClientRule, bir istemci MAC adresi için özel DNS veya muafiyet kuralıdır.
+type DNSClientRule struct {
+	MAC    string `json:"mac"`
+	Mode   string `json:"mode"`             // "inherit" | "custom" | "bypass"
+	Server string `json:"server,omitempty"` // mode == "custom" iken IPv4
+}
+
+// DNSConfig, hotspot genelindeki DNS yönlendirmesini ve DoT/IPv6 korumasını tutar.
+type DNSConfig struct {
+	Enabled bool            `json:"enabled"`
+	Server  string          `json:"server,omitempty"`
+	Enforce bool            `json:"enforce"`
+	Clients []DNSClientRule `json:"clients,omitempty"`
+}
+
+// FirewallConfig, istemci izolasyonu ve temel güvenlik duvarı ayarlarıdır.
+type FirewallConfig struct {
+	ClientIsolation   bool  `json:"clientIsolation"`
+	BlockRouterAccess bool  `json:"blockRouterAccess"`
+	AllowWebPanel     bool  `json:"allowWebPanel"`
+	WebPanelPort      int   `json:"webPanelPort"`
+	BlockedPorts      []int `json:"blockedPorts,omitempty"`
+}
+
+// NetworkConfig, `/data/adb/pocket-router/network.json` dosyasının şemasıdır.
+type NetworkConfig struct {
+	DNS      DNSConfig      `json:"dns"`
+	Firewall FirewallConfig `json:"firewall"`
+}
+
+type networkRuntimeStatus struct {
+	Interface          string `json:"interface"`
+	DNSApplied         bool   `json:"dnsApplied"`
+	DNSEnforceApplied  bool   `json:"dnsEnforceApplied"`
+	IsolationApplied   bool   `json:"isolationApplied"`
+	RouterGuardApplied bool   `json:"routerGuardApplied"`
+	BlockedPortsCount  int    `json:"blockedPortsCount"`
+	LastError          string `json:"lastError,omitempty"`
+	LastSyncAtMillis   int64  `json:"lastSyncAtMillis"`
+}
+
+func defaultNetworkConfig() NetworkConfig {
+	return NetworkConfig{
+		Firewall: FirewallConfig{
+			AllowWebPanel: true,
+			WebPanelPort:  defaultPanelPort,
+		},
+	}
+}
+
+func validDNSIPv4(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	ip := net.ParseIP(trimmed)
+	if ip == nil {
+		return "", false
+	}
+	v4 := ip.To4()
+	if v4 == nil {
+		return "", false
+	}
+	if v4.IsUnspecified() || v4.IsLoopback() || v4.IsMulticast() || v4.Equal(net.IPv4bcast) {
+		return "", false
+	}
+	return v4.String(), true
+}
+
+func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
+	out := NetworkConfig{
+		DNS: DNSConfig{
+			Enabled: cfg.DNS.Enabled,
+			Enforce: cfg.DNS.Enforce,
+		},
+		Firewall: FirewallConfig{
+			ClientIsolation:   cfg.Firewall.ClientIsolation,
+			BlockRouterAccess: cfg.Firewall.BlockRouterAccess,
+			AllowWebPanel:     cfg.Firewall.AllowWebPanel,
+			WebPanelPort:      cfg.Firewall.WebPanelPort,
+		},
+	}
+
+	if strings.TrimSpace(cfg.DNS.Server) != "" {
+		server, ok := validDNSIPv4(cfg.DNS.Server)
+		if !ok {
+			return NetworkConfig{}, fmt.Errorf("invalid DNS IPv4 server %q", cfg.DNS.Server)
+		}
+		out.DNS.Server = server
+	}
+	if out.DNS.Enabled && out.DNS.Server == "" {
+		return NetworkConfig{}, fmt.Errorf("enabled DNS policy requires a valid IPv4 server")
+	}
+
+	seenMAC := map[string]struct{}{}
+	for _, entry := range cfg.DNS.Clients {
+		mac := strings.ToLower(strings.TrimSpace(entry.MAC))
+		if !macPattern.MatchString(mac) {
+			return NetworkConfig{}, fmt.Errorf("invalid DNS client MAC %q", entry.MAC)
+		}
+		if _, dup := seenMAC[mac]; dup {
+			continue
+		}
+		seenMAC[mac] = struct{}{}
+		switch entry.Mode {
+		case "inherit":
+			continue
+		case "bypass":
+			out.DNS.Clients = append(out.DNS.Clients, DNSClientRule{MAC: mac, Mode: "bypass"})
+		case "custom":
+			server, ok := validDNSIPv4(entry.Server)
+			if !ok {
+				return NetworkConfig{}, fmt.Errorf("invalid custom DNS server for %s", mac)
+			}
+			out.DNS.Clients = append(out.DNS.Clients, DNSClientRule{MAC: mac, Mode: "custom", Server: server})
+		default:
+			return NetworkConfig{}, fmt.Errorf("invalid DNS client mode %q", entry.Mode)
+		}
+	}
+	sort.Slice(out.DNS.Clients, func(i, j int) bool { return out.DNS.Clients[i].MAC < out.DNS.Clients[j].MAC })
+
+	if out.Firewall.WebPanelPort == 0 {
+		out.Firewall.WebPanelPort = defaultPanelPort
+	}
+	if out.Firewall.WebPanelPort < 1024 || out.Firewall.WebPanelPort > 65535 {
+		return NetworkConfig{}, fmt.Errorf("invalid web panel port %d", out.Firewall.WebPanelPort)
+	}
+
+	seenPort := map[int]struct{}{}
+	for _, port := range cfg.Firewall.BlockedPorts {
+		if port < 1 || port > 65535 {
+			return NetworkConfig{}, fmt.Errorf("invalid blocked port %d", port)
+		}
+		if _, dup := seenPort[port]; dup {
+			continue
+		}
+		seenPort[port] = struct{}{}
+		out.Firewall.BlockedPorts = append(out.Firewall.BlockedPorts, port)
+	}
+	sort.Ints(out.Firewall.BlockedPorts)
+	if len(out.Firewall.BlockedPorts) > maxBlockedPorts {
+		out.Firewall.BlockedPorts = out.Firewall.BlockedPorts[:maxBlockedPorts]
+	}
+
+	return out, nil
+}
+
+func loadNetworkConfig(base string) (NetworkConfig, error) {
+	path := filepath.Join(base, "network.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return defaultNetworkConfig(), nil
+		}
+		return defaultNetworkConfig(), err
+	}
+	cfg := defaultNetworkConfig()
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return defaultNetworkConfig(), err
+	}
+	return normalizeNetworkConfig(cfg)
+}
+
+func writeNetworkStatus(base string, status networkRuntimeStatus) {
+	status.LastSyncAtMillis = time.Now().UnixMilli()
+	data, err := json.Marshal(status)
+	if err != nil {
+		return
+	}
+	_ = atomicWrite(filepath.Join(base, "network.status.json"), string(data)+"\n", 0600)
+}
+
+func (e *Engine) discoverHotspotCIDR(ctx context.Context, iface string) string {
+	output, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", iface)
+	if err != nil {
+		return ""
+	}
+	for _, field := range strings.Fields(output) {
+		if !strings.Contains(field, "/") {
+			continue
+		}
+		_, ipNet, parseErr := net.ParseCIDR(field)
+		if parseErr == nil && ipNet != nil && ipNet.IP.To4() != nil {
+			return ipNet.String()
+		}
+	}
+	return ""
+}
+
+func (e *Engine) removeChain(ctx context.Context, tool, table, chain string, hooks ...string) {
+	if _, err := e.run(ctx, tool, "-t", table, "-S", chain); err != nil {
+		return
+	}
+	for _, hook := range hooks {
+		output, _ := e.run(ctx, tool, "-t", table, "-S", hook)
+		prefix := "-A " + hook
+		for _, line := range strings.Split(output, "\n") {
+			if !strings.Contains(line, "-j "+chain) {
+				continue
+			}
+			rule := strings.TrimSpace(strings.Replace(line, prefix, "-D "+hook, 1))
+			fields := strings.Fields(rule)
+			if len(fields) < 3 {
+				continue
+			}
+			_, _ = e.run(ctx, tool, append([]string{"-t", table}, fields...)...)
+		}
+	}
+	_, _ = e.run(ctx, tool, "-t", table, "-F", chain)
+	_, _ = e.run(ctx, tool, "-t", table, "-X", chain)
+}
+
+func (e *Engine) ensureChainRules(ctx context.Context, tool, table, chain, hook, iface string, rules [][]string) error {
+	_, _ = e.run(ctx, tool, "-t", table, "-N", chain)
+	if _, err := e.run(ctx, tool, "-t", table, "-F", chain); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		args := append([]string{"-t", table, "-A", chain}, rule...)
+		if _, err := e.run(ctx, tool, args...); err != nil {
+			return err
+		}
+	}
+	jump := "-A " + hook + " -i " + iface + " -j " + chain
+	output, _ := e.run(ctx, tool, "-t", table, "-S", hook)
+	hasJump := false
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.Contains(trimmed, "-j "+chain) {
+			continue
+		}
+		if trimmed == jump {
+			hasJump = true
+			continue
+		}
+		// Eski hotspot arayüzüne ait atlamaları temizle.
+		delRule := strings.TrimSpace(strings.Replace(trimmed, "-A "+hook, "-D "+hook, 1))
+		fields := strings.Fields(delRule)
+		if len(fields) >= 3 {
+			_, _ = e.run(ctx, tool, append([]string{"-t", table}, fields...)...)
+		}
+	}
+	if !hasJump {
+		if _, err := e.run(ctx, tool, "-t", table, "-I", hook, "-i", iface, "-j", chain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain string, hooks []string, iface string, rules [][]string) error {
+	_, _ = e.run(ctx, tool, "-t", table, "-N", chain)
+	if _, err := e.run(ctx, tool, "-t", table, "-F", chain); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		args := append([]string{"-t", table, "-A", chain}, rule...)
+		if _, err := e.run(ctx, tool, args...); err != nil {
+			return err
+		}
+	}
+	for _, hook := range hooks {
+		jump := "-A " + hook + " -i " + iface + " -j " + chain
+		output, _ := e.run(ctx, tool, "-t", table, "-S", hook)
+		hasJump := false
+		for _, line := range strings.Split(output, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if !strings.Contains(trimmed, "-j "+chain) {
+				continue
+			}
+			if trimmed == jump {
+				hasJump = true
+				continue
+			}
+			delRule := strings.TrimSpace(strings.Replace(trimmed, "-A "+hook, "-D "+hook, 1))
+			fields := strings.Fields(delRule)
+			if len(fields) >= 3 {
+				_, _ = e.run(ctx, tool, append([]string{"-t", table}, fields...)...)
+			}
+		}
+		if !hasJump {
+			if _, err := e.run(ctx, tool, "-t", table, "-I", hook, "-i", iface, "-j", chain); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput bool) bool {
+	if wantDNS {
+		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
+		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
+			return false
+		}
+	}
+	if wantGuard {
+		out, err := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+		if err != nil || !strings.Contains(out, "-A FORWARD -i "+iface+" -j "+dnsGuardChain) {
+			return false
+		}
+	}
+	if wantFwd {
+		out, err := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+		if err != nil || !strings.Contains(out, "-A FORWARD -i "+iface+" -j "+lanForwardChain) {
+			return false
+		}
+	}
+	if wantInput {
+		out, err := e.run(ctx, "iptables", "-t", "filter", "-S", "INPUT")
+		if err != nil || !strings.Contains(out, "-A INPUT -i "+iface+" -j "+lanInputChain) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *Engine) clearAllNetworkChains(ctx context.Context) {
+	e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
+	e.removeChain(ctx, "iptables", "filter", dnsGuardChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
+	e.removeChain(ctx, "iptables", "filter", lanForwardChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
+	e.removeChain(ctx, "iptables", "filter", lanInputChain, "INPUT")
+	e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
+}
+
+func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string) {
+	status := networkRuntimeStatus{Interface: hotspotInterface}
+	cfg, err := loadNetworkConfig(e.base)
+	if err != nil {
+		logf("skip invalid network policy: %v", err)
+		status.LastError = err.Error()
+		writeNetworkStatus(e.base, status)
+		return
+	}
+
+	hasCustomDNS := false
+	var bypassMACs []string
+	for _, client := range cfg.DNS.Clients {
+		if client.Mode == "custom" {
+			hasCustomDNS = true
+		} else if client.Mode == "bypass" {
+			bypassMACs = append(bypassMACs, client.MAC)
+		}
+	}
+	wantDNS := (cfg.DNS.Enabled && cfg.DNS.Server != "") || hasCustomDNS
+	wantGuard := cfg.DNS.Enabled && cfg.DNS.Enforce && cfg.DNS.Server != ""
+	wantFwd := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
+	wantInput := cfg.Firewall.BlockRouterAccess
+
+	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
+		if !wantDNS && !wantGuard && !wantFwd && !wantInput {
+			e.clearAllNetworkChains(ctx)
+			e.networkHash = ""
+		}
+		writeNetworkStatus(e.base, status)
+		return
+	}
+
+	cidr := ""
+	if cfg.Firewall.ClientIsolation {
+		cidr = e.discoverHotspotCIDR(ctx, hotspotInterface)
+	}
+	rawJSON, _ := json.Marshal(cfg)
+	desiredHash := fmt.Sprintf("%s|%s|%s", hotspotInterface, cidr, string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput) {
+		return
+	}
+
+	var errs []string
+
+	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
+	if wantDNS {
+		var rules [][]string
+		for _, client := range cfg.DNS.Clients {
+			if client.Mode == "bypass" {
+				rules = append(rules,
+					[]string{"-m", "mac", "--mac-source", client.MAC, "-p", "udp", "--dport", "53", "-j", "RETURN"},
+					[]string{"-m", "mac", "--mac-source", client.MAC, "-p", "tcp", "--dport", "53", "-j", "RETURN"},
+				)
+			} else if client.Mode == "custom" {
+				rules = append(rules,
+					[]string{"-m", "mac", "--mac-source", client.MAC, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", client.Server + ":53"},
+					[]string{"-m", "mac", "--mac-source", client.MAC, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", client.Server + ":53"},
+				)
+			}
+		}
+		if cfg.DNS.Enabled && cfg.DNS.Server != "" {
+			rules = append(rules,
+				[]string{"-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
+				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
+			)
+		}
+		if err := e.ensureChainRules(ctx, "iptables", "nat", dnsNATChain, "PREROUTING", hotspotInterface, rules); err != nil {
+			errs = append(errs, "PR_DNS: "+err.Error())
+		} else {
+			status.DNSApplied = true
+		}
+	} else {
+		e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
+	}
+
+	// 2) DNS koruma (DoT 853 ve IPv6 DNS 53 engeli)
+	if wantGuard {
+		var v4Rules, v6Rules [][]string
+		for _, mac := range bypassMACs {
+			v4Rules = append(v4Rules, []string{"-m", "mac", "--mac-source", mac, "-j", "RETURN"})
+			v6Rules = append(v6Rules, []string{"-m", "mac", "--mac-source", mac, "-j", "RETURN"})
+		}
+		v4Rules = append(v4Rules,
+			[]string{"-p", "tcp", "--dport", "853", "-j", "DROP"},
+			[]string{"-p", "udp", "--dport", "853", "-j", "DROP"},
+		)
+		v6Rules = append(v6Rules,
+			[]string{"-p", "tcp", "--dport", "853", "-j", "DROP"},
+			[]string{"-p", "udp", "--dport", "853", "-j", "DROP"},
+			[]string{"-p", "udp", "--dport", "53", "-j", "DROP"},
+			[]string{"-p", "tcp", "--dport", "53", "-j", "DROP"},
+		)
+		if err := e.ensureChainRules(ctx, "iptables", "filter", dnsGuardChain, "FORWARD", hotspotInterface, v4Rules); err != nil {
+			errs = append(errs, "PR_DNS_GUARD v4: "+err.Error())
+		} else {
+			status.DNSEnforceApplied = true
+		}
+		if err := e.ensureMultiHookChain(ctx, "ip6tables", "filter", dnsGuardChain, []string{"FORWARD", "INPUT"}, hotspotInterface, v6Rules); err != nil {
+			logf("PR_DNS_GUARD v6: %v", err)
+		}
+	} else {
+		e.removeChain(ctx, "iptables", "filter", dnsGuardChain, "FORWARD")
+		e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
+	}
+
+	// 3) LAN istemci izolasyonu ve engellenen portlar (PR_LAN_FWD)
+	if wantFwd {
+		var v4Rules, v6Rules [][]string
+		if cfg.Firewall.ClientIsolation {
+			v4Rules = append(v4Rules, []string{"-o", hotspotInterface, "-j", "DROP"})
+			if cidr != "" {
+				v4Rules = append(v4Rules, []string{"-d", cidr, "-j", "DROP"})
+			}
+			v6Rules = append(v6Rules,
+				[]string{"-o", hotspotInterface, "-j", "DROP"},
+				[]string{"-d", "fc00::/7", "-j", "DROP"},
+				[]string{"-d", "fe80::/10", "-j", "DROP"},
+			)
+		}
+		for _, port := range cfg.Firewall.BlockedPorts {
+			p := strconv.Itoa(port)
+			v4Rules = append(v4Rules,
+				[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
+				[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
+			)
+			v6Rules = append(v6Rules,
+				[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
+				[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
+			)
+		}
+		if err := e.ensureChainRules(ctx, "iptables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v4Rules); err != nil {
+			errs = append(errs, "PR_LAN_FWD v4: "+err.Error())
+		} else {
+			status.IsolationApplied = cfg.Firewall.ClientIsolation
+			status.BlockedPortsCount = len(cfg.Firewall.BlockedPorts)
+		}
+		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
+			logf("PR_LAN_FWD v6: %v", err)
+		}
+	} else {
+		e.removeChain(ctx, "iptables", "filter", lanForwardChain, "FORWARD")
+		e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
+	}
+
+	// 4) Telefona (router) yerel erişim kısıtı (PR_LAN_INPUT)
+	if wantInput {
+		v4Rules := [][]string{
+			{"-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+			{"-p", "icmp", "-j", "ACCEPT"},
+			{"-p", "udp", "--dport", "67:68", "-j", "ACCEPT"},
+			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
+			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
+		}
+		v6Rules := [][]string{
+			{"-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+			{"-p", "icmpv6", "-j", "ACCEPT"},
+			{"-p", "udp", "--dport", "546:547", "-j", "ACCEPT"},
+			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
+			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
+		}
+		if cfg.Firewall.AllowWebPanel {
+			wp := strconv.Itoa(cfg.Firewall.WebPanelPort)
+			v4Rules = append(v4Rules, []string{"-p", "tcp", "--dport", wp, "-j", "ACCEPT"})
+			v6Rules = append(v6Rules, []string{"-p", "tcp", "--dport", wp, "-j", "ACCEPT"})
+		}
+		v4Rules = append(v4Rules, []string{"-j", "DROP"})
+		v6Rules = append(v6Rules, []string{"-j", "DROP"})
+		if err := e.ensureChainRules(ctx, "iptables", "filter", lanInputChain, "INPUT", hotspotInterface, v4Rules); err != nil {
+			errs = append(errs, "PR_LAN_INPUT v4: "+err.Error())
+		} else {
+			status.RouterGuardApplied = true
+		}
+		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanInputChain, "INPUT", hotspotInterface, v6Rules); err != nil {
+			logf("PR_LAN_INPUT v6: %v", err)
+		}
+	} else {
+		e.removeChain(ctx, "iptables", "filter", lanInputChain, "INPUT")
+		e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
+	}
+
+	if len(errs) > 0 {
+		status.LastError = strings.Join(errs, "; ")
+		e.networkHash = ""
+	} else {
+		e.networkHash = desiredHash
+	}
+	writeNetworkStatus(e.base, status)
+}
