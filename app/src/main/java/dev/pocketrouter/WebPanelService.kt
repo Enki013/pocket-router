@@ -22,6 +22,8 @@ data class WebPanelStatus(
     val interfaceName: String? = null,
     val ipAddress: String? = null,
     val port: Int = WebPanelAuth.DEFAULT_PORT,
+    val tlsEnabled: Boolean = false,
+    val certFingerprint: String? = null,
     val error: String? = null,
 )
 
@@ -42,9 +44,14 @@ class WebPanelService : Service() {
                 server?.invalidateAllSessions()
                 return START_STICKY
             }
+            ACTION_RESTART -> {
+                val requestedIface = intent?.getStringExtra(EXTRA_HOTSPOT_IFACE)
+                startServer(requestedIface, forceRestart = true)
+                return START_STICKY
+            }
             else -> {
                 val requestedIface = intent?.getStringExtra(EXTRA_HOTSPOT_IFACE)
-                startServer(requestedIface)
+                startServer(requestedIface, forceRestart = false)
                 return START_STICKY
             }
         }
@@ -55,11 +62,13 @@ class WebPanelService : Service() {
         super.onDestroy()
     }
 
-    private fun startServer(requestedIface: String?) {
+    private fun startServer(requestedIface: String?, forceRestart: Boolean = false) {
+        val tlsEnabled = WebPanelAuth.isTlsEnabled(this)
         if (!WebPanelAuth.hasPassword(this)) {
             _status.value = WebPanelStatus(
                 running = false,
                 port = WebPanelAuth.getPort(this),
+                tlsEnabled = tlsEnabled,
                 error = "Önce yönetici parolası belirle.",
             )
             stopSelf()
@@ -70,6 +79,7 @@ class WebPanelService : Service() {
             _status.value = WebPanelStatus(
                 running = false,
                 port = WebPanelAuth.getPort(this),
+                tlsEnabled = tlsEnabled,
                 error = "Etkin hotspot LAN IPv4 adresi bulunamadı. Önce hotspot'u aç.",
             )
             stopSelf()
@@ -77,12 +87,15 @@ class WebPanelService : Service() {
         }
         val port = WebPanelAuth.getPort(this)
         val current = _status.value
-        if (current.running && current.ipAddress == endpoint.ipAddress && current.port == port && server != null) {
+        if (!forceRestart && current.running && current.ipAddress == endpoint.ipAddress &&
+            current.port == port && current.tlsEnabled == tlsEnabled && server != null
+        ) {
             return
         }
 
         stopServer()
-        val url = "http://${endpoint.ipAddress}:$port"
+        val scheme = if (tlsEnabled) "https" else "http"
+        val url = "$scheme://${endpoint.ipAddress}:$port"
         ensureNotificationChannel()
         val notification = buildNotification(url)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -92,11 +105,17 @@ class WebPanelService : Service() {
         }
 
         try {
+            val tlsBundle = if (tlsEnabled) {
+                WebPanelTls.loadOrCreate(applicationContext, endpoint.ipAddress)
+            } else {
+                null
+            }
             val webServer = WebPanelServer(
                 context = applicationContext,
                 endpoint = endpoint,
                 port = port,
                 onStateMutated = { _mutationRevision.value = _mutationRevision.value + 1L },
+                tlsBundle = tlsBundle,
             )
             webServer.start()
             server = webServer
@@ -106,6 +125,8 @@ class WebPanelService : Service() {
                 interfaceName = endpoint.interfaceName,
                 ipAddress = endpoint.ipAddress,
                 port = port,
+                tlsEnabled = tlsEnabled,
+                certFingerprint = tlsBundle?.fingerprintSha256,
                 error = null,
             )
         } catch (error: Exception) {
@@ -113,6 +134,7 @@ class WebPanelService : Service() {
             _status.value = WebPanelStatus(
                 running = false,
                 port = port,
+                tlsEnabled = tlsEnabled,
                 error = error.localizedMessage ?: "Web paneli başlatılamadı.",
             )
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -123,7 +145,11 @@ class WebPanelService : Service() {
     private fun stopServer() {
         server?.stop()
         server = null
-        _status.value = WebPanelStatus(running = false, port = WebPanelAuth.getPort(this))
+        _status.value = WebPanelStatus(
+            running = false,
+            port = WebPanelAuth.getPort(this),
+            tlsEnabled = WebPanelAuth.isTlsEnabled(this),
+        )
     }
 
     private fun ensureNotificationChannel() {
@@ -168,6 +194,7 @@ class WebPanelService : Service() {
         private const val ACTION_START = "dev.pocketrouter.action.START_WEB_PANEL"
         private const val ACTION_STOP = "dev.pocketrouter.action.STOP_WEB_PANEL"
         private const val ACTION_INVALIDATE_SESSIONS = "dev.pocketrouter.action.INVALIDATE_SESSIONS"
+        private const val ACTION_RESTART = "dev.pocketrouter.action.RESTART_WEB_PANEL"
         private const val EXTRA_HOTSPOT_IFACE = "hotspot_iface"
 
         private val _status = MutableStateFlow(WebPanelStatus())
@@ -191,6 +218,14 @@ class WebPanelService : Service() {
             if (_status.value.running) {
                 context.startService(Intent(context, WebPanelService::class.java).setAction(ACTION_INVALIDATE_SESSIONS))
             }
+        }
+
+        fun restartIfRunning(context: Context, hotspotInterfaceName: String?): Boolean {
+            if (!_status.value.running) return false
+            val intent = Intent(context, WebPanelService::class.java)
+                .setAction(ACTION_RESTART)
+                .putExtra(EXTRA_HOTSPOT_IFACE, hotspotInterfaceName)
+            return runCatching { context.startForegroundService(intent) }.isSuccess
         }
     }
 }

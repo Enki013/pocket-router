@@ -89,6 +89,9 @@ internal fun SystemScreen(
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onCopyWebUrl: (String) -> Unit,
+    onToggleWebTls: (Boolean) -> Unit,
+    onRegenerateWebCert: () -> Unit,
+    onCopyCertFingerprint: (String) -> Unit,
     onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
     hiddenClientsBlocked: Boolean,
     onToggleHiddenClientsBlock: (Boolean) -> Unit,
@@ -185,6 +188,9 @@ internal fun SystemScreen(
                 onSaveWebPassword = onSaveWebPassword,
                 onToggleWebPanel = onToggleWebPanel,
                 onCopyWebUrl = onCopyWebUrl,
+                onToggleWebTls = onToggleWebTls,
+                onRegenerateWebCert = onRegenerateWebCert,
+                onCopyCertFingerprint = onCopyCertFingerprint,
                 onApplyTtl = onApplyTtl,
                 hiddenClientsBlocked = hiddenClientsBlocked,
                 onToggleHiddenClientsBlock = onToggleHiddenClientsBlock,
@@ -240,6 +246,9 @@ private fun SystemMainContent(
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onCopyWebUrl: (String) -> Unit,
+    onToggleWebTls: (Boolean) -> Unit,
+    onRegenerateWebCert: () -> Unit,
+    onCopyCertFingerprint: (String) -> Unit,
     onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
     onOpenConnections: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -282,6 +291,10 @@ private fun SystemMainContent(
     val context = LocalContext.current
     var showClearAllDialog by remember { mutableStateOf(false) }
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
+    var webTlsEnabled by remember { mutableStateOf(WebPanelAuth.isTlsEnabled(context)) }
+    var certInfo by remember(webPanelStatus.certFingerprint, webTlsEnabled) {
+        mutableStateOf(WebPanelTls.readCertInfo(context))
+    }
     var webPortDraft by remember(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
     val parsedWebPort = webPortDraft.toIntOrNull()?.takeIf { it in 1024..65535 }
     val caps = ttlState?.capabilities
@@ -391,6 +404,51 @@ private fun SystemMainContent(
                         },
                         enabled = webPasswordConfigured,
                     )
+                }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("HTTPS (Yerel TLS)", style = MaterialTheme.typography.titleMediumEmphasized)
+                        Text(
+                            "Hotspot LAN erişimini kendinden imzalı TLS sertifikası ile şifreler. Tarayıcı ilk bağlantıda güvenlik uyarısı gösterebilir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = webTlsEnabled,
+                        onCheckedChange = {
+                            webTlsEnabled = it
+                            onToggleWebTls(it)
+                        },
+                    )
+                }
+
+                val activeFingerprint = webPanelStatus.certFingerprint ?: certInfo?.fingerprintSha256
+                ExpressiveExpandable(visible = webTlsEnabled || activeFingerprint != null, verticalSpacing = 6.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            if (activeFingerprint != null) "SHA-256: $activeFingerprint"
+                            else "Sertifika, panel HTTPS ile ilk başlatıldığında otomatik oluşturulur.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (activeFingerprint != null) {
+                                FilledTonalButton(
+                                    onClick = { onCopyCertFingerprint(activeFingerprint) },
+                                    shapes = ButtonDefaults.shapes(),
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("Parmak izini kopyala") }
+                            }
+                            TextButton(
+                                onClick = {
+                                    onRegenerateWebCert()
+                                    certInfo = WebPanelTls.readCertInfo(context)
+                                },
+                            ) { Text("Sertifikayı yenile") }
+                        }
+                    }
                 }
 
                 WebPasswordSection(

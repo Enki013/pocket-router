@@ -13,6 +13,8 @@ object WebPanelAuth {
     private const val KEY_HASH = "admin_hash"
     private const val KEY_PORT = "listen_port"
     private const val KEY_AUTO_START = "auto_start"
+    private const val KEY_TLS_ENABLED = "tls_enabled"
+    private const val KEY_TLS_KS_PASS = "tls_ks_pass"
     private const val ITERATIONS = 100_000
     private const val KEY_LENGTH_BITS = 256
     const val DEFAULT_PORT = 8080
@@ -46,6 +48,25 @@ object WebPanelAuth {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_AUTO_START, enabled)
             .apply()
+    }
+
+    fun isTlsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TLS_ENABLED, false)
+
+    fun setTlsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_TLS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getOrCreateTlsKeystorePassword(context: Context): CharArray {
+        val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_TLS_KS_PASS, null)
+        if (!existing.isNullOrBlank()) return existing.toCharArray()
+        val created = generateToken()
+        prefs.edit().putString(KEY_TLS_KS_PASS, created).apply()
+        return created.toCharArray()
     }
 
     fun setPassword(context: Context, password: String): String? {

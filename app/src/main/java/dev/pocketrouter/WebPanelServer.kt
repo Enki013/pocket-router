@@ -24,6 +24,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLServerSocket
 
 data class HotspotLanEndpoint(
     val interfaceName: String,
@@ -47,7 +48,9 @@ class WebPanelServer(
     private val endpoint: HotspotLanEndpoint,
     private val port: Int,
     private val onStateMutated: () -> Unit,
+    private val tlsBundle: WebPanelTls.TlsBundle? = null,
 ) {
+    private val tlsEnabled: Boolean get() = tlsBundle != null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessions = ConcurrentHashMap<String, WebSession>()
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptState>()
@@ -78,7 +81,18 @@ class WebPanelServer(
 
     fun start() {
         val bindAddress = InetAddress.getByName(endpoint.ipAddress)
-        val socket = ServerSocket(port, 50, bindAddress)
+        val socket = if (tlsBundle != null) {
+            val sslSocket = tlsBundle.sslContext.serverSocketFactory
+                .createServerSocket(port, 50, bindAddress) as SSLServerSocket
+            val supported = sslSocket.supportedProtocols.toSet()
+            val preferred = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
+            if (preferred.isNotEmpty()) {
+                sslSocket.enabledProtocols = preferred.toTypedArray()
+            }
+            sslSocket
+        } else {
+            ServerSocket(port, 50, bindAddress)
+        }
         serverSocket = socket
         acceptJob = scope.launch {
             try {
@@ -109,6 +123,7 @@ class WebPanelServer(
     }
 
     private suspend fun handleClient(socket: Socket) {
+        try {
         socket.use { sock ->
             sock.soTimeout = 10_000
             val remoteIp = (sock.inetAddress as? Inet4Address)?.hostAddress
@@ -137,6 +152,18 @@ class WebPanelServer(
                 return
             }
 
+            if (request.method == "GET" && request.path == "/cert.pem" && tlsBundle != null) {
+                writeResponse(
+                    out,
+                    200,
+                    "OK",
+                    "application/x-pem-file",
+                    tlsBundle.pemCertificate.toByteArray(StandardCharsets.UTF_8),
+                    extraHeaders = listOf("Content-Disposition: attachment; filename=\"pocket-router.crt\""),
+                )
+                return
+            }
+
             pruneExpiredSessions()
             val session = resolveSession(request.cookies["pr_session"])
 
@@ -148,6 +175,8 @@ class WebPanelServer(
                         .put("csrfToken", session?.csrfToken ?: JSONObject.NULL)
                         .put("hotspotInterface", endpoint.interfaceName)
                         .put("hotspotIp", endpoint.ipAddress)
+                        .put("tlsEnabled", tlsEnabled)
+                        .put("certFingerprint", tlsBundle?.fingerprintSha256 ?: JSONObject.NULL)
                     writeJson(out, 200, json)
                 }
 
@@ -165,11 +194,12 @@ class WebPanelServer(
 
                 request.method == "POST" && request.path == "/api/logout" -> {
                     sessions.remove(session.id)
+                    val secFlag = if (tlsEnabled) "; Secure" else ""
                     writeJson(
                         out,
                         200,
                         JSONObject().put("ok", true),
-                        extraHeaders = listOf("Set-Cookie: pr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+                        extraHeaders = listOf("Set-Cookie: pr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0$secFlag"),
                     )
                 }
 
@@ -334,6 +364,8 @@ class WebPanelServer(
                 }
             }
         }
+        } catch (_: Exception) {
+        }
     }
 
     private fun handleLogin(out: OutputStream, remoteIp: String, body: String) {
@@ -367,11 +399,12 @@ class WebPanelServer(
         val sid = WebPanelAuth.generateToken()
         val csrf = WebPanelAuth.generateToken()
         sessions[sid] = WebSession(sid, csrf, now)
+        val secFlag = if (tlsEnabled) "; Secure" else ""
         writeJson(
             out,
             200,
             JSONObject().put("ok", true).put("csrfToken", csrf),
-            extraHeaders = listOf("Set-Cookie: pr_session=$sid; HttpOnly; SameSite=Strict; Path=/"),
+            extraHeaders = listOf("Set-Cookie: pr_session=$sid; HttpOnly; SameSite=Strict; Path=/$secFlag"),
         )
     }
 
@@ -2450,6 +2483,7 @@ function render(){
         <div class="mut">Hotspot LAN (${'$'}{esc(d.hotspotInterface)} · ${'$'}{esc(d.hotspotIp)}) · Son tarama ${'$'}{esc(d.scannedAt)}</div>
       </div>
       <div class="row">
+        ${'$'}{S.auth?.tlsEnabled?`<a class="pill ok" href="/cert.pem" style="text-decoration:none" title="Açık TLS sertifikasını indir">HTTPS (TLS)</a>`:''}
         <button class="tonal" onclick="refresh(true)">Ağı Tara</button>
         <button class="danger" onclick="logout()">Çıkış</button>
       </div>

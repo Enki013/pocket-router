@@ -1031,6 +1031,39 @@ private fun PocketRouterApp() {
                     clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router Web Paneli", url))
                     showFeedback("Yönetim adresi kopyalandı: $url")
                 },
+                onToggleWebTls = { enabled ->
+                    WebPanelAuth.setTlsEnabled(context, enabled)
+                    val restarted = WebPanelService.restartIfRunning(context, scanResult?.hotspotInterfaceName)
+                    val msg = if (restarted) {
+                        if (enabled) "Web paneli HTTPS (TLS) ile yeniden başlatılıyor." else "Web paneli HTTP olarak yeniden başlatılıyor."
+                    } else {
+                        if (enabled) "HTTPS (TLS) etkinleştirildi; panel bir sonraki açılışta şifreli başlayacak." else "HTTPS (TLS) kapatıldı."
+                    }
+                    showFeedback(msg)
+                    logAction("Web paneli TLS", msg, true)
+                },
+                onRegenerateWebCert = {
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            WebPanelTls.deleteStoredCertificate(context)
+                            if (!webPanelStatus.running) {
+                                val ep = WebPanelServer.findHotspotEndpoint(scanResult?.hotspotInterfaceName)
+                                if (ep != null) {
+                                    runCatching { WebPanelTls.loadOrCreate(context, ep.ipAddress, forceRegenerate = true) }
+                                }
+                            }
+                        }
+                        val restarted = WebPanelService.restartIfRunning(context, scanResult?.hotspotInterfaceName)
+                        val msg = if (restarted) "TLS sertifikası yenilendi ve panel yeniden başlatılıyor." else "TLS sertifikası yenilendi."
+                        showFeedback(msg)
+                        logAction("TLS sertifikası yenilendi", msg, true)
+                    }
+                },
+                onCopyCertFingerprint = { fingerprint ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router TLS SHA-256", fingerprint))
+                    showFeedback("SHA-256 parmak izi kopyalandı.")
+                },
                 onApplyTtl = { ipv4Enabled, ipv4Ttl, ipv6Enabled, ipv6HopLimit ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true
