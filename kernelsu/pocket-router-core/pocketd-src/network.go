@@ -66,6 +66,8 @@ type NetworkConfig struct {
 	Alerts       AlertConfig       `json:"alerts"`
 	Groups       []DeviceGroup     `json:"groups,omitempty"`
 	DHCP         DHCPConfig        `json:"dhcp"`
+	WireGuard    WireGuardConfig   `json:"wireguard"`
+	OpenVPN      OpenVPNConfig     `json:"openvpn"`
 }
 
 type networkRuntimeStatus struct {
@@ -114,9 +116,18 @@ type networkRuntimeStatus struct {
 	DHCPSubnet             string             `json:"dhcpSubnet,omitempty"`
 	DHCPGateway            string             `json:"dhcpGateway,omitempty"`
 	DHCPPoolRange          string             `json:"dhcpPoolRange,omitempty"`
-	DHCPReservationsCount  int                `json:"dhcpReservationsCount"`
-	DHCPManagedLeasesCount int                `json:"dhcpManagedLeasesCount"`
-	LastError              string             `json:"lastError,omitempty"`
+	DHCPReservationsCount  int                   `json:"dhcpReservationsCount"`
+	DHCPManagedLeasesCount int                   `json:"dhcpManagedLeasesCount"`
+	WGKernelSupported      bool                  `json:"wgKernelSupported"`
+	WGActive               bool                  `json:"wgActive"`
+	WGRole                 string                `json:"wgRole,omitempty"`
+	WGInterface            string                `json:"wgInterface,omitempty"`
+	WGPublicKey            string                `json:"wgPublicKey,omitempty"`
+	WGListenPort           int                   `json:"wgListenPort,omitempty"`
+	WGPeers                []WGPeerRuntimeStatus `json:"wgPeers,omitempty"`
+	OpenVPNBinaryAvailable bool                  `json:"openvpnBinaryAvailable"`
+	OpenVPNActive          bool                  `json:"openvpnActive"`
+	LastError              string                `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
 
@@ -131,8 +142,10 @@ func defaultNetworkConfig() NetworkConfig {
 		QoS:    defaultQoSConfig(),
 		VPN:    defaultVPNConfig(),
 		WAN:    defaultWANConfig(),
-		Alerts: defaultAlertConfig(),
-		DHCP:   defaultDHCPConfig(),
+		Alerts:    defaultAlertConfig(),
+		DHCP:      defaultDHCPConfig(),
+		WireGuard: defaultWireGuardConfig(),
+		OpenVPN:   defaultOpenVPNConfig(),
 	}
 }
 
@@ -263,6 +276,18 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.DHCP = dhcp
+
+	wgCfg, err := normalizeWireGuardConfig(cfg.WireGuard)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.WireGuard = wgCfg
+
+	ovpnCfg, err := normalizeOpenVPNConfig(cfg.OpenVPN)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.OpenVPN = ovpnCfg
 
 	return out, nil
 }
@@ -495,6 +520,8 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "filter", clientBlockChain, "FORWARD")
 	e.ipv6BlockSig = ""
 	e.clearVPNRouting(ctx)
+	e.clearWireGuard(ctx)
+	e.stopOpenVPN()
 	e.clearWANRouting(ctx)
 	e.clearPortForwards(ctx)
 	e.clearStaticRoutes(ctx)
@@ -502,6 +529,8 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string, shaperTargetsOpt ...shaperClientTarget) {
 	status := networkRuntimeStatus{Interface: hotspotInterface}
+	status.WGKernelSupported = e.getWGKernelSupported()
+	status.OpenVPNBinaryAvailable = findOpenVPNBinary() != ""
 	caps := e.getShaperCapabilities(ctx)
 	status.ShaperHTBSupported = caps.HTB
 	status.ShaperCAKESupported = caps.CAKE
@@ -535,7 +564,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	wantFwdV6 := wantFwdV4 || cfg.Firewall.BlockIPv6
 	wantInput := cfg.Firewall.BlockRouterAccess
 	wantQoS := cfg.QoS.Enabled || len(effQoSClients) > 0
-	wantVPN := cfg.VPN.Enabled
+	wantVPN := cfg.VPN.Enabled ||
+		(cfg.WireGuard.Enabled && cfg.WireGuard.Role == "client" && cfg.WireGuard.AutoRouteHotspot) ||
+		(cfg.OpenVPN.Enabled && cfg.OpenVPN.AutoRouteHotspot)
 	wantWAN := cfg.WAN.Mode != "" && cfg.WAN.Mode != "auto"
 	wantPF := false
 	wantPFMAC := false
@@ -557,7 +588,36 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	if e.alerts != nil {
 		e.alerts.SetConfig(cfg.Alerts)
 	}
+	var earlyErrs []string
+	wgActive, wgPubKey, wgPeers, wgErr := e.syncWireGuard(ctx, hotspotInterface, cfg.WireGuard)
+	if wgErr != nil {
+		earlyErrs = append(earlyErrs, "WireGuard: "+wgErr.Error())
+	}
+	status.WGActive = wgActive
+	status.WGPublicKey = wgPubKey
+	status.WGPeers = wgPeers
+	if cfg.WireGuard.Enabled || wgActive {
+		status.WGRole = cfg.WireGuard.Role
+		status.WGInterface = cfg.WireGuard.Interface
+		status.WGListenPort = cfg.WireGuard.ListenPort
+	}
+	ovpnActive, ovpnBin, ovpnErr := e.syncOpenVPN(ctx, cfg.OpenVPN)
+	status.OpenVPNBinaryAvailable = ovpnBin
+	status.OpenVPNActive = ovpnActive
+	if ovpnErr != nil {
+		earlyErrs = append(earlyErrs, "OpenVPN: "+ovpnErr.Error())
+	}
+
 	availableVPNs := e.discoverVPNInterfaces(ctx)
+	if cfg.WireGuard.Enabled && cfg.WireGuard.Role == "server" && cfg.WireGuard.Interface != "" {
+		filtered := availableVPNs[:0]
+		for _, v := range availableVPNs {
+			if v != cfg.WireGuard.Interface {
+				filtered = append(filtered, v)
+			}
+		}
+		availableVPNs = filtered
+	}
 	status.VPNAvailableInterfaces = availableVPNs
 	availableWANs := e.discoverWANInterfaces(ctx, hotspotInterface)
 	defaultUpstream := ""
@@ -598,9 +658,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if e.dhcpServer != nil && !cfg.DHCP.Enabled {
 			e.dhcpServer.Stop()
 		}
-		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
+		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR && !cfg.WireGuard.Enabled && !cfg.OpenVPN.Enabled {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
+		}
+		if len(earlyErrs) > 0 {
+			status.LastError = strings.Join(earlyErrs, "; ")
 		}
 		writeNetworkStatus(e.base, status)
 		return
@@ -679,10 +742,35 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), string(rawJSON))
 	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
+		if wgActive || ovpnActive || len(earlyErrs) > 0 {
+			if len(earlyErrs) > 0 {
+				status.LastError = strings.Join(earlyErrs, "; ")
+			}
+			// Keep previously synced runtime flags accurate while refreshing live WG peer stats.
+			if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
+				var prevStatus networkRuntimeStatus
+				if json.Unmarshal(prev, &prevStatus) == nil {
+					prevStatus.WGKernelSupported = status.WGKernelSupported
+					prevStatus.WGActive = status.WGActive
+					prevStatus.WGRole = status.WGRole
+					prevStatus.WGInterface = status.WGInterface
+					prevStatus.WGPublicKey = status.WGPublicKey
+					prevStatus.WGListenPort = status.WGListenPort
+					prevStatus.WGPeers = status.WGPeers
+					prevStatus.OpenVPNBinaryAvailable = status.OpenVPNBinaryAvailable
+					prevStatus.OpenVPNActive = status.OpenVPNActive
+					prevStatus.LastError = status.LastError
+					writeNetworkStatus(e.base, prevStatus)
+					return
+				}
+			}
+			writeNetworkStatus(e.base, status)
+		}
 		return
 	}
 
 	var errs []string
+	errs = append(errs, earlyErrs...)
 
 	// 0) Yerel DNS proxy / reklam engelleyici (0.0.0.0:5354)
 	if e.dnsProxy != nil {
@@ -955,7 +1043,19 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	}
 
 	// 6) VPN tünel yönlendirme (PR_VPN_FWD, PR_VPN_NAT, ip rule + table 190)
-	vpnApplied, vpnIface, vpnKillSwitch, vpnErr := e.syncVPNPolicy(ctx, hotspotInterface, cfg.VPN, macToIP, availableVPNs)
+	effVPN := cfg.VPN
+	if cfg.WireGuard.Enabled && cfg.WireGuard.Role == "client" && cfg.WireGuard.AutoRouteHotspot && wgActive {
+		effVPN.Enabled = true
+		if effVPN.Interface == "" {
+			effVPN.Interface = cfg.WireGuard.Interface
+		}
+	} else if cfg.OpenVPN.Enabled && cfg.OpenVPN.AutoRouteHotspot && ovpnActive {
+		effVPN.Enabled = true
+		if effVPN.Interface == "" {
+			effVPN.Interface = openvpnIface
+		}
+	}
+	vpnApplied, vpnIface, vpnKillSwitch, vpnErr := e.syncVPNPolicy(ctx, hotspotInterface, effVPN, macToIP, availableVPNs)
 	if vpnErr != nil {
 		errs = append(errs, vpnErr.Error())
 	} else {

@@ -27,7 +27,7 @@
 
 ## Faz 5 — İleri Seviye (Yüksek Mühendislik Maliyetli)
 - [x] **DHCP Rezervasyonu (`MAC → Sabit IP`) ve Özel Alt Ağ / Havuz:** Android `network_stack` DHCP sunucusuna güvenli alternatif veya `dnsmasq` entegrasyonu.
-- [ ] **Dahili VPN İstemci / Sunucu (WireGuard / OpenVPN):** `.conf` içe aktarma ile `pocketd` üzerinden doğrudan tünel yönetimi ve uzaktan erişim (WireGuard server).
+- [x] **Dahili VPN İstemci / Sunucu (WireGuard / OpenVPN):** `.conf` içe aktarma ile `pocketd` üzerinden doğrudan tünel yönetimi ve uzaktan erişim (WireGuard server).
 - [ ] **Hotspot (SoftAP) Doğrudan Kontrol & L2 İstemci Atma:** Kanal tarama/seçme, SSID/bant düzenleme ve Wi-Fi katmanında istemci bağlantısını kesme (`kick`/`deauth`).
 - [ ] **Captive Portal / Misafir Erişim Kodu (Voucher):** Misafir cihazlar için karşılama/onay sayfası veya süreli erişim kodu.
 

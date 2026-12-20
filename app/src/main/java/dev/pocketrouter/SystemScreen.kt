@@ -113,6 +113,9 @@ internal fun SystemScreen(
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
+    onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
+    onGenerateWgKeypair: suspend () -> Pair<String, String>?,
+    onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -213,6 +216,9 @@ internal fun SystemScreen(
                 onSaveAlertPolicy = onSaveAlertPolicy,
                 onSaveGroups = onSaveGroups,
                 onSaveDhcp = onSaveDhcp,
+                onSaveWireGuard = onSaveWireGuard,
+                onGenerateWgKeypair = onGenerateWgKeypair,
+                onSaveOpenVpn = onSaveOpenVpn,
                 onSavePortForwards = onSavePortForwards,
                 onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
@@ -274,6 +280,9 @@ private fun SystemMainContent(
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
+    onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
+    onGenerateWgKeypair: suspend () -> Pair<String, String>?,
+    onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -724,6 +733,21 @@ private fun SystemMainContent(
                     networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                 )
             },
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Dahili WireGuard / OpenVPN")
+        WireGuardSection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSaveWireGuard = onSaveWireGuard,
+            onGenerateKeypair = onGenerateWgKeypair,
+            onSaveOpenVpn = onSaveOpenVpn,
+            onCopyText = { label, text ->
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+                onFeedback("$label panoya kopyalandı.", false)
+            },
+            onFeedback = onFeedback,
         )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Cihaz grupları ve profilleri")

@@ -172,4 +172,47 @@ class NetworkPolicyManagerTest {
         assertEquals("kids", reparsed.groupForMac("aa:bb:cc:dd:ee:01")?.id)
         assertEquals(listOf("aa:bb:cc:dd:ee:03"), reparsed.groups[1].members)
     }
+
+    @Test
+    fun testWireGuardConfParseRenderAndOpenVpnSanitize() {
+        val keyA = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { (it + 1).toByte() })
+        val keyB = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { (it + 40).toByte() })
+        val psk = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { (it + 80).toByte() })
+        assertTrue(NetworkPolicyManager.isValidWgKey32(keyA))
+        assertFalse(NetworkPolicyManager.isValidWgKey32("not-a-key"))
+
+        val rendered = NetworkPolicyManager.renderWireGuardClientConf(
+            serverPubKey = keyB,
+            serverEndpoint = "vpn.example.com:51820",
+            clientPrivKey = keyA,
+            clientAddress = "10.66.0.2/32",
+            dns = "1.1.1.1",
+            presharedKey = psk,
+        )
+        val parsed = NetworkPolicyManager.parseWireGuardConf(rendered).getOrThrow()
+        assertTrue(parsed.enabled)
+        assertEquals(NetworkPolicyManager.WgRole.CLIENT, parsed.role)
+        assertEquals(keyA, parsed.privateKey)
+        assertEquals("10.66.0.2/32", parsed.address)
+        assertEquals(1, parsed.peers.size)
+        assertEquals(keyB, parsed.peers[0].publicKey)
+        assertEquals(psk, parsed.peers[0].presharedKey)
+        assertEquals("vpn.example.com:51820", parsed.peers[0].endpoint)
+        assertEquals(25, parsed.peers[0].persistentKeepalive)
+
+        val redacted = parsed.toJson(includeSecrets = false)
+        assertFalse(redacted.has("privateKey"))
+        assertTrue(redacted.getBoolean("hasPrivateKey"))
+        assertFalse(redacted.getJSONArray("peers").getJSONObject(0).has("presharedKey"))
+
+        val ovpn = NetworkPolicyManager.sanitizeOpenVpnText(
+            "client\nproto tcp\nremote 198.51.100.5 443\nup /bin/sh -c id\nplugin /tmp/x.so\nscript-security 3\n",
+        ).getOrThrow()
+        assertEquals("198.51.100.5", ovpn.remote)
+        assertEquals("tcp", ovpn.proto)
+        assertEquals(443, ovpn.port)
+        assertFalse(ovpn.cleaned.contains("/bin/sh"))
+        assertFalse(ovpn.cleaned.contains("/tmp/x.so"))
+        assertTrue(ovpn.cleaned.contains("script-security 1"))
+    }
 }

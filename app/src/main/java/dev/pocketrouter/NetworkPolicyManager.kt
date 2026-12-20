@@ -7,7 +7,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
@@ -25,6 +29,13 @@ object NetworkPolicyManager {
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
     private const val MAX_DHCP_RESERVATIONS = 64
+    private const val MAX_WG_PEERS = 32
+    const val DEFAULT_WG_IFACE = "wgpr0"
+    const val DEFAULT_WG_PORT = 51820
+    const val DEFAULT_WG_MTU = 1420
+    private const val OPENVPN_PROFILE_PATH = "$BASE/openvpn.ovpn"
+    private const val POCKETD_BASE_URL = "http://127.0.0.1:47800"
+    private const val POCKETD_TOKEN_HEADER = "X-Pocket-Token"
     const val DEFAULT_SYN_RATE = 25
     const val DEFAULT_SYN_BURST = 50
     private val macPattern = Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
@@ -551,6 +562,118 @@ object NetworkPolicyManager {
             .put("hostname", hostname)
     }
 
+    enum class WgRole(val key: String, val label: String) {
+        CLIENT("client", "İstemci (.conf)"),
+        SERVER("server", "Sunucu (Uzaktan Erişim)");
+
+        companion object {
+            fun fromKey(key: String?): WgRole = entries.firstOrNull { it.key == key?.lowercase()?.trim() } ?: CLIENT
+        }
+    }
+
+    @Immutable
+    data class WgPeer(
+        val name: String = "",
+        val publicKey: String,
+        val presharedKey: String = "",
+        val endpoint: String = "",
+        val allowedIps: List<String> = emptyList(),
+        val persistentKeepalive: Int = 0,
+    ) {
+        fun toJson(includeSecrets: Boolean = true): JSONObject = JSONObject()
+            .put("name", name.trim().take(32))
+            .put("publicKey", publicKey.trim())
+            .apply {
+                if (includeSecrets && presharedKey.isNotBlank()) put("presharedKey", presharedKey.trim())
+                if (!includeSecrets) put("hasPresharedKey", presharedKey.isNotBlank())
+            }
+            .put("endpoint", endpoint.trim())
+            .put("allowedIps", JSONArray().apply { allowedIps.map(String::trim).filter(String::isNotEmpty).forEach { put(it) } })
+            .put("persistentKeepalive", persistentKeepalive.coerceIn(0, 65535))
+    }
+
+    @Immutable
+    data class WireGuardPolicy(
+        val enabled: Boolean = false,
+        val role: WgRole = WgRole.CLIENT,
+        val iface: String = DEFAULT_WG_IFACE,
+        val privateKey: String = "",
+        val address: String = "",
+        val listenPort: Int = DEFAULT_WG_PORT,
+        val mtu: Int = DEFAULT_WG_MTU,
+        val dns: String = "",
+        val autoRouteHotspot: Boolean = true,
+        val peers: List<WgPeer> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && role == WgRole.CLIENT && privateKey.isBlank() && address.isBlank() && peers.isEmpty()
+
+        fun toJson(includeSecrets: Boolean = true): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("role", role.key)
+            .put("interface", iface.trim().ifBlank { DEFAULT_WG_IFACE })
+            .apply {
+                if (includeSecrets && privateKey.isNotBlank()) put("privateKey", privateKey.trim())
+                if (!includeSecrets) put("hasPrivateKey", privateKey.isNotBlank())
+            }
+            .put("address", address.trim())
+            .put("listenPort", listenPort.coerceIn(0, 65535))
+            .put("mtu", mtu.let { if (it == 0) 0 else it.coerceIn(1280, 1500) })
+            .put("dns", dns.trim())
+            .put("autoRouteHotspot", autoRouteHotspot)
+            .put("peers", JSONArray().apply {
+                peers.take(MAX_WG_PEERS).forEach { put(it.toJson(includeSecrets)) }
+            })
+    }
+
+    @Immutable
+    data class WgPeerStatus(
+        val name: String = "",
+        val publicKey: String,
+        val endpoint: String = "",
+        val allowedIps: List<String> = emptyList(),
+        val lastHandshakeEpoch: Long = 0L,
+        val rxBytes: Long = 0L,
+        val txBytes: Long = 0L,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("name", name)
+            .put("publicKey", publicKey)
+            .put("endpoint", endpoint)
+            .put("allowedIps", JSONArray().apply { allowedIps.forEach { put(it) } })
+            .put("lastHandshakeEpoch", lastHandshakeEpoch)
+            .put("rxBytes", rxBytes)
+            .put("txBytes", txBytes)
+    }
+
+    @Immutable
+    data class OpenVpnPolicy(
+        val enabled: Boolean = false,
+        val profileName: String = "",
+        val remote: String = "",
+        val proto: String = "udp",
+        val port: Int = 1194,
+        val autoRouteHotspot: Boolean = true,
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && profileName.isBlank() && remote.isBlank()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("profileName", profileName.trim().take(64))
+            .put("remote", remote.trim().take(128))
+            .put("proto", proto.trim().lowercase().ifBlank { "udp" })
+            .put("port", port.coerceIn(1, 65535))
+            .put("autoRouteHotspot", autoRouteHotspot)
+    }
+
+    data class ParsedOpenVpn(
+        val cleaned: String,
+        val remote: String,
+        val proto: String,
+        val port: Int,
+    )
+
     @Immutable
     data class NetworkStatus(
         val interfaceName: String = "",
@@ -600,6 +723,15 @@ object NetworkPolicyManager {
         val dhcpPoolRange: String? = null,
         val dhcpReservationsCount: Int = 0,
         val dhcpManagedLeasesCount: Int = 0,
+        val wgKernelSupported: Boolean = false,
+        val wgActive: Boolean = false,
+        val wgRole: String? = null,
+        val wgInterface: String? = null,
+        val wgPublicKey: String? = null,
+        val wgListenPort: Int = 0,
+        val wgPeers: List<WgPeerStatus> = emptyList(),
+        val openvpnBinaryAvailable: Boolean = false,
+        val openvpnActive: Boolean = false,
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -616,12 +748,14 @@ object NetworkPolicyManager {
         val alerts: AlertPolicy = AlertPolicy(),
         val groups: List<DeviceGroup> = emptyList(),
         val dhcp: DhcpPolicy = DhcpPolicy(),
+        val wireguard: WireGuardPolicy = WireGuardPolicy(),
+        val openvpn: OpenVpnPolicy = OpenVpnPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
         val isDefault: Boolean
             get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
                 wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault &&
-                groups.isEmpty() && dhcp.isDefault
+                groups.isEmpty() && dhcp.isDefault && wireguard.isDefault && openvpn.isDefault
 
         fun groupForMac(mac: String): DeviceGroup? {
             val normalized = mac.lowercase()
@@ -639,6 +773,8 @@ object NetworkPolicyManager {
             .put("alerts", alerts.toJson())
             .put("groups", JSONArray().apply { groups.forEach { put(it.toJson()) } })
             .put("dhcp", dhcp.toJson())
+            .put("wireguard", wireguard.toJson())
+            .put("openvpn", openvpn.toJson())
     }
 
     fun isValidIpv4Cidr(raw: String): Boolean {
@@ -661,6 +797,276 @@ object NetworkPolicyManager {
         val net = ipInt and mask
         val bcast = net or (mask.inv() and 0xFFFFFFFFL)
         return ipInt != net && ipInt != bcast
+    }
+
+    fun isValidWgKey32(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        return runCatching { Base64.getDecoder().decode(trimmed).size == 32 }.getOrDefault(false)
+    }
+
+    fun isValidWgAllowedIpCidr(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed == "0.0.0.0/0" || trimmed == "::/0") return true
+        return isValidIpCidr(trimmed)
+    }
+
+    fun isValidWgEndpoint(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        val colon = trimmed.lastIndexOf(':')
+        if (colon <= 0 || colon >= trimmed.length - 1) return false
+        val host = trimmed.substring(0, colon).trim()
+        val port = trimmed.substring(colon + 1).trim().toIntOrNull() ?: return false
+        return host.isNotEmpty() && port in 1..65535
+    }
+
+    fun parseWireGuardPolicy(json: JSONObject?): WireGuardPolicy {
+        if (json == null) return WireGuardPolicy()
+        val peers = mutableListOf<WgPeer>()
+        val seenPub = mutableSetOf<String>()
+        json.optJSONArray("peers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val pub = item.optString("publicKey", "").trim()
+                if (!isValidWgKey32(pub) || !seenPub.add(pub)) continue
+                val psk = item.optString("presharedKey", "").trim().takeIf(::isValidWgKey32).orEmpty()
+                val allowed = mutableListOf<String>()
+                item.optJSONArray("allowedIps")?.let { aArr ->
+                    for (j in 0 until aArr.length()) {
+                        val cidr = aArr.optString(j).trim()
+                        if (isValidWgAllowedIpCidr(cidr)) allowed += cidr
+                    }
+                }
+                peers += WgPeer(
+                    name = item.optString("name", "").trim().take(32),
+                    publicKey = pub,
+                    presharedKey = psk,
+                    endpoint = item.optString("endpoint", "").trim().takeIf(::isValidWgEndpoint).orEmpty(),
+                    allowedIps = allowed,
+                    persistentKeepalive = item.optInt("persistentKeepalive", 0).coerceIn(0, 65535),
+                )
+                if (peers.size >= MAX_WG_PEERS) break
+            }
+        }
+        val mtu = json.optInt("mtu", DEFAULT_WG_MTU).let { if (it == 0) 0 else it.coerceIn(1280, 1500) }
+        val iface = json.optString("interface", DEFAULT_WG_IFACE).trim()
+            .takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) } ?: DEFAULT_WG_IFACE
+        return WireGuardPolicy(
+            enabled = json.optBoolean("enabled", false),
+            role = WgRole.fromKey(json.optString("role", "client")),
+            iface = iface,
+            privateKey = json.optString("privateKey", "").trim().takeIf(::isValidWgKey32).orEmpty(),
+            address = json.optString("address", "").trim(),
+            listenPort = json.optInt("listenPort", DEFAULT_WG_PORT).coerceIn(0, 65535),
+            mtu = mtu,
+            dns = json.optString("dns", "").trim(),
+            autoRouteHotspot = json.optBoolean("autoRouteHotspot", true),
+            peers = peers,
+        )
+    }
+
+    fun parseOpenVpnPolicy(json: JSONObject?): OpenVpnPolicy {
+        if (json == null) return OpenVpnPolicy()
+        val proto = json.optString("proto", "udp").trim().lowercase()
+            .takeIf { it in setOf("udp", "tcp", "udp4", "tcp4", "udp6", "tcp6") } ?: "udp"
+        val port = json.optInt("port", 1194).let { if (it in 1..65535) it else 1194 }
+        return OpenVpnPolicy(
+            enabled = json.optBoolean("enabled", false),
+            profileName = json.optString("profileName", "").trim().take(64),
+            remote = json.optString("remote", "").trim().take(128),
+            proto = proto,
+            port = port,
+            autoRouteHotspot = json.optBoolean("autoRouteHotspot", true),
+        )
+    }
+
+    fun parseWireGuardConf(raw: String): Result<WireGuardPolicy> {
+        var section = ""
+        var privateKey = ""
+        val addresses = mutableListOf<String>()
+        var listenPort = 0
+        var mtu = DEFAULT_WG_MTU
+        var dns = ""
+        val peers = mutableListOf<WgPeer>()
+        var curName = ""
+        var curPub = ""
+        var curPsk = ""
+        var curEndpoint = ""
+        val curAllowed = mutableListOf<String>()
+        var curKeepalive = 0
+        var pendingName = ""
+
+        fun flushPeer() {
+            if (curPub.isNotEmpty()) {
+                peers += WgPeer(
+                    name = curName.take(32),
+                    publicKey = curPub,
+                    presharedKey = curPsk,
+                    endpoint = curEndpoint,
+                    allowedIps = curAllowed.toList().ifEmpty { listOf("0.0.0.0/0") },
+                    persistentKeepalive = curKeepalive,
+                )
+            }
+            curName = ""
+            curPub = ""
+            curPsk = ""
+            curEndpoint = ""
+            curAllowed.clear()
+            curKeepalive = 0
+        }
+
+        for (line in raw.replace("\r\n", "\n").split('\n')) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#") || trimmed.startsWith(";")) {
+                val comment = trimmed.trimStart('#', ';').trim()
+                if (comment.isNotEmpty() && section != "peer") pendingName = comment.take(32)
+                continue
+            }
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                if (section == "peer") flushPeer()
+                section = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+                if (section == "peer") {
+                    curName = pendingName
+                    pendingName = ""
+                }
+                continue
+            }
+            val eq = trimmed.indexOf('=')
+            if (eq <= 0) continue
+            val key = trimmed.substring(0, eq).trim().lowercase()
+            var value = trimmed.substring(eq + 1).trim()
+            val inlineComment = value.indexOf(" #")
+            if (inlineComment > 0) value = value.substring(0, inlineComment).trim()
+            when (section) {
+                "interface" -> when (key) {
+                    "privatekey" -> privateKey = value
+                    "address" -> value.split(',').map(String::trim).filter(String::isNotEmpty).forEach { addresses += it }
+                    "listenport" -> listenPort = value.toIntOrNull()
+                        ?: return Result.failure(IllegalArgumentException("Geçersiz ListenPort: $value"))
+                    "mtu" -> mtu = value.toIntOrNull()
+                        ?: return Result.failure(IllegalArgumentException("Geçersiz MTU: $value"))
+                    "dns" -> dns = value
+                }
+                "peer" -> when (key) {
+                    "publickey" -> curPub = value
+                    "presharedkey" -> curPsk = value
+                    "endpoint" -> curEndpoint = value
+                    "allowedips" -> value.split(',').map(String::trim).filter(String::isNotEmpty).forEach { curAllowed += it }
+                    "persistentkeepalive" -> curKeepalive = value.toIntOrNull()?.coerceIn(0, 65535) ?: 0
+                }
+            }
+        }
+        if (section == "peer") flushPeer()
+
+        if (!isValidWgKey32(privateKey)) {
+            return Result.failure(IllegalArgumentException("Geçerli bir [Interface] PrivateKey (32-bayt base64) bulunamadı."))
+        }
+        if (addresses.isEmpty() || addresses.any { !isValidIpCidr(it) }) {
+            return Result.failure(IllegalArgumentException("Geçerli bir [Interface] Address CIDR değeri gerekli."))
+        }
+        if (peers.isEmpty()) {
+            return Result.failure(IllegalArgumentException("En az bir [Peer] bloğu gerekli."))
+        }
+        if (peers.any { !isValidWgKey32(it.publicKey) }) {
+            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz PublicKey."))
+        }
+        if (peers.any { it.presharedKey.isNotEmpty() && !isValidWgKey32(it.presharedKey) }) {
+            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz PresharedKey."))
+        }
+        if (peers.any { it.endpoint.isNotEmpty() && !isValidWgEndpoint(it.endpoint) }) {
+            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz Endpoint."))
+        }
+        if (peers.any { p -> p.allowedIps.any { !isValidWgAllowedIpCidr(it) } }) {
+            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz AllowedIPs CIDR."))
+        }
+        if (mtu != 0 && mtu !in 1280..1500) {
+            return Result.failure(IllegalArgumentException("MTU 1280–1500 aralığında olmalı."))
+        }
+        return Result.success(
+            WireGuardPolicy(
+                enabled = true,
+                role = WgRole.CLIENT,
+                iface = DEFAULT_WG_IFACE,
+                privateKey = privateKey,
+                address = addresses.joinToString(", "),
+                listenPort = listenPort.coerceIn(0, 65535),
+                mtu = mtu,
+                dns = dns,
+                autoRouteHotspot = true,
+                peers = peers.take(MAX_WG_PEERS),
+            ),
+        )
+    }
+
+    fun renderWireGuardClientConf(
+        serverPubKey: String,
+        serverEndpoint: String,
+        clientPrivKey: String,
+        clientAddress: String,
+        dns: String = "1.1.1.1",
+        presharedKey: String = "",
+    ): String = buildString {
+        appendLine("[Interface]")
+        appendLine("PrivateKey = ${clientPrivKey.trim()}")
+        appendLine("Address = ${clientAddress.trim()}")
+        if (dns.isNotBlank()) appendLine("DNS = ${dns.trim()}")
+        appendLine()
+        appendLine("[Peer]")
+        appendLine("PublicKey = ${serverPubKey.trim()}")
+        if (presharedKey.isNotBlank()) appendLine("PresharedKey = ${presharedKey.trim()}")
+        appendLine("Endpoint = ${serverEndpoint.trim()}")
+        appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
+        append("PersistentKeepalive = 25")
+    }
+
+    private val blockedOvpnDirectives = setOf(
+        "up", "down", "route-up", "route-pre-down", "ipchange",
+        "client-connect", "client-disconnect", "learn-address",
+        "auth-user-pass-verify", "tls-verify", "plugin", "script-security",
+    )
+
+    fun sanitizeOpenVpnText(raw: String): Result<ParsedOpenVpn> {
+        if (raw.isBlank()) return Result.failure(IllegalArgumentException(".ovpn içeriği boş."))
+        if (raw.length > 65536) return Result.failure(IllegalArgumentException(".ovpn dosyası çok büyük (en fazla 64 KB)."))
+        var remote = ""
+        var proto = "udp"
+        var port = 1194
+        val lines = mutableListOf<String>()
+        var inXml = false
+        for (line in raw.replace("\r\n", "\n").split('\n')) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("<") && !trimmed.startsWith("</") && trimmed.endsWith(">")) {
+                inXml = true
+                lines += line
+                continue
+            }
+            if (trimmed.startsWith("</") && trimmed.endsWith(">")) {
+                inXml = false
+                lines += line
+                continue
+            }
+            if (inXml || trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith(";")) {
+                lines += line
+                continue
+            }
+            val fields = trimmed.split(Regex("\\s+"))
+            val dir = fields[0].lowercase()
+            if (dir in blockedOvpnDirectives) continue
+            when (dir) {
+                "remote" -> if (remote.isEmpty() && fields.size >= 2) {
+                    remote = fields[1].take(128)
+                    if (fields.size >= 3) fields[2].toIntOrNull()?.takeIf { it in 1..65535 }?.let { port = it }
+                    if (fields.size >= 4) proto = fields[3].lowercase()
+                }
+                "proto" -> if (fields.size >= 2) proto = fields[1].lowercase()
+                "port" -> if (fields.size >= 2) fields[1].toIntOrNull()?.takeIf { it in 1..65535 }?.let { port = it }
+            }
+            lines += line
+        }
+        lines += "script-security 1"
+        return Result.success(ParsedOpenVpn(lines.joinToString("\n") + "\n", remote, proto, port))
     }
 
     fun parseDhcpPolicy(json: JSONObject?): DhcpPolicy {
@@ -1018,6 +1424,8 @@ object NetworkPolicyManager {
         val staticRoutes = parseStaticRoutes(json.optJSONArray("staticRoutes"))
         val groups = parseGroups(json.optJSONArray("groups"))
         val dhcp = parseDhcpPolicy(json.optJSONObject("dhcp"))
+        val wireguard = parseWireGuardPolicy(json.optJSONObject("wireguard"))
+        val openvpn = parseOpenVpnPolicy(json.optJSONObject("openvpn"))
         return NetworkState(
             dns = dns,
             firewall = firewall,
@@ -1029,6 +1437,8 @@ object NetworkPolicyManager {
             alerts = alerts,
             groups = groups,
             dhcp = dhcp,
+            wireguard = wireguard,
+            openvpn = openvpn,
         )
     }
 
@@ -1118,6 +1528,30 @@ object NetworkPolicyManager {
                 leases += DhcpLeaseInfo(mac = mac, ipv4 = ipv4, hostname = item.optString("hostname"))
             }
         }
+        val wgPeers = mutableListOf<WgPeerStatus>()
+        json.optJSONArray("wgPeers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val pub = item.optString("publicKey").trim()
+                if (pub.isEmpty()) continue
+                val aips = mutableListOf<String>()
+                item.optJSONArray("allowedIps")?.let { aArr ->
+                    for (j in 0 until aArr.length()) {
+                        val s = aArr.optString(j).trim()
+                        if (s.isNotEmpty()) aips += s
+                    }
+                }
+                wgPeers += WgPeerStatus(
+                    name = item.optString("name"),
+                    publicKey = pub,
+                    endpoint = item.optString("endpoint"),
+                    allowedIps = aips,
+                    lastHandshakeEpoch = item.optLong("lastHandshakeEpoch", 0L),
+                    rxBytes = item.optLong("rxBytes", 0L),
+                    txBytes = item.optLong("txBytes", 0L),
+                )
+            }
+        }
         return NetworkStatus(
             interfaceName = json.optString("interface"),
             dnsApplied = json.optBoolean("dnsApplied", false),
@@ -1166,6 +1600,15 @@ object NetworkPolicyManager {
             dhcpPoolRange = json.optString("dhcpPoolRange").takeIf(String::isNotBlank),
             dhcpReservationsCount = json.optInt("dhcpReservationsCount", 0),
             dhcpManagedLeasesCount = json.optInt("dhcpManagedLeasesCount", 0),
+            wgKernelSupported = json.optBoolean("wgKernelSupported", false),
+            wgActive = json.optBoolean("wgActive", false),
+            wgRole = json.optString("wgRole").takeIf(String::isNotBlank),
+            wgInterface = json.optString("wgInterface").takeIf(String::isNotBlank),
+            wgPublicKey = json.optString("wgPublicKey").takeIf(String::isNotBlank),
+            wgListenPort = json.optInt("wgListenPort", 0),
+            wgPeers = wgPeers,
+            openvpnBinaryAvailable = json.optBoolean("openvpnBinaryAvailable", false),
+            openvpnActive = json.optBoolean("openvpnActive", false),
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -1201,6 +1644,8 @@ object NetworkPolicyManager {
         alerts: AlertPolicy = AlertPolicy(),
         groups: List<DeviceGroup> = emptyList(),
         dhcp: DhcpPolicy = DhcpPolicy(),
+        wireguard: WireGuardPolicy? = null,
+        openvpn: OpenVpnPolicy? = null,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -1372,6 +1817,16 @@ object NetworkPolicyManager {
             if (!seenResIps.add(ip)) return@withContext RateLimitResult(false, "Aynı IPv4 birden fazla cihaza rezerve edilemez: $ip")
             r.copy(mac = m, ipv4 = ip, hostname = r.hostname.trim().take(32))
         }.sortedBy { it.mac }
+        val existingForWg = if (wireguard == null || openvpn == null) read() ?: NetworkState() else null
+        val effWg = wireguard ?: existingForWg?.wireguard ?: WireGuardPolicy()
+        val effOvpn = openvpn ?: existingForWg?.openvpn ?: OpenVpnPolicy()
+        if (effWg.enabled && !isValidWgKey32(effWg.privateKey)) {
+            return@withContext RateLimitResult(false, "Etkin WireGuard için geçerli bir özel anahtar gerekli.")
+        }
+        val wgAddrs = effWg.address.split(',').map(String::trim).filter(String::isNotEmpty)
+        if (effWg.enabled && (wgAddrs.isEmpty() || wgAddrs.any { !isValidIpCidr(it) })) {
+            return@withContext RateLimitResult(false, "Etkin WireGuard için geçerli tünel IP/CIDR adresi gerekli.")
+        }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(
@@ -1396,6 +1851,14 @@ object NetworkPolicyManager {
                 dnsServer = cleanedDhcpDns,
                 reservations = cleanedReservations,
             ),
+            wireguard = effWg.copy(
+                iface = effWg.iface.trim().ifBlank { DEFAULT_WG_IFACE },
+                address = wgAddrs.joinToString(", "),
+                listenPort = effWg.listenPort.coerceIn(0, 65535),
+                mtu = effWg.mtu.let { if (it == 0) 0 else it.coerceIn(1280, 1500) },
+                peers = effWg.peers.take(MAX_WG_PEERS),
+            ),
+            openvpn = effOvpn,
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -1490,8 +1953,70 @@ object NetworkPolicyManager {
 
     suspend fun saveDhcp(dhcp: DhcpPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, dhcp)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, dhcp, current.wireguard, current.openvpn)
         if (res.success) RateLimitResult(true, "DHCP ayarları kaydedildi.") else res
+    }
+
+    suspend fun saveWireGuard(policy: WireGuardPolicy, keepExistingKeyIfBlank: Boolean = true): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val effKey = if (policy.privateKey.isBlank() && keepExistingKeyIfBlank) current.wireguard.privateKey else policy.privateKey.trim()
+        val updated = policy.copy(privateKey = effKey)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, updated, current.openvpn)
+        if (res.success) RateLimitResult(true, if (updated.enabled) "WireGuard yapılandırması kaydedildi." else "WireGuard kapatıldı.") else res
+    }
+
+    suspend fun saveOpenVpn(policy: OpenVpnPolicy, rawContent: String? = null): RateLimitResult = withContext(Dispatchers.IO) {
+        var updated = policy
+        if (!rawContent.isNullOrBlank()) {
+            val parsed = sanitizeOpenVpnText(rawContent).getOrElse {
+                return@withContext RateLimitResult(false, it.message ?: "Geçersiz .ovpn dosyası.")
+            }
+            val written = runRootOutput(
+                """
+                set -eu
+                printf '%s' ${shellQuote(parsed.cleaned)} > '$OPENVPN_PROFILE_PATH.tmp'
+                chmod 600 '$OPENVPN_PROFILE_PATH.tmp'
+                mv '$OPENVPN_PROFILE_PATH.tmp' '$OPENVPN_PROFILE_PATH'
+                echo __OVPN_SAVED__
+                """.trimIndent(),
+            )
+            if (written?.contains("__OVPN_SAVED__") != true) {
+                return@withContext RateLimitResult(false, ".ovpn profili yazılamadı.")
+            }
+            updated = updated.copy(
+                remote = parsed.remote.ifBlank { updated.remote },
+                proto = parsed.proto.ifBlank { updated.proto },
+                port = parsed.port,
+            )
+        }
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, updated)
+        if (res.success) RateLimitResult(true, "OpenVPN profili kaydedildi.") else res
+    }
+
+    suspend fun generateWireGuardKeypair(): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val token = ConntrackManager.readToken() ?: return@withContext null
+        runCatching {
+            val conn = (URL("$POCKETD_BASE_URL/api/vpn/wg/keygen").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 4000
+                setRequestProperty(POCKETD_TOKEN_HEADER, token)
+                doOutput = true
+            }
+            try {
+                conn.outputStream.use { it.write("{}".toByteArray(StandardCharsets.UTF_8)) }
+                if (conn.responseCode != 200) return@runCatching null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                if (!json.optBoolean("ok", false)) return@runCatching null
+                val priv = json.optString("privateKey")
+                val pub = json.optString("publicKey")
+                if (priv.isNotBlank() && pub.isNotBlank()) priv to pub else null
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
     }
 
     suspend fun setClientGroup(macAddress: String, groupId: String?): RateLimitResult = withContext(Dispatchers.IO) {

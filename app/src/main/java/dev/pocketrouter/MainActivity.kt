@@ -1232,6 +1232,37 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveWireGuard = { wgPolicy ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveWireGuard(wgPolicy)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("WireGuard VPN", if (wgPolicy.enabled) "${wgPolicy.role.label} · ${wgPolicy.peers.size} eş" else "WireGuard kapalı", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("WireGuard VPN", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onGenerateWgKeypair = { NetworkPolicyManager.generateWireGuardKeypair() },
+                onSaveOpenVpn = { ovpnPolicy, rawContent ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveOpenVpn(ovpnPolicy, rawContent)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("OpenVPN profili", ovpnPolicy.profileName.ifBlank { "profile.ovpn" }, true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("OpenVPN profili", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSavePortForwards = { rules ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true

@@ -112,6 +112,9 @@ object PolicyCleanupManager {
           cleanup_chain "${'$'}TOOL" mangle PR_QOS FORWARD
           cleanup_chain "${'$'}TOOL" filter PR_VPN_FWD FORWARD
           cleanup_chain "${'$'}TOOL" nat PR_VPN_NAT POSTROUTING
+          cleanup_chain "${'$'}TOOL" filter PR_WG_SRV_IN INPUT
+          cleanup_chain "${'$'}TOOL" filter PR_WG_SRV FORWARD
+          cleanup_chain "${'$'}TOOL" nat PR_WG_NAT POSTROUTING
           cleanup_chain "${'$'}TOOL" filter PR_WAN_FWD FORWARD
           cleanup_chain "${'$'}TOOL" nat PR_WAN_NAT POSTROUTING
           cleanup_chain "${'$'}TOOL" nat PR_PF_DNAT PREROUTING
@@ -135,7 +138,10 @@ object PolicyCleanupManager {
           ip -4 route flush table 191 2>/dev/null || true
           ip -4 route flush table 192 2>/dev/null || true
           ip -6 route flush table 192 2>/dev/null || true
+          ip link del dev wgpr0 2>/dev/null || true
         fi
+        rm -f "${'$'}BASE/openvpn.ovpn" "${'$'}BASE/openvpn.pid" 2>/dev/null || true
+        pkill -f "openvpn.*pocket-router" 2>/dev/null || true
 
         if command -v tc >/dev/null 2>&1; then
           IFACES="ap0 wlan1 wlan2 swlan0 softap0"

@@ -615,6 +615,89 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "leases": engine.dhcpServer.DetailedLeases()})
 	})
 
+	mux.HandleFunc("/api/vpn/wg/keygen", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		priv, pub, err := generateWGKeypair()
+		if err != nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "privateKey": priv, "publicKey": pub})
+	})
+
+	mux.HandleFunc("/api/vpn/wg/parse", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			Config string `json:"config"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&body); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		cfg, err := parseWGConfigText(body.Config)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		pub, _ := deriveWGPublicKey(cfg.PrivateKey)
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "wireguard": cfg, "publicKey": pub})
+	})
+
+	mux.HandleFunc("/api/vpn/openvpn/import", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			ProfileName string `json:"profileName"`
+			Content     string `json:"content"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOpenVPNBytes+4096)).Decode(&body); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		cleaned, remote, proto, port, err := sanitizeOpenVPNProfile(body.Content)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		profilePath := filepath.Join(engine.base, openvpnProfileFile)
+		if err := atomicWrite(profilePath, cleaned, 0600); err != nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		name := strings.TrimSpace(body.ProfileName)
+		if len(name) > 64 {
+			name = name[:64]
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"profileName":     name,
+			"remote":          remote,
+			"proto":           proto,
+			"port":            port,
+			"binaryAvailable": findOpenVPNBinary() != "",
+		})
+	})
+
 	return mux
 }
 

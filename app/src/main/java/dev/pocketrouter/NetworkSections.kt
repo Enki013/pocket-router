@@ -814,6 +814,395 @@ internal fun VpnPolicySection(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
+internal fun WireGuardSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
+    onGenerateKeypair: suspend () -> Pair<String, String>?,
+    onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
+    onCopyText: (String, String) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val wg = networkState?.wireguard ?: NetworkPolicyManager.WireGuardPolicy()
+    val ovpn = networkState?.openvpn ?: NetworkPolicyManager.OpenVpnPolicy()
+    val status = networkState?.status
+    val scope = rememberCoroutineScope()
+
+    var enabled by remember(wg.enabled) { mutableStateOf(wg.enabled) }
+    var role by remember(wg.role) { mutableStateOf(wg.role) }
+    var address by remember(wg.address) { mutableStateOf(wg.address.ifBlank { if (wg.role == NetworkPolicyManager.WgRole.SERVER) "10.66.0.1/24" else "" }) }
+    var listenPortText by remember(wg.listenPort) { mutableStateOf(if (wg.listenPort > 0) wg.listenPort.toString() else "51820") }
+    var privateKey by remember(wg.privateKey) { mutableStateOf(wg.privateKey) }
+    var publicKeyPreview by remember(status?.wgPublicKey) { mutableStateOf(status?.wgPublicKey.orEmpty()) }
+    var autoRoute by remember(wg.autoRouteHotspot) { mutableStateOf(wg.autoRouteHotspot) }
+    var peers by remember(wg.peers) { mutableStateOf(wg.peers) }
+
+    var confInput by remember { mutableStateOf("") }
+    var serverEndpoint by remember { mutableStateOf("") }
+    var newPeerName by remember { mutableStateOf("") }
+    var newPeerIp by remember { mutableStateOf("10.66.0.2/32") }
+    var generatedClientConf by remember { mutableStateOf<String?>(null) }
+    var keygenBusy by remember { mutableStateOf(false) }
+
+    var ovpnExpanded by remember { mutableStateOf(false) }
+    var ovpnName by remember(ovpn.profileName) { mutableStateOf(ovpn.profileName.ifBlank { "profile.ovpn" }) }
+    var ovpnContent by remember { mutableStateOf("") }
+
+    val parsedPort = listenPortText.toIntOrNull()?.takeIf { it in 0..65535 } ?: NetworkPolicyManager.DEFAULT_WG_PORT
+    val addrValid = address.split(',').map(String::trim).filter(String::isNotEmpty)
+        .let { it.isNotEmpty() && it.all(NetworkPolicyManager::isValidIpCidr) }
+    val hasPrivKey = NetworkPolicyManager.isValidWgKey32(privateKey)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dahili WireGuard VPN", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Harici uygulama gerektirmeden Linux çekirdek WireGuard tüneli (istemci veya sunucu) yönetir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (status?.wgKernelSupported == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        if (status?.wgKernelSupported == true) "Çekirdek WG ✓" else "Çekirdek WG ✗",
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status?.wgKernelSupported == true) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                if (status?.wgActive == true) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                        Text(
+                            "${status.wgInterface ?: "wgpr0"} aktif · ${if (status.wgRole == "server") "Sunucu :${status.wgListenPort}" else "İstemci"}",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                }
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Text(
+                        if (status?.openvpnBinaryAvailable == true) "OpenVPN binary ✓" else "OpenVPN binary yok",
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.WgRole.entries,
+                selected = role,
+                label = { it.label },
+                enabled = { !isApplying },
+                onSelect = {
+                    role = it
+                    if (it == NetworkPolicyManager.WgRole.SERVER && address.isBlank()) {
+                        address = "10.66.0.1/24"
+                    }
+                },
+            )
+
+            if (role == NetworkPolicyManager.WgRole.CLIENT) {
+                OutlinedTextField(
+                    value = confInput,
+                    onValueChange = { confInput = it },
+                    label = { Text("WireGuard .conf içeriğini yapıştır") },
+                    placeholder = { Text("[Interface]\nPrivateKey = ...\nAddress = 10.66.0.2/24\n\n[Peer]\nPublicKey = ...\nEndpoint = host:51820") },
+                    minLines = 3,
+                    maxLines = 8,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FilledTonalButton(
+                    onClick = {
+                        NetworkPolicyManager.parseWireGuardConf(confInput).fold(
+                            onSuccess = { parsed ->
+                                privateKey = parsed.privateKey
+                                address = parsed.address
+                                listenPortText = parsed.listenPort.toString()
+                                peers = parsed.peers
+                                enabled = true
+                                role = NetworkPolicyManager.WgRole.CLIENT
+                                onSaveWireGuard(parsed.copy(autoRouteHotspot = autoRoute))
+                                confInput = ""
+                            },
+                            onFailure = { onFeedback(it.message ?: "Geçersiz .conf dosyası.", true) },
+                        )
+                    },
+                    enabled = !isApplying && confInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(".conf içe aktar ve etkinleştir") }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hotspot trafiğini otomatik yönlendir", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Tünel açılınca bağlı cihazları wgpr0 üzerinden çıkarır.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = autoRoute, onCheckedChange = { autoRoute = it }, enabled = !isApplying)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it.trim() },
+                        label = { Text("Tünel IP/CIDR") },
+                        singleLine = true,
+                        isError = address.isNotBlank() && !addrValid,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    OutlinedTextField(
+                        value = listenPortText,
+                        onValueChange = { listenPortText = it.filter(Char::isDigit).take(5) },
+                        label = { Text("UDP Port") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (!keygenBusy) scope.launch {
+                                keygenBusy = true
+                                val pair = onGenerateKeypair()
+                                if (pair != null) {
+                                    privateKey = pair.first
+                                    publicKeyPreview = pair.second
+                                    onFeedback("Yeni X25519 sunucu anahtar çifti üretildi.", false)
+                                } else {
+                                    onFeedback("Anahtar çifti üretilemedi (pocketd çalışıyor mu?).", true)
+                                }
+                                keygenBusy = false
+                            }
+                        },
+                        enabled = !isApplying && !keygenBusy,
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(if (keygenBusy) "Üretiliyor…" else "Anahtar çifti üret") }
+                    if (publicKeyPreview.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onCopyText("WG Public Key", publicKeyPreview) },
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text("Açık anahtarı kopyala") }
+                    }
+                }
+                if (publicKeyPreview.isNotBlank()) {
+                    Text(
+                        "Sunucu açık anahtarı: $publicKeyPreview",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = serverEndpoint,
+                    onValueChange = { serverEndpoint = it.trim() },
+                    label = { Text("Dış erişim adresi (isteğe bağlı, ör. vpn.alan.com:51820)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newPeerName,
+                        onValueChange = { newPeerName = it.take(32) },
+                        label = { Text("Yeni cihaz adı") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = newPeerIp,
+                        onValueChange = { newPeerIp = it.trim() },
+                        label = { Text("İstemci IP/CIDR") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (!NetworkPolicyManager.isValidIpCidr(newPeerIp)) {
+                            onFeedback("Geçerli bir istemci IP/CIDR gir (ör. 10.66.0.2/32).", true)
+                            return@OutlinedButton
+                        }
+                        if (!keygenBusy) scope.launch {
+                            keygenBusy = true
+                            val pair = onGenerateKeypair()
+                            if (pair != null) {
+                                val peer = NetworkPolicyManager.WgPeer(
+                                    name = newPeerName.trim().ifBlank { "İstemci ${peers.size + 1}" },
+                                    publicKey = pair.second,
+                                    allowedIps = listOf(newPeerIp.trim()),
+                                )
+                                peers = peers + peer
+                                val ep = serverEndpoint.trim().ifBlank { "<TELEFON_IP>:$parsedPort" }
+                                generatedClientConf = NetworkPolicyManager.renderWireGuardClientConf(
+                                    serverPubKey = publicKeyPreview.ifBlank { "<SUNUCU_ACIK_ANAHTARI>" },
+                                    serverEndpoint = ep,
+                                    clientPrivKey = pair.first,
+                                    clientAddress = newPeerIp.trim(),
+                                )
+                                newPeerName = ""
+                                newPeerIp = "10.66.0.${(peers.size + 2).coerceAtMost(254)}/32"
+                                onFeedback("Eş eklendi ve istemci .conf oluşturuldu. Kaydetmeyi unutma.", false)
+                            } else {
+                                onFeedback("İstemci anahtar çifti üretilemedi.", true)
+                            }
+                            keygenBusy = false
+                        }
+                    },
+                    enabled = !isApplying && !keygenBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("+ Eş ekle ve istemci .conf üret") }
+
+                generatedClientConf?.let { clientConf ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Oluşturulan istemci yapılandırması (yalnızca bir kez gösterilir)", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                clientConf,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = { onCopyText("WireGuard Client Config", clientConf) },
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text("Kopyala") }
+                                TextButton(onClick = { generatedClientConf = null }) { Text("Kapat") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (peers.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Tanımlı eşler (${peers.size})", style = MaterialTheme.typography.labelLarge)
+                val statusByPub = status?.wgPeers.orEmpty().associateBy { it.publicKey }
+                peers.forEach { peer ->
+                    val live = statusByPub[peer.publicKey]
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                peer.name.ifBlank { peer.publicKey.take(12) + "…" },
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                            )
+                            Text(
+                                buildList {
+                                    if (peer.allowedIps.isNotEmpty()) add(peer.allowedIps.joinToString(", "))
+                                    if (peer.endpoint.isNotBlank()) add(peer.endpoint)
+                                    if (live != null && (live.rxBytes > 0 || live.txBytes > 0)) {
+                                        add("↓${live.rxBytes / 1024} KB / ↑${live.txBytes / 1024} KB")
+                                    }
+                                    if (live != null && live.lastHandshakeEpoch > 0) {
+                                        val ageSec = ((System.currentTimeMillis() / 1000L) - live.lastHandshakeEpoch).coerceAtLeast(0L)
+                                        add("El sıkışma: ${ageSec} sn önce")
+                                    }
+                                }.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { peers = peers.filterNot { it.publicKey == peer.publicKey } },
+                            enabled = !isApplying,
+                        ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    onSaveWireGuard(
+                        wg.copy(
+                            enabled = enabled,
+                            role = role,
+                            address = address.trim(),
+                            listenPort = parsedPort,
+                            privateKey = privateKey.trim(),
+                            autoRouteHotspot = autoRoute,
+                            peers = peers,
+                        ),
+                    )
+                },
+                enabled = !isApplying && (!enabled || (hasPrivKey && addrValid)),
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else if (enabled) "WireGuard kaydet" else "WireGuard kapat / kaydet") }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("OpenVPN (.ovpn) profil içe aktarma", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = { ovpnExpanded = !ovpnExpanded }) {
+                    Text(if (ovpnExpanded) "Gizle" else "Aç")
+                }
+            }
+            ExpressiveExpandable(visible = ovpnExpanded, verticalSpacing = 8.dp) {
+                Text(
+                    if (status?.openvpnBinaryAvailable == true) {
+                        "OpenVPN binary bulundu; yüklenen profil tunpr0 üzerinde yönetilir."
+                    } else {
+                        "Bu cihazda OpenVPN binary kurulu değil. Profil güvenli şekilde saklanır; yerel tünel için çekirdek WireGuard önerilir."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = ovpnName,
+                    onValueChange = { ovpnName = it.take(64) },
+                    label = { Text("Profil adı") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ovpnContent,
+                    onValueChange = { ovpnContent = it },
+                    label = { Text(".ovpn içeriğini yapıştır") },
+                    minLines = 3,
+                    maxLines = 6,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FilledTonalButton(
+                    onClick = {
+                        onSaveOpenVpn(
+                            ovpn.copy(enabled = status?.openvpnBinaryAvailable == true, profileName = ovpnName.trim()),
+                            ovpnContent,
+                        )
+                        ovpnContent = ""
+                    },
+                    enabled = !isApplying && ovpnContent.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(".ovpn profilini kaydet") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
 internal fun WanPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplying: Boolean,

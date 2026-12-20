@@ -75,7 +75,13 @@ type Engine struct {
 	dhcpServer     *DHCPServer
 	alerts         *AlertManager
 	appliedDHCPSub string
-	wanWatchdog    wanWatchdogState
+	wgKernelChecked   bool
+	wgKernelSupported bool
+	wgConfigSig       string
+	appliedWGIface    string
+	ovpnCmd           *exec.Cmd
+	ovpnProfileSig    string
+	wanWatchdog       wanWatchdogState
 	nowFn         func(context.Context) deviceTime
 	globalRateSig string
 	networkHash   string

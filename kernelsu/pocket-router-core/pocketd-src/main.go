@@ -52,6 +52,7 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
+			engine.stopOpenVPN()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_ = server.Shutdown(shutdownCtx)
 			cancel()

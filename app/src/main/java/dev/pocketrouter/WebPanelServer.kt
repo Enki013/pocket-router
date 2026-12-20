@@ -255,6 +255,18 @@ class WebPanelServer(
                     handleDhcp(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/vpn/wg/keygen" -> {
+                    handleWgKeygen(out)
+                }
+
+                request.method == "POST" && request.path == "/api/network/wireguard" -> {
+                    handleWireGuard(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/network/openvpn" -> {
+                    handleOpenVpn(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/dns/test" -> {
                     handleDnsTest(out, request.body)
                 }
@@ -654,6 +666,8 @@ class WebPanelServer(
                 .put("alerts", net.alerts.toJson())
                 .put("groups", JSONArray().apply { net.groups.forEach { put(it.toJson()) } })
                 .put("dhcp", net.dhcp.toJson())
+                .put("wireguard", net.wireguard.toJson(includeSecrets = false))
+                .put("openvpn", net.openvpn.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -704,6 +718,15 @@ class WebPanelServer(
                         .put("dhcpPoolRange", net.status.dhcpPoolRange ?: JSONObject.NULL)
                         .put("dhcpReservationsCount", net.status.dhcpReservationsCount)
                         .put("dhcpManagedLeasesCount", net.status.dhcpManagedLeasesCount)
+                        .put("wgKernelSupported", net.status.wgKernelSupported)
+                        .put("wgActive", net.status.wgActive)
+                        .put("wgRole", net.status.wgRole ?: JSONObject.NULL)
+                        .put("wgInterface", net.status.wgInterface ?: JSONObject.NULL)
+                        .put("wgPublicKey", net.status.wgPublicKey ?: JSONObject.NULL)
+                        .put("wgListenPort", net.status.wgListenPort)
+                        .put("wgPeers", JSONArray().apply { net.status.wgPeers.forEach { put(it.toJson()) } })
+                        .put("openvpnBinaryAvailable", net.status.openvpnBinaryAvailable)
+                        .put("openvpnActive", net.status.openvpnActive)
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -1679,6 +1702,59 @@ class WebPanelServer(
         )
     }
 
+    private suspend fun handleWgKeygen(out: OutputStream) {
+        val pair = NetworkPolicyManager.generateWireGuardKeypair()
+        if (pair == null) {
+            writeJson(out, 502, JSONObject().put("ok", false).put("error", "pocketd anahtar üretemedi."))
+            return
+        }
+        writeJson(out, 200, JSONObject().put("ok", true).put("privateKey", pair.first).put("publicKey", pair.second))
+    }
+
+    private suspend fun handleWireGuard(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val confText = json.optString("confText", "").trim()
+        val (policy, keepKey) = if (confText.isNotEmpty()) {
+            val parsed = NetworkPolicyManager.parseWireGuardConf(confText).getOrElse {
+                writeJson(out, 400, JSONObject().put("ok", false).put("error", it.message ?: "Geçersiz .conf"))
+                return
+            }
+            parsed.copy(autoRouteHotspot = json.optBoolean("autoRouteHotspot", true)) to false
+        } else {
+            val wgObj = json.optJSONObject("wireguard") ?: json
+            NetworkPolicyManager.parseWireGuardPolicy(wgObj) to json.optBoolean("keepPrivateKey", true)
+        }
+        val result = NetworkPolicyManager.saveWireGuard(policy, keepExistingKeyIfBlank = keepKey)
+        AuditLogManager.record(context, "Web", "WireGuard VPN", "${policy.role.key} · ${policy.peers.size} eş · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleOpenVpn(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val ovpnObj = json.optJSONObject("openvpn") ?: json
+        val policy = NetworkPolicyManager.parseOpenVpnPolicy(ovpnObj)
+        val raw = json.optString("content", "").takeIf { it.isNotBlank() }
+        val result = NetworkPolicyManager.saveOpenVpn(policy, raw)
+        AuditLogManager.record(context, "Web", "OpenVPN profili", "${policy.profileName} · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
     private suspend fun handleClientGroup(out: OutputStream, body: String) {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
             writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
@@ -2400,6 +2476,52 @@ function removeDhcpRes(idx){
   const list=[...(cur.reservations||[])].filter((_,i)=>i!==idx);
   act('/api/network/dhcp',{dhcp:{...cur,reservations:list}},'Rezervasyon silindi');
 }
+function importWgConf(){
+  const confText=(g('wg_conf').value||'').trim();
+  if(!confText){toast('.conf içeriğini yapıştır',true);return}
+  act('/api/network/wireguard',{confText,autoRouteHotspot:g('wg_auto').checked},'WireGuard .conf içe aktarıldı');
+}
+function toggleWg(enabled){
+  const cur=S.data?.network?.wireguard||{};
+  act('/api/network/wireguard',{wireguard:{...cur,enabled,role:g('wg_role').value,address:g('wg_addr').value.trim(),listenPort:+g('wg_port').value||51820,autoRouteHotspot:g('wg_auto').checked},keepPrivateKey:true},enabled?'WireGuard kaydedildi':'WireGuard kapatıldı');
+}
+async function wgKeygenServer(){
+  try{
+    const r=await fetch('/api/vpn/wg/keygen',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(!d.ok){toast(d.error||'Anahtar üretilemedi',true);return}
+    const cur=S.data?.network?.wireguard||{};
+    act('/api/network/wireguard',{wireguard:{...cur,enabled:true,role:'server',privateKey:d.privateKey,address:g('wg_addr').value.trim()||'10.66.0.1/24',listenPort:+g('wg_port').value||51820},keepPrivateKey:false},'Sunucu anahtar çifti üretildi');
+  }catch(e){toast('Hata: '+e.message,true)}
+}
+async function addWgPeer(){
+  const name=(g('wg_pname').value||'').trim()||'İstemci';
+  const ip=(g('wg_pip').value||'').trim()||'10.66.0.2/32';
+  const ep=(g('wg_ep').value||'').trim()||('<TELEFON_IP>:'+(+g('wg_port').value||51820));
+  try{
+    const r=await fetch('/api/vpn/wg/keygen',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(!d.ok){toast(d.error||'Anahtar üretilemedi',true);return}
+    const cur=S.data?.network?.wireguard||{};
+    const peers=[...(cur.peers||[])];
+    peers.push({name,publicKey:d.publicKey,allowedIps:[ip]});
+    const srvPub=(S.data?.network?.status?.wgPublicKey)||'<SUNUCU_ACIK_ANAHTARI>';
+    const conf=`[Interface]\nPrivateKey = ${'$'}{d.privateKey}\nAddress = ${'$'}{ip}\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = ${'$'}{srvPub}\nEndpoint = ${'$'}{ep}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25`;
+    await act('/api/network/wireguard',{wireguard:{...cur,role:'server',peers},keepPrivateKey:true},'Eş eklendi');
+    const box=g('wg_out');if(box){box.style.display='block';box.value=conf}
+  }catch(e){toast('Hata: '+e.message,true)}
+}
+function removeWgPeer(idx){
+  const cur=S.data?.network?.wireguard||{};
+  const peers=[...(cur.peers||[])].filter((_,i)=>i!==idx);
+  act('/api/network/wireguard',{wireguard:{...cur,peers},keepPrivateKey:true},'Eş silindi');
+}
+function saveOvpn(){
+  const content=(g('ovpn_txt').value||'').trim();
+  const profileName=(g('ovpn_name').value||'profile.ovpn').trim();
+  if(!content){toast('.ovpn içeriğini yapıştır',true);return}
+  act('/api/network/openvpn',{openvpn:{enabled:!!(S.data?.network?.status?.openvpnBinaryAvailable),profileName},content},'.ovpn profili kaydedildi');
+}
 function addStaticRoute(){
   const list=[...(S.data?.network?.staticRoutes||[])];
   const destination=g('sr_dest').value.trim();
@@ -2999,6 +3121,49 @@ function render(){
         <input id="sr_if" placeholder="Arayüz (örn: tun0 / wlan0)">
       </div>
       <div class="row"><button class="tonal" onclick="addStaticRoute()">Rota Ekle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Dahili WireGuard / OpenVPN</h2><div class="mut">Çekirdek WireGuard (istemci/sunucu) ve .ovpn profil içe aktarma</div></div>
+        <span class="pill ${'$'}{ns.wgActive?'ok':(ns.wgKernelSupported?'':'bad')}">${'$'}{ns.wgActive?esc((ns.wgInterface||'wgpr0')+' aktif'):(ns.wgKernelSupported?'Çekirdek WG ✓':'WG Yok')}</span>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <select id="wg_role" style="min-width:170px">
+          <option value="client" ${'$'}{!net.wireguard||net.wireguard.role!=='server'?'selected':''}>İstemci (.conf)</option>
+          <option value="server" ${'$'}{net.wireguard&&net.wireguard.role==='server'?'selected':''}>Sunucu (Uzaktan Erişim)</option>
+        </select>
+        <input id="wg_addr" value="${'$'}{esc((net.wireguard&&net.wireguard.address)||'')}" placeholder="Tünel CIDR (örn: 10.66.0.1/24)" class="grow">
+        <input id="wg_port" type="number" min="0" max="65535" value="${'$'}{(net.wireguard&&net.wireguard.listenPort)||51820}" placeholder="UDP Port" style="width:110px">
+      </div>
+      <label class="chk"><input id="wg_auto" type="checkbox" ${'$'}{!net.wireguard||net.wireguard.autoRouteHotspot!==false?'checked':''}> İstemci modunda hotspot trafiğini otomatik yönlendir</label>
+      <div class="mut sm"><strong>İstemci .conf içe aktar</strong></div>
+      <textarea id="wg_conf" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.0.2/24&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820" style="width:100%;font-family:monospace"></textarea>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="tonal" onclick="importWgConf()">.conf İçe Aktar</button>
+        <button class="tonal" onclick="wgKeygenServer()">Sunucu Anahtarı Üret</button>
+        <button onclick="toggleWg(true)">Kaydet / Aç</button>
+        <button class="danger" onclick="toggleWg(false)">Kapat</button>
+      </div>
+      ${'$'}{ns.wgPublicKey?`<div class="mut sm" style="word-break:break-all">Açık anahtar: <code>${'$'}{esc(ns.wgPublicKey)}</code></div>`:''}
+      <div class="divider"></div>
+      <div class="mut sm"><strong>Sunucu Eşleri (${'$'}{((net.wireguard&&net.wireguard.peers)||[]).length})</strong></div>
+      ${'$'}{((net.wireguard&&net.wireguard.peers)||[]).map((p,i)=>{
+        const st=(ns.wgPeers||[]).find(x=>x.publicKey===p.publicKey)||{};
+        return `<div class="row between sm"><span><strong>${'$'}{esc(p.name||p.publicKey.slice(0,12)+'…')}</strong> · ${'$'}{esc((p.allowedIps||[]).join(', '))} ${'$'}{(st.rxBytes||st.txBytes)?'· ↓'+Math.round((st.rxBytes||0)/1024)+'K / ↑'+Math.round((st.txBytes||0)/1024)+'K':''}</span><button class="danger sm-btn" onclick="removeWgPeer(${'$'}{i})">Sil</button></div>`;
+      }).join('')||`<div class="mut sm">Henüz eş tanımlı değil.</div>`}
+      <div class="grid">
+        <input id="wg_pname" placeholder="Yeni cihaz adı">
+        <input id="wg_pip" value="10.66.0.2/32" placeholder="İstemci CIDR">
+        <input id="wg_ep" placeholder="Dış Endpoint (host:51820)">
+      </div>
+      <div class="row"><button class="tonal" onclick="addWgPeer()">+ Eş Ekle &amp; .conf Üret</button></div>
+      <textarea id="wg_out" rows="6" readonly style="display:none;width:100%;font-family:monospace"></textarea>
+      <div class="divider"></div>
+      <div class="mut sm"><strong>OpenVPN (.ovpn)</strong> · ${'$'}{ns.openvpnBinaryAvailable?'Binary kurulu':'Binary yok (profil saklanır)'}</div>
+      <input id="ovpn_name" value="${'$'}{esc((net.openvpn&&net.openvpn.profileName)||'profile.ovpn')}" placeholder="Profil adı" style="width:100%">
+      <textarea id="ovpn_txt" rows="3" placeholder=".ovpn içeriğini yapıştır" style="width:100%;font-family:monospace"></textarea>
+      <div class="row"><button class="tonal" onclick="saveOvpn()">.ovpn Kaydet</button></div>
     </div>
 
     <div class="card">
