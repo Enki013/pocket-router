@@ -483,8 +483,8 @@ internal fun FirewallPolicySection(
                         OutlinedTextField(
                             value = ruleDest,
                             onValueChange = { ruleDest = it.trim().take(24) },
-                            label = { Text("Hedef IP / CIDR") },
-                            placeholder = { Text("1.2.3.4 / 10.0.0.0/8") },
+                            label = { Text("Hedef IP / CIDR (v4/v6)") },
+                            placeholder = { Text("1.2.3.4 / 2001:db8::/48") },
                             singleLine = true,
                             isError = !destValid,
                             modifier = Modifier.weight(1.4f),
@@ -575,6 +575,13 @@ internal fun QosPolicySection(
     var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
     var profile by remember(current.profile) { mutableStateOf(current.profile) }
     var fairQueue by remember(current.fairQueue) { mutableStateOf(current.fairQueue) }
+    var shaperMode by remember(current.shaperMode) { mutableStateOf(current.shaperMode) }
+    var totalDownText by remember(current.totalDownMbps) { mutableStateOf(current.totalDownMbps.toString()) }
+    var totalUpText by remember(current.totalUpMbps) { mutableStateOf(current.totalUpMbps.toString()) }
+    var minPctText by remember(current.minGuaranteePct) { mutableStateOf(current.minGuaranteePct.toString()) }
+    val parsedDown = totalDownText.toLongOrNull()?.takeIf { it in 0L..1000L }
+    val parsedUp = totalUpText.toLongOrNull()?.takeIf { it in 0L..1000L }
+    val parsedMinPct = minPctText.toIntOrNull()?.takeIf { it in 10..100 }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -586,7 +593,7 @@ internal fun QosPolicySection(
                 Column(Modifier.weight(1f)) {
                     Text("Genel QoS önceliklendirme", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
-                        "DSCP paket sınıflandırma ile düşük gecikmeli trafiği öne alır.",
+                        "DSCP paket sınıflandırma ve HTB/CAKE bant genişliği paylaşımı.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -603,6 +610,53 @@ internal fun QosPolicySection(
                     )
                 }
             }
+            Text("Trafik şekillendirme motoru (HTB / CAKE)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.ShaperMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = shaperMode == mode,
+                        onClick = { shaperMode = mode },
+                        enabled = !isApplying,
+                        label = { Text(mode.label) },
+                    )
+                }
+            }
+            if (status != null) {
+                Text(
+                    "Çekirdek desteği: HTB ${if (status.shaperHtbSupported) "✓" else "—"} · CAKE ${if (status.shaperCakeSupported) "✓" else "—"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = totalDownText,
+                    onValueChange = { totalDownText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam indirme (Mbit/s)") },
+                    singleLine = true,
+                    isError = parsedDown == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = totalUpText,
+                    onValueChange = { totalUpText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam yükleme (Mbit/s)") },
+                    singleLine = true,
+                    isError = parsedUp == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            OutlinedTextField(
+                value = minPctText,
+                onValueChange = { minPctText = it.filter(Char::isDigit).take(3) },
+                label = { Text("HTB minimum hız garantisi (%) — 10–100") },
+                singleLine = true,
+                isError = parsedMinPct == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("fq_codel adil kuyruklama", style = MaterialTheme.typography.bodyMediumEmphasized)
@@ -618,6 +672,8 @@ internal fun QosPolicySection(
                 val activeLabel = buildString {
                     append(if (status.qosApplied) "QoS aktif" else "QoS pasif")
                     status.qosProfile?.let { append(" ($it)") }
+                    status.shaperBackend?.let { append(" · Motor: ${it.uppercase()}") }
+                    if (status.shaperActiveClients > 0) append(" (${status.shaperActiveClients} cihaz)")
                     append(" · fq_codel: ")
                     append(if (status.qosFairQueueApplied) "açık" else "kapalı")
                     if (status.qosClientsCount > 0) append(" · ${status.qosClientsCount} özel cihaz")
@@ -625,7 +681,7 @@ internal fun QosPolicySection(
                 Text(
                     activeLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (status.qosApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (status.qosApplied || status.shaperBackend == "htb" || status.shaperBackend == "cake") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Button(
@@ -635,10 +691,14 @@ internal fun QosPolicySection(
                             enabled = enabled,
                             profile = profile,
                             fairQueue = fairQueue,
+                            shaperMode = shaperMode,
+                            totalDownMbps = parsedDown ?: 0L,
+                            totalUpMbps = parsedUp ?: 0L,
+                            minGuaranteePct = parsedMinPct ?: 40,
                         ),
                     )
                 },
-                enabled = !isApplying,
+                enabled = !isApplying && parsedDown != null && parsedUp != null && parsedMinPct != null,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "QoS politikasını kaydet") }
@@ -943,7 +1003,7 @@ internal fun PortForwardSection(
     val extPort = extPortText.toIntOrNull()?.takeIf { it in 1..65535 }
     val tgtPort = tgtPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: extPort
     val canAdd = !isApplying && extPort != null && tgtPort != null &&
-        (targetMac.isNotBlank() || NetworkPolicyManager.isValidDnsIpv4(targetIp))
+        (targetMac.isNotBlank() || NetworkPolicyManager.isValidTargetIp(targetIp))
 
     Card(
         shape = MaterialTheme.shapes.extraLarge,
@@ -1002,7 +1062,7 @@ internal fun PortForwardSection(
                     }
                 }
             }
-            OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text("veya Hedef IPv4") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) }, label = { Text("veya Hedef IPv4 / IPv6") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             FilledTonalButton(
                 onClick = {
                     val newRule = NetworkPolicyManager.PortForwardRule(
@@ -1039,8 +1099,8 @@ internal fun StaticRoutesSection(
     var gateway by remember { mutableStateOf("") }
     var iface by remember { mutableStateOf("") }
 
-    val canAdd = !isApplying && NetworkPolicyManager.isValidIpv4Cidr(destination) &&
-        (NetworkPolicyManager.isValidDnsIpv4(gateway) || iface.isNotBlank())
+    val canAdd = !isApplying && NetworkPolicyManager.isValidIpCidr(destination) &&
+        ((if (destination.contains(':')) NetworkPolicyManager.isValidIpv6(gateway) else NetworkPolicyManager.isValidDnsIpv4(gateway)) || iface.isNotBlank())
 
     Card(
         shape = MaterialTheme.shapes.extraLarge,

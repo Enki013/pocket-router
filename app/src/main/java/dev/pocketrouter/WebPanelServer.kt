@@ -671,6 +671,10 @@ class WebPanelServer(
                         .put("qosProfile", net.status.qosProfile ?: JSONObject.NULL)
                         .put("qosFairQueueApplied", net.status.qosFairQueueApplied)
                         .put("qosClientsCount", net.status.qosClientsCount)
+                        .put("shaperBackend", net.status.shaperBackend ?: JSONObject.NULL)
+                        .put("shaperHtbSupported", net.status.shaperHtbSupported)
+                        .put("shaperCakeSupported", net.status.shaperCakeSupported)
+                        .put("shaperActiveClients", net.status.shaperActiveClients)
                         .put("vpnApplied", net.status.vpnApplied)
                         .put("vpnInterface", net.status.vpnInterface ?: JSONObject.NULL)
                         .put("vpnAvailableInterfaces", JSONArray().apply { net.status.vpnAvailableInterfaces.forEach { put(it) } })
@@ -1193,6 +1197,10 @@ class WebPanelServer(
                 enabled = qosJson.optBoolean("enabled", current.qos.enabled),
                 profile = NetworkPolicyManager.QosProfile.fromKey(qosJson.optString("profile", current.qos.profile.key)),
                 fairQueue = qosJson.optBoolean("fairQueue", current.qos.fairQueue),
+                shaperMode = NetworkPolicyManager.ShaperMode.fromKey(qosJson.optString("shaperMode", current.qos.shaperMode.key)),
+                totalDownMbps = qosJson.optLong("totalDownMbps", current.qos.totalDownMbps).coerceIn(0L, 1000L),
+                totalUpMbps = qosJson.optLong("totalUpMbps", current.qos.totalUpMbps).coerceIn(0L, 1000L),
+                minGuaranteePct = qosJson.optInt("minGuaranteePct", current.qos.minGuaranteePct).coerceIn(10, 100),
                 clients = current.qos.clients,
             )
         } else {
@@ -2168,7 +2176,11 @@ function saveNetwork(){
     qos:{
       enabled:g('qos_en').checked,
       profile:g('qos_prof').value,
-      fairQueue:g('qos_fq').checked
+      fairQueue:g('qos_fq').checked,
+      shaperMode:g('qos_shaper')?g('qos_shaper').value:'auto',
+      totalDownMbps:g('qos_td')?+g('qos_td').value||0:0,
+      totalUpMbps:g('qos_tu')?+g('qos_tu').value||0:0,
+      minGuaranteePct:g('qos_mp')?+g('qos_mp').value||40:40
     },
     vpn:{
       enabled:g('vpn_en').checked,
@@ -2742,9 +2754,10 @@ function render(){
     <div class="card">
       <div class="row between">
         <div><h2>QoS &amp; Öncelik Profilleri</h2><div class="mut">DSCP önceliklendirme ve fq_codel adil kuyruklama</div></div>
-        <div class="row">
+        <div class="row" style="flex-wrap:wrap">
           <span class="pill ${'$'}{ns.qosApplied?'ok':''}">QoS: ${'$'}{ns.qosApplied?'Aktif':'Pasif'}</span>
           <span class="pill ${'$'}{ns.qosFairQueueApplied?'ok':''}">fq_codel: ${'$'}{ns.qosFairQueueApplied?'Aktif':'Pasif'}</span>
+          <span class="pill ${'$'}{ns.shaperBackend==='htb'||ns.shaperBackend==='cake'?'ok':''}">Motor: ${'$'}{esc((ns.shaperBackend||'police').toUpperCase())}</span>
         </div>
       </div>
       <label class="chk"><input id="qos_en" type="checkbox" ${'$'}{qos.enabled?'checked':''}> Genel QoS öncelik profilini etkinleştir</label>
@@ -2756,6 +2769,21 @@ function render(){
           <option value="streaming" ${'$'}{qos.profile==='streaming'?'selected':''}>Video / Yayın</option>
           <option value="work" ${'$'}{qos.profile==='work'?'selected':''}>Görüntülü Görüşme &amp; İş</option>
         </select>
+      </div>
+      <div class="row">
+        <span class="mut sm">Şekillendirici:</span>
+        <select id="qos_shaper" class="grow">
+          <option value="auto" ${'$'}{!qos.shaperMode||qos.shaperMode==='auto'?'selected':''}>Otomatik (HTB/CAKE)</option>
+          <option value="htb" ${'$'}{qos.shaperMode==='htb'?'selected':''}>HTB (Bant paylaşımı)</option>
+          <option value="cake" ${'$'}{qos.shaperMode==='cake'?'selected':''}>CAKE</option>
+          <option value="police" ${'$'}{qos.shaperMode==='police'?'selected':''}>Klasik (Police)</option>
+        </select>
+        <span class="mut sm">HTB:${'$'}{ns.shaperHtbSupported?'✓':'—'} CAKE:${'$'}{ns.shaperCakeSupported?'✓':'—'}</span>
+      </div>
+      <div class="grid">
+        <input id="qos_td" type="number" min="0" max="1000" value="${'$'}{qos.totalDownMbps||0}" placeholder="Toplam indirme (Mbit/s)">
+        <input id="qos_tu" type="number" min="0" max="1000" value="${'$'}{qos.totalUpMbps||0}" placeholder="Toplam yükleme (Mbit/s)">
+        <input id="qos_mp" type="number" min="10" max="100" value="${'$'}{qos.minGuaranteePct||40}" placeholder="Min garanti (%)">
       </div>
       <label class="chk"><input id="qos_fq" type="checkbox" ${'$'}{qos.fairQueue!==false?'checked':''}> fq_codel adil kuyruk (gecikme azaltma / anti-bufferbloat)</label>
       <div class="row"><button class="tonal" onclick="saveNetwork()">QoS ve Ağ Politikalarını Kaydet</button></div>

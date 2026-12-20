@@ -18,19 +18,25 @@ type QoSClientRule struct {
 	Priority string `json:"priority"` // "high" | "normal" | "low"
 }
 
-// QoSConfig, hotspot genelindeki DSCP öncelik profilini, fq_codel kuyruğunu ve
-// cihaz bazlı öncelik istisnalarını tutar.
+// QoSConfig, hotspot genelindeki DSCP öncelik profilini, trafik şekillendirme
+// (HTB/CAKE/police) ve cihaz bazlı öncelik istisnalarını tutar.
 type QoSConfig struct {
-	Enabled   bool            `json:"enabled"`
-	Profile   string          `json:"profile,omitempty"` // "balanced" | "gaming" | "streaming" | "work"
-	FairQueue bool            `json:"fairQueue"`
-	Clients   []QoSClientRule `json:"clients,omitempty"`
+	Enabled         bool            `json:"enabled"`
+	Profile         string          `json:"profile,omitempty"`         // "balanced" | "gaming" | "streaming" | "work"
+	FairQueue       bool            `json:"fairQueue"`
+	ShaperMode      string          `json:"shaperMode,omitempty"`      // "auto" | "htb" | "cake" | "police"
+	TotalDownMbps   int64           `json:"totalDownMbps,omitempty"`   // 0..1000
+	TotalUpMbps     int64           `json:"totalUpMbps,omitempty"`     // 0..1000
+	MinGuaranteePct int             `json:"minGuaranteePct,omitempty"` // 10..100 (varsayılan 40)
+	Clients         []QoSClientRule `json:"clients,omitempty"`
 }
 
 func defaultQoSConfig() QoSConfig {
 	return QoSConfig{
-		Profile:   "balanced",
-		FairQueue: true,
+		Profile:         "balanced",
+		FairQueue:       true,
+		ShaperMode:      "auto",
+		MinGuaranteePct: 40,
 	}
 }
 
@@ -45,10 +51,40 @@ func normalizeQoSConfig(cfg QoSConfig) (QoSConfig, error) {
 		return QoSConfig{}, fmt.Errorf("invalid QoS profile %q", cfg.Profile)
 	}
 
+	shaperMode := strings.ToLower(strings.TrimSpace(cfg.ShaperMode))
+	if shaperMode == "" {
+		shaperMode = "auto"
+	}
+	switch shaperMode {
+	case "auto", "htb", "cake", "police":
+	default:
+		return QoSConfig{}, fmt.Errorf("invalid QoS shaperMode %q", cfg.ShaperMode)
+	}
+
+	if cfg.TotalDownMbps < 0 || cfg.TotalDownMbps > 1000 {
+		return QoSConfig{}, fmt.Errorf("invalid QoS totalDownMbps %d", cfg.TotalDownMbps)
+	}
+	if cfg.TotalUpMbps < 0 || cfg.TotalUpMbps > 1000 {
+		return QoSConfig{}, fmt.Errorf("invalid QoS totalUpMbps %d", cfg.TotalUpMbps)
+	}
+
+	minPct := cfg.MinGuaranteePct
+	if minPct == 0 {
+		minPct = 40
+	} else if minPct < 10 {
+		minPct = 10
+	} else if minPct > 100 {
+		minPct = 100
+	}
+
 	out := QoSConfig{
-		Enabled:   cfg.Enabled,
-		Profile:   profile,
-		FairQueue: cfg.FairQueue,
+		Enabled:         cfg.Enabled,
+		Profile:         profile,
+		FairQueue:       cfg.FairQueue,
+		ShaperMode:      shaperMode,
+		TotalDownMbps:   cfg.TotalDownMbps,
+		TotalUpMbps:     cfg.TotalUpMbps,
+		MinGuaranteePct: minPct,
 	}
 	seenMAC := map[string]struct{}{}
 	for _, entry := range cfg.Clients {

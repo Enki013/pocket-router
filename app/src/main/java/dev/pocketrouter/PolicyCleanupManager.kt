@@ -125,9 +125,15 @@ object PolicyCleanupManager {
               I=${'$'}((I + 1))
             done
           done
+          I=0
+          while [ "${'$'}I" -lt 16 ] && ip -6 rule show 2>/dev/null | grep -q "^20400:"; do
+            ip -6 rule del pref 20400 2>/dev/null || break
+            I=${'$'}((I + 1))
+          done
           ip -4 route flush table 190 2>/dev/null || true
           ip -4 route flush table 191 2>/dev/null || true
           ip -4 route flush table 192 2>/dev/null || true
+          ip -6 route flush table 192 2>/dev/null || true
         fi
 
         if command -v tc >/dev/null 2>&1; then
@@ -136,6 +142,9 @@ object PolicyCleanupManager {
           for IFACE in ${'$'}IFACES; do
             if tc qdisc show dev "${'$'}IFACE" 2>/dev/null | grep -q "clsact"; then
               tc qdisc del dev "${'$'}IFACE" clsact 2>/dev/null || true
+            fi
+            if tc qdisc show dev "${'$'}IFACE" 2>/dev/null | grep -qE "qdisc (htb|cake) "; then
+              tc qdisc replace dev "${'$'}IFACE" root mq 2>/dev/null || tc qdisc del dev "${'$'}IFACE" root 2>/dev/null || true
             fi
             if tc qdisc show dev "${'$'}IFACE" 2>/dev/null | grep -q "fq_codel"; then
               for PARENT in 1:1 1:2 1:3 1:4; do

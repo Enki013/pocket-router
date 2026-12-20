@@ -22,8 +22,8 @@
 - [x] **Olay Bildirimleri / Webhook:** Kota `%80` / `%100`, bilinmeyen yeni cihaz ve WAN kesintisi için yerel bildirim ve isteğe bağlı webhook desteği.
 
 ## Faz 4 — Gerçek Trafik Şekillendirme ve IPv6 Paritesi
-- [ ] **Gerçek Trafik Şekillendirme (`HTB` / `CAKE`):** Çekirdek desteklediğinde `tc police` yerine bant genişliği paylaşımı ve minimum hız garantisi sunan `htb`/`cake` desteği.
-- [ ] **IPv6 Tam Paritesi:** Kota sayacı, engelleme, port/güvenlik duvarı ve statik rotalarda IPv4 ile eşdeğer IPv6 desteği.
+- [x] **Gerçek Trafik Şekillendirme (`HTB` / `CAKE`):** Çekirdek desteklediğinde `tc police` yerine bant genişliği paylaşımı ve minimum hız garantisi sunan `htb`/`cake` desteği.
+- [x] **IPv6 Tam Paritesi:** Kota sayacı, engelleme, port/güvenlik duvarı ve statik rotalarda IPv4 ile eşdeğer IPv6 desteği.
 
 ## Faz 5 — İleri Seviye (Yüksek Mühendislik Maliyetli)
 - [ ] **DHCP Rezervasyonu (`MAC → Sabit IP`) ve Özel Alt Ağ / Havuz:** Android `network_stack` DHCP sunucusuna güvenli alternatif veya `dnsmasq` entegrasyonu.

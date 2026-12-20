@@ -138,7 +138,8 @@ object NetworkPolicyManager {
         TCP("tcp", "TCP"),
         UDP("udp", "UDP"),
         BOTH("both", "TCP + UDP"),
-        ICMP("icmp", "ICMP");
+        ICMP("icmp", "ICMP"),
+        ICMPV6("icmpv6", "ICMPv6");
 
         companion object {
             fun fromKey(key: String?): FirewallProtocol = entries.firstOrNull { it.key == key } ?: ANY
@@ -262,15 +263,31 @@ object NetworkPolicyManager {
             .put("priority", priority.key)
     }
 
+    enum class ShaperMode(val key: String, val label: String) {
+        AUTO("auto", "Otomatik (HTB/CAKE)"),
+        HTB("htb", "HTB (Bant paylaşımı)"),
+        CAKE("cake", "CAKE"),
+        POLICE("police", "Klasik (Police)");
+
+        companion object {
+            fun fromKey(key: String?): ShaperMode = entries.firstOrNull { it.key == key } ?: AUTO
+        }
+    }
+
     @Immutable
     data class QosPolicy(
         val enabled: Boolean = false,
         val profile: QosProfile = QosProfile.BALANCED,
         val fairQueue: Boolean = true,
+        val shaperMode: ShaperMode = ShaperMode.AUTO,
+        val totalDownMbps: Long = 0L,
+        val totalUpMbps: Long = 0L,
+        val minGuaranteePct: Int = 40,
         val clients: List<QosClientOverride> = emptyList(),
     ) {
         val isDefault: Boolean
-            get() = !enabled && clients.isEmpty()
+            get() = !enabled && clients.isEmpty() && shaperMode == ShaperMode.AUTO &&
+                totalDownMbps == 0L && totalUpMbps == 0L
 
         fun clientPriority(mac: String): QosPriority {
             val normalized = mac.lowercase()
@@ -281,6 +298,10 @@ object NetworkPolicyManager {
             .put("enabled", enabled)
             .put("profile", profile.key)
             .put("fairQueue", fairQueue)
+            .put("shaperMode", shaperMode.key)
+            .put("totalDownMbps", totalDownMbps.coerceIn(0L, 1000L))
+            .put("totalUpMbps", totalUpMbps.coerceIn(0L, 1000L))
+            .put("minGuaranteePct", minGuaranteePct.coerceIn(10, 100))
             .put("clients", JSONArray().apply {
                 clients.filter { it.priority != QosPriority.NORMAL }.forEach { put(it.toJson()) }
             })
@@ -501,6 +522,10 @@ object NetworkPolicyManager {
         val qosProfile: String? = null,
         val qosFairQueueApplied: Boolean = false,
         val qosClientsCount: Int = 0,
+        val shaperBackend: String? = null,
+        val shaperHtbSupported: Boolean = false,
+        val shaperCakeSupported: Boolean = false,
+        val shaperActiveClients: Int = 0,
         val vpnApplied: Boolean = false,
         val vpnInterface: String? = null,
         val vpnAvailableInterfaces: List<String> = emptyList(),
@@ -565,10 +590,47 @@ object NetworkPolicyManager {
         return prefix in 1..32
     }
 
+    fun isValidIpv6(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (!trimmed.contains(':') || trimmed.contains('/')) return false
+        return runCatching {
+            val addr = InetAddress.getByName(trimmed)
+            addr is java.net.Inet6Address && !addr.isAnyLocalAddress
+        }.getOrDefault(false)
+    }
+
+    fun isValidIpv6Cidr(raw: String): Boolean {
+        val parts = raw.trim().split('/')
+        if (parts.size != 2) return false
+        val prefix = parts[1].toIntOrNull() ?: return false
+        if (prefix !in 1..128) return false
+        return runCatching {
+            val addr = InetAddress.getByName(parts[0])
+            addr is java.net.Inet6Address
+        }.getOrDefault(false)
+    }
+
+    fun isValidIpCidr(raw: String): Boolean = isValidIpv4Cidr(raw) || isValidIpv6Cidr(raw)
+
+    fun isValidTargetIp(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (isValidDnsIpv4(trimmed)) return true
+        if (!trimmed.contains(':')) return false
+        return runCatching {
+            val addr = InetAddress.getByName(trimmed)
+            addr is java.net.Inet6Address &&
+                !addr.isAnyLocalAddress &&
+                !addr.isLoopbackAddress &&
+                !addr.isMulticastAddress &&
+                !addr.isLinkLocalAddress
+        }.getOrDefault(false)
+    }
+
     fun isValidFirewallDest(raw: String): Boolean {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return false
-        if (trimmed.contains('/')) return isValidIpv4Cidr(trimmed)
+        if (trimmed.contains('/')) return isValidIpCidr(trimmed)
+        if (trimmed.contains(':')) return isValidIpv6(trimmed)
         if (!ipv4Pattern.matches(trimmed)) return false
         val first = trimmed.substringBefore('.').toIntOrNull() ?: return false
         return first != 0
@@ -798,6 +860,10 @@ object NetworkPolicyManager {
             enabled = qosJson.optBoolean("enabled", false),
             profile = QosProfile.fromKey(qosJson.optString("profile", "balanced")),
             fairQueue = qosJson.optBoolean("fairQueue", true),
+            shaperMode = ShaperMode.fromKey(qosJson.optString("shaperMode", "auto")),
+            totalDownMbps = qosJson.optLong("totalDownMbps", 0L).coerceIn(0L, 1000L),
+            totalUpMbps = qosJson.optLong("totalUpMbps", 0L).coerceIn(0L, 1000L),
+            minGuaranteePct = qosJson.optInt("minGuaranteePct", 40).let { if (it == 0) 40 else it }.coerceIn(10, 100),
             clients = qosClients.distinctBy { it.mac }.sortedBy { it.mac },
         )
 
@@ -867,7 +933,7 @@ object NetworkPolicyManager {
             if (ext !in 1..65535) continue
             val tgtPort = item.optInt("targetPort", ext).let { if (it == 0) ext else it }
             if (tgtPort !in 1..65535) continue
-            val ip = item.optString("targetIp", "").trim().takeIf(::isValidDnsIpv4).orEmpty()
+            val ip = item.optString("targetIp", "").trim().takeIf(::isValidTargetIp).orEmpty()
             val mac = item.optString("targetMac", "").lowercase().trim().takeIf { macPattern.matches(it) }.orEmpty()
             if (ip.isEmpty() && mac.isEmpty()) continue
             val src = item.optString("sourceInterface", "").trim()
@@ -892,8 +958,11 @@ object NetworkPolicyManager {
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val dest = item.optString("destination", "").trim()
-            if (!isValidIpv4Cidr(dest)) continue
-            val gw = item.optString("gateway", "").trim().takeIf(::isValidDnsIpv4).orEmpty()
+            if (!isValidIpCidr(dest)) continue
+            val destIsV6 = dest.contains(':')
+            val gw = item.optString("gateway", "").trim().takeIf {
+                if (destIsV6) isValidIpv6(it) else isValidDnsIpv4(it)
+            }.orEmpty()
             val iface = item.optString("interface", "").trim()
                 .takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }.orEmpty()
             if (gw.isEmpty() && iface.isEmpty()) continue
@@ -961,6 +1030,10 @@ object NetworkPolicyManager {
             qosProfile = json.optString("qosProfile").takeIf(String::isNotBlank),
             qosFairQueueApplied = json.optBoolean("qosFairQueueApplied", false),
             qosClientsCount = json.optInt("qosClientsCount", 0),
+            shaperBackend = json.optString("shaperBackend").takeIf(String::isNotBlank),
+            shaperHtbSupported = json.optBoolean("shaperHtbSupported", false),
+            shaperCakeSupported = json.optBoolean("shaperCakeSupported", false),
+            shaperActiveClients = json.optInt("shaperActiveClients", 0),
             vpnApplied = json.optBoolean("vpnApplied", false),
             vpnInterface = json.optString("vpnInterface").takeIf(String::isNotBlank),
             vpnAvailableInterfaces = availVpns,
@@ -1067,7 +1140,7 @@ object NetworkPolicyManager {
             }
             val ip = rule.targetIp.trim()
             val mac = rule.targetMac.lowercase().trim()
-            if (ip.isNotEmpty() && !isValidDnsIpv4(ip)) {
+            if (ip.isNotEmpty() && !isValidTargetIp(ip)) {
                 return@withContext RateLimitResult(false, "Port yönlendirme hedef IP geçersiz: $ip")
             }
             if (mac.isNotEmpty() && !macPattern.matches(mac)) {
@@ -1084,12 +1157,13 @@ object NetworkPolicyManager {
         }
         val cleanedSr = staticRoutes.take(32).map { route ->
             val dest = route.destination.trim()
-            if (!isValidIpv4Cidr(dest)) {
+            if (!isValidIpCidr(dest)) {
                 return@withContext RateLimitResult(false, "Geçersiz statik rota CIDR: $dest")
             }
+            val destIsV6 = dest.contains(':')
             val gw = route.gateway.trim()
-            if (gw.isNotEmpty() && !isValidDnsIpv4(gw)) {
-                return@withContext RateLimitResult(false, "Geçersiz ağ geçidi IPv4: $gw")
+            if (gw.isNotEmpty() && !(if (destIsV6) isValidIpv6(gw) else isValidDnsIpv4(gw))) {
+                return@withContext RateLimitResult(false, "Geçersiz veya uyumsuz ağ geçidi: $gw")
             }
             val iface = route.interfaceName.trim()
             if (iface.isNotEmpty() && !iface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {

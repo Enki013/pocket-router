@@ -78,8 +78,14 @@ type Engine struct {
 	globalRateSig string
 	networkHash   string
 	ttlHash       string
-	ttlChecked    bool
-	ttlCaps       ttlCapabilities
+	ttlChecked     bool
+	ttlCaps        ttlCapabilities
+	shaperChecked  bool
+	shaperCaps     shaperCapabilities
+	shaperSig      string
+	htbShapedMACs  map[string]bool
+	v6PrevCounters map[string][2]int64
+	ipv6BlockSig   string
 	// Yardımcı sürümü dosya değişmedikçe sabittir; her tick'te yeniden
 	// yürütmemek için yol/boyut/mtime ile birlikte önbelleklenir.
 	helperVersionCached bool
@@ -90,7 +96,16 @@ type Engine struct {
 }
 
 func newEngine(base, module string) *Engine {
-	return &Engine{base: base, module: module, netDevPath: "/proc/net/dev", runner: systemRunner{}, dnsProxy: newDNSProxy(), alerts: newAlertManager(base)}
+	return &Engine{
+		base:           base,
+		module:         module,
+		netDevPath:     "/proc/net/dev",
+		runner:         systemRunner{},
+		dnsProxy:       newDNSProxy(),
+		alerts:         newAlertManager(base),
+		htbShapedMACs:  map[string]bool{},
+		v6PrevCounters: map[string][2]int64{},
+	}
 }
 
 func (e *Engine) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -106,7 +121,6 @@ func (e *Engine) runOnce(ctx context.Context) {
 	}
 	hotspotInterface, tetheringOutput := e.discoverHotspotState(ctx)
 	e.syncTTL(ctx, hotspotInterface)
-	e.syncNetworkPolicy(ctx, hotspotInterface)
 	dt := e.now(ctx)
 	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
 	netCfg, _ := loadNetworkConfig(e.base)
@@ -117,6 +131,28 @@ func (e *Engine) runOnce(ctx context.Context) {
 		logf("list client profiles: %v", err)
 		return
 	}
+	var shaperTargets []shaperClientTarget
+	var blockedMACs []string
+	for _, path := range profiles {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		prof, parseErr := parseProfile(string(raw))
+		if parseErr != nil {
+			continue
+		}
+		rules := loadClientRules(strings.TrimSuffix(path, ".conf") + ".rules.json")
+		stateData, _ := os.ReadFile(strings.TrimSuffix(path, ".conf") + ".state")
+		st := parseQuotaState(string(stateData))
+		effBlk, effD, _, _ := effectivePolicyWithGroup(prof, rules, groupMap[prof.MAC], st.Status == "exhausted", dt)
+		if effBlk {
+			blockedMACs = append(blockedMACs, prof.MAC)
+		} else if effD > 0 {
+			shaperTargets = append(shaperTargets, shaperClientTarget{MAC: prof.MAC, DownMbps: effD})
+		}
+	}
+	e.syncNetworkPolicy(ctx, hotspotInterface, shaperTargets...)
 	for _, path := range profiles {
 		if err := ctx.Err(); err != nil {
 			return
@@ -124,6 +160,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 		mac := strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".conf"))
 		e.processProfile(ctx, path, hotspotInterface, dt, groupMap[mac])
 	}
+	e.syncClientIPv6Blocks(ctx, hotspotInterface, blockedMACs)
 	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles, dt)
 }
 
@@ -352,11 +389,17 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 				return
 			}
 		}
+		_, _ = e.syncClientIPv6TC(ctx, profile, true, 0, 0, false, signatureChanged)
 		_ = atomicWrite(signaturePath, signature+"\n", 0600)
 		setStatus("applied", "")
 		return
 	}
 
+	htbShaped := e.htbShapedMACs != nil && e.htbShapedMACs[profile.MAC]
+	egressRate := effDown
+	if htbShaped {
+		egressRate = 0 // İndirme yönü HTB ile şekillendirilir; tc police çift kesinti yapmaz, yalnızca sayar.
+	}
 	if strings.Contains(ingress, "drop/drop") || strings.Contains(egress, "drop/drop") {
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference))
@@ -368,7 +411,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			setStatus("failed", fmt.Sprintf("Install upload filter: %v", err))
 			return
 		}
-		if err := e.installRateFilter(ctx, "egress", "dst", profile, effDown); err != nil {
+		if err := e.installRateFilter(ctx, "egress", "dst", profile, egressRate); err != nil {
 			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 			setStatus("failed", fmt.Sprintf("Install download filter: %v", err))
 			return
@@ -394,8 +437,9 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		setStatus("applied", "Traffic counters are unavailable; quota accounting may be incomplete.")
 		return
 	}
-	state.Uploaded = saturatingAdd(state.Uploaded, counterDelta(inNow, state.PreviousUp))
-	state.Downloaded = saturatingAdd(state.Downloaded, counterDelta(outNow, state.PreviousDown))
+	v6DeltaUp, v6DeltaDown := e.syncClientIPv6TC(ctx, profile, false, effDown, effUp, htbShaped, signatureChanged)
+	state.Uploaded = saturatingAdd(state.Uploaded, saturatingAdd(counterDelta(inNow, state.PreviousUp), v6DeltaUp))
+	state.Downloaded = saturatingAdd(state.Downloaded, saturatingAdd(counterDelta(outNow, state.PreviousDown), v6DeltaDown))
 	state.PreviousUp = inNow
 	state.PreviousDown = outNow
 	used := maxInt64(0, state.Downloaded+state.Uploaded-state.PeriodBase)
@@ -473,7 +517,12 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			setStatus("failed", fmt.Sprintf("Install throttled upload filter: %v", err))
 			return
 		}
-		if err := e.installRateFilter(ctx, "egress", "dst", profile, newDown); err != nil {
+		if err := e.installRateFilter(ctx, "egress", "dst", profile, func() int64 {
+			if htbShaped {
+				return 0
+			}
+			return newDown
+		}()); err != nil {
 			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 			setStatus("failed", fmt.Sprintf("Install throttled download filter: %v", err))
 			return
@@ -498,10 +547,15 @@ func filterOwned(output string) bool {
 }
 
 func (e *Engine) deleteOwnedFilters(ctx context.Context, profile Profile) {
+	v6Pref := strconv.Itoa(ipv6PrefFor(profile.Preference))
 	for _, direction := range []string{"ingress", "egress"} {
 		output, _ := e.run(ctx, "tc", "filter", "show", "dev", profile.Interface, direction, "pref", strconv.Itoa(profile.Preference), "protocol", "ip")
 		if filterOwned(output) {
 			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, direction, "pref", strconv.Itoa(profile.Preference))
+		}
+		output6, _ := e.run(ctx, "tc", "filter", "show", "dev", profile.Interface, direction, "pref", v6Pref, "protocol", "ipv6")
+		if filterOwned(output6) {
+			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, direction, "pref", v6Pref)
 		}
 	}
 }

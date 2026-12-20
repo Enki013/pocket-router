@@ -505,6 +505,9 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 		effDown = capSpeed(effDown, policy.ThrottleMbps)
 		effUp = capSpeed(effUp, policy.ThrottleMbps)
 	}
+	if netCfg, nErr := loadNetworkConfig(e.base); nErr == nil && netCfg.QoS.TotalUpMbps > 0 {
+		effUp = capSpeed(effUp, netCfg.QoS.TotalUpMbps)
+	}
 	e.syncGlobalRateLimit(ctx, hotspotInterface, effDown, effUp)
 	next.Exhausted = exhausted
 }

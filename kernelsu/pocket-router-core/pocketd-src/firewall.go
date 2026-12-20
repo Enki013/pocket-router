@@ -34,20 +34,26 @@ func validFirewallDest(raw string) (string, bool) {
 	}
 	if strings.Contains(s, "/") {
 		ip, ipNet, err := net.ParseCIDR(s)
-		if err != nil || ip == nil || ip.To4() == nil {
+		if err != nil || ip == nil {
 			return "", false
 		}
 		ones, bits := ipNet.Mask.Size()
-		if bits != 32 || ones < 1 || ones > 32 {
-			return "", false
+		if bits == 32 && ones >= 1 && ones <= 32 {
+			return ipNet.String(), true
 		}
-		return ipNet.String(), true
-	}
-	ip := net.ParseIP(s)
-	if ip == nil || ip.To4() == nil || ip.To4().IsUnspecified() {
+		if bits == 128 && ones >= 1 && ones <= 128 {
+			return ipNet.String(), true
+		}
 		return "", false
 	}
-	return ip.To4().String(), true
+	ip := net.ParseIP(s)
+	if ip == nil || ip.IsUnspecified() {
+		return "", false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String(), true
+	}
+	return ip.String(), true
 }
 
 func validFirewallPortSpec(raw string) (string, bool) {
@@ -149,7 +155,7 @@ func normalizeFirewallConfig(fw FirewallConfig) (FirewallConfig, error) {
 			proto = "any"
 		}
 		switch proto {
-		case "any", "tcp", "udp", "both", "icmp":
+		case "any", "tcp", "udp", "both", "icmp", "icmpv6":
 		default:
 			return FirewallConfig{}, fmt.Errorf("invalid firewall rule protocol %q", r.Protocol)
 		}
@@ -226,12 +232,15 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		v4Rules = append(v4Rules, []string{"-p", "tcp", "--syn", "-j", synFloodChain})
 	}
 
-	// 3) Özel güvenlik duvarı kuralları (sıralı)
+	// 3) Özel güvenlik duvarı kuralları (sıralı — IPv4)
 	for _, r := range cfg.Rules {
 		if !r.Enabled {
 			continue
 		}
 		enabledRules++
+		if isIPv6Dest(r.Dest) || r.Protocol == "icmpv6" {
+			continue
+		}
 		target := "DROP"
 		if r.Action == "accept" {
 			target = "RETURN"
@@ -304,6 +313,46 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		if cfg.SynFloodProtection {
 			v6Rules = append(v6Rules, []string{"-p", "tcp", "--syn", "-j", synFloodChain})
 		}
+		for _, r := range cfg.Rules {
+			if !r.Enabled {
+				continue
+			}
+			if r.Dest != "" && !isIPv6Dest(r.Dest) {
+				continue
+			}
+			target := "DROP"
+			if r.Action == "accept" {
+				target = "RETURN"
+			}
+			var protos []string
+			switch r.Protocol {
+			case "both":
+				protos = []string{"tcp", "udp"}
+			case "icmp":
+				protos = []string{"icmpv6"}
+			case "", "any":
+				protos = []string{""}
+			default:
+				protos = []string{r.Protocol}
+			}
+			for _, proto := range protos {
+				var rule []string
+				if r.MAC != "" {
+					rule = append(rule, "-m", "mac", "--mac-source", r.MAC)
+				}
+				if r.Dest != "" {
+					rule = append(rule, "-d", r.Dest)
+				}
+				if proto != "" {
+					rule = append(rule, "-p", proto)
+				}
+				if r.Port != "" {
+					rule = append(rule, "--dport", r.Port)
+				}
+				rule = append(rule, "-j", target)
+				v6Rules = append(v6Rules, rule)
+			}
+		}
 		for _, port := range cfg.BlockedPorts {
 			p := strconv.Itoa(port)
 			v6Rules = append(v6Rules,
@@ -312,7 +361,11 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 			)
 		}
 		for _, mac := range cfg.AllowlistClients {
-			v6Rules = append(v6Rules, []string{"-m", "mac", "--mac-source", mac, "-j", "DROP"})
+			v6Rules = append(v6Rules,
+				[]string{"-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "RETURN"},
+				[]string{"-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "RETURN"},
+				[]string{"-m", "mac", "--mac-source", mac, "-j", "DROP"},
+			)
 		}
 	}
 

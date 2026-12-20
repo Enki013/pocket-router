@@ -110,7 +110,7 @@ func TestBuildFirewallRulesPerClientAllowlist(t *testing.T) {
 	if len(v4) != 4 {
 		t.Fatalf("expected 4 v4 rules (1 accept + 2 dns + 1 drop), got %d: %#v", len(v4), v4)
 	}
-	if len(v6) != 1 || v6[0][3] != "aa:bb:cc:dd:ee:05" || v6[0][5] != "DROP" {
-		t.Fatalf("expected per-client IPv6 DROP, got %#v", v6)
+	if len(v6) != 3 || v6[2][3] != "aa:bb:cc:dd:ee:05" || v6[2][5] != "DROP" {
+		t.Fatalf("expected per-client IPv6 DNS allow + DROP, got %#v", v6)
 	}
 }

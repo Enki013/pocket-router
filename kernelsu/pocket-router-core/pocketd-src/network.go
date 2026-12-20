@@ -87,6 +87,10 @@ type networkRuntimeStatus struct {
 	QoSProfile             string             `json:"qosProfile,omitempty"`
 	QoSFairQueueApplied    bool               `json:"qosFairQueueApplied"`
 	QoSClientsCount        int                `json:"qosClientsCount"`
+	ShaperBackend          string             `json:"shaperBackend,omitempty"`
+	ShaperHTBSupported     bool               `json:"shaperHtbSupported"`
+	ShaperCAKESupported    bool               `json:"shaperCakeSupported"`
+	ShaperActiveClients    int                `json:"shaperActiveClients"`
 	VPNApplied             bool               `json:"vpnApplied"`
 	VPNInterface           string             `json:"vpnInterface,omitempty"`
 	VPNAvailableInterfaces []string           `json:"vpnAvailableInterfaces,omitempty"`
@@ -462,14 +466,19 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
 	e.removeChain(ctx, "iptables", "mangle", qosChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "filter", clientBlockChain, "FORWARD")
+	e.ipv6BlockSig = ""
 	e.clearVPNRouting(ctx)
 	e.clearWANRouting(ctx)
 	e.clearPortForwards(ctx)
 	e.clearStaticRoutes(ctx)
 }
 
-func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string) {
+func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string, shaperTargetsOpt ...shaperClientTarget) {
 	status := networkRuntimeStatus{Interface: hotspotInterface}
+	caps := e.getShaperCapabilities(ctx)
+	status.ShaperHTBSupported = caps.HTB
+	status.ShaperCAKESupported = caps.CAKE
 	cfg, err := loadNetworkConfig(e.base)
 	if err != nil {
 		logf("skip invalid network policy: %v", err)
@@ -500,7 +509,6 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	wantFwdV6 := wantFwdV4 || cfg.Firewall.BlockIPv6
 	wantInput := cfg.Firewall.BlockRouterAccess
 	wantQoS := cfg.QoS.Enabled || len(effQoSClients) > 0
-	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
 	wantVPN := cfg.VPN.Enabled
 	wantWAN := cfg.WAN.Mode != "" && cfg.WAN.Mode != "auto"
 	wantPF := false
@@ -613,8 +621,13 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	wantWANFwd := wantWAN && (wanTarget != "" || !cfg.WAN.FallbackToAuto)
+	var shaperSigParts []string
+	for _, st := range shaperTargetsOpt {
+		shaperSigParts = append(shaperSigParts, fmt.Sprintf("%s=%d", st.MAC, st.DownMbps))
+	}
+	sort.Strings(shaperSigParts)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), string(rawJSON))
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), string(rawJSON))
 	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
 		return
 	}
@@ -814,12 +827,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		e.removeChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD")
 	}
 
-	if fqApplied, fqErr := e.syncFairQueue(ctx, hotspotInterface, wantFairQueue); fqErr != nil {
-		if wantFairQueue {
-			errs = append(errs, "fq_codel: "+fqErr.Error())
-		} else {
-			logf("fq_codel restore: %v", fqErr)
-		}
+	shaperBackend, shaperActive, fqApplied, htbMACs, shaperErr := e.syncTrafficShaper(ctx, hotspotInterface, cfg.QoS, effQoSClients, shaperTargetsOpt)
+	status.ShaperBackend = shaperBackend
+	status.ShaperActiveClients = shaperActive
+	e.htbShapedMACs = htbMACs
+	if shaperErr != nil {
+		errs = append(errs, "Shaper: "+shaperErr.Error())
 	} else {
 		status.QoSFairQueueApplied = fqApplied
 	}
@@ -845,7 +858,14 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 
 	// 8) Port yönlendirme (PR_PF_DNAT, PR_PF_FWD) ve statik rotalar (table 192, pref 20400)
-	pfApplied, pfErr := e.syncPortForwards(ctx, hotspotInterface, cfg.PortForwards, macToIP)
+	var v6Neighbors map[string][]string
+	for _, pf := range cfg.PortForwards {
+		if pf.Enabled && pf.TargetMAC != "" {
+			v6Neighbors = e.discoverClientIPv6s(ctx, hotspotInterface)
+			break
+		}
+	}
+	pfApplied, pfErr := e.syncPortForwards(ctx, hotspotInterface, cfg.PortForwards, macToIP, v6Neighbors)
 	if pfErr != nil {
 		errs = append(errs, pfErr.Error())
 	} else {

@@ -87,10 +87,16 @@ func normalizePortForwards(rules []PortForwardRule) ([]PortForwardRule, error) {
 		targetIP := strings.TrimSpace(r.TargetIP)
 		if targetIP != "" {
 			ip := net.ParseIP(targetIP)
-			if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() {
-				return nil, fmt.Errorf("invalid target IPv4 %q", r.TargetIP)
+			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() {
+				return nil, fmt.Errorf("invalid target IP %q", r.TargetIP)
 			}
-			targetIP = ip.To4().String()
+			if v4 := ip.To4(); v4 != nil {
+				targetIP = v4.String()
+			} else if ip.IsLinkLocalUnicast() {
+				return nil, fmt.Errorf("link-local IPv6 target %q is not supported for port forwarding", r.TargetIP)
+			} else {
+				targetIP = ip.String()
+			}
 		}
 		targetMAC := strings.ToLower(strings.TrimSpace(r.TargetMAC))
 		if targetMAC != "" && !macPattern.MatchString(targetMAC) {
@@ -125,20 +131,31 @@ func normalizeStaticRoutes(rules []StaticRouteRule) ([]StaticRouteRule, error) {
 	for _, r := range rules {
 		dest := strings.TrimSpace(r.Destination)
 		_, ipNet, err := net.ParseCIDR(dest)
-		if err != nil || ipNet == nil || ipNet.IP.To4() == nil {
+		if err != nil || ipNet == nil {
 			return nil, fmt.Errorf("invalid static route CIDR %q", r.Destination)
 		}
-		ones, _ := ipNet.Mask.Size()
+		ones, bits := ipNet.Mask.Size()
 		if ones == 0 {
-			return nil, fmt.Errorf("default route 0.0.0.0/0 is not allowed in static routes")
+			return nil, fmt.Errorf("default route %s is not allowed in static routes", ipNet.String())
 		}
+		destIsV6 := bits == 128
 		gw := strings.TrimSpace(r.Gateway)
 		if gw != "" {
 			ip := net.ParseIP(gw)
-			if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() {
+			if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
 				return nil, fmt.Errorf("invalid static route gateway %q", r.Gateway)
 			}
-			gw = ip.To4().String()
+			if destIsV6 {
+				if ip.To4() != nil {
+					return nil, fmt.Errorf("IPv6 route %s cannot use IPv4 gateway %s", ipNet.String(), gw)
+				}
+				gw = ip.String()
+			} else {
+				if ip.To4() == nil {
+					return nil, fmt.Errorf("IPv4 route %s cannot use IPv6 gateway %s", ipNet.String(), gw)
+				}
+				gw = ip.To4().String()
+			}
 		}
 		iface := strings.TrimSpace(r.Interface)
 		if iface != "" && !ifacePattern.MatchString(iface) {
@@ -250,25 +267,21 @@ func (e *Engine) ensurePreroutingChain(ctx context.Context, tool, table, chain s
 func (e *Engine) clearPortForwards(ctx context.Context) {
 	e.removeChain(ctx, "iptables", "nat", portFwdNATChain, "PREROUTING")
 	e.removeChain(ctx, "iptables", "filter", portFwdFilterChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "filter", portFwdFilterChain, "FORWARD")
 }
 
-func (e *Engine) syncPortForwards(ctx context.Context, hotspotIface string, rules []PortForwardRule, macToIP map[string]string) (int, error) {
-	var natRules, fwdRules [][]string
+func (e *Engine) syncPortForwards(ctx context.Context, hotspotIface string, rules []PortForwardRule, macToIP map[string]string, macToIPv6 ...map[string][]string) (int, error) {
+	var v6Map map[string][]string
+	if len(macToIPv6) > 0 {
+		v6Map = macToIPv6[0]
+	}
+	var natRules, fwdRules, fwd6Rules [][]string
 	seenReturnIP := map[string]bool{}
+	seenReturnIP6 := map[string]bool{}
 	applied := 0
 
 	for _, r := range rules {
 		if !r.Enabled {
-			continue
-		}
-		targetIP := ""
-		if r.TargetMAC != "" {
-			targetIP = macToIP[r.TargetMAC]
-		}
-		if targetIP == "" {
-			targetIP = r.TargetIP
-		}
-		if targetIP == "" {
 			continue
 		}
 		var srcMatch []string
@@ -283,53 +296,101 @@ func (e *Engine) syncPortForwards(ctx context.Context, hotspotIface string, rule
 		if r.Protocol == "both" {
 			protos = []string{"tcp", "udp"}
 		}
-		for _, proto := range protos {
-			nat := append([]string{}, srcMatch...)
-			nat = append(nat, "-p", proto, "--dport", extPort, "-j", "DNAT", "--to-destination", targetIP+":"+intPort)
-			natRules = append(natRules, nat)
 
-			fwd := append([]string{}, srcMatch...)
-			fwd = append(fwd, "-o", hotspotIface, "-d", targetIP, "-p", proto, "--dport", intPort, "-j", "ACCEPT")
-			fwdRules = append(fwdRules, fwd)
+		// IPv4 hedef (DNAT + FORWARD)
+		targetIP := ""
+		if r.TargetMAC != "" {
+			targetIP = macToIP[r.TargetMAC]
 		}
-		if !seenReturnIP[targetIP] {
-			seenReturnIP[targetIP] = true
-			fwdRules = append(fwdRules, []string{"-i", hotspotIface, "-s", targetIP, "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"})
+		if targetIP == "" && r.TargetIP != "" && !isIPv6Address(r.TargetIP) {
+			targetIP = r.TargetIP
+		}
+		if targetIP != "" {
+			for _, proto := range protos {
+				nat := append([]string{}, srcMatch...)
+				nat = append(nat, "-p", proto, "--dport", extPort, "-j", "DNAT", "--to-destination", targetIP+":"+intPort)
+				natRules = append(natRules, nat)
+
+				fwd := append([]string{}, srcMatch...)
+				fwd = append(fwd, "-o", hotspotIface, "-d", targetIP, "-p", proto, "--dport", intPort, "-j", "ACCEPT")
+				fwdRules = append(fwdRules, fwd)
+			}
+			if !seenReturnIP[targetIP] {
+				seenReturnIP[targetIP] = true
+				fwdRules = append(fwdRules, []string{"-i", hotspotIface, "-s", targetIP, "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"})
+			}
+			applied++
+			continue
+		}
+
+		// IPv6 hedef (Android GKI çekirdeğinde NAT yok: doğrudan ip6tables FORWARD ACCEPT)
+		targetIP6 := ""
+		if isIPv6Address(r.TargetIP) {
+			targetIP6 = r.TargetIP
+		} else if r.TargetMAC != "" {
+			for _, cand := range v6Map[r.TargetMAC] {
+				if parsed := net.ParseIP(cand); parsed != nil && !parsed.IsLinkLocalUnicast() {
+					targetIP6 = cand
+					break
+				}
+			}
+		}
+		if targetIP6 == "" {
+			continue
+		}
+		for _, proto := range protos {
+			fwd6 := append([]string{}, srcMatch...)
+			fwd6 = append(fwd6, "-o", hotspotIface, "-d", targetIP6, "-p", proto, "--dport", intPort, "-j", "ACCEPT")
+			fwd6Rules = append(fwd6Rules, fwd6)
+		}
+		if !seenReturnIP6[targetIP6] {
+			seenReturnIP6[targetIP6] = true
+			fwd6Rules = append(fwd6Rules, []string{"-i", hotspotIface, "-s", targetIP6, "-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"})
 		}
 		applied++
 	}
 
-	if applied == 0 {
-		e.clearPortForwards(ctx)
-		return 0, nil
+	if len(natRules) == 0 {
+		e.removeChain(ctx, "iptables", "nat", portFwdNATChain, "PREROUTING")
+		e.removeChain(ctx, "iptables", "filter", portFwdFilterChain, "FORWARD")
+	} else {
+		if err := e.ensurePreroutingChain(ctx, "iptables", "nat", portFwdNATChain, natRules); err != nil {
+			return 0, fmt.Errorf("PR_PF_DNAT: %w", err)
+		}
+		if err := e.ensureForwardChainBeforeTether(ctx, "iptables", portFwdFilterChain, fwdRules); err != nil {
+			return 0, fmt.Errorf("PR_PF_FWD: %w", err)
+		}
 	}
-	if err := e.ensurePreroutingChain(ctx, "iptables", "nat", portFwdNATChain, natRules); err != nil {
-		return 0, fmt.Errorf("PR_PF_DNAT: %w", err)
-	}
-	if err := e.ensureForwardChainBeforeTether(ctx, "iptables", portFwdFilterChain, fwdRules); err != nil {
-		return 0, fmt.Errorf("PR_PF_FWD: %w", err)
+	if len(fwd6Rules) == 0 {
+		e.removeChain(ctx, "ip6tables", "filter", portFwdFilterChain, "FORWARD")
+	} else {
+		if err := e.ensureForwardChainBeforeTether(ctx, "ip6tables", portFwdFilterChain, fwd6Rules); err != nil {
+			logf("PR_PF_FWD v6: %v", err)
+		}
 	}
 	return applied, nil
 }
 
 func (e *Engine) deleteStaticRouteIPRules(ctx context.Context) {
-	for attempt := 0; attempt < 16; attempt++ {
-		out, err := e.run(ctx, "ip", "-4", "rule", "show")
-		if err != nil {
-			break
-		}
-		found := false
-		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), staticRouteRulePref+":") {
-				found = true
+	for _, fam := range []string{"-4", "-6"} {
+		for attempt := 0; attempt < 16; attempt++ {
+			out, err := e.run(ctx, "ip", fam, "rule", "show")
+			if err != nil {
 				break
 			}
-		}
-		if !found {
-			break
-		}
-		if _, delErr := e.run(ctx, "ip", "-4", "rule", "del", "pref", staticRouteRulePref); delErr != nil {
-			break
+			found := false
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(line), staticRouteRulePref+":") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				break
+			}
+			if _, delErr := e.run(ctx, "ip", fam, "rule", "del", "pref", staticRouteRulePref); delErr != nil {
+				break
+			}
 		}
 	}
 }
@@ -337,16 +398,22 @@ func (e *Engine) deleteStaticRouteIPRules(ctx context.Context) {
 func (e *Engine) clearStaticRoutes(ctx context.Context) {
 	e.deleteStaticRouteIPRules(ctx)
 	_, _ = e.run(ctx, "ip", "-4", "route", "flush", "table", staticRouteTable)
+	_, _ = e.run(ctx, "ip", "-6", "route", "flush", "table", staticRouteTable)
 }
 
 func (e *Engine) syncStaticRoutes(ctx context.Context, hotspotIface string, rules []StaticRouteRule) (int, error) {
 	e.clearStaticRoutes(ctx)
-	applied := 0
+	appliedV4 := 0
+	appliedV6 := 0
 	for _, r := range rules {
 		if !r.Enabled {
 			continue
 		}
-		args := []string{"-4", "route", "replace", r.Destination}
+		fam := "-4"
+		if isIPv6Dest(r.Destination) {
+			fam = "-6"
+		}
+		args := []string{fam, "route", "replace", r.Destination}
 		if r.Gateway != "" {
 			args = append(args, "via", r.Gateway)
 		}
@@ -355,14 +422,23 @@ func (e *Engine) syncStaticRoutes(ctx context.Context, hotspotIface string, rule
 		}
 		args = append(args, "table", staticRouteTable)
 		if _, err := e.run(ctx, "ip", args...); err != nil {
-			return applied, fmt.Errorf("static route %s: %w", r.Destination, err)
+			return appliedV4 + appliedV6, fmt.Errorf("static route %s: %w", r.Destination, err)
 		}
-		applied++
+		if fam == "-6" {
+			appliedV6++
+		} else {
+			appliedV4++
+		}
 	}
-	if applied > 0 {
+	if appliedV4 > 0 {
 		if _, err := e.run(ctx, "ip", "-4", "rule", "add", "pref", staticRouteRulePref, "iif", hotspotIface, "lookup", staticRouteTable); err != nil {
-			return applied, fmt.Errorf("static route rule: %w", err)
+			return appliedV4 + appliedV6, fmt.Errorf("static route rule v4: %w", err)
 		}
 	}
-	return applied, nil
+	if appliedV6 > 0 {
+		if _, err := e.run(ctx, "ip", "-6", "rule", "add", "pref", staticRouteRulePref, "iif", hotspotIface, "lookup", staticRouteTable); err != nil {
+			return appliedV4 + appliedV6, fmt.Errorf("static route rule v6: %w", err)
+		}
+	}
+	return appliedV4 + appliedV6, nil
 }
