@@ -209,6 +209,10 @@ class WebPanelServer(
                     handleUnknownBlock(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/core/restart" -> {
+                    handleCoreRestart(out)
+                }
+
                 request.method == "POST" && request.path == "/api/client/name" -> {
                     handleSetClientName(out, request.body)
                 }
@@ -564,6 +568,22 @@ class WebPanelServer(
             .put("network", networkJson)
             .put("hotspot", hotspotJson)
             .put("unknownClientBlock", unknownClientBlock)
+            .put(
+                "coreModule",
+                currentScan.coreModule?.let { cm ->
+                    JSONObject()
+                        .put("rootManager", cm.rootManager)
+                        .put("installed", cm.installed)
+                        .put("version", cm.version ?: JSONObject.NULL)
+                        .put("versionCode", cm.versionCode)
+                        .put("disabled", cm.disabled)
+                        .put("updatePending", cm.updatePending)
+                        .put("pocketdRunning", cm.pocketdRunning)
+                        .put("pocketdPid", cm.pocketdPid ?: JSONObject.NULL)
+                        .put("pocketTtlRunning", cm.pocketTtlRunning)
+                        .put("errBytes", cm.errBytes)
+                } ?: JSONObject.NULL,
+            )
             .put("ttl", ttlJson)
             .put("clients", clientsArray)
     }
@@ -956,6 +976,17 @@ class WebPanelServer(
                 .put("ok", true)
                 .put("enabled", enabled)
                 .put("message", if (enabled) "Bilinmeyen cihazları otomatik engelleme açıldı." else "Bilinmeyen cihazları otomatik engelleme kapatıldı."),
+        )
+    }
+
+    private suspend fun handleCoreRestart(out: OutputStream) {
+        val result = QuotaManager.restartCoreDaemon()
+        lastScanAtMs = 0L
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
         )
     }
 
@@ -1741,7 +1772,24 @@ function render(){
 
   if(S.tab==='system'){
     const unk=!!d.unknownClientBlock;
+    const cm=d.coreModule;
     bodyHtml=`
+    ${'$'}{cm?`
+    <div class="card">
+      <div class="row between">
+        <div><h2>Core Modül &amp; Başlangıç Servisi</h2><div class="mut">${'$'}{esc(cm.rootManager)}${'$'}{cm.installed?` · Core v${'$'}{esc(cm.version||'?')}`:' · Kurulu değil'}</div></div>
+        <div class="row">
+          <span class="pill ${'$'}{cm.pocketdRunning?'ok':'err'}">pocketd: ${'$'}{cm.pocketdRunning?`PID ${'$'}{cm.pocketdPid}`:'Kapalı'}</span>
+          <span class="pill ${'$'}{cm.pocketTtlRunning?'ok':''}">pocket_ttl: ${'$'}{cm.pocketTtlRunning?'Aktif':'Pasif'}</span>
+        </div>
+      </div>
+      ${'$'}{cm.disabled?`<div class="mut sm" style="color:var(--err-fg)">Modül devre dışı bırakılmış.</div>`:''}
+      ${'$'}{cm.updatePending?`<div class="mut sm" style="color:var(--warn-fg)">Güncelleme bekliyor; telefonu yeniden başlatın.</div>`:''}
+      ${'$'}{cm.errBytes>0?`<div class="mut sm" style="color:var(--err-fg)">pocketd.err boş değil (${'$'}{cm.errBytes} bayt).</div>`:''}
+      <div class="row">
+        <button class="tonal" onclick="act('/api/core/restart',{})" ${'$'}{cm.installed&&!cm.disabled?'':'disabled'}>Servisi Yeniden Başlat</button>
+      </div>
+    </div>`:''}
     <div class="card">
       <div class="row between">
         <div><h2>Bilinmeyen Cihaz Politikası</h2><div class="mut">Hotspot'a ilk kez bağlanan MAC adreslerini otomatik engelle</div></div>

@@ -889,9 +889,65 @@ EOF
 
     private fun sameClient(firstMac: String?, secondMac: String): Boolean = firstMac?.equals(secondMac, ignoreCase = true) == true
 
+    suspend fun restartCoreDaemon(): RateLimitResult = withContext(Dispatchers.IO) {
+        val script = """
+            if [ ! -f '$MODULE/pocketd.sh' ]; then echo '__MODULE_MISSING__'; exit 2; fi
+            if [ -e '$MODULE/disable' ]; then echo '__MODULE_DISABLED__'; exit 3; fi
+            pkill -x pocketd 2>/dev/null || true
+            SUP_OK=0
+            if [ -r '$BASE/pocketd.supervisor.pid' ]; then
+              OLD=$(cat '$BASE/pocketd.supervisor.pid' 2>/dev/null | tr -d '[:space:]')
+              case "${'$'}OLD" in
+                ''|*[!0-9]*) ;;
+                *)
+                  if [ -r "/proc/${'$'}OLD/cmdline" ] && tr '\000' ' ' < "/proc/${'$'}OLD/cmdline" | grep -Fq '$MODULE/pocketd.sh'; then
+                    SUP_OK=1
+                  fi
+                  ;;
+              esac
+            fi
+            if [ "${'$'}SUP_OK" -eq 0 ]; then
+              nohup /system/bin/sh '$MODULE/pocketd.sh' </dev/null >/dev/null 2>&1 &
+            fi
+            I=0
+            while [ "${'$'}I" -lt 8 ]; do
+              PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)
+              if [ -n "${'$'}PID" ]; then
+                echo "__RESTART_OK__:${'$'}PID"
+                exit 0
+              fi
+              sleep 0.5
+              I=$((I + 1))
+            done
+            echo '__RESTART_FAIL__'
+            exit 1
+        """.trimIndent()
+        val process = try {
+            ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+        } catch (error: Exception) {
+            return@withContext RateLimitResult(false, error.localizedMessage ?: "Core servisi yeniden başlatılamadı.")
+        }
+        if (!process.waitFor(12, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return@withContext RateLimitResult(false, "Core servisi yeniden başlatma zaman aşımına uğradı.")
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val pidMatch = Regex("__RESTART_OK__:(\\d+)").find(output)?.groupValues?.get(1)
+        when {
+            pidMatch != null && process.exitValue() == 0 ->
+                RateLimitResult(true, "Core servisi yeniden başlatıldı (PID $pidMatch).")
+            "__MODULE_MISSING__" in output ->
+                RateLimitResult(false, "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat.")
+            "__MODULE_DISABLED__" in output ->
+                RateLimitResult(false, "Pocket Router Core modülü devre dışı.")
+            else ->
+                RateLimitResult(false, "Core servisi yeniden başlatılamadı. pocketd.err dosyasını kontrol et.")
+        }
+    }
+
     private fun macModuleReadiness(): String? {
         val status = runRootOutput("cat '$MODULE/module.prop' 2>/dev/null; [ -e '$MODULE/update' ] && echo __REBOOT_PENDING__; [ -e '$MODULE/disable' ] && echo __MODULE_DISABLED__; echo __STATUS_READ__")
-            ?: return "KernelSU kota modülü okunamadı."
+            ?: return "Pocket Router Core modülü okunamadı."
         val version = Regex("(?m)^versionCode=(\\d+)$").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         return if (version < MINIMUM_MODULE_VERSION_CODE || "__REBOOT_PENDING__" in status || "__MODULE_DISABLED__" in status) {
             "Pocket Router Core 0.7.0 veya üzeri gerekli. Modülü güncelledikten sonra telefonu yeniden başlat."
@@ -921,7 +977,7 @@ EOF
         val output = process.inputStream.bufferedReader().use { it.readText() }
         when {
             marker in output && process.exitValue() == 0 -> RateLimitResult(true, "Cihaz profili güncellendi.")
-            "__MODULE_MISSING__" in output -> RateLimitResult(false, "Önce KernelSU kota modülünü kurup telefonu yeniden başlat.")
+            "__MODULE_MISSING__" in output -> RateLimitResult(false, "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat.")
             else -> RateLimitResult(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: fallback)
         }
     } catch (error: Exception) { RateLimitResult(false, error.localizedMessage ?: fallback) }

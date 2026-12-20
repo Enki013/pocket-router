@@ -210,6 +210,7 @@ private fun PocketRouterApp() {
     var isApplyingNetwork by remember { mutableStateOf(false) }
     var hotspotInfo by remember { mutableStateOf<HotspotConfigManager.HotspotInfo?>(null) }
     var isTestingDns by remember { mutableStateOf(false) }
+    var isRestartingCore by remember { mutableStateOf(false) }
     val webPanelStatus by WebPanelService.status.collectAsState()
     val webMutationRevision by WebPanelService.mutationRevision.collectAsState()
     var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
@@ -1022,6 +1023,18 @@ private fun PocketRouterApp() {
                 onOpenHotspotSettings = {
                     if (!HotspotConfigManager.openSystemHotspotSettings(context)) {
                         showFeedback("Android hotspot ayarları açılamadı.", isError = true)
+                    }
+                },
+                coreModule = scanResult?.coreModule,
+                isRestartingCore = isRestartingCore,
+                onRestartCore = {
+                    if (!isRestartingCore) scope.launch {
+                        isRestartingCore = true
+                        val res = QuotaManager.restartCoreDaemon()
+                        showFeedback(res.message, isError = !res.success)
+                        val refreshed = RootDiagnostics.scan()
+                        scanResult = refreshed
+                        isRestartingCore = false
                     }
                 },
                 modifier = Modifier.padding(innerPadding),
@@ -2430,6 +2443,9 @@ private fun SystemScreen(
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
+    coreModule: CoreModuleStatus?,
+    isRestartingCore: Boolean,
+    onRestartCore: () -> Unit,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2495,6 +2511,9 @@ private fun SystemScreen(
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
                 onTestDns = onTestDns,
                 onOpenHotspotSettings = onOpenHotspotSettings,
+                coreModule = coreModule,
+                isRestartingCore = isRestartingCore,
+                onRestartCore = onRestartCore,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
             )
         }
@@ -2532,6 +2551,9 @@ private fun SystemMainContent(
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
     onTestDns: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit,
+    coreModule: CoreModuleStatus?,
+    isRestartingCore: Boolean,
+    onRestartCore: () -> Unit,
 ) {
     val context = LocalContext.current
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
@@ -2842,6 +2864,13 @@ private fun SystemMainContent(
         Spacer(Modifier.height(18.dp))
         SectionLabel("Ayar yedekleme")
         BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Core modül ve servis")
+        CoreModuleSection(
+            coreModule = coreModule,
+            isRestarting = isRestartingCore,
+            onRestart = onRestartCore,
+        )
         Spacer(Modifier.height(18.dp))
 
         Card(
@@ -3736,6 +3765,87 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoreModuleSection(
+    coreModule: CoreModuleStatus?,
+    isRestarting: Boolean,
+    onRestart: () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (coreModule == null) {
+                Text(
+                    "Root taraması tamamlandığında KernelSU / Magisk / APatch ve Core servis durumu burada görünür.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(coreModule.rootManager, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (coreModule.installed) "Pocket Router Core v${coreModule.version ?: "?"} (kod ${coreModule.versionCode})"
+                            else "Pocket Router Core modülü kurulu değil",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        (if (coreModule.pocketdRunning) "pocketd: PID ${coreModule.pocketdPid}" else "pocketd: kapalı") to coreModule.pocketdRunning,
+                        (if (coreModule.pocketTtlRunning) "pocket_ttl: aktif" else "pocket_ttl: pasif") to coreModule.pocketTtlRunning,
+                    ).forEach { (label, active) ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                if (coreModule.disabled) {
+                    Text(
+                        "Modül devre dışı. KernelSU / Magisk / APatch yöneticisinden etkinleştirin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (coreModule.updatePending) {
+                    Text(
+                        "Modül güncellemesi bekliyor; etkinleşmesi için telefonu yeniden başlatın.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (coreModule.errBytes > 0L) {
+                    Text(
+                        "Uyarı: pocketd.err dosyası boş değil (${coreModule.errBytes} bayt).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onRestart,
+                    enabled = coreModule.installed && !coreModule.disabled && !isRestarting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isRestarting) "Yeniden başlatılıyor…" else "Servisi yeniden başlat")
                 }
             }
         }

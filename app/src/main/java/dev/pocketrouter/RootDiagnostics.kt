@@ -31,6 +31,19 @@ data class HotspotClient(
         get() = customName?.takeIf(String::isNotBlank) ?: name?.takeIf(String::isNotBlank)
 }
 
+data class CoreModuleStatus(
+    val rootManager: String,
+    val installed: Boolean,
+    val version: String? = null,
+    val versionCode: Int = 0,
+    val disabled: Boolean = false,
+    val updatePending: Boolean = false,
+    val pocketdRunning: Boolean = false,
+    val pocketdPid: Int? = null,
+    val pocketTtlRunning: Boolean = false,
+    val errBytes: Long = 0L,
+)
+
 data class RootScanResult(
     val rootGranted: Boolean,
     val tools: Map<String, String>,
@@ -41,6 +54,7 @@ data class RootScanResult(
     val hotspotClients: List<HotspotClient>,
     val scannedAt: String,
     val error: String? = null,
+    val coreModule: CoreModuleStatus? = null,
 )
 
 object RootDiagnostics {
@@ -61,6 +75,23 @@ object RootDiagnostics {
         dumpsys tethering 2>/dev/null | sed -n '/TetheredState/p; /Current upstream interface/p; /Client Information:/,/IPv4 Upstream Indices:/p'
         echo __DHCP_HOSTNAMES__
         dumpsys network_stack 2>/dev/null | grep '\.DHCP.Repository' | grep 'hwAddr:'
+        echo __ROOT_ENV__
+        echo "SU_VER=$(su -v 2>/dev/null || true)"
+        echo "KSU_VER=$(/data/adb/ksud -V 2>/dev/null || true)"
+        echo "AP_VER=$(/data/adb/apd -V 2>/dev/null || true)"
+        echo "MAGISK_VER=$(magisk -v 2>/dev/null || true)"
+        if [ -r /data/adb/modules/pocket_router_core/module.prop ]; then
+          echo "MOD_INSTALLED=1"
+          echo "MOD_VER=$(sed -n 's/^version=//p' /data/adb/modules/pocket_router_core/module.prop | head -n 1)"
+          echo "MOD_CODE=$(sed -n 's/^versionCode=//p' /data/adb/modules/pocket_router_core/module.prop | head -n 1)"
+        else
+          echo "MOD_INSTALLED=0"
+        fi
+        if [ -e /data/adb/modules/pocket_router_core/disable ]; then echo "MOD_DISABLED=1"; else echo "MOD_DISABLED=0"; fi
+        if [ -e /data/adb/modules/pocket_router_core/update ]; then echo "MOD_UPDATE=1"; else echo "MOD_UPDATE=0"; fi
+        echo "POCKETD_PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)"
+        echo "TTL_PID=$(pidof pocket_ttl 2>/dev/null | awk '{print $1}' || true)"
+        echo "ERR_BYTES=$( [ -r /data/adb/pocket-router/pocketd.err ] && wc -c < /data/adb/pocket-router/pocketd.err | tr -d ' ' || echo 0 )"
     """.trimIndent()
 
     suspend fun scan(): RootScanResult = withContext(Dispatchers.IO) {
@@ -106,6 +137,7 @@ object RootDiagnostics {
                 ),
                 scannedAt = timestamp,
                 error = if (rootGranted) null else "Root izni verilmedi veya su komutu başarısız oldu.",
+                coreModule = if (rootGranted) parseCoreModule(sections["ROOT_ENV"].orEmpty()) else null,
             )
         } catch (error: IOException) {
             RootScanResult(
@@ -133,7 +165,7 @@ object RootDiagnostics {
     }
 
     private fun splitSections(output: String): Map<String, String> {
-        val markers = listOf("UID", "TOOLS", "ADDR4", "ADDR6", "NEIGHBORS", "HOTSPOT_CLIENTS", "DHCP_HOSTNAMES")
+        val markers = listOf("UID", "TOOLS", "ADDR4", "ADDR6", "NEIGHBORS", "HOTSPOT_CLIENTS", "DHCP_HOSTNAMES", "ROOT_ENV")
         return markers.mapIndexedNotNull { index, marker ->
             val start = output.indexOf("__${marker}__")
             if (start < 0) return@mapIndexedNotNull null
@@ -224,4 +256,48 @@ object RootDiagnostics {
             ?.firstOrNull()
             ?.trim()
             ?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }
+
+    private fun parseCoreModule(section: String): CoreModuleStatus {
+        val values = linkedMapOf<String, String>()
+        section.lineSequence().forEach { line ->
+            val idx = line.indexOf('=')
+            if (idx > 0) {
+                values[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+            }
+        }
+        val suVer = values["SU_VER"].orEmpty()
+        val ksuVer = values["KSU_VER"].orEmpty()
+        val apVer = values["AP_VER"].orEmpty()
+        val magiskVer = values["MAGISK_VER"].orEmpty()
+        val rootManager = when {
+            ksuVer.isNotBlank() || suVer.contains("KernelSU", ignoreCase = true) -> {
+                val ver = ksuVer.ifBlank { suVer }
+                if (ver.isNotBlank()) "KernelSU $ver" else "KernelSU"
+            }
+            apVer.isNotBlank() || suVer.contains("APatch", ignoreCase = true) -> {
+                val ver = apVer.ifBlank { suVer }
+                if (ver.isNotBlank()) "APatch $ver" else "APatch"
+            }
+            magiskVer.isNotBlank() || suVer.contains("MAGISK", ignoreCase = true) -> {
+                val ver = magiskVer.ifBlank { suVer }
+                if (ver.isNotBlank()) "Magisk $ver" else "Magisk"
+            }
+            suVer.isNotBlank() -> suVer
+            else -> "Bilinmiyor"
+        }
+        val pocketdPid = values["POCKETD_PID"]?.toIntOrNull()?.takeIf { it > 0 }
+        val ttlPid = values["TTL_PID"]?.toIntOrNull()?.takeIf { it > 0 }
+        return CoreModuleStatus(
+            rootManager = rootManager,
+            installed = values["MOD_INSTALLED"] == "1",
+            version = values["MOD_VER"]?.takeIf(String::isNotBlank),
+            versionCode = values["MOD_CODE"]?.toIntOrNull() ?: 0,
+            disabled = values["MOD_DISABLED"] == "1",
+            updatePending = values["MOD_UPDATE"] == "1",
+            pocketdRunning = pocketdPid != null,
+            pocketdPid = pocketdPid,
+            pocketTtlRunning = ttlPid != null,
+            errBytes = values["ERR_BYTES"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+        )
+    }
 }
