@@ -37,7 +37,8 @@ object BackupManager {
               n=${'$'}{f##*/}; n=${'$'}{n%.conf}
               printf 'CLIENT\t%s\t' "${'$'}n"
               tr -d '\n' < "${'$'}f"; printf '\t'
-              if [ -r "${'$'}{f%.conf}.state" ]; then tr -d '\n' < "${'$'}{f%.conf}.state"; else printf '0 0 0 0 active 0 total'; fi; printf '\n'
+              if [ -r "${'$'}{f%.conf}.state" ]; then tr -d '\n' < "${'$'}{f%.conf}.state"; else printf '0 0 0 0 active 0 total'; fi; printf '\t'
+              if [ -r "${'$'}{f%.conf}.rules.json" ]; then tr -d '\n' < "${'$'}{f%.conf}.rules.json"; else printf '{}'; fi; printf '\n'
             done
             echo __GLOBAL__
             [ -r '$BASE/global.conf' ] && tr -d '\n' < '$BASE/global.conf' || true
@@ -73,6 +74,10 @@ object BackupManager {
                 .put("mac", mac)
                 .put("config", config)
             if (includeCounters) entry.put("state", parts[3].trim())
+            val rulesObj = parts.getOrNull(4)?.trim()?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (rulesObj != null && !ClientRules.fromJson(rulesObj).isDefault) {
+                entry.put("rules", ClientRules.fromJson(rulesObj).toJson())
+            }
             clients.put(entry)
         }
         doc.put("clients", clients)
@@ -190,6 +195,10 @@ object BackupManager {
             stage("$mac.conf", config)
             val state = entry.optString("state").trim()
             if (state.isNotEmpty()) stage("$mac.state", state)
+            entry.optJSONObject("rules")?.let { rawRules ->
+                val normalized = ClientRules.fromJson(rawRules).toJson().toString()
+                stage("$mac.rules.json", normalized)
+            }
         }
         disabledProfiles.forEach { (mac, config) -> stage("$mac.conf", config) }
         val globalPolicy = document.optString("globalPolicy").trim()
@@ -208,6 +217,10 @@ object BackupManager {
         script.append("case \"\$b\" in global.conf|global.state|ttl.conf|ttl_clients.conf) mv -f \"\$f\" '$BASE'/\"\$b\" ;; *) mv -f \"\$f\" '$CLIENTS'/\"\$b\" ;; esac; done\n")
         if (globalPolicy.isEmpty()) script.append("rm -f '$BASE/global.conf'\n")
         if (ttlRows.isEmpty()) script.append("rm -f '$BASE/ttl_clients.conf'\n")
+        disabledProfiles.forEach { (mac, _) -> script.append("rm -f '$CLIENTS/$mac.rules.json'\n") }
+        restored.forEach { (mac, _, entry) ->
+            if (entry.optJSONObject("rules") == null) script.append("rm -f '$CLIENTS/$mac.rules.json'\n")
+        }
         script.append("rmdir \"\$tmp\"\n")
         script.append("echo __RESTORE_DONE__\n")
 

@@ -23,12 +23,16 @@ object GlobalPolicyManager {
         val action: QuotaAction = QuotaAction.BLOCK,
         val startDate: String? = null,
         val endDate: String? = null,
+        val downMbps: Int = 0,
+        val upMbps: Int = 0,
+        val throttleMbps: Int = 1,
         val usedBytes: Long = 0L,
         val periodKey: String = "",
         val exhausted: Boolean = false,
         val lastEvaluatedAtMillis: Long = 0L,
     ) {
         val quotaConfigured: Boolean get() = enabled && quotaBytes > 0L
+        val speedLimitConfigured: Boolean get() = downMbps > 0 || upMbps > 0
     }
 
     suspend fun read(): State? = withContext(Dispatchers.IO) {
@@ -49,8 +53,8 @@ object GlobalPolicyManager {
     }
 
     /**
-     * Ortak politikayı kaydeder. `enabled=false` çağrısı politikayı kapatır ve
-     * daemon bir sonraki tikte kurduğu engeli kaldırır.
+     * Ortak politikayı kaydeder. `enabled=false` çağrısı ortak kotayı kapatır;
+     * `downMbps`/`upMbps` ortak hız sınırı kotadan bağımsız çalışır.
      */
     suspend fun save(
         enabled: Boolean,
@@ -59,8 +63,17 @@ object GlobalPolicyManager {
         action: QuotaAction,
         startDate: String? = null,
         endDate: String? = null,
+        downMbps: Int = 0,
+        upMbps: Int = 0,
+        throttleMbps: Int = 1,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
+        if (downMbps !in 0..1000 || upMbps !in 0..1000) {
+            return@withContext RateLimitResult(false, "Ortak hız sınırı 0–1000 Mbit/s arasında olmalı.")
+        }
+        if (throttleMbps !in 1..1000) {
+            return@withContext RateLimitResult(false, "Kota sonrası hız 1–1000 Mbit/s arasında olmalı.")
+        }
         if (enabled) {
             if (quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
                 return@withContext RateLimitResult(false, "Ortak kota 1 MB ile 1000 GB arasında olmalı.")
@@ -82,6 +95,9 @@ object GlobalPolicyManager {
             action.key,
             start,
             end,
+            downMbps.toString(),
+            upMbps.toString(),
+            throttleMbps.toString(),
         ).joinToString("|")
         val output = runRootOutput(
             """
@@ -100,7 +116,7 @@ object GlobalPolicyManager {
 
     internal fun parse(policyLine: String, stateLine: String): State {
         val policyFields = policyLine.split('|')
-        val parsed = if (policyFields.size == 6) policyFields else emptyList()
+        val parsed = if (policyFields.size in setOf(6, 8, 9)) policyFields else emptyList()
         // global.state: "indirme yükleme dönemAnahtarı durum dönemTabanı"
         val stateFields = stateLine.split(Regex("\\s+")).filter(String::isNotBlank)
         val enabled = parsed.getOrNull(0) == "1"
@@ -114,6 +130,9 @@ object GlobalPolicyManager {
             action = QuotaAction.fromKey(parsed.getOrNull(3)),
             startDate = parsed.getOrNull(4)?.takeIf(String::isNotBlank),
             endDate = parsed.getOrNull(5)?.takeIf(String::isNotBlank),
+            downMbps = parsed.getOrNull(6)?.toIntOrNull()?.coerceIn(0, 1000) ?: 0,
+            upMbps = parsed.getOrNull(7)?.toIntOrNull()?.coerceIn(0, 1000) ?: 0,
+            throttleMbps = parsed.getOrNull(8)?.toIntOrNull()?.coerceIn(1, 1000) ?: 1,
             usedBytes = if (enabled) (down + up - periodBase).coerceAtLeast(0L) else 0L,
             periodKey = stateFields.getOrNull(2)?.takeIf { it != "-" }.orEmpty(),
             exhausted = enabled && stateFields.getOrNull(3) == "exhausted",

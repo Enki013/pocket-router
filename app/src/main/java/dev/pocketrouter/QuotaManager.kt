@@ -39,10 +39,76 @@ enum class QuotaPeriod(val key: String, val label: String) {
 
 enum class QuotaAction(val key: String, val label: String) {
     BLOCK("block", "İnterneti kes"),
+    THROTTLE("throttle", "Hızı düşür"),
     WARN("warn", "Yalnızca uyar");
 
     companion object {
         fun fromKey(key: String?): QuotaAction = entries.firstOrNull { it.key == key } ?: BLOCK
+    }
+}
+
+data class ClientSchedule(
+    val enabled: Boolean = false,
+    val mode: String = "block", // "block" | "throttle"
+    val startTime: String = "23:00",
+    val endTime: String = "07:00",
+    val days: String = "1234567", // 1=Pzt .. 7=Paz
+    val throttleMbps: Int = 1,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("mode", if (mode == "throttle") "throttle" else "block")
+        .put("startTime", startTime)
+        .put("endTime", endTime)
+        .put("days", days)
+        .put("throttleMbps", throttleMbps.coerceIn(1, 1000))
+
+    companion object {
+        private val clockPattern = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+        fun isValidClock(value: String): Boolean = clockPattern.matches(value.trim())
+
+        fun fromJson(json: JSONObject?): ClientSchedule {
+            if (json == null) return ClientSchedule()
+            val start = json.optString("startTime", "23:00").takeIf(::isValidClock) ?: "23:00"
+            val end = json.optString("endTime", "07:00").takeIf(::isValidClock) ?: "07:00"
+            val days = json.optString("days", "1234567").filter { it in '1'..'7' }.toSortedSet().joinToString("")
+            val mode = if (json.optString("mode") == "throttle") "throttle" else "block"
+            val throttle = json.optInt("throttleMbps", 1).coerceIn(1, 1000)
+            return ClientSchedule(
+                enabled = json.optBoolean("enabled", false),
+                mode = mode,
+                startTime = start,
+                endTime = end,
+                days = days.ifEmpty { "1234567" },
+                throttleMbps = throttle,
+            )
+        }
+    }
+}
+
+data class ClientRules(
+    val throttleMbps: Int = 1,
+    val blockUntilEpoch: Long = 0L,
+    val schedule: ClientSchedule = ClientSchedule(),
+) {
+    val isDefault: Boolean
+        get() = throttleMbps == 1 && blockUntilEpoch == 0L && !schedule.enabled
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("throttleMbps", throttleMbps.coerceIn(1, 1000))
+        .put("blockUntilEpoch", blockUntilEpoch.coerceAtLeast(0L))
+        .put("schedule", schedule.toJson())
+
+    companion object {
+        fun fromJson(json: JSONObject?): ClientRules {
+            if (json == null) return ClientRules()
+            return ClientRules(
+                throttleMbps = json.optInt("throttleMbps", 1).coerceIn(1, 1000),
+                blockUntilEpoch = json.optLong("blockUntilEpoch", 0L).coerceAtLeast(0L),
+                schedule = ClientSchedule.fromJson(json.optJSONObject("schedule")),
+            )
+        }
     }
 }
 
@@ -65,6 +131,10 @@ data class QuotaState(
     val applyStatus: String = "unknown",
     val applyLastError: String? = null,
     val applyLastSyncAtMillis: Long? = null,
+    val activeReason: String = "",
+    val effectiveDownMbps: Int = 0,
+    val effectiveUpMbps: Int = 0,
+    val rules: ClientRules = ClientRules(),
     val rateLimit: RateLimitConfig?,
 ) {
     val lifetimeUsedBytes: Long
@@ -72,6 +142,9 @@ data class QuotaState(
 
     val periodUsedBytes: Long
         get() = (downloadedBytes + uploadedBytes - periodBaseBytes).coerceAtLeast(0L)
+
+    val isTimedBlocked: Boolean
+        get() = rules.blockUntilEpoch > System.currentTimeMillis() / 1000L
 }
 
 object QuotaManager {
@@ -130,7 +203,11 @@ object QuotaManager {
             val downloadStats = TcRateLimiter.parseActionStats(tcEgress, TcRateLimiter.macMatchLine(mac, source = false))
             val liveDown: Long
             val liveUp: Long
-            val isDropping = state.blocked || (state.exhausted && state.quotaAction == QuotaAction.BLOCK)
+            val isDropping = state.blocked ||
+                state.isTimedBlocked ||
+                state.activeReason == "timed_block" ||
+                state.activeReason == "schedule_block" ||
+                (state.exhausted && state.quotaAction == QuotaAction.BLOCK)
             if (!isDropping) {
                 val outNow = downloadStats?.first
                 val inNow = uploadStats?.first
@@ -168,12 +245,15 @@ object QuotaManager {
           mac=${'$'}{conf##*/}; mac=${'$'}{mac%.conf}
           state=${'$'}{conf%.conf}.state
           status=${'$'}{conf%.conf}.status.json
+          rules=${'$'}{conf%.conf}.rules.json
           printf 'PROFILE\t%s\t' "${'$'}mac"
           tr -d '\n' < "${'$'}conf"
           printf '\t'
           if [ -r "${'$'}state" ]; then tr -d '\n' < "${'$'}state"; else printf '0 0 0 0 active'; fi
           printf '\t'
           if [ -r "${'$'}status" ]; then tr -d '\n' < "${'$'}status"; else printf '{}'; fi
+          printf '\t'
+          if [ -r "${'$'}rules" ]; then tr -d '\n' < "${'$'}rules"; else printf '{}'; fi
           printf '\n'
         done
         if [ -r '$BASE/quota.conf' ]; then
@@ -194,7 +274,7 @@ object QuotaManager {
                     profiles["legacy:${it.address}"] = Triple(it, 0L, 0L)
                 }
             } else if (fields.firstOrNull() == "PROFILE") {
-                parseProfileEntry(fields.getOrNull(1), fields.getOrNull(2), fields.getOrNull(3), fields.getOrNull(4))?.let { entry ->
+                parseProfileEntry(fields.getOrNull(1), fields.getOrNull(2), fields.getOrNull(3), fields.getOrNull(4), fields.getOrNull(5))?.let { entry ->
                     profiles[entry.first.macAddress!!.lowercase()] = entry
                 }
             }
@@ -399,8 +479,81 @@ object QuotaManager {
             macAddress = macAddress,
             tcPreference = pref,
         )
-        writeProfile(config, current?.quotaBytes ?: 0L, blocked = blocked)
+        val result = writeProfile(config, current?.quotaBytes ?: 0L, blocked = blocked)
+        if (result.success && !blocked && (current?.rules?.blockUntilEpoch ?: 0L) > 0L) {
+            setTimedBlock(interfaceName, address, macAddress, pref, 0L)
+        }
+        result
     }
+
+    suspend fun saveClientRules(
+        interfaceName: String,
+        address: String,
+        macAddress: String,
+        tcPreference: Int,
+        rules: ClientRules,
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        validateTarget(interfaceName, address, macAddress, tcPreference)?.let { return@withContext RateLimitResult(false, it) }
+        macModuleReadiness()?.let { return@withContext RateLimitResult(false, it) }
+        val mac = macAddress.lowercase()
+        if (rules.schedule.enabled) {
+            if (!ClientSchedule.isValidClock(rules.schedule.startTime) || !ClientSchedule.isValidClock(rules.schedule.endTime)) {
+                return@withContext RateLimitResult(false, "Başlangıç ve bitiş saatleri SS:DD biçiminde olmalı.")
+            }
+            if (rules.schedule.startTime == rules.schedule.endTime) {
+                return@withContext RateLimitResult(false, "Başlangıç ve bitiş saati aynı olamaz.")
+            }
+            if (rules.schedule.days.isEmpty()) {
+                return@withContext RateLimitResult(false, "Zaman planı için en az bir gün seç.")
+            }
+        }
+        val normalized = rules.copy(
+            throttleMbps = rules.throttleMbps.coerceIn(1, 1000),
+            blockUntilEpoch = rules.blockUntilEpoch.coerceAtLeast(0L),
+            schedule = rules.schedule.copy(
+                throttleMbps = rules.schedule.throttleMbps.coerceIn(1, 1000),
+                days = rules.schedule.days.filter { it in '1'..'7' }.toSortedSet().joinToString(""),
+            ),
+        )
+        val payload = normalized.toJson().toString()
+        val script = """
+            set -eu
+            if [ ! -f '$MODULE/service.sh' ]; then echo '__MODULE_MISSING__'; exit 2; fi
+            mkdir -p '$CLIENTS'
+            if [ ! -r '$CLIENTS/$mac.conf' ]; then
+              printf '%s|%s|%s|0|0|0|%s|0|total|block\n' '$interfaceName' '$address' '$mac' '$tcPreference' > '$CLIENTS/$mac.conf.tmp'
+              printf '0 0 0 0 active 0 total\n' > '$CLIENTS/$mac.state.tmp'
+              chmod 600 '$CLIENTS/$mac.conf.tmp' '$CLIENTS/$mac.state.tmp'
+              mv '$CLIENTS/$mac.conf.tmp' '$CLIENTS/$mac.conf'
+              mv '$CLIENTS/$mac.state.tmp' '$CLIENTS/$mac.state'
+            fi
+            printf '%s\n' ${shellQuote(payload)} > '$CLIENTS/$mac.rules.json.tmp'
+            chmod 600 '$CLIENTS/$mac.rules.json.tmp'
+            mv '$CLIENTS/$mac.rules.json.tmp' '$CLIENTS/$mac.rules.json'
+            echo '__RULES_SAVED__'
+        """.trimIndent()
+        root(script, "Cihaz kuralı kaydedilemedi.", "__RULES_SAVED__")
+    }
+
+    suspend fun setTimedBlock(
+        interfaceName: String,
+        address: String,
+        macAddress: String,
+        tcPreference: Int,
+        blockUntilEpoch: Long,
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = readAll()[macAddress.lowercase()]
+        val existingRules = current?.rules ?: ClientRules()
+        saveClientRules(
+            interfaceName = interfaceName,
+            address = address,
+            macAddress = macAddress,
+            tcPreference = current?.tcPreference ?: tcPreference,
+            rules = existingRules.copy(blockUntilEpoch = blockUntilEpoch.coerceAtLeast(0L)),
+        )
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     suspend fun ensureClientProfiles(
         interfaceName: String,
@@ -514,7 +667,7 @@ object QuotaManager {
             "new_action='${action.key}'"
         } else {
             """
-            case "${'$'}{old_action:-block}" in block|warn) new_action="${'$'}old_action" ;; *) new_action=block ;; esac
+            case "${'$'}{old_action:-block}" in block|warn|throttle) new_action="${'$'}old_action" ;; *) new_action=block ;; esac
             """.trimIndent()
         }
         val resetPeriodFlag = if (resetPeriod) "1" else "0"
@@ -537,7 +690,7 @@ object QuotaManager {
             if [ -r '$CLIENTS/$mac.conf' ]; then
               IFS='|' read -r _ _ _ _ _ _ _ old_blocked old_period old_action old_period_start old_period_end < '$CLIENTS/$mac.conf' || true
             fi
-            case "${'$'}{old_action:-block}" in block|warn) ;; *) old_action=block ;; esac
+            case "${'$'}{old_action:-block}" in block|warn|throttle) ;; *) old_action=block ;; esac
             $blockedExpr
             $periodExpr
             $actionExpr
@@ -553,7 +706,7 @@ object QuotaManager {
               read -r cur_down cur_up prev_down prev_up cur_status period_base period_key < '$CLIENTS/$mac.state' || true
             fi
                         in_now=0; out_now=0; counters_read=0
-            if [ "${'$'}{old_blocked:-0}" != "1" ] && { [ "${'$'}{cur_status:-active}" != "exhausted" ] || [ "${'$'}old_action" = "warn" ]; }; then
+            if [ "${'$'}{old_blocked:-0}" != "1" ] && { [ "${'$'}{cur_status:-active}" != "exhausted" ] || [ "${'$'}old_action" = "warn" ] || [ "${'$'}old_action" = "throttle" ]; }; then
               in_now=$(/system/bin/tc -s filter show dev '${config.interfaceName}' ingress pref '$preference' protocol ip 2>/dev/null | awk -v m='$uploadMatch' 'index(${'$'}0,m){found=1} found && /Sent [0-9]+ bytes/{if(match(${'$'}0,/Sent [0-9]+ bytes/)){print substr(${'$'}0,RSTART+5,RLENGTH-11); exit}}')
               out_now=$(/system/bin/tc -s filter show dev '${config.interfaceName}' egress pref '$preference' protocol ip 2>/dev/null | awk -v m='$downloadMatch' 'index(${'$'}0,m){found=1} found && /Sent [0-9]+ bytes/{if(match(${'$'}0,/Sent [0-9]+ bytes/)){print substr(${'$'}0,RSTART+5,RLENGTH-11); exit}}')
               case "${'$'}{in_now:-0}" in ''|*[!0-9]*) in_now=0 ;; esac
@@ -623,7 +776,13 @@ EOF
         return root(script, "Cihaz profili kaydedilemedi.", "__PROFILE_SAVED__")
     }
 
-    private fun parseProfileEntry(macValue: String?, configValue: String?, stateValue: String?, statusValue: String?): Triple<QuotaState, Long, Long>? {
+    private fun parseProfileEntry(
+        macValue: String?,
+        configValue: String?,
+        stateValue: String?,
+        statusValue: String?,
+        rulesValue: String? = null,
+    ): Triple<QuotaState, Long, Long>? {
         val mac = macValue?.lowercase() ?: return null
         val config = configValue?.split('|') ?: return null
         if (config.size !in 7..12) return null
@@ -643,6 +802,7 @@ EOF
         val customEnd = config.getOrNull(11)?.takeIf(String::isNotBlank)
         val state = stateValue.orEmpty().trim().split(Regex("\\s+"))
         val runtimeStatus = statusValue?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val rulesJson = rulesValue?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (mac != savedMac || validateTarget(iface, address, mac, pref) != null || down !in 0..1000 || up !in 0..1000 || quota < 0L) return null
         if (period == QuotaPeriod.CUSTOM) {
             val start = runCatching { LocalDate.parse(customStart) }.getOrNull() ?: return null
@@ -674,6 +834,10 @@ EOF
             applyStatus = runtimeStatus?.optString("state")?.takeIf { it in setOf("syncing", "applied", "waiting", "failed", "disabled") } ?: "unknown",
             applyLastError = runtimeStatus?.optString("lastError")?.takeIf(String::isNotBlank),
             applyLastSyncAtMillis = runtimeStatus?.optLong("lastSyncAtMillis")?.takeIf { it > 0L },
+            activeReason = runtimeStatus?.optString("activeReason").orEmpty(),
+            effectiveDownMbps = runtimeStatus?.optInt("effectiveDownMbps", 0)?.coerceAtLeast(0) ?: 0,
+            effectiveUpMbps = runtimeStatus?.optInt("effectiveUpMbps", 0)?.coerceAtLeast(0) ?: 0,
+            rules = ClientRules.fromJson(rulesJson),
             rateLimit = if (down > 0 || up > 0) RateLimitConfig(iface, address, down, up, macAddress = mac, tcPreference = pref) else null,
         )
         return Triple(quotaState, prevDown, prevUp)
