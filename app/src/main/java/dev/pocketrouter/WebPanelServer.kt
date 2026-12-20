@@ -331,6 +331,18 @@ class WebPanelServer(
                     handleBlockClient(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/clients/kick" -> {
+                    handleKickClient(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/hotspot/scan" -> {
+                    handleHotspotScan(out)
+                }
+
+                request.method == "POST" && request.path == "/api/hotspot/radio" -> {
+                    handleHotspotRadio(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/client/timed-block" -> {
                     handleTimedBlockClient(out, request.body)
                 }
@@ -743,6 +755,12 @@ class WebPanelServer(
                 .put("apClientIsolation", info.apClientIsolation)
                 .put("wifi6Enabled", info.wifi6Enabled)
                 .put("supportedFeatures", JSONArray().apply { info.supportedFeatures.forEach { put(it) } })
+                .put("activeFreqMhz", info.activeFreqMhz)
+                .put("activeChannel", info.activeChannel)
+                .put("activeBandwidthLabel", info.activeBandwidthLabel)
+                .put("wifiStandardLabel", info.wifiStandardLabel)
+                .put("countryCode", info.countryCode)
+                .put("allowedSapFreqs", JSONArray().apply { info.allowedSapFreqs.forEach { put(it) } })
         } ?: JSONObject.NULL
 
         return JSONObject()
@@ -889,6 +907,62 @@ class WebPanelServer(
             out,
             if (result.success) 200 else 400,
             JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleKickClient(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase().trim()
+        val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
+        val result = HotspotConfigManager.kickClientL2(iface, mac)
+        AuditLogManager.record(context, "Web", "Wi-Fi'dan at (L2)", "$mac · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleHotspotScan(out: OutputStream) {
+        val report = HotspotConfigManager.scanChannels(triggerFreshScan = true)
+        if (report == null) {
+            writeJson(out, 500, JSONObject().put("ok", false).put("error", "Kanal taraması yapılamadı."))
+            return
+        }
+        writeJson(out, 200, report.toJson())
+    }
+
+    private suspend fun handleHotspotRadio(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val messages = mutableListOf<String>()
+        var allOk = true
+        if (json.has("band")) {
+            val band = if (json.isNull("band")) null else json.optInt("band")
+            val res = HotspotConfigManager.setForcedBand(band)
+            if (!res.success) allOk = false
+            messages += res.message
+        }
+        if (json.has("freqMhz")) {
+            val freq = if (json.isNull("freqMhz")) null else json.optInt("freqMhz")
+            val bw = json.optInt("bandwidthMhz", 0)
+            val res = HotspotConfigManager.setForcedChannel(freq, bw)
+            if (!res.success) allOk = false
+            messages += res.message
+        }
+        val summary = messages.joinToString(" ").ifBlank { "Değişiklik belirtilmedi." }
+        AuditLogManager.record(context, "Web", "Hotspot radyo", summary, allOk)
+        if (allOk) onStateMutated()
+        writeJson(
+            out,
+            if (allOk) 200 else 400,
+            JSONObject().put("ok", allOk).put("message", summary),
         )
     }
 
@@ -2522,6 +2596,32 @@ function saveOvpn(){
   if(!content){toast('.ovpn içeriğini yapıştır',true);return}
   act('/api/network/openvpn',{openvpn:{enabled:!!(S.data?.network?.status?.openvpnBinaryAvailable),profileName},content},'.ovpn profili kaydedildi');
 }
+async function scanHotspotChannels(){
+  const box=g('hs_scan_out');
+  if(box) box.innerHTML='<div class="mut sm">Kanallar taranıyor…</div>';
+  try{
+    const r=await fetch('/api/hotspot/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(!d.ok){if(box)box.innerHTML='<div class="mut sm">Tarama başarısız</div>';toast(d.error||'Tarama başarısız',true);return}
+    const bw=+(g('hs_bw')?.value||0);
+    const rec=[];
+    if(d.best24FreqMhz>0) rec.push(`<button class="chip" onclick="forceHotspotChannel(${'$'}{d.best24FreqMhz},${'$'}{bw})">Önerilen 2.4G: ${'$'}{d.best24FreqMhz} MHz</button>`);
+    if(d.best5FreqMhz>0) rec.push(`<button class="chip" onclick="forceHotspotChannel(${'$'}{d.best5FreqMhz},${'$'}{bw})">Önerilen 5G: ${'$'}{d.best5FreqMhz} MHz</button>`);
+    const rows=(d.channels||[]).slice().sort((a,b)=>a.score-b.score).slice(0,10).map(c=>`
+      <div class="row between sm">
+        <span>K${'$'}{c.channel} (${'$'}{esc(c.band)} · ${'$'}{c.freqMhz} MHz) · ${'$'}{c.apCount} ağ${'$'}{c.strongestRssi<0?' · '+c.strongestRssi+' dBm':''}</span>
+        <button class="tonal sm-btn" onclick="forceHotspotChannel(${'$'}{c.freqMhz},${'$'}{bw})">Uygula</button>
+      </div>`).join('');
+    if(box) box.innerHTML=`<div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">${'$'}{rec.join('')}</div>${'$'}{rows||'<div class="mut sm">İzinli kanal bulunamadı.</div>'}`;
+    toast((d.networks||[]).length+' ağ analiz edildi');
+  }catch(e){toast('Hata: '+e.message,true)}
+}
+function forceHotspotBand(band){
+  act('/api/hotspot/radio',{band},'Hotspot bandı ayarlandı (hotspot yeniden açılınca geçerli)');
+}
+function forceHotspotChannel(freqMhz,bandwidthMhz){
+  act('/api/hotspot/radio',{freqMhz,bandwidthMhz:bandwidthMhz||0},'Hotspot kanalı ayarlandı (hotspot yeniden açılınca geçerli)');
+}
 function addStaticRoute(){
   const list=[...(S.data?.network?.staticRoutes||[])];
   const destination=g('sr_dest').value.trim();
@@ -2711,12 +2811,28 @@ function render(){
     </div>
     ${'$'}{hs?`
     <div class="card">
-      <div class="row between"><h2>Hotspot Bilgisi (Salt Okunur)</h2><span class="pill">${'$'}{esc(hs.securityLabel)}</span></div>
+      <div class="row between"><h2>Hotspot (SoftAP) &amp; Kanal Tarayıcı</h2><span class="pill">${'$'}{esc(hs.securityLabel)}${'$'}{hs.countryCode?' · '+esc(hs.countryCode):''}</span></div>
       <div class="grid">
         ${'$'}{hs.ssid?`<div class="stat"><div class="mut">Ağ Adı (SSID)</div><strong>${'$'}{esc(hs.ssid)}</strong></div>`:''}
-        <div class="stat"><div class="mut">Bant / Kanal</div><strong>${'$'}{esc(hs.bandLabel)}${'$'}{hs.channel>0?' · Kanal '+hs.channel:''}</strong></div>
+        <div class="stat"><div class="mut">Canlı Radyo</div><strong>${'$'}{hs.activeFreqMhz>0?'K'+hs.activeChannel+' ('+hs.activeFreqMhz+' MHz)'+(hs.activeBandwidthLabel?' · '+esc(hs.activeBandwidthLabel):''):esc(hs.bandLabel)}</strong>${'$'}{hs.wifiStandardLabel?`<div class="mut sm">${'$'}{esc(hs.wifiStandardLabel)}</div>`:''}</div>
         <div class="stat"><div class="mut">Özellikler</div><strong>${'$'}{hs.wifi6Enabled?'Wi-Fi 6 · ':''}${'$'}{hs.apClientIsolation?'AP İzolasyon':'Standart'}</strong>${'$'}{hs.supportedFeatures&&hs.supportedFeatures.length?`<div class="mut sm">${'$'}{esc(hs.supportedFeatures.join(', '))}</div>`:''}</div>
       </div>
+      <div class="divider"></div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="chip" onclick="forceHotspotBand(null)">Bant: Otomatik</button>
+        <button class="chip" onclick="forceHotspotBand(2)">Bant: 2.4 GHz</button>
+        <button class="chip" onclick="forceHotspotBand(5)">Bant: 5 GHz</button>
+        <select id="hs_bw" style="min-width:110px">
+          <option value="0">Genişlik: Oto</option>
+          <option value="20">20 MHz</option>
+          <option value="40">40 MHz</option>
+          <option value="80">80 MHz</option>
+        </select>
+        <button class="tonal" onclick="scanHotspotChannels()">Kanalları Tara</button>
+        <button class="chip" onclick="forceHotspotChannel(null,0)">Kanal: Otomatik</button>
+      </div>
+      <div id="hs_scan_out"></div>
+      <div class="mut sm">Bant/kanal zorlaması hotspot kapatılıp açıldığında geçerli olur; parola değiştirilmez.</div>
     </div>`:''}
     ${'$'}{renderChartHtml(d,clients)}`;
   }
@@ -2745,6 +2861,7 @@ function render(){
             ${'$'}{c.inAllowlist?`<span class="pill warn">Allowlist</span>`:''}
             ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
             <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
+            <button class="danger sm-btn" onclick="act('/api/clients/kick',{mac:'${'$'}{esc(c.mac)}'},'Wi-Fi bağlantısı kesildi')">Wi-Fi At (L2)</button>
             <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
           </div>
         </div>

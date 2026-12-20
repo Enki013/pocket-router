@@ -57,7 +57,15 @@ import kotlinx.coroutines.launch
 internal fun HotspotConfigSection(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     onOpenSettings: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
+    onLogAction: (String, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
+    val scope = rememberCoroutineScope()
+    var isScanning by remember { mutableStateOf(false) }
+    var isApplyingRadio by remember { mutableStateOf(false) }
+    var scanReport by remember { mutableStateOf<HotspotConfigManager.ChannelScanReport?>(null) }
+    var selectedBw by remember { mutableStateOf(0) }
+
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -68,6 +76,21 @@ internal fun HotspotConfigSection(
                 Row(Modifier.fillMaxWidth()) {
                     Text("Ağ adı (SSID)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMediumEmphasized)
+                }
+                if (hotspotInfo.activeFreqMhz > 0) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text("Canlı radyo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text(
+                            buildList {
+                                add("Kanal ${hotspotInfo.activeChannel} (${hotspotInfo.activeFreqMhz} MHz)")
+                                if (hotspotInfo.activeBandwidthLabel.isNotBlank()) add(hotspotInfo.activeBandwidthLabel)
+                                if (hotspotInfo.wifiStandardLabel.isNotBlank()) add(hotspotInfo.wifiStandardLabel)
+                                if (hotspotInfo.countryCode.isNotBlank()) add(hotspotInfo.countryCode)
+                            }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMediumEmphasized,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Text("Bant / Kanal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -106,12 +129,139 @@ internal fun HotspotConfigSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Bant zorlama", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(null to "Otomatik", 2 to "2.4 GHz", 5 to "5 GHz").forEach { (bandVal, label) ->
+                    FilterChip(
+                        selected = false,
+                        enabled = !isApplyingRadio,
+                        onClick = {
+                            scope.launch {
+                                isApplyingRadio = true
+                                val res = HotspotConfigManager.setForcedBand(bandVal)
+                                onFeedback(res.message, !res.success)
+                                onLogAction("Hotspot bant", label, res.success)
+                                isApplyingRadio = false
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            Text("Kanal genişliği (zorlama için)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(0 to "Oto", 20 to "20 MHz", 40 to "40 MHz", 80 to "80 MHz").forEach { (bw, label) ->
+                    FilterChip(
+                        selected = selectedBw == bw,
+                        enabled = !isApplyingRadio,
+                        onClick = { selectedBw = bw },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = {
+                        if (!isScanning) scope.launch {
+                            isScanning = true
+                            val report = HotspotConfigManager.scanChannels(triggerFreshScan = true)
+                            scanReport = report
+                            if (report == null) onFeedback("Kanal taraması yapılamadı.", true)
+                            else onFeedback("${report.networks.size} ağ tarandı · ${report.channels.size} izinli kanal analiz edildi.", false)
+                            isScanning = false
+                        }
+                    },
+                    enabled = !isScanning,
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (isScanning) "Taranıyor…" else "Kanalları tara") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isApplyingRadio = true
+                            val res = HotspotConfigManager.setForcedChannel(null)
+                            onFeedback(res.message, !res.success)
+                            onLogAction("Hotspot kanal", "Otomatik", res.success)
+                            isApplyingRadio = false
+                        }
+                    },
+                    enabled = !isApplyingRadio,
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Oto kanal") }
+            }
+
+            scanReport?.let { report ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (report.best24FreqMhz > 0) {
+                        val (ch, _) = HotspotConfigManager.freqToChannel(report.best24FreqMhz)
+                        FilterChip(
+                            selected = false,
+                            enabled = !isApplyingRadio,
+                            onClick = {
+                                scope.launch {
+                                    isApplyingRadio = true
+                                    val res = HotspotConfigManager.setForcedChannel(report.best24FreqMhz, selectedBw)
+                                    onFeedback(res.message, !res.success)
+                                    onLogAction("Hotspot kanal", "2.4G K$ch (${report.best24FreqMhz} MHz)", res.success)
+                                    isApplyingRadio = false
+                                }
+                            },
+                            label = { Text("Önerilen 2.4G: K$ch (${report.best24FreqMhz})") },
+                        )
+                    }
+                    if (report.best5FreqMhz > 0) {
+                        val (ch, _) = HotspotConfigManager.freqToChannel(report.best5FreqMhz)
+                        FilterChip(
+                            selected = false,
+                            enabled = !isApplyingRadio,
+                            onClick = {
+                                scope.launch {
+                                    isApplyingRadio = true
+                                    val res = HotspotConfigManager.setForcedChannel(report.best5FreqMhz, selectedBw)
+                                    onFeedback(res.message, !res.success)
+                                    onLogAction("Hotspot kanal", "5G K$ch (${report.best5FreqMhz} MHz)", res.success)
+                                    isApplyingRadio = false
+                                }
+                            },
+                            label = { Text("Önerilen 5G: K$ch (${report.best5FreqMhz})") },
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    report.channels.sortedBy { it.score }.take(8).forEach { c ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "K${c.channel} (${c.band}) · ${c.apCount} ağ" + if (c.strongestRssi < 0) " · ${c.strongestRssi} dBm" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        isApplyingRadio = true
+                                        val res = HotspotConfigManager.setForcedChannel(c.freqMhz, selectedBw)
+                                        onFeedback(res.message, !res.success)
+                                        onLogAction("Hotspot kanal", "K${c.channel} (${c.freqMhz} MHz)", res.success)
+                                        isApplyingRadio = false
+                                    }
+                                },
+                                enabled = !isApplyingRadio,
+                            ) { Text("Uygula") }
+                        }
+                    }
+                }
+            }
+
             Text(
-                "Android güvenlik kısıtları nedeniyle SSID, parola ve kanal değişiklikleri sistem hotspot ayarları ekranından yapılır.",
+                "Bant/kanal zorlaması hotspot kapatılıp açıldığında devreye girer; parola değiştirilmez. SSID ve parola değişiklikleri sistem hotspot ayarlarından yapılır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                 Text("Android hotspot ayarlarını aç")
             }
         }

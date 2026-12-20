@@ -62,6 +62,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
@@ -118,6 +119,7 @@ internal fun DevicesScreen(
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onKickClient: (HotspotClient) -> Unit = {},
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     networkState: NetworkPolicyManager.NetworkState?,
@@ -174,6 +176,7 @@ internal fun DevicesScreen(
                 onRemoveQuota = onRemoveQuota,
                 onResetQuotaPeriod = onResetQuotaPeriod,
                 onToggleBlock = onToggleBlock,
+                onKickClient = onKickClient,
                 onSetTimedBlock = onSetTimedBlock,
                 onSaveClientRules = onSaveClientRules,
                 networkState = networkState,
@@ -623,6 +626,7 @@ private fun ClientSettingsScreen(
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onKickClient: (HotspotClient) -> Unit = {},
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     networkState: NetworkPolicyManager.NetworkState?,
@@ -934,6 +938,12 @@ private fun ClientSettingsScreen(
                                 },
                             )
                         }
+                        OutlinedButton(
+                            onClick = { onKickClient(client) },
+                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                            modifier = Modifier.fillMaxWidth(),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text("Wi-Fi'dan at (L2 Deauth)") }
                         ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
                             Text(
                                 "Belirli süreli engelle",

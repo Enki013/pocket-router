@@ -1,20 +1,27 @@
 package dev.pocketrouter
 
-import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Android SoftAP hotspot yapılandırmasını salt okunur olarak özetler (parola
- * hiçbir zaman okunmaz veya gösterilmez) ve kullanıcıyı sistem hotspot
- * ayarlarına yönlendirir (FR-20).
+ * hiçbir zaman okunmaz veya gösterilmez), kanal tarama/yoğunluk analizi sunar,
+ * bant/kanal zorlaması uygular ve istemcileri Wi-Fi katmanında çıkarır (L2 Deauth).
  */
 object HotspotConfigManager {
     private const val SOFTAP_XML = "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml"
+    private val validIfaceRegex = Regex("^[a-zA-Z0-9_.-]{1,15}$")
+    private val macRegex = Regex("(?i)^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+    private val validBandwidths = setOf(0, 20, 40, 80, 160, 320)
 
     @Immutable
     data class HotspotInfo(
@@ -27,25 +34,239 @@ object HotspotConfigManager {
         val apClientIsolation: Boolean = false,
         val wifi6Enabled: Boolean = false,
         val supportedFeatures: List<String> = emptyList(),
+        val activeFreqMhz: Int = 0,
+        val activeChannel: Int = 0,
+        val activeBandwidthLabel: String = "",
+        val wifiStandardLabel: String = "",
+        val countryCode: String = "",
+        val allowedSapFreqs: List<Int> = emptyList(),
     )
 
+    @Immutable
+    data class SoftApRuntime(
+        val freqMhz: Int = 0,
+        val channel: Int = 0,
+        val bandwidthLabel: String = "",
+        val wifiStandardLabel: String = "",
+    )
+
+    @Immutable
+    data class WifiScanEntry(
+        val bssid: String,
+        val freqMhz: Int,
+        val channel: Int,
+        val band: String,
+        val rssiDbm: Int,
+        val ssid: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("bssid", bssid)
+            .put("freqMhz", freqMhz)
+            .put("channel", channel)
+            .put("band", band)
+            .put("rssiDbm", rssiDbm)
+            .put("ssid", ssid)
+    }
+
+    @Immutable
+    data class ChannelCongestion(
+        val freqMhz: Int,
+        val channel: Int,
+        val band: String,
+        val apCount: Int,
+        val score: Int,
+        val strongestRssi: Int,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("freqMhz", freqMhz)
+            .put("channel", channel)
+            .put("band", band)
+            .put("apCount", apCount)
+            .put("score", score)
+            .put("strongestRssi", strongestRssi)
+    }
+
+    @Immutable
+    data class ChannelScanReport(
+        val channels: List<ChannelCongestion> = emptyList(),
+        val best24FreqMhz: Int = 0,
+        val best5FreqMhz: Int = 0,
+        val networks: List<WifiScanEntry> = emptyList(),
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("best24FreqMhz", best24FreqMhz)
+            .put("best5FreqMhz", best5FreqMhz)
+            .put("channels", JSONArray().apply { channels.forEach { put(it.toJson()) } })
+            .put("networks", JSONArray().apply { networks.forEach { put(it.toJson()) } })
+    }
+
+    fun freqToChannel(freqMhz: Int): Pair<Int, String> = when {
+        freqMhz in 2412..2472 -> ((freqMhz - 2407) / 5) to "2.4 GHz"
+        freqMhz == 2484 -> 14 to "2.4 GHz"
+        freqMhz in 5180..5885 -> ((freqMhz - 5000) / 5) to "5 GHz"
+        freqMhz in 5955..7115 -> ((freqMhz - 5950) / 5) to "6 GHz"
+        else -> 0 to ""
+    }
+
+    fun parseAllowedSapChannels(raw: String): List<Int> {
+        var inSap = false
+        val freqs = linkedSetOf<Int>()
+        for (line in raw.lines()) {
+            val trimmed = line.trim()
+            val lower = trimmed.lowercase()
+            if (lower.startsWith("allowed ch in sap mode")) {
+                inSap = true
+                continue
+            }
+            if (inSap) {
+                if (lower.startsWith("allowed ch in ")) break
+                for (tok in trimmed.split(Regex("\\s+"))) {
+                    val f = tok.toIntOrNull() ?: continue
+                    if (f in 2400..7200) freqs += f
+                }
+            }
+        }
+        return freqs.sorted()
+    }
+
+    fun parseScanResults(raw: String): List<WifiScanEntry> {
+        val out = mutableListOf<WifiScanEntry>()
+        val seen = mutableSetOf<String>()
+        for (line in raw.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.lowercase().startsWith("bssid")) continue
+            val fields = trimmed.split(Regex("\\s+"))
+            if (fields.size < 4) continue
+            val bssid = fields[0].lowercase()
+            if (!macRegex.matches(bssid)) continue
+            val freq = fields[1].toIntOrNull() ?: continue
+            if (freq !in 2400..7200) continue
+            val rssi = fields[2].toIntOrNull() ?: continue
+            if (rssi !in -130..0) continue
+            if (!seen.add("$bssid@$freq")) continue
+            val (ch, band) = freqToChannel(freq)
+            var ssid = ""
+            if (fields.size >= 5) {
+                val rest = fields.subList(4, fields.size)
+                val endIdx = rest.indexOfFirst { it.startsWith("[") }.let { if (it < 0) rest.size else it }
+                if (endIdx > 0) ssid = rest.subList(0, endIdx).joinToString(" ").trim()
+            }
+            out += WifiScanEntry(bssid = bssid, freqMhz = freq, channel = ch, band = band, rssiDbm = rssi, ssid = ssid)
+        }
+        return out.sortedWith(compareByDescending<WifiScanEntry> { it.rssiDbm }.thenBy { it.freqMhz }).take(120)
+    }
+
+    private fun rssiWeight(rssi: Int): Int = (100 + rssi).coerceIn(5, 80)
+
+    fun analyzeChannelScan(allowedFreqs: List<Int>, scans: List<WifiScanEntry>): ChannelScanReport {
+        val channels = allowedFreqs.mapNotNull { freq ->
+            val (ch, band) = freqToChannel(freq)
+            if (ch == 0) return@mapNotNull null
+            var apCount = 0
+            var score = 0
+            var strongest = -120
+            for (s in scans) {
+                if (s.freqMhz == freq) {
+                    apCount++
+                    score += rssiWeight(s.rssiDbm)
+                    if (s.rssiDbm > strongest) strongest = s.rssiDbm
+                } else if (band == "2.4 GHz" && s.band == "2.4 GHz") {
+                    val diff = abs(s.channel - ch)
+                    if (diff in 1..2) {
+                        val factor = if (diff == 1) 0.65 else 0.35
+                        score += (rssiWeight(s.rssiDbm) * factor).toInt()
+                        if (s.rssiDbm > strongest) strongest = s.rssiDbm
+                    }
+                }
+            }
+            if (apCount == 0 && strongest == -120) strongest = 0
+            ChannelCongestion(freqMhz = freq, channel = ch, band = band, apCount = apCount, score = score, strongestRssi = strongest)
+        }
+
+        val nonOverlap24 = setOf(1, 6, 11)
+        var best24 = 0
+        var best24Score = Int.MAX_VALUE
+        var best24No = false
+        var best5 = 0
+        var best5Score = Int.MAX_VALUE
+        for (c in channels) {
+            when (c.band) {
+                "2.4 GHz" -> {
+                    val isNo = c.channel in nonOverlap24
+                    if (best24 == 0 || (isNo && !best24No) || (isNo == best24No && c.score < best24Score)) {
+                        best24 = c.freqMhz
+                        best24Score = c.score
+                        best24No = isNo
+                    }
+                }
+                "5 GHz" -> {
+                    if (best5 == 0 || c.score < best5Score) {
+                        best5 = c.freqMhz
+                        best5Score = c.score
+                    }
+                }
+            }
+        }
+        return ChannelScanReport(channels = channels, best24FreqMhz = best24, best5FreqMhz = best5, networks = scans)
+    }
+
+    fun parseSoftApRuntimeInfo(dumpsysOut: String, iface: String?): SoftApRuntime {
+        val lines = dumpsysOut.lines().filter { it.contains("SoftApInfo{") }
+        val chosen = if (!iface.isNullOrBlank()) {
+            lines.firstOrNull { it.contains("$iface=SoftApInfo{") || it.contains("mApInstanceIdentifier= $iface") }
+                ?: lines.firstOrNull()
+        } else {
+            lines.firstOrNull()
+        } ?: return SoftApRuntime()
+        val freq = Regex("frequency=\\s*(\\d+)").find(chosen)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val bw = Regex("bandwidth=\\s*(\\d+)").find(chosen)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val std = Regex("wifiStandard=\\s*(\\d+)").find(chosen)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val bwLabel = when (bw) {
+            1, 2 -> "20 MHz"
+            3 -> "40 MHz"
+            4, 5 -> "80 MHz"
+            6 -> "160 MHz"
+            11 -> "320 MHz"
+            else -> ""
+        }
+        val stdLabel = when (std) {
+            4 -> "Wi-Fi 4"
+            5 -> "Wi-Fi 5"
+            6 -> "Wi-Fi 6"
+            8 -> "Wi-Fi 7"
+            else -> ""
+        }
+        val (ch, _) = freqToChannel(freq)
+        return SoftApRuntime(freqMhz = freq, channel = ch, bandwidthLabel = bwLabel, wifiStandardLabel = stdLabel)
+    }
+
     suspend fun read(interfaceName: String?): HotspotInfo? = withContext(Dispatchers.IO) {
-        val validIface = interfaceName?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }
-        val iwBlock = if (validIface != null) "iw dev '$validIface' info 2>/dev/null || true" else ""
+        val validIface = interfaceName?.takeIf { validIfaceRegex.matches(it) }
+        val iwBlock = if (validIface != null) "/system/bin/iw dev '$validIface' info 2>/dev/null || true" else ""
         val output = runRootOutput(
             """
             echo __IW__
             $iwBlock
             echo __FEATURES__
-            cmd wifi get-softap-supported-features 2>/dev/null || true
+            /system/bin/cmd wifi get-softap-supported-features 2>/dev/null || true
+            echo __COUNTRY__
+            /system/bin/cmd wifi get-country-code 2>/dev/null || true
+            echo __ALLOWED__
+            /system/bin/cmd wifi get-allowed-channel -b 7 2>/dev/null || true
+            echo __RUNTIME__
+            /system/bin/dumpsys wifi 2>/dev/null | grep -m 3 'mCurrentSoftApInfoMap {' | grep -Eiv 'pass|psk|key' || true
             echo __XML__
-            [ -r '$SOFTAP_XML' ] && grep -v -i 'Passphrase\|MacAddress' '$SOFTAP_XML' || true
+            [ -r '$SOFTAP_XML' ] && grep -Eiv 'Passphrase|MacAddress|psk' '$SOFTAP_XML' || true
             echo __DONE__
             """.trimIndent(),
         ) ?: return@withContext null
 
         val iwOut = block(output, "__IW__", "__FEATURES__")
-        val featOut = block(output, "__FEATURES__", "__XML__")
+        val featOut = block(output, "__FEATURES__", "__COUNTRY__")
+        val countryOut = block(output, "__COUNTRY__", "__ALLOWED__")
+        val allowedOut = block(output, "__ALLOWED__", "__RUNTIME__")
+        val runtimeOut = block(output, "__RUNTIME__", "__XML__")
         val xmlOut = block(output, "__XML__", "__DONE__")
 
         val iwSsid = Regex("(?m)^\\s*ssid\\s+(.+)$").find(iwOut)?.groupValues?.getOrNull(1)?.trim()
@@ -82,7 +303,11 @@ object HotspotConfigManager {
             if ("wifi_softap_mlo_supported" in featOut) add("MLO")
         }
 
-        if (ssid == null && xmlOut.isBlank() && features.isEmpty()) return@withContext null
+        val countryCode = Regex("=\\s*([A-Z0-9]{2})").find(countryOut)?.groupValues?.getOrNull(1).orEmpty()
+        val allowedFreqs = parseAllowedSapChannels(allowedOut)
+        val runtime = parseSoftApRuntimeInfo(runtimeOut, validIface)
+
+        if (ssid == null && xmlOut.isBlank() && features.isEmpty() && runtime.freqMhz == 0) return@withContext null
         HotspotInfo(
             ssid = ssid,
             bandLabel = bandLabel,
@@ -93,7 +318,95 @@ object HotspotConfigManager {
             apClientIsolation = apClientIsolation,
             wifi6Enabled = wifi6Enabled,
             supportedFeatures = features,
+            activeFreqMhz = runtime.freqMhz,
+            activeChannel = runtime.channel,
+            activeBandwidthLabel = runtime.bandwidthLabel,
+            wifiStandardLabel = runtime.wifiStandardLabel,
+            countryCode = countryCode,
+            allowedSapFreqs = allowedFreqs,
         )
+    }
+
+    suspend fun scanChannels(triggerFreshScan: Boolean = true): ChannelScanReport? = withContext(Dispatchers.IO) {
+        if (triggerFreshScan) {
+            runRootOutput("/system/bin/cmd wifi start-scan >/dev/null 2>&1 || true")
+            delay(1200L)
+        }
+        val output = runRootOutput(
+            """
+            echo __ALLOWED__
+            /system/bin/cmd wifi get-allowed-channel -b 7 2>/dev/null || true
+            echo __SCAN__
+            /system/bin/cmd wifi list-scan-results 2>/dev/null || true
+            echo __DONE__
+            """.trimIndent(),
+        ) ?: return@withContext null
+        val allowed = parseAllowedSapChannels(block(output, "__ALLOWED__", "__SCAN__"))
+        val scans = parseScanResults(block(output, "__SCAN__", "__DONE__"))
+        analyzeChannelScan(allowed, scans)
+    }
+
+    suspend fun setForcedBand(band: Int?): RateLimitResult = withContext(Dispatchers.IO) {
+        val cmd = if (band == null) {
+            "/system/bin/cmd wifi force-softap-band disabled"
+        } else {
+            if (band !in setOf(2, 5, 6)) return@withContext RateLimitResult(false, "Geçersiz bant seçimi (2, 5 veya 6).")
+            "/system/bin/cmd wifi force-softap-band enabled $band"
+        }
+        val out = runRootOutput("$cmd 2>&1 && echo __OK__")
+        if (out?.contains("__OK__") == true) {
+            val msg = if (band == null) {
+                "Bant zorlaması kaldırıldı (Otomatik). Değişiklik hotspot yeniden açıldığında geçerli olur."
+            } else {
+                "Hotspot bandı ${band} GHz olarak ayarlandı. Hotspot kapatılıp açıldığında geçerli olur."
+            }
+            RateLimitResult(true, msg)
+        } else {
+            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: "Bant ayarlanamadı.")
+        }
+    }
+
+    suspend fun setForcedChannel(freqMhz: Int?, bandwidthMhz: Int = 0): RateLimitResult = withContext(Dispatchers.IO) {
+        if (bandwidthMhz !in validBandwidths) {
+            return@withContext RateLimitResult(false, "Geçersiz kanal genişliği: $bandwidthMhz MHz")
+        }
+        val cmd = if (freqMhz == null) {
+            "/system/bin/cmd wifi force-softap-channel disabled"
+        } else {
+            if (freqMhz !in 2412..7115) {
+                return@withContext RateLimitResult(false, "Geçersiz frekans: $freqMhz MHz")
+            }
+            val bwArg = if (bandwidthMhz > 0) " -w $bandwidthMhz" else ""
+            "/system/bin/cmd wifi force-softap-channel enabled $freqMhz$bwArg"
+        }
+        val out = runRootOutput("$cmd 2>&1 && echo __OK__")
+        if (out?.contains("__OK__") == true) {
+            val msg = if (freqMhz == null) {
+                "Kanal zorlaması kaldırıldı (Otomatik). Değişiklik hotspot yeniden açıldığında geçerli olur."
+            } else {
+                val (ch, band) = freqToChannel(freqMhz)
+                val bwText = if (bandwidthMhz > 0) " · $bandwidthMhz MHz" else ""
+                "Kanal $ch ($freqMhz MHz, $band$bwText) zorlandı. Hotspot kapatılıp açıldığında geçerli olur."
+            }
+            RateLimitResult(true, msg)
+        } else {
+            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: "Kanal ayarlanamadı.")
+        }
+    }
+
+    suspend fun kickClientL2(interfaceName: String?, macAddress: String): RateLimitResult = withContext(Dispatchers.IO) {
+        val iface = interfaceName?.trim()?.takeIf { validIfaceRegex.matches(it) }
+            ?: return@withContext RateLimitResult(false, "Aktif hotspot arayüzü bulunamadı.")
+        val mac = macAddress.lowercase().trim()
+        if (!macRegex.matches(mac)) {
+            return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        }
+        val out = runRootOutput("/system/bin/iw dev '$iface' station del '$mac' subtype 0xC reason-code 3 2>&1 && echo __OK__")
+        if (out?.contains("__OK__") == true) {
+            RateLimitResult(true, "$mac cihazının Wi-Fi bağlantısı kesildi (L2 Deauth).")
+        } else {
+            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: "İstemci çıkarılamadı.")
+        }
     }
 
     fun openSystemHotspotSettings(context: Context): Boolean {
@@ -120,7 +433,7 @@ object HotspotConfigManager {
 
     private fun runRootOutput(script: String): String? = try {
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
-        if (!process.waitFor(8, TimeUnit.SECONDS)) {
+        if (!process.waitFor(10, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             null
         } else {

@@ -698,6 +698,51 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		})
 	})
 
+	mux.HandleFunc("/api/clients/kick", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			MAC       string `json:"mac"`
+			Interface string `json:"interface"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		iface := strings.TrimSpace(body.Interface)
+		if iface == "" {
+			iface, _ = engine.discoverHotspotState(r.Context())
+		}
+		if err := engine.kickClientL2(r.Context(), iface, body.MAC); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth)."})
+	})
+
+	mux.HandleFunc("/api/softap/scan", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		resp := engine.scanSoftAPChannels(r.Context())
+		if !resp.OK {
+			writeAPIJSON(w, http.StatusInternalServerError, resp)
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, resp)
+	})
+
 	return mux
 }
 

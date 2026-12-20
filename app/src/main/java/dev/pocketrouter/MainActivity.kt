@@ -820,6 +820,16 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = false
                     }
                 },
+                onKickClient = { client ->
+                    val interfaceName = scanResult?.hotspotInterfaceName
+                    if (!isApplyingRateLimit && interfaceName != null) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = HotspotConfigManager.kickClientL2(interfaceName, client.mac)
+                        showFeedback(result.message, isError = !result.success)
+                        logAction("Wi-Fi'dan at (L2)", client.displayName ?: client.mac, result.success)
+                        isApplyingRateLimit = false
+                    }
+                },
                 onSetTimedBlock = { client, blockUntilEpoch, tcPreference ->
                     val interfaceName = scanResult?.hotspotInterfaceName
                     if (!isApplyingRateLimit && interfaceName != null) scope.launch {

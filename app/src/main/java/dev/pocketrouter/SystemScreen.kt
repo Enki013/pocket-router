@@ -653,7 +653,12 @@ private fun SystemMainContent(
         )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Hotspot ağ ayarları")
-        HotspotConfigSection(hotspotInfo = hotspotInfo, onOpenSettings = onOpenHotspotSettings)
+        HotspotConfigSection(
+            hotspotInfo = hotspotInfo,
+            onOpenSettings = onOpenHotspotSettings,
+            onFeedback = onFeedback,
+            onLogAction = onLogAction,
+        )
         Spacer(Modifier.height(18.dp))
         SectionLabel("WAN internet kaynağı")
         WanPolicySection(
