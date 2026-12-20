@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,6 +22,7 @@ enum class ClientTtlMode(val key: String, val label: String) {
     }
 }
 
+@Immutable
 data class ClientTtlOverride(
     val macAddress: String,
     val ipv4Mode: ClientTtlMode = ClientTtlMode.INHERIT,
@@ -32,6 +34,7 @@ data class ClientTtlOverride(
         get() = ipv4Mode == ClientTtlMode.INHERIT && ipv6Mode == ClientTtlMode.INHERIT
 }
 
+@Immutable
 data class TtlCapabilities(
     val ipv4Backend: TtlBackend,
     val ipv4Reason: String,
@@ -48,6 +51,7 @@ data class TtlCapabilities(
     val ipv6Supported: Boolean get() = ipv6Backend != TtlBackend.UNSUPPORTED
 }
 
+@Immutable
 data class TtlState(
     val ipv4Enabled: Boolean = false,
     val ipv4Ttl: Int = 65,

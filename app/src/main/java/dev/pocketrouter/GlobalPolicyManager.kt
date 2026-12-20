@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -16,6 +17,7 @@ object GlobalPolicyManager {
     private const val MIN_QUOTA_BYTES = 1_048_576L
     private const val MAX_QUOTA_BYTES = 1_073_741_824_000L
 
+    @Immutable
     data class State(
         val enabled: Boolean = false,
         val quotaBytes: Long = 0L,

@@ -1,15 +1,18 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+@Immutable
 data class NetworkInterfaceInfo(
     val name: String,
     val addresses: List<String>,
 )
 
+@Immutable
 data class NetworkNeighbor(
     val address: String,
     val mac: String?,
@@ -17,6 +20,7 @@ data class NetworkNeighbor(
     val state: String,
 )
 
+@Immutable
 data class HotspotClient(
     val address: String,
     val mac: String,
@@ -31,6 +35,7 @@ data class HotspotClient(
         get() = customName?.takeIf(String::isNotBlank) ?: name?.takeIf(String::isNotBlank)
 }
 
+@Immutable
 data class CoreModuleStatus(
     val rootManager: String,
     val installed: Boolean,
@@ -44,6 +49,7 @@ data class CoreModuleStatus(
     val errBytes: Long = 0L,
 )
 
+@Immutable
 data class RootScanResult(
     val rootGranted: Boolean,
     val tools: Map<String, String>,

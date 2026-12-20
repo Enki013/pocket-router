@@ -1,0 +1,511 @@
+package dev.pocketrouter
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun GlobalQuotaSection(
+    globalPolicy: GlobalPolicyManager.State?,
+    isApplying: Boolean,
+    telemetry: LiveTelemetryState,
+    deviceNames: Map<String, String>,
+    usageHistory: UsageHistory.Snapshot,
+    onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
+    onExportCsv: () -> Unit,
+) {
+    // Taslaklar yalnızca kayıtlı ayar değişince sıfırlanır; her taramada
+    // gelen kullanım değeri düzenlemeyi bozmaz.
+    val policyKey = globalPolicy?.copy(usedBytes = 0L, periodKey = "", exhausted = false, lastEvaluatedAtMillis = 0L)
+    var enabled by remember(policyKey) { mutableStateOf(globalPolicy?.enabled == true) }
+    var quotaText by remember(policyKey) {
+        mutableStateOf(if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20")
+    }
+    var period by remember(policyKey) { mutableStateOf(globalPolicy?.period ?: QuotaPeriod.MONTHLY) }
+    var action by remember(policyKey) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
+    var startText by remember(policyKey) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
+    var endText by remember(policyKey) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
+    var downMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.downMbps ?: 0) > 0) globalPolicy!!.downMbps.toString() else "0") }
+    var upMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.upMbps ?: 0) > 0) globalPolicy!!.upMbps.toString() else "0") }
+    var throttleText by remember(policyKey) { mutableStateOf((globalPolicy?.throttleMbps ?: 1).toString()) }
+
+    val quotaBytes = parseGigabytes(quotaText)
+    val parsedDownMbps = downMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
+    val parsedUpMbps = upMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
+    val parsedThrottleMbps = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val used = globalPolicy?.usedBytes ?: 0L
+    val limit = globalPolicy?.quotaBytes ?: 0L
+    val progress = if (limit > 0L) (used.toDouble() / limit).coerceIn(0.0, 1.0).toFloat() else 0f
+
+    Card(
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
+            Text(
+                "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = downMbpsText,
+                    onValueChange = { downMbpsText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam indirme") },
+                    suffix = { Text("Mbit/s") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = upMbpsText,
+                    onValueChange = { upMbpsText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam yükleme") },
+                    suffix = { Text("Mbit/s") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ortak kota", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Hotspot ağındaki tüm cihazların toplam kullanımı. Cihaz başına hız sınırları ayrıca korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it })
+            }
+            if (globalPolicy?.quotaConfigured == true) {
+                val animatedGlobalQuotaProgress by animateFloatAsState(
+                    targetValue = progress,
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    label = "global_quota_progress",
+                )
+                LinearWavyProgressIndicator(
+                    progress = { animatedGlobalQuotaProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "${formatBytes(used)} / ${formatBytes(limit)} · ${progress.formatPercent()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Dönem: ${globalPolicy.periodKey.takeIf(String::isNotBlank) ?: "—"} · " +
+                        if (globalPolicy.exhausted) {
+                            when (globalPolicy.action) {
+                                QuotaAction.BLOCK -> "Kota doldu"
+                                QuotaAction.THROTTLE -> "Kota doldu · ${globalPolicy.throttleMbps} Mbit/s"
+                                QuotaAction.WARN -> "Kota aşıldı (uyarı)"
+                            }
+                        } else "Kota açık",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+            }
+            ExpressiveExpandable(visible = enabled) {
+                OutlinedTextField(
+                    value = quotaText,
+                    onValueChange = { quotaText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
+                    label = { Text("Toplam kota (GB)") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5L, 20L, 50L, 100L).forEach { preset ->
+                        FilterChip(
+                            selected = quotaBytes == preset * 1_073_741_824L,
+                            onClick = { quotaText = preset.toString() },
+                            label = { Text("$preset GB") },
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuotaPeriod.entries.forEach { option ->
+                        FilterChip(
+                            selected = period == option,
+                            onClick = { period = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                ExpressiveExpandable(visible = period == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = startText,
+                            onValueChange = { startText = it.take(10) },
+                            label = { Text("Başlangıç (YYYY-AA-GG)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = endText,
+                            onValueChange = { endText = it.take(10) },
+                            label = { Text("Bitiş") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    QuotaAction.entries.forEach { option ->
+                        FilterChip(
+                            selected = action == option,
+                            onClick = { action = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                ExpressiveExpandable(visible = action == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = throttleText,
+                            onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Kota sonrası hız") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        listOf(1, 2, 5).forEach { preset ->
+                            FilterChip(selected = parsedThrottleMbps == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
+                        }
+                    }
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        quotaBytes ?: 0L,
+                        period,
+                        action,
+                        startText.takeIf(String::isNotBlank),
+                        endText.takeIf(String::isNotBlank),
+                        enabled,
+                        parsedDownMbps ?: 0,
+                        parsedUpMbps ?: 0,
+                        parsedThrottleMbps ?: 1,
+                    )
+                },
+                enabled = !isApplying && parsedDownMbps != null && parsedUpMbps != null &&
+                    (!enabled || quotaBytes != null) &&
+                    (!enabled || action != QuotaAction.THROTTLE || parsedThrottleMbps != null) &&
+                    (period != QuotaPeriod.CUSTOM || !enabled || (startText.length == 10 && endText.length == 10)),
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(if (isApplying) "Uygulanıyor…" else "Ortak politikayı kaydet")
+            }
+            ClientUsageBreakdown(telemetry = telemetry, deviceNames = deviceNames)
+            if (usageHistory.hasData) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmallEmphasized)
+                Text(
+                    "Son 24 saat (saatlik) ve son 30 gün (günlük) trafik dökümü.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                UsageHistoryChart(usageHistory)
+                TextButton(onClick = onExportCsv) { Text("CSV olarak dışa aktar") }
+            } else {
+                Text(
+                    "Kullanım geçmişi için henüz veri yok. Daemon trafik ölçtükçe burada birikir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
+    val hapticFeedback = LocalHapticFeedback.current
+    var dailyMode by remember { mutableStateOf(false) }
+    val buckets = if (dailyMode) usageHistory.daily.takeLast(30) else usageHistory.hourly.takeLast(24)
+    var selectedKey by remember(dailyMode) { mutableStateOf<String?>(null) }
+    var isPressing by remember(dailyMode) { mutableStateOf(false) }
+    val selectedBucket = buckets.firstOrNull { it.key == selectedKey } ?: buckets.lastOrNull()
+    val maxValue = (buckets.maxOfOrNull { it.totalBytes } ?: 1L).coerceAtLeast(1L)
+    val totalDownload = buckets.sumOf { it.downloadBytes }
+    val totalUpload = buckets.sumOf { it.uploadBytes }
+    val peakBucket = buckets.maxByOrNull { it.totalBytes }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ConnectedChoiceButtonGroup(
+            options = listOf(false, true),
+            selected = dailyMode,
+            label = { if (it) "Günlük (30 gün)" else "Saatlik (24 sa)" },
+            onSelect = { dailyMode = it },
+        )
+        if (buckets.isEmpty()) {
+            Text(
+                if (dailyMode) "Günlük kullanım verisi henüz oluşmadı." else "Saatlik kullanım verisi henüz oluşmadı.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Dönem toplamı", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${formatBytes(totalDownload)} ↓ · ${formatBytes(totalUpload)} ↑",
+                                style = MaterialTheme.typography.bodySmallEmphasized,
+                            )
+                        }
+                        if (peakBucket != null) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Zirve: ${peakBucket.key}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    formatBytes(peakBucket.totalBytes),
+                                    style = MaterialTheme.typography.bodySmallEmphasized,
+                                )
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(92.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(buckets) {
+                                    var lastSelectedKey: String? = null
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { offset ->
+                                            isPressing = true
+                                            val index = (offset.x / size.width * buckets.size).toInt()
+                                                .coerceIn(0, buckets.lastIndex)
+                                            val nextKey = buckets[index].key
+                                            lastSelectedKey = nextKey
+                                            selectedKey = nextKey
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, _ ->
+                                            val index = (change.position.x / size.width * buckets.size).toInt()
+                                                .coerceIn(0, buckets.lastIndex)
+                                            val nextKey = buckets[index].key
+                                            if (nextKey != lastSelectedKey) {
+                                                lastSelectedKey = nextKey
+                                                selectedKey = nextKey
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            }
+                                        },
+                                        onDragEnd = { isPressing = false },
+                                        onDragCancel = { isPressing = false },
+                                    )
+                                },
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            buckets.forEach { bucket ->
+                            val isSelected = isPressing && bucket.key == selectedBucket?.key
+                            val totalFraction = (bucket.totalBytes.toFloat() / maxValue).coerceIn(0f, 1f)
+                            val downRatio = if (bucket.totalBytes > 0L) {
+                                (bucket.downloadBytes.toFloat() / bucket.totalBytes).coerceIn(0f, 1f)
+                            } else 1f
+                            val barHeight = (88f * totalFraction).coerceAtLeast(if (bucket.totalBytes > 0L) 6f else 2f).dp
+                            val targetUpHeight = if (bucket.uploadBytes > 0L) barHeight * (1f - downRatio) else 0.dp
+                            val targetDownHeight = (barHeight * downRatio).coerceAtLeast(2.dp)
+                            val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.Dp>()
+                            val animatedUpHeight by animateDpAsState(
+                                targetValue = targetUpHeight,
+                                animationSpec = spatialSpec,
+                                label = "chart_bar_up_${bucket.key}",
+                            )
+                            val animatedDownHeight by animateDpAsState(
+                                targetValue = targetDownHeight,
+                                animationSpec = spatialSpec,
+                                label = "chart_bar_down_${bucket.key}",
+                            )
+                            val slotHighlight by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                label = "chart_slot_highlight_${bucket.key}",
+                            )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(
+                                            slotHighlight,
+                                            RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
+                                        )
+                                        .clickable { selectedKey = bucket.key },
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 0.5.dp),
+                                        verticalArrangement = Arrangement.Bottom,
+                                    ) {
+                                        if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(animatedUpHeight)
+                                                    .background(
+                                                        MaterialTheme.colorScheme.tertiary,
+                                                        RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                    ),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(animatedDownHeight)
+                                                .background(
+                                                    MaterialTheme.colorScheme.primary,
+                                                    if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) RoundedCornerShape(0.dp)
+                                                    else RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (isPressing && selectedBucket != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
+                            ) {
+                                Text(
+                                    "${selectedBucket.key} · ↓ ${formatBytes(selectedBucket.downloadBytes)} ↑ ${formatBytes(selectedBucket.uploadBytes)}",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(buckets.first().key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                                Text("İndirme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(2.dp)))
+                                Text("Yükleme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(buckets.last().key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (selectedBucket != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmallEmphasized)
+                        Text(
+                            "${formatBytes(selectedBucket.totalBytes)} (↓ ${formatBytes(selectedBucket.downloadBytes)} · ↑ ${formatBytes(selectedBucket.uploadBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClientUsageBreakdown(
+    telemetry: LiveTelemetryState,
+    deviceNames: Map<String, String>,
+) {
+    val policyStates = telemetry.policyStates
+    val knownClients = remember(policyStates) {
+        policyStates.values
+            .filter { it.lifetimeUsedBytes > 0L }
+            .sortedByDescending { it.lifetimeUsedBytes }
+            .take(5)
+    }
+    if (knownClients.isEmpty()) return
+    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("Cihaz başına kullanım", style = MaterialTheme.typography.titleSmallEmphasized)
+    knownClients.forEach { state ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                state.macAddress?.let { deviceNames[it.lowercase()] } ?: state.macAddress ?: state.address,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${formatBytes(state.downloadedBytes)} ↓ · ${formatBytes(state.uploadedBytes)} ↑",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

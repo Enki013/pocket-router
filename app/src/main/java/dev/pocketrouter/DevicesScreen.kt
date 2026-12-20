@@ -1,0 +1,1629 @@
+package dev.pocketrouter
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DevicesScreen(
+    selectedClient: HotspotClient?,
+    onOpenClient: (HotspotClient) -> Unit,
+    onCloseClient: () -> Unit,
+    hotspotClients: List<HotspotClient>,
+    scanDone: Boolean,
+    isRefreshing: Boolean,
+    onRefreshDevices: () -> Unit,
+    listState: LazyListState,
+    hotspotInterfaceName: String?,
+    rateLimits: Map<String, RateLimitConfig>,
+    telemetry: LiveTelemetryState,
+    ttlState: TtlState?,
+    isReadingUsage: Boolean,
+    onRefreshUsage: (RateLimitConfig?) -> Unit,
+    isApplyingRateLimit: Boolean,
+    onApplyRateLimit: (RateLimitConfig) -> Unit,
+    onRemoveRateLimit: (RateLimitConfig) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?, Int) -> Unit,
+    onRemoveQuota: (String, String, Int) -> Unit,
+    onResetQuotaPeriod: (String, String, String, Int) -> Unit,
+    onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
+    onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
+    onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+    onSaveClientTtl: (ClientTtlOverride) -> Unit,
+    isApplyingTtl: Boolean,
+    onSaveDeviceName: (String, String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motionScheme = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = selectedClient,
+        modifier = modifier.fillMaxSize(),
+        contentKey = { it?.mac },
+        transitionSpec = {
+            val spatialSpec = motionScheme.defaultSpatialSpec<IntOffset>()
+            val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
+            val isForward = targetState != null
+            val enterSlide = slideInHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) fullWidth / 2 else -fullWidth / 4
+            }
+            val exitSlide = slideOutHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                if (isForward) -fullWidth / 4 else fullWidth / 2
+            }
+            (enterSlide + fadeIn(animationSpec = effectsSpec)) togetherWith
+                    (exitSlide + fadeOut(animationSpec = effectsSpec)) using null
+        },
+        label = "device_detail_transition",
+    ) { client ->
+        if (client != null) {
+            ClientSettingsScreen(
+                client = client,
+                hotspotInterfaceName = hotspotInterfaceName,
+                rateLimits = rateLimits,
+                telemetry = telemetry,
+                ttlState = ttlState,
+                isReadingUsage = isReadingUsage,
+                onRefreshUsage = onRefreshUsage,
+                isApplyingRateLimit = isApplyingRateLimit,
+                onApplyRateLimit = onApplyRateLimit,
+                onRemoveRateLimit = onRemoveRateLimit,
+                onSetQuota = onSetQuota,
+                onRemoveQuota = onRemoveQuota,
+                onResetQuotaPeriod = onResetQuotaPeriod,
+                onToggleBlock = onToggleBlock,
+                onSetTimedBlock = onSetTimedBlock,
+                onSaveClientRules = onSaveClientRules,
+                networkState = networkState,
+                isApplyingNetwork = isApplyingNetwork,
+                onSaveClientDns = onSaveClientDns,
+                onSaveClientQos = onSaveClientQos,
+                onSaveClientVpn = onSaveClientVpn,
+                onSaveClientTtl = onSaveClientTtl,
+                isApplyingTtl = isApplyingTtl,
+                onSaveDeviceName = onSaveDeviceName,
+                onBack = onCloseClient,
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            )
+        } else {
+            val (onlineClients, offlineClients) = remember(hotspotClients) {
+                hotspotClients.partition { it.isPresenceKnown && it.isOnline }
+            }
+            val onlineClientCount = onlineClients.size
+            val offlineClientCount = offlineClients.size
+            val refreshState = rememberPullToRefreshState()
+            val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+            val pullToRefreshEnabled by remember(scrollBehavior) {
+                derivedStateOf { scrollBehavior.state.collapsedFraction == 0f }
+            }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+            ) {
+                MediumFlexibleTopAppBar(
+                    title = { Text("Cihazlar") },
+                    subtitle = {
+                        Text(
+                            if (scanDone) "$onlineClientCount cihaz bağlı · $offlineClientCount çevrimdışı"
+                            else "Android hotspot istemcileri",
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = onRefreshDevices, enabled = !isRefreshing) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Cihaz listesini yenile")
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                )
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = onRefreshDevices,
+                    state = refreshState,
+                    enabled = pullToRefreshEnabled,
+                    modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+                    indicator = {
+                        PullToRefreshDefaults.LoadingIndicator(
+                            state = refreshState,
+                            isRefreshing = isRefreshing,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    },
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().pullToRefreshContentOffset(refreshState),
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+                    ) {
+                        if (!scanDone || hotspotClients.isEmpty()) {
+                            item(key = "devices_empty_state", contentType = "empty_state") {
+                                EmptyState(
+                                    icon = Icons.Outlined.Devices,
+                                    title = if (scanDone) "Bağlı cihaz bulunmadı" else "Önce sistem taraması yap",
+                                    body = "Bu listeyi aşağı çekerek hotspot istemcilerini tara.",
+                                )
+                            }
+                        } else {
+                            if (onlineClients.isNotEmpty()) {
+                                item(key = "online_devices_header", contentType = "section_header") {
+                                    DeviceSectionHeader(
+                                        title = "Bağlı cihazlar",
+                                        count = "${onlineClients.size} aktif",
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = onlineClients,
+                                    key = { _, it -> "online-${it.address}-${it.mac}" },
+                                    contentType = { _, _ -> "device_row" },
+                                ) { index, client ->
+                                    DeviceListItem(
+                                        client = client,
+                                        index = index,
+                                        count = onlineClients.size,
+                                        telemetry = telemetry,
+                                        isApplyingRateLimit = isApplyingRateLimit,
+                                        onOpenClient = onOpenClient,
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                            }
+
+                            if (offlineClients.isNotEmpty()) {
+                                item(key = "offline_devices_header", contentType = "section_header") {
+                                    DeviceSectionHeader(
+                                        title = "Son görülen cihazlar",
+                                        count = "${offlineClients.size} cihaz",
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = offlineClients,
+                                    key = { _, it -> "offline-${it.address}-${it.mac}" },
+                                    contentType = { _, _ -> "device_row" },
+                                ) { index, client ->
+                                    DeviceListItem(
+                                        client = client,
+                                        index = index,
+                                        count = offlineClients.size,
+                                        telemetry = telemetry,
+                                        isApplyingRateLimit = isApplyingRateLimit,
+                                        onOpenClient = onOpenClient,
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DeviceListItem(
+    client: HotspotClient,
+    index: Int,
+    count: Int,
+    telemetry: LiveTelemetryState,
+    isApplyingRateLimit: Boolean,
+    onOpenClient: (HotspotClient) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val mac = client.mac.lowercase()
+    val clientPolicy = telemetry.policyStates[mac]
+    val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
+    val clientRate = telemetry.liveClientRates[mac]
+    val isManuallyBlocked = clientPolicy?.blocked == true
+    val isTimedBlocked = clientPolicy?.isTimedBlocked == true
+    val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block"
+    val isQuotaThrottled = clientPolicy?.activeReason == "quota_throttle"
+    val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle"
+    val isAlertState = isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true
+    val statusLabel = when {
+        !client.isPresenceKnown -> "Durum bilinmiyor"
+        !client.isOnline -> "Çevrimdışı"
+        isManuallyBlocked -> "Engelli"
+        isTimedBlocked -> "Süreli engelli"
+        isScheduleBlocked -> "Zaman engeli"
+        isQuotaThrottled -> "Hız düşürüldü"
+        isScheduleThrottled -> "Planlı hız"
+        clientQuota?.exhausted == true -> when (clientQuota.quotaAction) {
+            QuotaAction.BLOCK -> "Kota doldu"
+            QuotaAction.THROTTLE -> "Hız düşürüldü"
+            QuotaAction.WARN -> "Kota aşıldı"
+        }
+        else -> "Bağlı"
+    }
+    val statusColor = when {
+        isAlertState -> MaterialTheme.colorScheme.error
+        isScheduleThrottled -> MaterialTheme.colorScheme.tertiary
+        !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val avatarContainerColor = when {
+        isAlertState -> MaterialTheme.colorScheme.errorContainer
+        client.isPresenceKnown && client.isOnline -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val avatarIconColor = when {
+        isAlertState -> MaterialTheme.colorScheme.onErrorContainer
+        client.isPresenceKnown && client.isOnline -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val timeFormatter = remember { java.text.SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance() }
+    val timedUntilText = if (isTimedBlocked) {
+        timeFormatter.format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
+    } else null
+    val accessSummary = when {
+        !client.isPresenceKnown -> "Bağlantı durumu yenilenemedi"
+        !client.isOnline -> "Çevrimdışı · politika yeniden bağlanınca uygulanır"
+        isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
+        isTimedBlocked -> "Süreli engelli · $timedUntilText saatine kadar"
+        isScheduleBlocked -> "Zaman planı nedeniyle engelli"
+        isQuotaThrottled -> "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
+        isScheduleThrottled -> "Zaman planı · ${clientPolicy.effectiveDownMbps} Mbit/s"
+        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
+        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu · hız düşürüldü"
+        clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
+        else -> "İnternet erişimi açık"
+    }
+
+    SegmentedListItem(
+        onClick = { onOpenClient(client) },
+        modifier = modifier,
+        enabled = !isApplyingRateLimit,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        leadingContent = {
+            Surface(shape = CircleShape, color = avatarContainerColor) {
+                Icon(
+                    Icons.Outlined.Devices,
+                    contentDescription = null,
+                    modifier = Modifier.padding(10.dp).size(22.dp),
+                    tint = avatarIconColor,
+                )
+            }
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (client.isPresenceKnown && !client.isOnline) {
+                    Text(
+                        "Son görülme: ${client.lastSeenAtMillis?.let { dateTimeFormatter.format(java.util.Date(it)) } ?: "bilinmiyor"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (statusLabel != "Bağlı") {
+                        Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                    }
+                }
+                if (client.isPresenceKnown && client.isOnline) {
+                    Text(
+                        "${client.address} · ${client.mac}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (clientRate != null) {
+                        val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
+                        Text(
+                            "↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || isScheduleThrottled || clientQuota?.exhausted == true) {
+                    Text(
+                        accessSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (clientPolicy != null && clientPolicy.applyStatus != "applied") {
+                    val applyLabel = when (clientPolicy.applyStatus) {
+                        "syncing" -> "Kurallar uygulanıyor"
+                        "waiting" -> "Hotspot bekleniyor"
+                        "failed" -> "Kurallar uygulanamadı"
+                        "disabled" -> "Politika kapalı"
+                        else -> "Uygulama durumu bekleniyor"
+                    }
+                    Text(
+                        clientPolicy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (clientPolicy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    contentDescription = "Cihaz ayrıntılarını aç",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    ) {
+        Text(
+            client.displayName ?: client.address,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DeviceSectionHeader(title: String, count: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
+        Spacer(Modifier.weight(1f))
+        Text(
+            count,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientSettingsScreen(
+    client: HotspotClient,
+    hotspotInterfaceName: String?,
+    rateLimits: Map<String, RateLimitConfig>,
+    telemetry: LiveTelemetryState,
+    ttlState: TtlState?,
+    isReadingUsage: Boolean,
+    onRefreshUsage: (RateLimitConfig?) -> Unit,
+    isApplyingRateLimit: Boolean,
+    onApplyRateLimit: (RateLimitConfig) -> Unit,
+    onRemoveRateLimit: (RateLimitConfig) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?, Int) -> Unit,
+    onRemoveQuota: (String, String, Int) -> Unit,
+    onResetQuotaPeriod: (String, String, String, Int) -> Unit,
+    onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
+    onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
+    onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+    onSaveClientTtl: (ClientTtlOverride) -> Unit,
+    isApplyingTtl: Boolean,
+    onSaveDeviceName: (String, String?) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isEditingDeviceName by remember(client.mac) { mutableStateOf(false) }
+    var isConfirmingPeriodReset by remember(client.mac) { mutableStateOf(false) }
+    var deviceNameDraft by remember(client.mac, client.customName, client.name) {
+        mutableStateOf(client.customName ?: client.name.orEmpty())
+    }
+    val mac = client.mac.lowercase()
+    val policyStates = telemetry.policyStates
+    val clientPolicy = policyStates[mac]
+    val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
+    val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
+    val clientTraffic = telemetry.trafficUsage[mac]
+    val clientRate = telemetry.liveClientRates[mac]
+    val usedTcPreferences = remember(rateLimits, policyStates) {
+        (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toSet()
+    }
+    val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
+    ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
+    val timeFormatter = remember { java.text.SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance() }
+    var downloadLimit by remember(client.mac, clientLimit?.downloadMbps) {
+        mutableStateOf(clientLimit?.downloadMbps?.toString() ?: "")
+    }
+    var uploadLimit by remember(client.mac, clientLimit?.uploadMbps) {
+        mutableStateOf(clientLimit?.uploadMbps?.toString() ?: "")
+    }
+    var quotaAmount by remember(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(
+            when {
+                clientQuota == null -> "10"
+                clientQuota.quotaBytes % 1_073_741_824L == 0L -> (clientQuota.quotaBytes / 1_073_741_824L).toString()
+                else -> (clientQuota.quotaBytes / 1_048_576L).toString()
+            },
+        )
+    }
+    var quotaUnit by remember(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(
+            if (clientQuota == null || clientQuota.quotaBytes % 1_073_741_824L == 0L) "GB" else "MB",
+        )
+    }
+    var quotaUnitMenuOpen by remember { mutableStateOf(false) }
+    var selectedPeriod by remember(client.mac, clientQuota?.quotaPeriod) {
+        mutableStateOf(clientQuota?.quotaPeriod ?: QuotaPeriod.DAILY)
+    }
+    var selectedAction by remember(client.mac, clientQuota?.quotaAction) {
+        mutableStateOf(clientQuota?.quotaAction ?: QuotaAction.BLOCK)
+    }
+    var quotaThrottleText by remember(client.mac, clientPolicy?.rules?.throttleMbps) {
+        mutableStateOf((clientPolicy?.rules?.throttleMbps ?: 1).toString())
+    }
+    val parsedQuotaThrottleMbps = quotaThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    var customStartDate by remember(client.mac, clientQuota?.customPeriodStartDate) {
+        mutableStateOf(clientQuota?.customPeriodStartDate ?: LocalDate.now().toString())
+    }
+    var customEndDate by remember(client.mac, clientQuota?.customPeriodEndDate) {
+        mutableStateOf(clientQuota?.customPeriodEndDate ?: LocalDate.now().toString())
+    }
+    var selectingCustomStartDate by remember { mutableStateOf(false) }
+    var selectingCustomEndDate by remember { mutableStateOf(false) }
+    val customStartDatePicker = rememberDatePickerState(initialSelectedDateMillis = customStartDate.toDatePickerMillis())
+    val customEndDatePicker = rememberDatePickerState(initialSelectedDateMillis = customEndDate.toDatePickerMillis())
+    val customDateRangeValid = runCatching {
+        !LocalDate.parse(customStartDate).isAfter(LocalDate.parse(customEndDate))
+    }.getOrDefault(false)
+    val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
+    val refreshState = rememberPullToRefreshState()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
+        TopAppBar(
+            title = { Text("Cihaz ayarları") },
+            navigationIcon = {
+                IconButton(onClick = onBack, enabled = !isApplyingRateLimit) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cihaz listesine dön")
+                }
+            },
+            actions = {
+                IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Kullanımı yenile")
+                }
+            },
+            scrollBehavior = scrollBehavior,
+        )
+        PullToRefreshBox(
+            isRefreshing = isReadingUsage,
+            onRefresh = { onRefreshUsage(clientLimit) },
+            state = refreshState,
+            modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+            indicator = {
+                PullToRefreshDefaults.LoadingIndicator(
+                    state = refreshState,
+                    isRefreshing = isReadingUsage,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            },
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .pullToRefreshContentOffset(refreshState)
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Card(
+                    shape = MaterialTheme.shapes.largeIncreased,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .12f)) {
+                            Icon(
+                                Icons.Outlined.Devices,
+                                contentDescription = null,
+                                modifier = Modifier.padding(12.dp).size(24.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Hotspot cihazı", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                client.displayName ?: client.address,
+                                style = MaterialTheme.typography.titleLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (client.displayName != null) {
+                                Text(client.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
+                            }
+                            Text(client.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f))
+                            Text(
+                                when {
+                                    !client.isPresenceKnown -> "Bağlantı durumu bilinmiyor"
+                                    !client.isOnline -> "Çevrimdışı · son görülme ${client.lastSeenAtMillis?.let { dateTimeFormatter.format(java.util.Date(it)) } ?: "bilinmiyor"}"
+                                    else -> "Şu an bağlı"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .8f),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                deviceNameDraft = client.customName ?: client.name.orEmpty()
+                                isEditingDeviceName = true
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = "Cihaz adını düzenle",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                val isManuallyBlocked = clientPolicy?.blocked == true
+                val isTimedBlocked = clientPolicy?.isTimedBlocked == true
+                val isBlockedAny = isManuallyBlocked || isTimedBlocked
+                val timedBlockUntilText = if (isTimedBlocked) {
+                    timeFormatter.format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
+                } else null
+                val accessEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+                val accessContainerColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_container_color",
+                )
+                val accessTitleColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_title_color",
+                )
+                val accessSubtitleColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_subtitle_color",
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = accessContainerColor,
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "İnternet erişimi",
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = accessTitleColor,
+                                )
+                                Text(
+                                    when {
+                                        !client.isPresenceKnown -> "Bağlantı durumu alınamadı"
+                                        !client.isOnline -> "Çevrimdışı — kural yeniden bağlanınca uygulanır"
+                                        isManuallyBlocked -> "Engellendi — IPv4 trafiği anında kesildi"
+                                        isTimedBlocked -> "Süreli engelli — $timedBlockUntilText saatine kadar"
+                                        clientPolicy?.activeReason == "schedule_block" -> "Zaman planı nedeniyle engelli"
+                                        clientPolicy?.activeReason == "quota_throttle" -> "Kota doldu — ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
+                                        clientPolicy?.activeReason == "schedule_throttle" -> "Zaman planı — ${clientPolicy.effectiveDownMbps} Mbit/s"
+                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için erişim durduruldu"
+                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu — hız düşürüldü"
+                                        clientQuota?.exhausted == true -> "Açık — kota aşıldı (uyarı modu)"
+                                        else -> "Açık — IPv4 trafiğine izin veriliyor"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accessSubtitleColor,
+                                )
+                            }
+                            InternetAccessSwitch(
+                                allowed = !isBlockedAny,
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                onAllowedChange = { allowed ->
+                                    onToggleBlock(client, !allowed, clientPreference)
+                                },
+                            )
+                        }
+                        ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
+                            Text(
+                                "Belirli süreli engelle",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isTimedBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val nowSec = System.currentTimeMillis() / 1000L
+                            val tomorrowStartSec = java.util.Calendar.getInstance().apply {
+                                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }.timeInMillis / 1000L
+                            val timedBlockOptions = buildList {
+                                add("15 dk" to nowSec + 15 * 60L)
+                                add("30 dk" to nowSec + 30 * 60L)
+                                add("1 saat" to nowSec + 60 * 60L)
+                                add("2 saat" to nowSec + 2 * 60 * 60L)
+                                add("Yarına kadar" to tomorrowStartSec)
+                                if (isTimedBlocked) add("Süreli engeli kaldır" to 0L)
+                            }
+                            ScrollableConnectedActionButtonGroup(
+                                options = timedBlockOptions,
+                                label = { it.first },
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                onClick = { onSetTimedBlock(client, it.second, clientPreference) },
+                            )
+                        }
+                    }
+                }
+
+                clientPolicy?.let { policy ->
+                    val applicationLabel = when (policy.applyStatus) {
+                        "applied" -> "Kurallar uygulandı"
+                        "syncing" -> "Kurallar uygulanıyor"
+                        "waiting" -> "Hotspot arayüzü bekleniyor"
+                        "failed" -> "Kurallar uygulanamadı"
+                        "disabled" -> "Politika kapalı"
+                        else -> "Uygulama durumu henüz raporlanmadı"
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("Kural durumu: $applicationLabel", style = MaterialTheme.typography.labelLarge)
+                            policy.applyLastError?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            policy.applyLastSyncAtMillis?.let { syncedAt ->
+                                Text(
+                                    "Son kontrol: ${java.text.DateFormat.getTimeInstance().format(java.util.Date(syncedAt))}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Hız sınırı", style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text("İndirme ve yüklemeyi ayarla", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (clientLimit != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (clientLimit != null) "Etkin" else "Kapalı",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (clientLimit != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = downloadLimit,
+                            onValueChange = { downloadLimit = it.filter(Char::isDigit).take(4) },
+                            label = { Text("İndirme") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = uploadLimit,
+                            onValueChange = { uploadLimit = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Yükleme") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text("Bir yönde 0 girerek yalnızca diğer yönü sınırla.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (hotspotInterfaceName != null) {
+                                    onApplyRateLimit(
+                                        RateLimitConfig(
+                                            interfaceName = hotspotInterfaceName,
+                                            address = client.address,
+                                            downloadMbps = downloadLimit.toInt(),
+                                            uploadMbps = uploadLimit.toInt(),
+                                            macAddress = client.mac,
+                                            tcPreference = clientPreference,
+                                        ),
+                                    )
+                                }
+                            },
+                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
+                                    downloadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
+                                    uploadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
+                                    (downloadLimit.toIntOrNull() ?: 0) + (uploadLimit.toIntOrNull() ?: 0) > 0,
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }
+                        if (clientLimit != null) {
+                            TextButton(onClick = { onRemoveRateLimit(clientLimit) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                        }
+                    }
+                    if (clientTraffic != null && clientLimit != null) {
+                        Text(
+                            "Düşen paket  ↓ ${clientTraffic.downloadDroppedPackets} · ↑ ${clientTraffic.uploadDroppedPackets}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Trafik kotası", style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text("Toplam indirme + yükleme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (clientQuota != null) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (clientQuota != null) "Etkin" else "Kapalı",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (clientQuota != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (clientPolicy != null) {
+                        val lifetimeUsed = clientPolicy.lifetimeUsedBytes
+                        val periodUsed = clientPolicy.periodUsedBytes
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (clientQuota != null) {
+                                    val periodDescription = if (clientQuota.quotaPeriod == QuotaPeriod.CUSTOM) {
+                                        val phaseLabel = when (clientQuota.periodKey.substringAfterLast(':')) {
+                                            "pending" -> "henüz başlamadı"
+                                            "expired" -> "süresi doldu"
+                                            else -> "aktif"
+                                        }
+                                        "${clientQuota.customPeriodStartDate ?: "?"} - ${clientQuota.customPeriodEndDate ?: "?"} · $phaseLabel"
+                                    } else clientQuota.periodKey
+                                    val periodLabel = "${clientQuota.quotaPeriod.label} kota ($periodDescription)"
+                                    Text(
+                                        "$periodLabel: ${formatBytes(periodUsed)} / ${formatBytes(clientQuota.quotaBytes)}${
+                                            if (clientQuota.exhausted) {
+                                                when (clientQuota.quotaAction) {
+                                                    QuotaAction.BLOCK -> " · doldu"
+                                                    QuotaAction.THROTTLE -> " · doldu (${clientQuota.rules.throttleMbps} Mbit/s)"
+                                                    QuotaAction.WARN -> " · aşıldı (uyarı)"
+                                                }
+                                            } else ""
+                                        }",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    val animatedClientQuotaProgress by animateFloatAsState(
+                                        targetValue = (periodUsed.toDouble() / clientQuota.quotaBytes).toFloat().coerceIn(0f, 1f),
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                        label = "client_quota_progress",
+                                    )
+                                    LinearWavyProgressIndicator(
+                                        progress = { animatedClientQuotaProgress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                                    )
+                                    Text(
+                                        "Kalan: ${formatBytes((clientQuota.quotaBytes - periodUsed).coerceAtLeast(0L))} · Eylem: ${clientQuota.quotaAction.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    "Toplam cihaz kullanımı: ${formatBytes(lifetimeUsed)}  (↓ ${formatBytes(clientPolicy.downloadedBytes)} · ↑ ${formatBytes(clientPolicy.uploadedBytes)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (clientRate != null) {
+                                    Text(
+                                        "Anlık hız  ↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Kota dönemi", style = MaterialTheme.typography.labelLarge)
+                        ConnectedChoiceButtonGroup(
+                            options = QuotaPeriod.entries,
+                            selected = selectedPeriod,
+                            label = { it.label },
+                            onSelect = { selectedPeriod = it },
+                            scrollable = true,
+                        )
+                    }
+                    ExpressiveExpandable(visible = selectedPeriod == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { selectingCustomStartDate = true },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Başlangıç\n$customStartDate") }
+                            FilledTonalButton(
+                                onClick = { selectingCustomEndDate = true },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Bitiş\n$customEndDate") }
+                        }
+                        if (!customDateRangeValid) {
+                            Text("Bitiş tarihi başlangıç tarihinden önce olamaz.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Kota dolunca eylem", style = MaterialTheme.typography.labelLarge)
+                        ConnectedChoiceButtonGroup(
+                            options = QuotaAction.entries,
+                            selected = selectedAction,
+                            label = { it.label },
+                            onSelect = { selectedAction = it },
+                            scrollable = true,
+                        )
+                        ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = quotaThrottleText,
+                                    onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
+                                    label = { Text("Kota sonrası hız") },
+                                    suffix = { Text("Mbit/s") },
+                                    singleLine = true,
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                listOf(1, 2, 5).forEach { preset ->
+                                    FilterChip(
+                                        selected = parsedQuotaThrottleMbps == preset,
+                                        onClick = { quotaThrottleText = preset.toString() },
+                                        label = { Text("$preset") },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = quotaAmount,
+                            onValueChange = { quotaAmount = it.filter(Char::isDigit).take(9) },
+                            label = { Text("Kota miktarı") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            FilledTonalButton(onClick = { quotaUnitMenuOpen = true }, shapes = ButtonDefaults.shapes()) { Text(quotaUnit) }
+                            DropdownMenu(expanded = quotaUnitMenuOpen, onDismissRequest = { quotaUnitMenuOpen = false }) {
+                                listOf("MB", "GB").forEach { unit ->
+                                    DropdownMenuItem(
+                                        text = { Text(unit) },
+                                        onClick = { quotaUnit = unit; quotaUnitMenuOpen = false },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Kota yalnızca IPv4 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                requestedQuotaBytes?.let { bytes ->
+                                    hotspotInterfaceName?.let { iface ->
+                                        onSetQuota(
+                                            iface,
+                                            client.address,
+                                            client.mac,
+                                            bytes,
+                                            clientPreference,
+                                            selectedPeriod,
+                                            selectedAction,
+                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
+                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
+                                            parsedQuotaThrottleMbps ?: 1,
+                                        )
+                                    }
+                                }
+                            },
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
+                                    (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
+                                    (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
+                        if (clientQuota != null) {
+                            TextButton(onClick = { isConfirmingPeriodReset = true }, enabled = !isApplyingRateLimit && hotspotInterfaceName != null) {
+                                Text("Sıfırla")
+                            }
+                            TextButton(onClick = { onRemoveQuota(client.mac, client.address, clientPreference) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                        }
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientScheduleSection(
+                    client = client,
+                    currentRules = clientPolicy?.rules ?: ClientRules(),
+                    isApplying = isApplyingRateLimit,
+                    enabled = hotspotInterfaceName != null,
+                    onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientDnsSection(
+                    client = client,
+                    currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
+                    defaultDnsEnabled = networkState?.dns?.enabled == true,
+                    defaultDnsServer = networkState?.dns?.server.orEmpty(),
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientDns,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientQosSection(
+                    mac = mac,
+                    currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientQos,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientVpnSection(
+                    mac = mac,
+                    currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientVpn,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
+                val ttlCaps = ttlState?.capabilities
+                var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
+                var v4TtlText by remember(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
+                var v6HlMode by remember(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
+                var v6HlText by remember(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
+                val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
+                val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Cihaz TTL & Hop-Limit", style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text(
+                                if (!currentTtlOverride.isDefault) "Bu cihaza özel kural etkin"
+                                else if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) "Genel hotspot TTL kuralı uygulanıyor"
+                                else "Genel ayar ile yönetiliyor (kapalı)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (!currentTtlOverride.isDefault) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                if (!currentTtlOverride.isDefault) "Özel" else "Genel",
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (!currentTtlOverride.isDefault) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Text("IPv4 TTL (${ttlCaps?.ipv4Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
+                    ConnectedChoiceButtonGroup(
+                        options = ClientTtlMode.entries,
+                        selected = v4TtlMode,
+                        label = { it.label },
+                        enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv4Supported == true) },
+                        onSelect = { v4TtlMode = it },
+                    )
+                    ExpressiveExpandable(visible = v4TtlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
+                                FilterChip(
+                                    selected = parsedClientV4Ttl == preset,
+                                    onClick = { v4TtlText = preset.toString() },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = v4TtlText,
+                            onValueChange = { v4TtlText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Özel IPv4 TTL (1–255)") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Text("IPv6 Hop-Limit (${ttlCaps?.ipv6Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
+                    ConnectedChoiceButtonGroup(
+                        options = ClientTtlMode.entries,
+                        selected = v6HlMode,
+                        label = { it.label },
+                        enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv6Supported == true) },
+                        onSelect = { v6HlMode = it },
+                    )
+                    ExpressiveExpandable(visible = v6HlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
+                                FilterChip(
+                                    selected = parsedClientV6Hl == preset,
+                                    onClick = { v6HlText = preset.toString() },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = v6HlText,
+                            onValueChange = { v6HlText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Özel IPv6 Hop-Limit (1–255)") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = {
+                                onSaveClientTtl(
+                                    ClientTtlOverride(
+                                        macAddress = mac,
+                                        ipv4Mode = v4TtlMode,
+                                        ipv4Ttl = parsedClientV4Ttl ?: currentTtlOverride.ipv4Ttl,
+                                        ipv6Mode = v6HlMode,
+                                        ipv6HopLimit = parsedClientV6Hl ?: currentTtlOverride.ipv6HopLimit,
+                                    ),
+                                )
+                            },
+                            enabled = !isApplyingTtl && hotspotInterfaceName != null &&
+                                    (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
+                                    (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isApplyingTtl) "Kaydediliyor…" else "Cihaz TTL'ini kaydet") }
+                        if (!currentTtlOverride.isDefault) {
+                            TextButton(
+                                onClick = {
+                                    v4TtlMode = ClientTtlMode.INHERIT
+                                    v6HlMode = ClientTtlMode.INHERIT
+                                    onSaveClientTtl(ClientTtlOverride(mac))
+                                },
+                                enabled = !isApplyingTtl,
+                            ) { Text("Genel'e dön") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+    if (isConfirmingPeriodReset && hotspotInterfaceName != null) {
+        AlertDialog(
+            onDismissRequest = { isConfirmingPeriodReset = false },
+            title = { Text("Dönem kotasını sıfırla") },
+            text = {
+                Text(
+                    "Bu cihazın mevcut dönem kota sayacı sıfırlanacak ve varsa kota engeli kaldırılacak. Toplam cihaz kullanımı korunur.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isConfirmingPeriodReset = false
+                        onResetQuotaPeriod(hotspotInterfaceName, client.address, client.mac, clientPreference)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Sıfırla") }
+            },
+            dismissButton = {
+                TextButton(onClick = { isConfirmingPeriodReset = false }) { Text("İptal") }
+            },
+        )
+    }
+    if (selectingCustomStartDate) {
+        DatePickerDialog(
+            onDismissRequest = { selectingCustomStartDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customStartDatePicker.selectedDateMillis?.let { customStartDate = it.toIsoDateString() }
+                        selectingCustomStartDate = false
+                    },
+                ) { Text("Seç") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectingCustomStartDate = false }) { Text("İptal") }
+            },
+        ) { DatePicker(state = customStartDatePicker) }
+    }
+    if (selectingCustomEndDate) {
+        DatePickerDialog(
+            onDismissRequest = { selectingCustomEndDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        customEndDatePicker.selectedDateMillis?.let { customEndDate = it.toIsoDateString() }
+                        selectingCustomEndDate = false
+                    },
+                ) { Text("Seç") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectingCustomEndDate = false }) { Text("İptal") }
+            },
+        ) { DatePicker(state = customEndDatePicker) }
+    }
+    if (isEditingDeviceName) {
+        AlertDialog(
+            onDismissRequest = { isEditingDeviceName = false },
+            title = { Text("Cihaz adını düzenle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bu ad yalnızca bu telefonda saklanır ve cihaza bağlı kalır.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = deviceNameDraft,
+                        onValueChange = { deviceNameDraft = it.take(40) },
+                        label = { Text("Cihaz adı") },
+                        supportingText = { Text("En fazla 40 karakter") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (client.customName != null) {
+                        TextButton(
+                            onClick = {
+                                onSaveDeviceName(client.mac, null)
+                                deviceNameDraft = client.name.orEmpty()
+                                isEditingDeviceName = false
+                            },
+                        ) { Text("Otomatik ada dön") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveDeviceName(client.mac, deviceNameDraft.trim())
+                        isEditingDeviceName = false
+                    },
+                    enabled = deviceNameDraft.trim().isNotEmpty(),
+                ) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { isEditingDeviceName = false }) { Text("İptal") }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientScheduleSection(
+    client: HotspotClient,
+    currentRules: ClientRules,
+    isApplying: Boolean,
+    enabled: Boolean,
+    onSave: (ClientRules) -> Unit,
+) {
+    val schedule = currentRules.schedule
+    var schedEnabled by remember(client.mac, schedule.enabled) { mutableStateOf(schedule.enabled) }
+    var mode by remember(client.mac, schedule.mode) { mutableStateOf(schedule.mode) }
+    var startText by remember(client.mac, schedule.startTime) { mutableStateOf(schedule.startTime) }
+    var endText by remember(client.mac, schedule.endTime) { mutableStateOf(schedule.endTime) }
+    var days by remember(client.mac, schedule.days) { mutableStateOf(schedule.days.ifEmpty { "1234567" }) }
+    var throttleText by remember(client.mac, schedule.throttleMbps) { mutableStateOf(schedule.throttleMbps.toString()) }
+
+    val parsedThrottle = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val timeValid = ClientSchedule.isValidClock(startText) && ClientSchedule.isValidClock(endText) && startText.trim() != endText.trim()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Zaman planı", style = MaterialTheme.typography.titleLargeEmphasized)
+                Text(
+                    "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
+        }
+        ExpressiveExpandable(visible = schedEnabled) {
+            ConnectedChoiceButtonGroup(
+                options = listOf("block", "throttle"),
+                selected = mode,
+                label = { if (it == "block") "İnterneti kes" else "Hızı düşür" },
+                onSelect = { mode = it },
+                enabled = { enabled && !isApplying },
+            )
+            ExpressiveExpandable(visible = mode == "throttle", verticalSpacing = 8.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = throttleText,
+                        onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Planlı hız") },
+                        suffix = { Text("Mbit/s") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    listOf(1, 2, 5).forEach { preset ->
+                        FilterChip(selected = parsedThrottle == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = startText,
+                    onValueChange = { startText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
+                    label = { Text("Başlangıç (SS:DD)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = endText,
+                    onValueChange = { endText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
+                    label = { Text("Bitiş (SS:DD)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = startText == "23:00" && endText == "07:00",
+                    onClick = { startText = "23:00"; endText = "07:00" },
+                    label = { Text("Gece 23:00–07:00") },
+                )
+                FilterChip(
+                    selected = startText == "09:00" && endText == "17:00",
+                    onClick = { startText = "09:00"; endText = "17:00" },
+                    label = { Text("Gündüz 09:00–17:00") },
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (code, label) ->
+                    val active = code in days
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            days = if (active) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { days = "1234567" }) { Text("Her gün") }
+                TextButton(onClick = { days = "12345" }) { Text("Hafta içi") }
+                TextButton(onClick = { days = "67" }) { Text("Hafta sonu") }
+            }
+            if (!timeValid) {
+                Text("Geçerli ve birbirinden farklı SS:DD saatleri gir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            } else if (days.isEmpty()) {
+                Text("En az bir gün seç.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                onSave(
+                    currentRules.copy(
+                        schedule = ClientSchedule(
+                            enabled = schedEnabled,
+                            mode = mode,
+                            startTime = startText.trim(),
+                            endTime = endText.trim(),
+                            days = days,
+                            throttleMbps = parsedThrottle ?: 1,
+                        ),
+                    ),
+                )
+            },
+            enabled = enabled && !isApplying && (!schedEnabled || (timeValid && days.isNotEmpty() && (mode != "throttle" || parsedThrottle != null))),
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
+        ) {
+            Text(if (isApplying) "Kaydediliyor…" else "Zaman planını kaydet")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientDnsSection(
+    client: HotspotClient,
+    currentOverride: NetworkPolicyManager.DnsClientOverride,
+    defaultDnsEnabled: Boolean,
+    defaultDnsServer: String,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+) {
+    val mac = client.mac.lowercase()
+    var mode by remember(mac, currentOverride.mode) { mutableStateOf(currentOverride.mode) }
+    var serverText by remember(mac, currentOverride.server) { mutableStateOf(currentOverride.server.ifBlank { "1.1.1.3" }) }
+    val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Cihaz DNS politikası", style = MaterialTheme.typography.titleLargeEmphasized)
+                Text(
+                    when {
+                        mode == NetworkPolicyManager.DnsClientMode.CUSTOM -> "Bu cihaz için özel IPv4 DNS kullanılıyor"
+                        mode == NetworkPolicyManager.DnsClientMode.BYPASS -> "Genel DNS yönlendirmesinden ve korumasından muaf"
+                        defaultDnsEnabled && defaultDnsServer.isNotBlank() -> "Genel DNS ($defaultDnsServer) uygulanıyor"
+                        else -> "Varsayılan hotspot DNS'i kullanılıyor"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.DnsClientMode.entries,
+            selected = mode,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { mode = it },
+        )
+        ExpressiveExpandable(visible = mode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
+            OutlinedTextField(
+                value = serverText,
+                onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                label = { Text("Özel IPv4 DNS sunucusu") },
+                singleLine = true,
+                isError = !validServer,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    "1.1.1.3" to "Aile",
+                    "94.140.14.14" to "AdGuard",
+                    "1.1.1.1" to "Cloudflare",
+                ).forEach { (ip, label) ->
+                    FilterChip(
+                        selected = serverText.trim() == ip,
+                        onClick = { serverText = ip },
+                        label = { Text("$label ($ip)") },
+                    )
+                }
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                onSave(
+                    NetworkPolicyManager.DnsClientOverride(
+                        mac = mac,
+                        mode = mode,
+                        server = if (mode == NetworkPolicyManager.DnsClientMode.CUSTOM) serverText.trim() else "",
+                    ),
+                )
+            },
+            enabled = !isApplying && (mode != NetworkPolicyManager.DnsClientMode.CUSTOM || validServer),
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz DNS'ini kaydet") }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientQosSection(
+    mac: String,
+    currentPriority: NetworkPolicyManager.QosPriority,
+    isApplying: Boolean,
+    onSave: (String, NetworkPolicyManager.QosPriority) -> Unit,
+) {
+    var priority by remember(mac, currentPriority) { mutableStateOf(currentPriority) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cihaz önceliği (QoS)", style = MaterialTheme.typography.titleSmallEmphasized)
+        Text(
+            "Bu cihaza özel trafik önceliği atar; genel profil kurallarından önce uygulanır.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.QosPriority.entries,
+            selected = priority,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { priority = it },
+        )
+        FilledTonalButton(
+            onClick = { onSave(mac, priority) },
+            enabled = !isApplying,
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz önceliğini kaydet") }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientVpnSection(
+    mac: String,
+    currentAction: NetworkPolicyManager.VpnClientAction,
+    isApplying: Boolean,
+    onSave: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+) {
+    var action by remember(mac, currentAction) { mutableStateOf(currentAction) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cihaz VPN politikası", style = MaterialTheme.typography.titleSmallEmphasized)
+        Text(
+            "Bu cihaz için split-tunnel kuralı belirler (genel moda göre muafiyet veya zorunlu VPN).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.VpnClientAction.entries,
+            selected = action,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { action = it },
+        )
+        FilledTonalButton(
+            onClick = { onSave(mac, action) },
+            enabled = !isApplying,
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz VPN ayarını kaydet") }
+    }
+}

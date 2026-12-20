@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -33,6 +34,7 @@ object NetworkPolicyManager {
         }
     }
 
+    @Immutable
     data class DnsClientOverride(
         val mac: String,
         val mode: DnsClientMode = DnsClientMode.INHERIT,
@@ -44,6 +46,7 @@ object NetworkPolicyManager {
             .apply { if (mode == DnsClientMode.CUSTOM && server.isNotBlank()) put("server", server.trim()) }
     }
 
+    @Immutable
     data class DnsPolicy(
         val enabled: Boolean = false,
         val server: String = "",
@@ -68,6 +71,7 @@ object NetworkPolicyManager {
             })
     }
 
+    @Immutable
     data class FirewallPolicy(
         val clientIsolation: Boolean = false,
         val blockRouterAccess: Boolean = false,
@@ -109,6 +113,7 @@ object NetworkPolicyManager {
         }
     }
 
+    @Immutable
     data class QosClientOverride(
         val mac: String,
         val priority: QosPriority = QosPriority.NORMAL,
@@ -118,6 +123,7 @@ object NetworkPolicyManager {
             .put("priority", priority.key)
     }
 
+    @Immutable
     data class QosPolicy(
         val enabled: Boolean = false,
         val profile: QosProfile = QosProfile.BALANCED,
@@ -160,6 +166,7 @@ object NetworkPolicyManager {
         }
     }
 
+    @Immutable
     data class VpnClientOverride(
         val mac: String,
         val action: VpnClientAction = VpnClientAction.INHERIT,
@@ -169,6 +176,7 @@ object NetworkPolicyManager {
             .put("action", action.key)
     }
 
+    @Immutable
     data class VpnPolicy(
         val enabled: Boolean = false,
         val interfaceName: String = "",
@@ -206,6 +214,7 @@ object NetworkPolicyManager {
         }
     }
 
+    @Immutable
     data class WanInterfaceInfo(
         val name: String,
         val kind: String,
@@ -226,6 +235,7 @@ object NetworkPolicyManager {
             .put("hasDefaultRoute", hasDefaultRoute)
     }
 
+    @Immutable
     data class WanPolicy(
         val mode: WanMode = WanMode.AUTO,
         val interfaceName: String = "",
@@ -250,6 +260,7 @@ object NetworkPolicyManager {
         }
     }
 
+    @Immutable
     data class PortForwardRule(
         val enabled: Boolean = true,
         val name: String = "",
@@ -271,6 +282,7 @@ object NetworkPolicyManager {
             .put("sourceInterface", sourceInterface.trim())
     }
 
+    @Immutable
     data class StaticRouteRule(
         val enabled: Boolean = true,
         val name: String = "",
@@ -286,6 +298,7 @@ object NetworkPolicyManager {
             .put("interface", interfaceName.trim())
     }
 
+    @Immutable
     data class DhcpLeaseInfo(
         val mac: String,
         val ipv4: String,
@@ -297,6 +310,7 @@ object NetworkPolicyManager {
             .put("hostname", hostname)
     }
 
+    @Immutable
     data class NetworkStatus(
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
@@ -325,6 +339,7 @@ object NetworkPolicyManager {
         val lastSyncAtMillis: Long = 0L,
     )
 
+    @Immutable
     data class NetworkState(
         val dns: DnsPolicy = DnsPolicy(),
         val firewall: FirewallPolicy = FirewallPolicy(),

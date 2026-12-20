@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -7,11 +8,13 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.time.LocalDate
 
+@Immutable
 data class InterfaceCounters(
     val downloadBytes: Long,
     val uploadBytes: Long,
 )
 
+@Immutable
 data class LiveTrafficRate(
     val downloadBytesPerSec: Long,
     val uploadBytesPerSec: Long,
@@ -47,6 +50,7 @@ enum class QuotaAction(val key: String, val label: String) {
     }
 }
 
+@Immutable
 data class ClientSchedule(
     val enabled: Boolean = false,
     val mode: String = "block", // "block" | "throttle"
@@ -87,6 +91,7 @@ data class ClientSchedule(
     }
 }
 
+@Immutable
 data class ClientRules(
     val throttleMbps: Int = 1,
     val blockUntilEpoch: Long = 0L,
@@ -112,6 +117,7 @@ data class ClientRules(
     }
 }
 
+@Immutable
 data class QuotaState(
     val interfaceName: String,
     val address: String,

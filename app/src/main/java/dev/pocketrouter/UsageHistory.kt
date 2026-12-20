@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,10 +17,12 @@ import java.util.concurrent.TimeUnit
 object UsageHistory {
     private const val BASE = "/data/adb/pocket-router"
 
+    @Immutable
     data class Bucket(val key: String, val downloadBytes: Long, val uploadBytes: Long) {
         val totalBytes: Long get() = downloadBytes + uploadBytes
     }
 
+    @Immutable
     data class Snapshot(
         val hourly: List<Bucket> = emptyList(),
         val daily: List<Bucket> = emptyList(),

@@ -1,9 +1,11 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
+@Immutable
 data class RateLimitConfig(
     val interfaceName: String,
     val address: String,
@@ -16,6 +18,7 @@ data class RateLimitConfig(
 
 data class RateLimitResult(val success: Boolean, val message: String)
 
+@Immutable
 data class TrafficUsage(
     val uploadBytes: Long,
     val downloadBytes: Long,

@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeUnit
 object HotspotConfigManager {
     private const val SOFTAP_XML = "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml"
 
+    @Immutable
     data class HotspotInfo(
         val ssid: String? = null,
         val bandLabel: String = "Bilinmiyor",

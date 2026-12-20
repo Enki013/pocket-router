@@ -1,0 +1,803 @@
+package dev.pocketrouter
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun HotspotConfigSection(
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    onOpenSettings: () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (hotspotInfo != null) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Ağ adı (SSID)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMediumEmphasized)
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Bant / Kanal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        "${hotspotInfo.bandLabel} · ${if (hotspotInfo.channel > 0) "Kanal ${hotspotInfo.channel}" else "Otomatik"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Güvenlik", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        hotspotInfo.securityLabel + if (hotspotInfo.hiddenSsid) " · Gizli" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("SoftAP istemci izolasyonu (L2)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        if (hotspotInfo.apClientIsolation) "Açık" else "Kapalı",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (hotspotInfo.supportedFeatures.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        hotspotInfo.supportedFeatures.forEach { feature ->
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Text(feature, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    "Hotspot yapılandırması okunamadı. Parola güvenliği nedeniyle yalnızca sistem ayarlarından düzenlenir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Android güvenlik kısıtları nedeniyle SSID, parola ve kanal değişiklikleri sistem hotspot ayarları ekranından yapılır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+                Text("Android hotspot ayarlarını aç")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DnsPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    isTesting: Boolean,
+    onSave: (NetworkPolicyManager.DnsPolicy) -> Unit,
+    onTest: (String) -> Unit,
+) {
+    val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
+    val status = networkState?.status
+    var enabled by remember(dns.enabled) { mutableStateOf(dns.enabled) }
+    var serverText by remember(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
+    var enforce by remember(dns.enforce) { mutableStateOf(dns.enforce) }
+    val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hotspot DNS yönlendirme", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Tüm cihazların IPv4 DNS sorgularını seçilen sunucuya yönlendirir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            if (status?.dnsApplied == true) {
+                Text(
+                    "Durum: Etkin" + if (status.dnsEnforceApplied) " · DoT/IPv6 DNS engelli" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            status?.lastError?.let {
+                Text("Hata: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            ExpressiveExpandable(visible = enabled) {
+                OutlinedTextField(
+                    value = serverText,
+                    onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                    label = { Text("IPv4 DNS sunucusu") },
+                    singleLine = true,
+                    isError = !validServer,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "1.1.1.1" to "Cloudflare",
+                        "8.8.8.8" to "Google",
+                        "9.9.9.9" to "Quad9",
+                        "94.140.14.14" to "AdGuard",
+                    ).forEach { (ip, label) ->
+                        FilterChip(
+                            selected = serverText.trim() == ip,
+                            onClick = { serverText = ip },
+                            label = { Text("$label ($ip)") },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("DoT (853) ve IPv6 DNS'i engelle", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onTest(serverText) },
+                    enabled = !isTesting && validServer,
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et") }
+                FilledTonalButton(
+                    onClick = {
+                        onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
+                    },
+                    enabled = !isApplying && (!enabled || validServer),
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun FirewallPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+) {
+    val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
+    val status = networkState?.status
+    var isolation by remember(fw.clientIsolation) { mutableStateOf(fw.clientIsolation) }
+    var blockRouter by remember(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
+    var allowWeb by remember(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
+    var portsText by remember(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
+    val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("İstemci izolasyonu (L3)", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Bağlı cihazların birbirine erişmesini yönlendirme katmanında engeller. Tam L2 izolasyonu için Android hotspot ayarını da aç.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = isolation, onCheckedChange = { isolation = it }, enabled = !isApplying)
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Telefona yerel erişimi kısıtla", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "DHCP, DNS ve ICMP dışında telefona açılan bağlantıları kapatır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
+            }
+            ExpressiveExpandable(visible = blockRouter, verticalSpacing = 0.dp) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Web yönetim paneline izin ver", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(
+                value = portsText,
+                onValueChange = { portsText = it.filter { ch -> ch.isDigit() || ch == ',' || ch == ' ' }.take(80) },
+                label = { Text("Engellenen hedef portlar (ör. 22, 23, 445)") },
+                singleLine = true,
+                isError = parsedPorts == null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(22 to "SSH (22)", 23 to "Telnet (23)", 445 to "SMB (445)").forEach { (port, label) ->
+                    val current = parsedPorts.orEmpty()
+                    val selected = port in current
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val next = if (selected) current - port else (current + port).distinct().sorted()
+                            portsText = next.joinToString(", ")
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.blockedPortsCount > 0)) {
+                val parts = buildList {
+                    if (status.isolationApplied) add("İzolasyon açık")
+                    if (status.routerGuardApplied) add("Telefon koruması açık")
+                    if (status.blockedPortsCount > 0) add("${status.blockedPortsCount} port engelli")
+                }
+                Text(
+                    "Durum: ${parts.joinToString(" · ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        fw.copy(
+                            clientIsolation = isolation,
+                            blockRouterAccess = blockRouter,
+                            allowWebPanel = allowWeb,
+                            blockedPorts = parsedPorts.orEmpty(),
+                        ),
+                    )
+                },
+                enabled = !isApplying && parsedPorts != null,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "Güvenlik duvarını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun QosPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.QosPolicy) -> Unit,
+) {
+    val current = networkState?.qos ?: NetworkPolicyManager.QosPolicy()
+    val status = networkState?.status
+    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
+    var profile by remember(current.profile) { mutableStateOf(current.profile) }
+    var fairQueue by remember(current.fairQueue) { mutableStateOf(current.fairQueue) }
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Genel QoS önceliklendirme", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "DSCP paket sınıflandırma ile düşük gecikmeli trafiği öne alır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.QosProfile.entries.forEach { option ->
+                    FilterChip(
+                        selected = profile == option,
+                        onClick = { profile = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("fq_codel adil kuyruklama", style = MaterialTheme.typography.bodyMediumEmphasized)
+                    Text(
+                        "Bufferbloat ve ping artışlarını azaltır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = fairQueue, onCheckedChange = { fairQueue = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val activeLabel = buildString {
+                    append(if (status.qosApplied) "QoS aktif" else "QoS pasif")
+                    status.qosProfile?.let { append(" ($it)") }
+                    append(" · fq_codel: ")
+                    append(if (status.qosFairQueueApplied) "açık" else "kapalı")
+                    if (status.qosClientsCount > 0) append(" · ${status.qosClientsCount} özel cihaz")
+                }
+                Text(
+                    activeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.qosApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            enabled = enabled,
+                            profile = profile,
+                            fairQueue = fairQueue,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "QoS politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun VpnPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.VpnPolicy) -> Unit,
+) {
+    val current = networkState?.vpn ?: NetworkPolicyManager.VpnPolicy()
+    val status = networkState?.status
+    val available = status?.vpnAvailableInterfaces.orEmpty()
+    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
+    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var mode by remember(current.mode) { mutableStateOf(current.mode) }
+    var killSwitch by remember(current.killSwitch) { mutableStateOf(current.killSwitch) }
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hotspot VPN tüneli", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Telefondaki aktif VPN arayüzü (tun0/wg0) üzerinden istemci trafiğini yönlendirir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            Text("VPN arayüzü", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = iface.isBlank(),
+                    onClick = { iface = "" },
+                    enabled = !isApplying,
+                    label = { Text(if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik") },
+                )
+                (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().forEach { name ->
+                    FilterChip(
+                        selected = iface == name,
+                        onClick = { iface = name },
+                        enabled = !isApplying,
+                        label = { Text(name) },
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.VpnMode.entries.forEach { option ->
+                    FilterChip(
+                        selected = mode == option,
+                        onClick = { mode = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Kill-Switch", style = MaterialTheme.typography.bodyMediumEmphasized)
+                    Text(
+                        "VPN bağlantısı koparsa trafiğin normal ağa sızmasını engeller.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = killSwitch, onCheckedChange = { killSwitch = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val label = when {
+                    status.vpnApplied -> "VPN aktif: ${status.vpnInterface ?: "?"}"
+                    status.vpnKillSwitchActive -> "VPN kapalı · Kill-Switch etkin (trafik engelli)"
+                    available.isNotEmpty() -> "Pasif · Algılanan VPN: ${available.joinToString(", ")}"
+                    else -> "Pasif · Aktif VPN arayüzü bulunamadı"
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        status.vpnApplied -> MaterialTheme.colorScheme.primary
+                        status.vpnKillSwitchActive -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            enabled = enabled,
+                            interfaceName = iface.trim(),
+                            mode = mode,
+                            killSwitch = killSwitch,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "VPN politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun WanPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.WanPolicy) -> Unit,
+) {
+    val current = networkState?.wan ?: NetworkPolicyManager.WanPolicy()
+    val status = networkState?.status
+    val available = status?.wanAvailable.orEmpty()
+    var mode by remember(current.mode) { mutableStateOf(current.mode) }
+    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var fallback by remember(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Hotspot trafiğinin çıkacağı internet kaynağını (Mobil veri, Wi-Fi veya USB tethering) seçer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NetworkPolicyManager.WanMode.entries.forEach { option ->
+                    FilterChip(
+                        selected = mode == option,
+                        onClick = { mode = option },
+                        enabled = !isApplying,
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
+                Text("Aday arayüzler", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = iface.isBlank(),
+                        onClick = { iface = "" },
+                        enabled = !isApplying,
+                        label = { Text("Otomatik seç") },
+                    )
+                    available.forEach { info ->
+                        FilterChip(
+                            selected = iface == info.name,
+                            onClick = { iface = info.name },
+                            enabled = !isApplying,
+                            label = { Text("${info.name} (${info.kindLabel()})") },
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Otomatik kaynağa dön", style = MaterialTheme.typography.bodyMediumEmphasized)
+                    Text(
+                        "Seçili kaynak koparsa Android varsayılan çıkışını kullanır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val activeLabel = buildString {
+                    append(if (status.wanApplied) "Seçili WAN aktif: " else "Varsayılan WAN: ")
+                    append(status.wanInterface ?: status.wanDefaultInterface ?: "Bilinmiyor")
+                    if (available.isNotEmpty()) {
+                        append(" · Adaylar: ")
+                        append(available.joinToString(", ") { it.name })
+                    }
+                }
+                Text(
+                    activeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.wanApplied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        NetworkPolicyManager.WanPolicy(
+                            mode = mode,
+                            interfaceName = iface.trim(),
+                            fallbackToAuto = fallback,
+                        ),
+                    )
+                },
+                enabled = !isApplying && (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()),
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "WAN politikasını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun PortForwardSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    knownMacs: Map<String, String>,
+    isApplying: Boolean,
+    onSave: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
+) {
+    val rules = networkState?.portForwards.orEmpty()
+    val applied = networkState?.status?.portForwardsApplied ?: 0
+    var name by remember { mutableStateOf("") }
+    var proto by remember { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
+    var extPortText by remember { mutableStateOf("") }
+    var tgtPortText by remember { mutableStateOf("") }
+    var targetMac by remember { mutableStateOf("") }
+    var targetIp by remember { mutableStateOf("") }
+
+    val extPort = extPortText.toIntOrNull()?.takeIf { it in 1..65535 }
+    val tgtPort = tgtPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: extPort
+    val canAdd = !isApplying && extPort != null && tgtPort != null &&
+        (targetMac.isNotBlank() || NetworkPolicyManager.isValidDnsIpv4(targetIp))
+
+    Card(
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Dış portları seçili cihaza (MAC veya IPv4) yönlendirir. Mobil operatör CGNAT arkasında çalışmayabilir. Aktif: $applied",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            rules.forEachIndexed { idx, rule ->
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                rule.name.ifBlank { rule.protocol.label },
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                            )
+                            Text(
+                                "${rule.protocol.label} ${rule.externalPort} → ${rule.targetMac.ifBlank { rule.targetIp }}:${rule.targetPort}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = rule.enabled,
+                            onCheckedChange = { checked ->
+                                onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
+                            },
+                            enabled = !isApplying,
+                        )
+                        TextButton(
+                            onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
+                            enabled = !isApplying,
+                        ) { Text("Sil") }
+                    }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Kural adı (opsiyonel)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NetworkPolicyManager.PortForwardProtocol.entries.forEach { option ->
+                    FilterChip(selected = proto == option, onClick = { proto = option }, label = { Text(option.label) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = extPortText, onValueChange = { extPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Dış port") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Hedef port") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            if (knownMacs.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    knownMacs.entries.take(6).forEach { (mac, label) ->
+                        FilterChip(selected = targetMac == mac, onClick = { targetMac = if (targetMac == mac) "" else mac }, label = { Text(label.take(18)) })
+                    }
+                }
+            }
+            OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text("veya Hedef IPv4") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            FilledTonalButton(
+                onClick = {
+                    val newRule = NetworkPolicyManager.PortForwardRule(
+                        enabled = true,
+                        name = name.trim(),
+                        protocol = proto,
+                        externalPort = extPort!!,
+                        targetIp = if (targetMac.isBlank()) targetIp.trim() else "",
+                        targetMac = targetMac,
+                        targetPort = tgtPort!!,
+                    )
+                    onSave(rules + newRule)
+                    name = ""; extPortText = ""; tgtPortText = ""; targetIp = ""
+                },
+                enabled = canAdd,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Port yönlendirme ekle") }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal fun StaticRoutesSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
+) {
+    val rules = networkState?.staticRoutes.orEmpty()
+    val applied = networkState?.status?.staticRoutesApplied ?: 0
+    var name by remember { mutableStateOf("") }
+    var destination by remember { mutableStateOf("") }
+    var gateway by remember { mutableStateOf("") }
+    var iface by remember { mutableStateOf("") }
+
+    val canAdd = !isApplying && NetworkPolicyManager.isValidIpv4Cidr(destination) &&
+        (NetworkPolicyManager.isValidDnsIpv4(gateway) || iface.isNotBlank())
+
+    Card(
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Hotspot alt ağı için özel yönlendirme tablosu (192). Aktif: $applied",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            rules.forEachIndexed { idx, route ->
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(route.name.ifBlank { route.destination }, style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(
+                                buildString {
+                                    append(route.destination)
+                                    if (route.gateway.isNotBlank()) append(" via ${route.gateway}")
+                                    if (route.interfaceName.isNotBlank()) append(" dev ${route.interfaceName}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = route.enabled,
+                            onCheckedChange = { checked ->
+                                onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
+                            },
+                            enabled = !isApplying,
+                        )
+                        TextButton(
+                            onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
+                            enabled = !isApplying,
+                        ) { Text("Sil") }
+                    }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Rota adı (opsiyonel)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = destination, onValueChange = { destination = it.trim() }, label = { Text("Hedef CIDR (örn: 192.168.50.0/24)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = gateway, onValueChange = { gateway = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text("Ağ geçidi") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = iface, onValueChange = { iface = it.trim().take(15) }, label = { Text("Arayüz") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(rules + NetworkPolicyManager.StaticRouteRule(true, name.trim(), destination.trim(), gateway.trim(), iface.trim()))
+                    name = ""; destination = ""; gateway = ""; iface = ""
+                },
+                enabled = canAdd,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Statik rota ekle") }
+        }
+    }
+}
+
+@Composable
+internal fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) {
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (leases.isEmpty()) {
+                Text(
+                    "Aktif DHCP kirası kaydı bulunamadı. Android network_stack yeni kira verdikçe burada görünür.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                leases.forEach { lease ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(lease.hostname.ifBlank { lease.mac }, style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(lease.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                lease.ipv4,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
