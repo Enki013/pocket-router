@@ -204,6 +204,10 @@ private fun PocketRouterApp() {
     var usageHistorySnapshot by remember { mutableStateOf(UsageHistory.Snapshot()) }
     var unknownBlockEnabled by remember(context) { mutableStateOf(UnknownClientManager.isBlockEnabled(context)) }
     var isBackupBusy by remember { mutableStateOf(false) }
+    var networkState by remember { mutableStateOf<NetworkPolicyManager.NetworkState?>(null) }
+    var isApplyingNetwork by remember { mutableStateOf(false) }
+    var hotspotInfo by remember { mutableStateOf<HotspotConfigManager.HotspotInfo?>(null) }
+    var isTestingDns by remember { mutableStateOf(false) }
     val webPanelStatus by WebPanelService.status.collectAsState()
     val webMutationRevision by WebPanelService.mutationRevision.collectAsState()
     var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
@@ -376,8 +380,12 @@ private fun PocketRouterApp() {
                     scanned.hotspotInterfaceName,
                     context.applicationInfo.nativeLibraryDir,
                 )
+                networkState = NetworkPolicyManager.read()
+                hotspotInfo = HotspotConfigManager.read(scanned.hotspotInterfaceName)
             } else {
                 ttlState = null
+                networkState = null
+                hotspotInfo = null
             }
             globalPolicyState = GlobalPolicyManager.read()
             UsageHistory.read()?.let { usageHistorySnapshot = it }
@@ -425,7 +433,7 @@ private fun PocketRouterApp() {
             autoStartHandled = true
             return@LaunchedEffect
         }
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (!autoStartHandled) {
                 val iface = scanResult?.hotspotInterfaceName
                 val endpoint = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -434,8 +442,11 @@ private fun PocketRouterApp() {
                 if (WebPanelService.status.value.running) {
                     autoStartHandled = true
                 } else if (endpoint != null) {
-                    WebPanelService.start(context, endpoint.interfaceName)
-                    autoStartHandled = true
+                    if (WebPanelService.start(context, endpoint.interfaceName)) {
+                        autoStartHandled = true
+                    } else {
+                        delay(3000L)
+                    }
                 } else {
                     delay(3000L)
                 }
@@ -463,9 +474,10 @@ private fun PocketRouterApp() {
         }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                if (!isScanning && !isApplyingGlobalPolicy && !isBackupBusy) {
+                if (!isScanning && !isApplyingGlobalPolicy && !isBackupBusy && !isApplyingNetwork) {
                     GlobalPolicyManager.read()?.let { globalPolicyState = it }
                     UsageHistory.read()?.let { usageHistorySnapshot = it }
+                    NetworkPolicyManager.read()?.let { networkState = it }
                 }
                 delay(3000L)
             }
@@ -538,6 +550,7 @@ private fun PocketRouterApp() {
                         scanResult?.hotspotInterfaceName,
                         context.applicationInfo.nativeLibraryDir,
                     )
+                    networkState = NetworkPolicyManager.read()
                 }
                 selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
                 showFeedback(result.message)
@@ -817,6 +830,21 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = false
                     }
                 },
+                networkState = networkState,
+                isApplyingNetwork = isApplyingNetwork,
+                onSaveClientDns = { override ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.setClientDns(override)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true
@@ -960,6 +988,36 @@ private fun PocketRouterApp() {
                 },
                 onBackupRestore = { documentPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 isBackupBusy = isBackupBusy,
+                networkState = networkState,
+                isApplyingNetwork = isApplyingNetwork,
+                hotspotInfo = hotspotInfo,
+                isTestingDns = isTestingDns,
+                onSaveNetworkPolicy = { dns, firewall ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.save(dns, firewall.copy(webPanelPort = webPanelStatus.port))
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onTestDns = { serverIp ->
+                    if (!isTestingDns) scope.launch {
+                        isTestingDns = true
+                        val (ok, message) = NetworkPolicyManager.testDnsReachability(serverIp)
+                        showFeedback(message, isError = !ok)
+                        isTestingDns = false
+                    }
+                },
+                onOpenHotspotSettings = {
+                    if (!HotspotConfigManager.openSystemHotspotSettings(context)) {
+                        showFeedback("Android hotspot ayarları açılamadı.", isError = true)
+                    }
+                },
                 modifier = Modifier.padding(innerPadding),
             )
         }
@@ -1189,6 +1247,9 @@ private fun DevicesScreen(
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -1235,6 +1296,9 @@ private fun DevicesScreen(
                 onToggleBlock = onToggleBlock,
                 onSetTimedBlock = onSetTimedBlock,
                 onSaveClientRules = onSaveClientRules,
+                networkState = networkState,
+                isApplyingNetwork = isApplyingNetwork,
+                onSaveClientDns = onSaveClientDns,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 onSaveDeviceName = onSaveDeviceName,
@@ -1497,6 +1561,9 @@ private fun ClientSettingsScreen(
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -2073,6 +2140,17 @@ private fun ClientSettingsScreen(
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                ClientDnsSection(
+                    client = client,
+                    currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
+                    defaultDnsEnabled = networkState?.dns?.enabled == true,
+                    defaultDnsServer = networkState?.dns?.server.orEmpty(),
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientDns,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
                 val ttlCaps = ttlState?.capabilities
                 var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
@@ -2339,6 +2417,13 @@ private fun SystemScreen(
     onBackupExport: (Boolean) -> Unit,
     onBackupRestore: () -> Unit,
     isBackupBusy: Boolean,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    isTestingDns: Boolean,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onTestDns: (String) -> Unit,
+    onOpenHotspotSettings: () -> Unit,
     onScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2397,6 +2482,13 @@ private fun SystemScreen(
                 onBackupExport = onBackupExport,
                 onBackupRestore = onBackupRestore,
                 isBackupBusy = isBackupBusy,
+                networkState = networkState,
+                isApplyingNetwork = isApplyingNetwork,
+                hotspotInfo = hotspotInfo,
+                isTestingDns = isTestingDns,
+                onSaveNetworkPolicy = onSaveNetworkPolicy,
+                onTestDns = onTestDns,
+                onOpenHotspotSettings = onOpenHotspotSettings,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
             )
         }
@@ -2427,6 +2519,13 @@ private fun SystemMainContent(
     onBackupExport: (Boolean) -> Unit,
     onBackupRestore: () -> Unit,
     isBackupBusy: Boolean,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplyingNetwork: Boolean,
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    isTestingDns: Boolean,
+    onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onTestDns: (String) -> Unit,
+    onOpenHotspotSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
@@ -2711,6 +2810,29 @@ private fun SystemMainContent(
                 Switch(checked = hiddenClientsBlocked, onCheckedChange = onToggleHiddenClientsBlock)
             }
         }
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Hotspot ağ ayarları")
+        HotspotConfigSection(hotspotInfo = hotspotInfo, onOpenSettings = onOpenHotspotSettings)
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("DNS politikası")
+        DnsPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            isTesting = isTestingDns,
+            onSave = { updatedDns ->
+                onSaveNetworkPolicy(updatedDns, networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy())
+            },
+            onTest = onTestDns,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("LAN izolasyonu ve güvenlik duvarı")
+        FirewallPolicySection(
+            networkState = networkState,
+            isApplying = isApplyingNetwork,
+            onSave = { updatedFirewall ->
+                onSaveNetworkPolicy(networkState?.dns ?: NetworkPolicyManager.DnsPolicy(), updatedFirewall)
+            },
+        )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Ayar yedekleme")
         BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)
@@ -3549,3 +3671,348 @@ private fun parseGigabytes(text: String): Long? {
 }
 
 private fun Float.formatPercent(): String = String.format(Locale.ROOT, "%.0f%%", this * 100)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HotspotConfigSection(
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    onOpenSettings: () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (hotspotInfo != null) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Ağ adı (SSID)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Bant / Kanal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        "${hotspotInfo.bandLabel} · ${if (hotspotInfo.channel > 0) "Kanal ${hotspotInfo.channel}" else "Otomatik"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Güvenlik", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        hotspotInfo.securityLabel + if (hotspotInfo.hiddenSsid) " · Gizli" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Text("SoftAP istemci izolasyonu (L2)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(
+                        if (hotspotInfo.apClientIsolation) "Açık" else "Kapalı",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (hotspotInfo.supportedFeatures.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        hotspotInfo.supportedFeatures.forEach { feature ->
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Text(feature, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    "Hotspot yapılandırması okunamadı. Parola güvenliği nedeniyle yalnızca sistem ayarlarından düzenlenir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Android güvenlik kısıtları nedeniyle SSID, parola ve kanal değişiklikleri sistem hotspot ayarları ekranından yapılır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                Text("Android hotspot ayarlarını aç")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DnsPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    isTesting: Boolean,
+    onSave: (NetworkPolicyManager.DnsPolicy) -> Unit,
+    onTest: (String) -> Unit,
+) {
+    val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
+    val status = networkState?.status
+    var enabled by remember(dns.enabled) { mutableStateOf(dns.enabled) }
+    var serverText by remember(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
+    var enforce by remember(dns.enforce) { mutableStateOf(dns.enforce) }
+    val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hotspot DNS yönlendirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Tüm cihazların IPv4 DNS sorgularını seçilen sunucuya yönlendirir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            if (status?.dnsApplied == true) {
+                Text(
+                    "Durum: Etkin" + if (status.dnsEnforceApplied) " · DoT/IPv6 DNS engelli" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            status?.lastError?.let {
+                Text("Hata: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (enabled) {
+                OutlinedTextField(
+                    value = serverText,
+                    onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                    label = { Text("IPv4 DNS sunucusu") },
+                    singleLine = true,
+                    isError = !validServer,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "1.1.1.1" to "Cloudflare",
+                        "8.8.8.8" to "Google",
+                        "9.9.9.9" to "Quad9",
+                        "94.140.14.14" to "AdGuard",
+                    ).forEach { (ip, label) ->
+                        FilterChip(
+                            selected = serverText.trim() == ip,
+                            onClick = { serverText = ip },
+                            label = { Text("$label ($ip)") },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("DoT (853) ve IPv6 DNS'i engelle", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onTest(serverText) },
+                    enabled = !isTesting && validServer,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et") }
+                FilledTonalButton(
+                    onClick = {
+                        onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
+                    },
+                    enabled = !isApplying && (!enabled || validServer),
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FirewallPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+) {
+    val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
+    val status = networkState?.status
+    var isolation by remember(fw.clientIsolation) { mutableStateOf(fw.clientIsolation) }
+    var blockRouter by remember(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
+    var allowWeb by remember(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
+    var portsText by remember(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
+    val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("İstemci izolasyonu (L3)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Bağlı cihazların birbirine erişmesini yönlendirme katmanında engeller. Tam L2 izolasyonu için Android hotspot ayarını da aç.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = isolation, onCheckedChange = { isolation = it }, enabled = !isApplying)
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Telefona yerel erişimi kısıtla", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "DHCP, DNS ve ICMP dışında telefona açılan bağlantıları kapatır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
+            }
+            if (blockRouter) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Web yönetim paneline izin ver", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedTextField(
+                value = portsText,
+                onValueChange = { portsText = it.filter { ch -> ch.isDigit() || ch == ',' || ch == ' ' }.take(80) },
+                label = { Text("Engellenen hedef portlar (ör. 22, 23, 445)") },
+                singleLine = true,
+                isError = parsedPorts == null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(22 to "SSH (22)", 23 to "Telnet (23)", 445 to "SMB (445)").forEach { (port, label) ->
+                    val current = parsedPorts.orEmpty()
+                    val selected = port in current
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val next = if (selected) current - port else (current + port).distinct().sorted()
+                            portsText = next.joinToString(", ")
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.blockedPortsCount > 0)) {
+                val parts = buildList {
+                    if (status.isolationApplied) add("İzolasyon açık")
+                    if (status.routerGuardApplied) add("Telefon koruması açık")
+                    if (status.blockedPortsCount > 0) add("${status.blockedPortsCount} port engelli")
+                }
+                Text(
+                    "Durum: ${parts.joinToString(" · ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        fw.copy(
+                            clientIsolation = isolation,
+                            blockRouterAccess = blockRouter,
+                            allowWebPanel = allowWeb,
+                            blockedPorts = parsedPorts.orEmpty(),
+                        ),
+                    )
+                },
+                enabled = !isApplying && parsedPorts != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "Güvenlik duvarını kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClientDnsSection(
+    client: HotspotClient,
+    currentOverride: NetworkPolicyManager.DnsClientOverride,
+    defaultDnsEnabled: Boolean,
+    defaultDnsServer: String,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+) {
+    val mac = client.mac.lowercase()
+    var mode by remember(mac, currentOverride.mode) { mutableStateOf(currentOverride.mode) }
+    var serverText by remember(mac, currentOverride.server) { mutableStateOf(currentOverride.server.ifBlank { "1.1.1.3" }) }
+    val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Cihaz DNS politikası", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        mode == NetworkPolicyManager.DnsClientMode.CUSTOM -> "Bu cihaz için özel IPv4 DNS kullanılıyor"
+                        mode == NetworkPolicyManager.DnsClientMode.BYPASS -> "Genel DNS yönlendirmesinden ve korumasından muaf"
+                        defaultDnsEnabled && defaultDnsServer.isNotBlank() -> "Genel DNS ($defaultDnsServer) uygulanıyor"
+                        else -> "Varsayılan hotspot DNS'i kullanılıyor"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            NetworkPolicyManager.DnsClientMode.entries.forEach { option ->
+                FilterChip(
+                    selected = mode == option,
+                    onClick = { mode = option },
+                    enabled = !isApplying,
+                    label = { Text(option.label) },
+                )
+            }
+        }
+        if (mode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
+            OutlinedTextField(
+                value = serverText,
+                onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                label = { Text("Özel IPv4 DNS sunucusu") },
+                singleLine = true,
+                isError = !validServer,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    "1.1.1.3" to "Aile",
+                    "94.140.14.14" to "AdGuard",
+                    "1.1.1.1" to "Cloudflare",
+                ).forEach { (ip, label) ->
+                    FilterChip(
+                        selected = serverText.trim() == ip,
+                        onClick = { serverText = ip },
+                        label = { Text("$label ($ip)") },
+                    )
+                }
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                onSave(
+                    NetworkPolicyManager.DnsClientOverride(
+                        mac = mac,
+                        mode = mode,
+                        server = if (mode == NetworkPolicyManager.DnsClientMode.CUSTOM) serverText.trim() else "",
+                    ),
+                )
+            },
+            enabled = !isApplying && (mode != NetworkPolicyManager.DnsClientMode.CUSTOM || validServer),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz DNS'ini kaydet") }
+    }
+}
