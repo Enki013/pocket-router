@@ -690,7 +690,7 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = false
                     }
                 },
-                onSetQuota = { interfaceName, address, macAddress, quotaBytes, tcPreference, period, action, periodStartDate, periodEndDate ->
+                onSetQuota = { interfaceName, address, macAddress, quotaBytes, tcPreference, period, action, periodStartDate, periodEndDate, throttleMbps ->
                     if (!isApplyingRateLimit) scope.launch {
                         isApplyingRateLimit = true
                         val mac = macAddress.lowercase()
@@ -708,13 +708,24 @@ private fun PocketRouterApp() {
                             periodEndDate,
                         )
                         if (result.success) {
+                            val currentRules = policyStates[mac]?.rules ?: ClientRules()
+                            if (action == QuotaAction.THROTTLE || currentRules.throttleMbps != throttleMbps) {
+                                QuotaManager.saveClientRules(
+                                    interfaceName,
+                                    address,
+                                    macAddress,
+                                    tcPreference,
+                                    currentRules.copy(throttleMbps = throttleMbps.coerceIn(1, 1000)),
+                                )
+                            }
                             policyStates = QuotaManager.readAll()
                             val savedSpeed = policyStates[mac]?.rateLimit ?: speed
                             if (savedSpeed != null) {
                                 rateLimits = rateLimits + (mac to savedSpeed)
                                 saveRateLimit(context, savedSpeed)
                             }
-                            showFeedback("Kota kaydedildi (${period.label} · ${action.label}).")
+                            val actionNote = if (action == QuotaAction.THROTTLE) "${action.label} · ${throttleMbps.coerceIn(1, 1000)} Mbit/s" else action.label
+                            showFeedback("Kota kaydedildi (${period.label} · $actionNote).")
                         } else {
                             showFeedback(result.message, isError = true)
                         }
@@ -762,6 +773,43 @@ private fun PocketRouterApp() {
                             showFeedback(
                                 if (blocked) "${client.displayName ?: client.address} internet erişimi kesildi."
                                 else "${client.displayName ?: client.address} internet erişimi açıldı.",
+                            )
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onSetTimedBlock = { client, blockUntilEpoch, tcPreference ->
+                    val interfaceName = scanResult?.hotspotInterfaceName
+                    if (!isApplyingRateLimit && interfaceName != null) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = QuotaManager.setTimedBlock(interfaceName, client.address, client.mac, tcPreference, blockUntilEpoch)
+                        if (result.success) {
+                            policyStates = QuotaManager.readAll()
+                            val label = if (blockUntilEpoch > 0L) {
+                                val untilText = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(blockUntilEpoch * 1000L))
+                                "${client.displayName ?: client.address} $untilText saatine kadar engellendi."
+                            } else {
+                                "${client.displayName ?: client.address} süreli engeli kaldırıldı."
+                            }
+                            showFeedback(label)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                        }
+                        isApplyingRateLimit = false
+                    }
+                },
+                onSaveClientRules = { client, rules, tcPreference ->
+                    val interfaceName = scanResult?.hotspotInterfaceName
+                    if (!isApplyingRateLimit && interfaceName != null) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = QuotaManager.saveClientRules(interfaceName, client.address, client.mac, tcPreference, rules)
+                        if (result.success) {
+                            policyStates = QuotaManager.readAll()
+                            showFeedback(
+                                if (rules.schedule.enabled) "Zaman planı kaydedildi (${rules.schedule.startTime}–${rules.schedule.endTime})."
+                                else "Zaman planı kapatıldı.",
                             )
                         } else {
                             showFeedback(result.message, isError = true)
@@ -874,10 +922,10 @@ private fun PocketRouterApp() {
                 },
                 globalPolicy = globalPolicyState,
                 isApplyingGlobalPolicy = isApplyingGlobalPolicy,
-                onSaveGlobalPolicy = { quotaBytes, period, action, startDate, endDate, enabled ->
+                onSaveGlobalPolicy = { quotaBytes, period, action, startDate, endDate, enabled, downMbps, upMbps, throttleMbps ->
                     if (!isApplyingGlobalPolicy) scope.launch {
                         isApplyingGlobalPolicy = true
-                        val result = GlobalPolicyManager.save(enabled, quotaBytes, period, action, startDate, endDate)
+                        val result = GlobalPolicyManager.save(enabled, quotaBytes, period, action, startDate, endDate, downMbps, upMbps, throttleMbps)
                         if (result.success) {
                             globalPolicyState = GlobalPolicyManager.read()
                             showFeedback(result.message)
@@ -1135,10 +1183,12 @@ private fun DevicesScreen(
     isApplyingRateLimit: Boolean,
     onApplyRateLimit: (RateLimitConfig) -> Unit,
     onRemoveRateLimit: (RateLimitConfig) -> Unit,
-    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?, Int) -> Unit,
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
+    onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -1183,6 +1233,8 @@ private fun DevicesScreen(
                 onRemoveQuota = onRemoveQuota,
                 onResetQuotaPeriod = onResetQuotaPeriod,
                 onToggleBlock = onToggleBlock,
+                onSetTimedBlock = onSetTimedBlock,
+                onSaveClientRules = onSaveClientRules,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 onSaveDeviceName = onSaveDeviceName,
@@ -1262,6 +1314,10 @@ private fun DevicesScreen(
                                 val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
                                 val clientRate = liveClientRates[mac]
                                 val isManuallyBlocked = clientPolicy?.blocked == true
+                                val isTimedBlocked = clientPolicy?.isTimedBlocked == true
+                                val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block"
+                                val isQuotaThrottled = clientPolicy?.activeReason == "quota_throttle"
+                                val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle"
                                 val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
                                 ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
 
@@ -1308,11 +1364,20 @@ private fun DevicesScreen(
                                                 !client.isPresenceKnown -> "Durum bilinmiyor"
                                                 !client.isOnline -> "Çevrimdışı"
                                                 isManuallyBlocked -> "Engelli"
-                                                clientQuota?.exhausted == true -> if (clientQuota.quotaAction == QuotaAction.BLOCK) "Kota doldu" else "Kota aşıldı"
+                                                isTimedBlocked -> "Süreli engelli"
+                                                isScheduleBlocked -> "Zaman engeli"
+                                                isQuotaThrottled -> "Hız düşürüldü"
+                                                isScheduleThrottled -> "Planlı hız"
+                                                clientQuota?.exhausted == true -> when (clientQuota.quotaAction) {
+                                                    QuotaAction.BLOCK -> "Kota doldu"
+                                                    QuotaAction.THROTTLE -> "Hız düşürüldü"
+                                                    QuotaAction.WARN -> "Kota aşıldı"
+                                                }
                                                 else -> "Bağlı"
                                             }
                                             val statusColor = when {
-                                                isManuallyBlocked || clientQuota?.exhausted == true -> MaterialTheme.colorScheme.error
+                                                isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true -> MaterialTheme.colorScheme.error
+                                                isScheduleThrottled -> MaterialTheme.colorScheme.tertiary
                                                 !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
                                                 else -> MaterialTheme.colorScheme.primary
                                             }
@@ -1333,21 +1398,29 @@ private fun DevicesScreen(
                                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
                                                 Text("İnternet erişimi", style = MaterialTheme.typography.labelLarge)
+                                                val timedUntilText = if (isTimedBlocked) {
+                                                    java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
+                                                } else null
                                                 Text(
                                                     when {
                                                         !client.isPresenceKnown -> "Bağlantı durumu yenilenemedi"
                                                         !client.isOnline -> "Çevrimdışı · politika yeniden bağlanınca uygulanır"
                                                         isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
+                                                        isTimedBlocked -> "Süreli engelli · $timedUntilText saatine kadar"
+                                                        isScheduleBlocked -> "Zaman planı nedeniyle engelli"
+                                                        isQuotaThrottled -> "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
+                                                        isScheduleThrottled -> "Zaman planı · ${clientPolicy.effectiveDownMbps} Mbit/s"
                                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
+                                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu · hız düşürüldü"
                                                         clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
                                                         else -> "Açık"
                                                     },
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = if (isManuallyBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
                                             InternetAccessSwitch(
-                                                allowed = !isManuallyBlocked,
+                                                allowed = !isManuallyBlocked && !isTimedBlocked,
                                                 enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
                                                 onAllowedChange = { allowed ->
                                                     onToggleBlock(client, !allowed, clientPreference)
@@ -1418,10 +1491,12 @@ private fun ClientSettingsScreen(
     isApplyingRateLimit: Boolean,
     onApplyRateLimit: (RateLimitConfig) -> Unit,
     onRemoveRateLimit: (RateLimitConfig) -> Unit,
-    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?) -> Unit,
+    onSetQuota: (String, String, String, Long, Int, QuotaPeriod, QuotaAction, String?, String?, Int) -> Unit,
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
+    onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
+    onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     onSaveDeviceName: (String, String?) -> Unit,
@@ -1468,6 +1543,10 @@ private fun ClientSettingsScreen(
     var selectedAction by remember(client.mac, clientQuota?.quotaAction) {
         mutableStateOf(clientQuota?.quotaAction ?: QuotaAction.BLOCK)
     }
+    var quotaThrottleText by remember(client.mac, clientPolicy?.rules?.throttleMbps) {
+        mutableStateOf((clientPolicy?.rules?.throttleMbps ?: 1).toString())
+    }
+    val parsedQuotaThrottleMbps = quotaThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
     var customStartDate by remember(client.mac, clientQuota?.customPeriodStartDate) {
         mutableStateOf(clientQuota?.customPeriodStartDate ?: LocalDate.now().toString())
     }
@@ -1576,42 +1655,91 @@ private fun ClientSettingsScreen(
                 }
 
                 val isManuallyBlocked = clientPolicy?.blocked == true
+                val isTimedBlocked = clientPolicy?.isTimedBlocked == true
+                val isBlockedAny = isManuallyBlocked || isTimedBlocked
+                val timedBlockUntilText = if (isTimedBlocked) {
+                    java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
+                } else null
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = if (isManuallyBlocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (isBlockedAny) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "İnternet erişimi",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isManuallyBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                when {
-                                    !client.isPresenceKnown -> "Bağlantı durumu alınamadı"
-                                    !client.isOnline -> "Çevrimdışı — kural yeniden bağlanınca uygulanır"
-                                    isManuallyBlocked -> "Engellendi — IPv4 trafiği anında kesildi"
-                                    clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için erişim durduruldu"
-                                    clientQuota?.exhausted == true -> "Açık — kota aşıldı (uyarı modu)"
-                                    else -> "Açık — IPv4 trafiğine izin veriliyor"
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "İnternet erişimi",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    when {
+                                        !client.isPresenceKnown -> "Bağlantı durumu alınamadı"
+                                        !client.isOnline -> "Çevrimdışı — kural yeniden bağlanınca uygulanır"
+                                        isManuallyBlocked -> "Engellendi — IPv4 trafiği anında kesildi"
+                                        isTimedBlocked -> "Süreli engelli — $timedBlockUntilText saatine kadar"
+                                        clientPolicy?.activeReason == "schedule_block" -> "Zaman planı nedeniyle engelli"
+                                        clientPolicy?.activeReason == "quota_throttle" -> "Kota doldu — ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
+                                        clientPolicy?.activeReason == "schedule_throttle" -> "Zaman planı — ${clientPolicy.effectiveDownMbps} Mbit/s"
+                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için erişim durduruldu"
+                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu — hız düşürüldü"
+                                        clientQuota?.exhausted == true -> "Açık — kota aşıldı (uyarı modu)"
+                                        else -> "Açık — IPv4 trafiğine izin veriliyor"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            InternetAccessSwitch(
+                                allowed = !isBlockedAny,
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                onAllowedChange = { allowed ->
+                                    onToggleBlock(client, !allowed, clientPreference)
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isManuallyBlocked) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        InternetAccessSwitch(
-                            allowed = !isManuallyBlocked,
-                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                            onAllowedChange = { allowed ->
-                                onToggleBlock(client, !allowed, clientPreference)
-                            },
-                        )
+                        if (!isManuallyBlocked) {
+                            Text(
+                                "Belirli süreli engelle",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isTimedBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val nowSec = System.currentTimeMillis() / 1000L
+                                val tomorrowStartSec = java.util.Calendar.getInstance().apply {
+                                    add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                    set(java.util.Calendar.MINUTE, 0)
+                                    set(java.util.Calendar.SECOND, 0)
+                                    set(java.util.Calendar.MILLISECOND, 0)
+                                }.timeInMillis / 1000L
+                                listOf(
+                                    "15 dk" to nowSec + 15 * 60L,
+                                    "30 dk" to nowSec + 30 * 60L,
+                                    "1 saat" to nowSec + 60 * 60L,
+                                    "2 saat" to nowSec + 2 * 60 * 60L,
+                                    "Yarına kadar" to tomorrowStartSec,
+                                ).forEach { (label, untilSec) ->
+                                    FilterChip(
+                                        selected = false,
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        onClick = { onSetTimedBlock(client, untilSec, clientPreference) },
+                                        label = { Text(label) },
+                                    )
+                                }
+                                if (isTimedBlocked) {
+                                    TextButton(
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        onClick = { onSetTimedBlock(client, 0L, clientPreference) },
+                                    ) { Text("Süreli engeli kaldır") }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1768,7 +1896,11 @@ private fun ClientSettingsScreen(
                                     Text(
                                         "$periodLabel: ${formatBytes(periodUsed)} / ${formatBytes(clientQuota.quotaBytes)}${
                                             if (clientQuota.exhausted) {
-                                                if (clientQuota.quotaAction == QuotaAction.BLOCK) " · doldu" else " · aşıldı (uyarı)"
+                                                when (clientQuota.quotaAction) {
+                                                    QuotaAction.BLOCK -> " · doldu"
+                                                    QuotaAction.THROTTLE -> " · doldu (${clientQuota.rules.throttleMbps} Mbit/s)"
+                                                    QuotaAction.WARN -> " · aşıldı (uyarı)"
+                                                }
                                             } else ""
                                         }",
                                         style = MaterialTheme.typography.titleMedium,
@@ -1836,14 +1968,36 @@ private fun ClientSettingsScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Kota dolunca eylem", style = MaterialTheme.typography.labelLarge)
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            QuotaAction.entries.forEachIndexed { index, action ->
-                                SegmentedButton(
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            QuotaAction.entries.forEach { action ->
+                                FilterChip(
                                     selected = selectedAction == action,
                                     onClick = { selectedAction = action },
-                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = QuotaAction.entries.size),
                                     label = { Text(action.label) },
                                 )
+                            }
+                        }
+                        if (selectedAction == QuotaAction.THROTTLE) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextField(
+                                    value = quotaThrottleText,
+                                    onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
+                                    label = { Text("Kota sonrası hız") },
+                                    suffix = { Text("Mbit/s") },
+                                    singleLine = true,
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                listOf(1, 2, 5).forEach { preset ->
+                                    FilterChip(
+                                        selected = parsedQuotaThrottleMbps == preset,
+                                        onClick = { quotaThrottleText = preset.toString() },
+                                        label = { Text("$preset") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1888,12 +2042,14 @@ private fun ClientSettingsScreen(
                                             selectedAction,
                                             if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
                                             if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
+                                            parsedQuotaThrottleMbps ?: 1,
                                         )
                                     }
                                 }
                             },
                                 enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
-                                    (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid),
+                                    (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
+                                    (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
                             modifier = Modifier.weight(1f),
                         ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
                         if (clientQuota != null) {
@@ -1904,6 +2060,16 @@ private fun ClientSettingsScreen(
                         }
                     }
                 }
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientScheduleSection(
+                    client = client,
+                    currentRules = clientPolicy?.rules ?: ClientRules(),
+                    isApplying = isApplyingRateLimit,
+                    enabled = hotspotInterfaceName != null,
+                    onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
+                )
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -2165,7 +2331,7 @@ private fun SystemScreen(
     onToggleHiddenClientsBlock: (Boolean) -> Unit,
     globalPolicy: GlobalPolicyManager.State?,
     isApplyingGlobalPolicy: Boolean,
-    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     usageHistory: UsageHistory.Snapshot,
     clientStates: Map<String, QuotaState>,
     deviceNames: Map<String, String>,
@@ -2253,7 +2419,7 @@ private fun SystemMainContent(
     onToggleHiddenClientsBlock: (Boolean) -> Unit,
     globalPolicy: GlobalPolicyManager.State?,
     isApplyingGlobalPolicy: Boolean,
-    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    onSaveGlobalPolicy: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     usageHistory: UsageHistory.Snapshot,
     clientStates: Map<String, QuotaState>,
     deviceNames: Map<String, String>,
@@ -2935,13 +3101,140 @@ private fun InternetAccessSwitch(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun ClientScheduleSection(
+    client: HotspotClient,
+    currentRules: ClientRules,
+    isApplying: Boolean,
+    enabled: Boolean,
+    onSave: (ClientRules) -> Unit,
+) {
+    val schedule = currentRules.schedule
+    var schedEnabled by remember(client.mac, schedule.enabled) { mutableStateOf(schedule.enabled) }
+    var mode by remember(client.mac, schedule.mode) { mutableStateOf(schedule.mode) }
+    var startText by remember(client.mac, schedule.startTime) { mutableStateOf(schedule.startTime) }
+    var endText by remember(client.mac, schedule.endTime) { mutableStateOf(schedule.endTime) }
+    var days by remember(client.mac, schedule.days) { mutableStateOf(schedule.days.ifEmpty { "1234567" }) }
+    var throttleText by remember(client.mac, schedule.throttleMbps) { mutableStateOf(schedule.throttleMbps.toString()) }
+
+    val parsedThrottle = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val timeValid = ClientSchedule.isValidClock(startText) && ClientSchedule.isValidClock(endText) && startText.trim() != endText.trim()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Zaman planı", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
+        }
+        if (schedEnabled) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = mode == "block", onClick = { mode = "block" }, label = { Text("İnterneti kes") })
+                FilterChip(selected = mode == "throttle", onClick = { mode = "throttle" }, label = { Text("Hızı düşür") })
+            }
+            if (mode == "throttle") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextField(
+                        value = throttleText,
+                        onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Planlı hız") },
+                        suffix = { Text("Mbit/s") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    listOf(1, 2, 5).forEach { preset ->
+                        FilterChip(selected = parsedThrottle == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = startText,
+                    onValueChange = { startText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
+                    label = { Text("Başlangıç (SS:DD)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = endText,
+                    onValueChange = { endText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
+                    label = { Text("Bitiş (SS:DD)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = startText == "23:00" && endText == "07:00",
+                    onClick = { startText = "23:00"; endText = "07:00" },
+                    label = { Text("Gece 23:00–07:00") },
+                )
+                FilterChip(
+                    selected = startText == "09:00" && endText == "17:00",
+                    onClick = { startText = "09:00"; endText = "17:00" },
+                    label = { Text("Gündüz 09:00–17:00") },
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (code, label) ->
+                    val active = code in days
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            days = if (active) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { days = "1234567" }) { Text("Her gün") }
+                TextButton(onClick = { days = "12345" }) { Text("Hafta içi") }
+                TextButton(onClick = { days = "67" }) { Text("Hafta sonu") }
+            }
+            if (!timeValid) {
+                Text("Geçerli ve birbirinden farklı SS:DD saatleri gir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            } else if (days.isEmpty()) {
+                Text("En az bir gün seç.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                onSave(
+                    currentRules.copy(
+                        schedule = ClientSchedule(
+                            enabled = schedEnabled,
+                            mode = mode,
+                            startTime = startText.trim(),
+                            endTime = endText.trim(),
+                            days = days,
+                            throttleMbps = parsedThrottle ?: 1,
+                        ),
+                    ),
+                )
+            },
+            enabled = enabled && !isApplying && (!schedEnabled || (timeValid && days.isNotEmpty() && (mode != "throttle" || parsedThrottle != null))),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (isApplying) "Kaydediliyor…" else "Zaman planını kaydet")
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun GlobalQuotaSection(
     globalPolicy: GlobalPolicyManager.State?,
     isApplying: Boolean,
     clientStates: Map<String, QuotaState>,
     deviceNames: Map<String, String>,
     usageHistory: UsageHistory.Snapshot,
-    onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean) -> Unit,
+    onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     onExportCsv: () -> Unit,
 ) {
     // Taslaklar yalnızca kayıtlı ayar değişince sıfırlanır; her taramada
@@ -2955,8 +3248,14 @@ private fun GlobalQuotaSection(
     var action by remember(policyKey) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
     var startText by remember(policyKey) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
     var endText by remember(policyKey) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
+    var downMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.downMbps ?: 0) > 0) globalPolicy!!.downMbps.toString() else "0") }
+    var upMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.upMbps ?: 0) > 0) globalPolicy!!.upMbps.toString() else "0") }
+    var throttleText by remember(policyKey) { mutableStateOf((globalPolicy?.throttleMbps ?: 1).toString()) }
 
     val quotaBytes = parseGigabytes(quotaText)
+    val parsedDownMbps = downMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
+    val parsedUpMbps = upMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
+    val parsedThrottleMbps = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
     val used = globalPolicy?.usedBytes ?: 0L
     val limit = globalPolicy?.quotaBytes ?: 0L
     val progress = if (limit > 0L) (used.toDouble() / limit).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -2968,6 +3267,33 @@ private fun GlobalQuotaSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
+                    value = downMbpsText,
+                    onValueChange = { downMbpsText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam indirme") },
+                    suffix = { Text("Mbit/s") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                TextField(
+                    value = upMbpsText,
+                    onValueChange = { upMbpsText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Toplam yükleme") },
+                    suffix = { Text("Mbit/s") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Ortak kota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -2992,7 +3318,13 @@ private fun GlobalQuotaSection(
                 )
                 Text(
                     "Dönem: ${globalPolicy.periodKey.takeIf(String::isNotBlank) ?: "—"} · " +
-                        if (globalPolicy.exhausted) "Kota doldu" else "Kota açık",
+                        if (globalPolicy.exhausted) {
+                            when (globalPolicy.action) {
+                                QuotaAction.BLOCK -> "Kota doldu"
+                                QuotaAction.THROTTLE -> "Kota doldu · ${globalPolicy.throttleMbps} Mbit/s"
+                                QuotaAction.WARN -> "Kota aşıldı (uyarı)"
+                            }
+                        } else "Kota açık",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
@@ -3044,13 +3376,29 @@ private fun GlobalQuotaSection(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     QuotaAction.entries.forEach { option ->
                         FilterChip(
                             selected = action == option,
                             onClick = { action = option },
                             label = { Text(option.label) },
                         )
+                    }
+                }
+                if (action == QuotaAction.THROTTLE) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = throttleText,
+                            onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Kota sonrası hız") },
+                            suffix = { Text("Mbit/s") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        listOf(1, 2, 5).forEach { preset ->
+                            FilterChip(selected = parsedThrottleMbps == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
+                        }
                     }
                 }
             }
@@ -3063,13 +3411,18 @@ private fun GlobalQuotaSection(
                         startText.takeIf(String::isNotBlank),
                         endText.takeIf(String::isNotBlank),
                         enabled,
+                        parsedDownMbps ?: 0,
+                        parsedUpMbps ?: 0,
+                        parsedThrottleMbps ?: 1,
                     )
                 },
-                enabled = !isApplying && (!enabled || quotaBytes != null) &&
+                enabled = !isApplying && parsedDownMbps != null && parsedUpMbps != null &&
+                    (!enabled || quotaBytes != null) &&
+                    (!enabled || action != QuotaAction.THROTTLE || parsedThrottleMbps != null) &&
                     (period != QuotaPeriod.CUSTOM || !enabled || (startText.length == 10 && endText.length == 10)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (isApplying) "Uygulanıyor…" else "Ortak kotayı kaydet")
+                Text(if (isApplying) "Uygulanıyor…" else "Ortak politikayı kaydet")
             }
             if (knownClients.isNotEmpty()) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
