@@ -1,23 +1,19 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
 BASE=/data/adb/pocket-router
-PIDFILE=$BASE/quota.pid
+PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH"
+export PATH
+
+[ -e "$MODDIR/disable" ] && exit 0
+[ -e "$MODDIR/remove" ] && exit 0
+
+WAIT_COUNT=0
+while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$WAIT_COUNT" -lt 30 ]; do
+  sleep 2
+  WAIT_COUNT=$((WAIT_COUNT + 1))
+done
+
 mkdir -p "$BASE"
 chmod 700 "$BASE"
 
-if [ -r "$PIDFILE" ]; then
-  RUN_PID=$(cat "$PIDFILE" 2>/dev/null)
-  case "$RUN_PID" in
-    ''|*[!0-9]*) ;;
-    *)
-      if [ -r "/proc/$RUN_PID/cmdline" ] && tr '\000' ' ' < "/proc/$RUN_PID/cmdline" | grep -Fq "$MODDIR/service.sh"; then
-        exit 0
-      fi
-      ;;
-  esac
-fi
-
-echo $$ > "$PIDFILE"
-chmod 600 "$PIDFILE"
-trap 'rm -f "$PIDFILE"' EXIT
-/system/bin/sh "$MODDIR/pocketd.sh"
+/system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &

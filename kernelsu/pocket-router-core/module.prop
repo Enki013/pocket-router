@@ -1,6 +1,6 @@
 id=pocket_router_core
 name=Pocket Router Core
-version=0.7.0
-versionCode=16
+version=0.8.0
+versionCode=17
 author=Pocket Router
-description=Go-managed per-device MAC speed, quota, blocking, and TTL policies
+description=Go-managed per-device MAC speed, quota, blocking, DNS/firewall, and TTL policies (KernelSU/Magisk/APatch)

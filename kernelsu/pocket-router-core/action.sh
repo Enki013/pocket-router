@@ -1,0 +1,73 @@
+#!/system/bin/sh
+MODDIR=${0%/*}
+BASE=/data/adb/pocket-router
+PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH"
+export PATH
+
+MOD_VER=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
+MOD_CODE=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
+
+SU_VER=$(su -v 2>/dev/null || true)
+KSU_VER=$(/data/adb/ksud -V 2>/dev/null || true)
+AP_VER=$(/data/adb/apd -V 2>/dev/null || true)
+MAGISK_VER=$(magisk -v 2>/dev/null || true)
+
+if [ -n "$KSU_VER" ] || echo "$SU_VER" | grep -qi "KernelSU"; then
+  ROOT_MGR="KernelSU (${KSU_VER:-$SU_VER})"
+elif [ -n "$AP_VER" ] || echo "$SU_VER" | grep -qi "APatch"; then
+  ROOT_MGR="APatch (${AP_VER:-$SU_VER})"
+elif [ -n "$MAGISK_VER" ] || echo "$SU_VER" | grep -qi "MAGISK"; then
+  ROOT_MGR="Magisk (${MAGISK_VER:-$SU_VER})"
+else
+  ROOT_MGR="${SU_VER:-Bilinmiyor}"
+fi
+
+echo "Pocket Router Core v${MOD_VER:-?} (code ${MOD_CODE:-?})"
+echo "Root yöneticisi: $ROOT_MGR"
+
+POCKETD_PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)
+if [ -z "$POCKETD_PID" ]; then
+  if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
+    echo "pocketd: Modül devre dışı veya kaldırılmayı bekliyor."
+  else
+    echo "pocketd: Çalışmıyor, başlatılıyor..."
+    /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
+    sleep 2
+    POCKETD_PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)
+  fi
+fi
+
+if [ -n "$POCKETD_PID" ]; then
+  echo "pocketd: Çalışıyor (PID $POCKETD_PID)"
+else
+  echo "pocketd: Çalışmıyor!"
+fi
+
+TTL_PID=$(pidof pocket_ttl 2>/dev/null | awk '{print $1}' || true)
+if [ -n "$TTL_PID" ]; then
+  echo "pocket_ttl: Çalışıyor (PID $TTL_PID)"
+else
+  echo "pocket_ttl: Pasif"
+fi
+
+ERR_SIZE=0
+if [ -r "$BASE/pocketd.err" ]; then
+  ERR_SIZE=$(wc -c < "$BASE/pocketd.err" | tr -d ' ')
+fi
+echo "pocketd.err: ${ERR_SIZE:-0} bayt"
+
+IP=""
+HOTSPOT_IF=""
+for IFACE in ap0 wlan1 wlan2 swlan0 softap0; do
+  CAND=$(ip -o -4 addr show dev "$IFACE" 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}')
+  if [ -n "$CAND" ]; then
+    IP=$CAND
+    HOTSPOT_IF=$IFACE
+    break
+  fi
+done
+if [ -n "$IP" ]; then
+  echo "Hotspot: $HOTSPOT_IF ($IP)"
+else
+  echo "Hotspot: Etkin arayüz bulunamadı"
+fi

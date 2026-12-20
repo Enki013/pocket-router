@@ -61,7 +61,10 @@ else
     "$REPO_ROOT/tools/build_pocket_ttl.sh" --abi arm64-v8a
 fi
 cp "$JNI_ARM64" "$MODULE_DIR/bin/pocket_ttl"
-chmod 755 "$MODULE_DIR/bin/pocketd" "$MODULE_DIR/bin/pocket_ttl"
+chmod 755 "$MODULE_DIR/bin/pocketd" "$MODULE_DIR/bin/pocket_ttl" \
+    "$MODULE_DIR/service.sh" "$MODULE_DIR/pocketd.sh" \
+    "$MODULE_DIR/action.sh" "$MODULE_DIR/uninstall.sh" \
+    "$MODULE_DIR/open.sh" "$MODULE_DIR/META-INF/com/google/android/update-binary"
 
 # Sürüm doğrulaması: daemon'un beklediği yardımcı sürümü ikilide bulunmalı.
 if command -v strings >/dev/null 2>&1; then
@@ -76,7 +79,7 @@ if [ "$PACKAGE" -eq 1 ]; then
     mkdir -p "$DIST_DIR"
     rm -f "$ZIP_PATH"
     ( cd "$MODULE_DIR" && zip -q -r -X "$ZIP_PATH" \
-        module.prop service.sh customize.sh open.sh pocketd.sh \
+        META-INF module.prop service.sh customize.sh action.sh uninstall.sh open.sh pocketd.sh \
         bin webroot pocketd-src )
     printf '%s\n' "-> $ZIP_PATH"
     if command -v md5sum >/dev/null 2>&1; then
@@ -87,4 +90,4 @@ if [ "$PACKAGE" -eq 1 ]; then
 fi
 
 step "Tamam"
-echo "Telefona kurmadan önce: modül Core 0.7.0+ ve arm64 gerektirir; güncellemeden sonra reboot yap."
+echo "Telefona kurmadan önce: modül KernelSU / Magisk / APatch için Core 0.8.0+ ve arm64 gerektirir; güncellemeden sonra reboot yap."
