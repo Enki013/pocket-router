@@ -30,6 +30,10 @@ object NetworkPolicyManager {
     private const val MAX_GROUP_MEMBERS = 64
     private const val MAX_DHCP_RESERVATIONS = 64
     private const val MAX_WG_PEERS = 32
+    private const val MAX_PORTAL_VOUCHERS = 64
+    private const val MAX_PORTAL_BYPASS = 64
+    private val voucherCodeRegex = Regex("^[A-Z0-9-]{4,24}$")
+    private const val VOUCHER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     const val DEFAULT_WG_IFACE = "wgpr0"
     const val DEFAULT_WG_PORT = 51820
     const val DEFAULT_WG_MTU = 1420
@@ -674,6 +678,71 @@ object NetworkPolicyManager {
         val port: Int,
     )
 
+    enum class PortalMode(val key: String, val label: String) {
+        CLICKTHROUGH("clickthrough", "Tek tık onay"),
+        VOUCHER("voucher", "Erişim kodu (Voucher)"),
+        BOTH("both", "Onay veya kod");
+
+        companion object {
+            fun fromKey(key: String?): PortalMode = entries.firstOrNull { it.key == key?.lowercase()?.trim() } ?: CLICKTHROUGH
+        }
+    }
+
+    @Immutable
+    data class PortalVoucher(
+        val code: String,
+        val label: String = "",
+        val durationMinutes: Int = 60,
+        val maxUses: Int = 1,
+        val enabled: Boolean = true,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("code", code.uppercase().trim())
+            .put("label", label.trim().take(40))
+            .put("durationMinutes", durationMinutes.coerceIn(1, 43200))
+            .put("maxUses", maxUses.coerceIn(1, 100))
+            .put("enabled", enabled)
+    }
+
+    @Immutable
+    data class PortalPolicy(
+        val enabled: Boolean = false,
+        val mode: PortalMode = PortalMode.CLICKTHROUGH,
+        val title: String = "Misafir Wi-Fi Erişimi",
+        val message: String = "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.",
+        val sessionMinutes: Int = 60,
+        val bypassMacs: List<String> = emptyList(),
+        val vouchers: List<PortalVoucher> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && mode == PortalMode.CLICKTHROUGH && bypassMacs.isEmpty() && vouchers.isEmpty()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("mode", mode.key)
+            .put("title", title.trim().ifBlank { "Misafir Wi-Fi Erişimi" }.take(80))
+            .put("message", message.trim().ifBlank { "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin." }.take(240))
+            .put("sessionMinutes", sessionMinutes.coerceIn(5, 43200))
+            .put("bypassMacs", JSONArray().apply { bypassMacs.map { it.lowercase().trim() }.distinct().sorted().take(MAX_PORTAL_BYPASS).forEach { put(it) } })
+            .put("vouchers", JSONArray().apply { vouchers.take(MAX_PORTAL_VOUCHERS).forEach { put(it.toJson()) } })
+    }
+
+    @Immutable
+    data class PortalSession(
+        val mac: String,
+        val ip: String = "",
+        val voucherCode: String = "",
+        val grantedAtEpoch: Long = 0L,
+        val expiresAtEpoch: Long = 0L,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac)
+            .put("ip", ip)
+            .put("voucherCode", voucherCode)
+            .put("grantedAtEpoch", grantedAtEpoch)
+            .put("expiresAtEpoch", expiresAtEpoch)
+    }
+
     @Immutable
     data class NetworkStatus(
         val interfaceName: String = "",
@@ -732,6 +801,12 @@ object NetworkPolicyManager {
         val wgPeers: List<WgPeerStatus> = emptyList(),
         val openvpnBinaryAvailable: Boolean = false,
         val openvpnActive: Boolean = false,
+        val portalActive: Boolean = false,
+        val portalPort: Int = 0,
+        val portalMode: String? = null,
+        val portalSessionsCount: Int = 0,
+        val portalVouchersCount: Int = 0,
+        val portalSessions: List<PortalSession> = emptyList(),
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -750,12 +825,13 @@ object NetworkPolicyManager {
         val dhcp: DhcpPolicy = DhcpPolicy(),
         val wireguard: WireGuardPolicy = WireGuardPolicy(),
         val openvpn: OpenVpnPolicy = OpenVpnPolicy(),
+        val portal: PortalPolicy = PortalPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
         val isDefault: Boolean
             get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
                 wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault &&
-                groups.isEmpty() && dhcp.isDefault && wireguard.isDefault && openvpn.isDefault
+                groups.isEmpty() && dhcp.isDefault && wireguard.isDefault && openvpn.isDefault && portal.isDefault
 
         fun groupForMac(mac: String): DeviceGroup? {
             val normalized = mac.lowercase()
@@ -775,6 +851,7 @@ object NetworkPolicyManager {
             .put("dhcp", dhcp.toJson())
             .put("wireguard", wireguard.toJson())
             .put("openvpn", openvpn.toJson())
+            .put("portal", portal.toJson())
     }
 
     fun isValidIpv4Cidr(raw: String): Boolean {
@@ -1067,6 +1144,58 @@ object NetworkPolicyManager {
         }
         lines += "script-security 1"
         return Result.success(ParsedOpenVpn(lines.joinToString("\n") + "\n", remote, proto, port))
+    }
+
+    fun isValidVoucherCode(raw: String): Boolean = voucherCodeRegex.matches(raw.uppercase().trim())
+
+    fun generateVoucherCode(): String {
+        val rng = java.security.SecureRandom()
+        return buildString {
+            repeat(8) { idx ->
+                if (idx == 4) append('-')
+                append(VOUCHER_ALPHABET[rng.nextInt(VOUCHER_ALPHABET.length)])
+            }
+        }
+    }
+
+    fun parsePortalPolicy(json: JSONObject?): PortalPolicy {
+        if (json == null) return PortalPolicy()
+        val bypass = mutableListOf<String>()
+        val seenMac = mutableSetOf<String>()
+        json.optJSONArray("bypassMacs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val m = arr.optString(i).lowercase().trim()
+                if (macPattern.matches(m) && seenMac.add(m)) bypass += m
+                if (bypass.size >= MAX_PORTAL_BYPASS) break
+            }
+        }
+        val sessMin = json.optInt("sessionMinutes", 60).let { if (it <= 0) 60 else it }.coerceIn(5, 43200)
+        val vouchers = mutableListOf<PortalVoucher>()
+        val seenCode = mutableSetOf<String>()
+        json.optJSONArray("vouchers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val code = item.optString("code", "").uppercase().trim()
+                if (!isValidVoucherCode(code) || !seenCode.add(code)) continue
+                vouchers += PortalVoucher(
+                    code = code,
+                    label = item.optString("label", "").trim().take(40),
+                    durationMinutes = item.optInt("durationMinutes", sessMin).let { if (it <= 0) sessMin else it }.coerceIn(1, 43200),
+                    maxUses = item.optInt("maxUses", 1).let { if (it <= 0) 1 else it }.coerceIn(1, 100),
+                    enabled = item.optBoolean("enabled", true),
+                )
+                if (vouchers.size >= MAX_PORTAL_VOUCHERS) break
+            }
+        }
+        return PortalPolicy(
+            enabled = json.optBoolean("enabled", false),
+            mode = PortalMode.fromKey(json.optString("mode", "clickthrough")),
+            title = json.optString("title", "Misafir Wi-Fi Erişimi").trim().ifBlank { "Misafir Wi-Fi Erişimi" }.take(80),
+            message = json.optString("message", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.").trim().ifBlank { "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin." }.take(240),
+            sessionMinutes = sessMin,
+            bypassMacs = bypass.sorted(),
+            vouchers = vouchers,
+        )
     }
 
     fun parseDhcpPolicy(json: JSONObject?): DhcpPolicy {
@@ -1426,6 +1555,7 @@ object NetworkPolicyManager {
         val dhcp = parseDhcpPolicy(json.optJSONObject("dhcp"))
         val wireguard = parseWireGuardPolicy(json.optJSONObject("wireguard"))
         val openvpn = parseOpenVpnPolicy(json.optJSONObject("openvpn"))
+        val portal = parsePortalPolicy(json.optJSONObject("portal"))
         return NetworkState(
             dns = dns,
             firewall = firewall,
@@ -1439,6 +1569,7 @@ object NetworkPolicyManager {
             dhcp = dhcp,
             wireguard = wireguard,
             openvpn = openvpn,
+            portal = portal,
         )
     }
 
@@ -1552,6 +1683,21 @@ object NetworkPolicyManager {
                 )
             }
         }
+        val portalSessions = mutableListOf<PortalSession>()
+        json.optJSONArray("portalSessions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").lowercase().trim()
+                if (!macPattern.matches(mac)) continue
+                portalSessions += PortalSession(
+                    mac = mac,
+                    ip = item.optString("ip"),
+                    voucherCode = item.optString("voucherCode"),
+                    grantedAtEpoch = item.optLong("grantedAtEpoch", 0L),
+                    expiresAtEpoch = item.optLong("expiresAtEpoch", 0L),
+                )
+            }
+        }
         return NetworkStatus(
             interfaceName = json.optString("interface"),
             dnsApplied = json.optBoolean("dnsApplied", false),
@@ -1609,6 +1755,12 @@ object NetworkPolicyManager {
             wgPeers = wgPeers,
             openvpnBinaryAvailable = json.optBoolean("openvpnBinaryAvailable", false),
             openvpnActive = json.optBoolean("openvpnActive", false),
+            portalActive = json.optBoolean("portalActive", false),
+            portalPort = json.optInt("portalPort", 0),
+            portalMode = json.optString("portalMode").takeIf(String::isNotBlank),
+            portalSessionsCount = json.optInt("portalSessionsCount", 0),
+            portalVouchersCount = json.optInt("portalVouchersCount", 0),
+            portalSessions = portalSessions,
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -1646,6 +1798,7 @@ object NetworkPolicyManager {
         dhcp: DhcpPolicy = DhcpPolicy(),
         wireguard: WireGuardPolicy? = null,
         openvpn: OpenVpnPolicy? = null,
+        portal: PortalPolicy? = null,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -1817,9 +1970,10 @@ object NetworkPolicyManager {
             if (!seenResIps.add(ip)) return@withContext RateLimitResult(false, "Aynı IPv4 birden fazla cihaza rezerve edilemez: $ip")
             r.copy(mac = m, ipv4 = ip, hostname = r.hostname.trim().take(32))
         }.sortedBy { it.mac }
-        val existingForWg = if (wireguard == null || openvpn == null) read() ?: NetworkState() else null
+        val existingForWg = if (wireguard == null || openvpn == null || portal == null) read() ?: NetworkState() else null
         val effWg = wireguard ?: existingForWg?.wireguard ?: WireGuardPolicy()
         val effOvpn = openvpn ?: existingForWg?.openvpn ?: OpenVpnPolicy()
+        val effPortal = portal ?: existingForWg?.portal ?: PortalPolicy()
         if (effWg.enabled && !isValidWgKey32(effWg.privateKey)) {
             return@withContext RateLimitResult(false, "Etkin WireGuard için geçerli bir özel anahtar gerekli.")
         }
@@ -1859,6 +2013,7 @@ object NetworkPolicyManager {
                 peers = effWg.peers.take(MAX_WG_PEERS),
             ),
             openvpn = effOvpn,
+            portal = effPortal,
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -1992,6 +2147,64 @@ object NetworkPolicyManager {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, updated)
         if (res.success) RateLimitResult(true, "OpenVPN profili kaydedildi.") else res
+    }
+
+    suspend fun savePortal(portal: PortalPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(
+            current.dns, current.firewall, current.qos, current.vpn, current.wan,
+            current.portForwards, current.staticRoutes, current.alerts, current.groups,
+            current.dhcp, current.wireguard, current.openvpn, portal,
+        )
+        if (res.success) RateLimitResult(true, if (portal.enabled) "Captive portal ayarları kaydedildi." else "Captive portal kapatıldı.") else res
+    }
+
+    suspend fun grantPortalSession(mac: String, durationMinutes: Int): RateLimitResult = withContext(Dispatchers.IO) {
+        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, "API anahtarı okunamadı.")
+        val norm = mac.lowercase().trim()
+        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val body = JSONObject().put("mac", norm).put("durationMinutes", durationMinutes.coerceIn(1, 43200)).toString()
+        runCatching {
+            val conn = (URL("$POCKETD_BASE_URL/api/portal/session/grant").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 4000
+                setRequestProperty(POCKETD_TOKEN_HEADER, token)
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+            }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+                if (conn.responseCode == 200) RateLimitResult(true, "$norm için ${durationMinutes} dk oturum açıldı.")
+                else RateLimitResult(false, "Oturum açılamadı (HTTP ${conn.responseCode}).")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: "Bağlantı hatası.") }
+    }
+
+    suspend fun revokePortalSession(mac: String): RateLimitResult = withContext(Dispatchers.IO) {
+        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, "API anahtarı okunamadı.")
+        val norm = mac.lowercase().trim()
+        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val body = JSONObject().put("mac", norm).toString()
+        runCatching {
+            val conn = (URL("$POCKETD_BASE_URL/api/portal/session/revoke").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 4000
+                setRequestProperty(POCKETD_TOKEN_HEADER, token)
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+            }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+                if (conn.responseCode == 200) RateLimitResult(true, "$norm oturumu sonlandırıldı.")
+                else RateLimitResult(false, "Oturum kapatılamadı (HTTP ${conn.responseCode}).")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: "Bağlantı hatası.") }
     }
 
     suspend fun generateWireGuardKeypair(): Pair<String, String>? = withContext(Dispatchers.IO) {

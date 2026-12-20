@@ -94,6 +94,8 @@ object PolicyCleanupManager {
         for TOOL in iptables ip6tables; do
           command -v "${'$'}TOOL" >/dev/null 2>&1 || continue
           cleanup_chain "${'$'}TOOL" nat PR_DHCP PREROUTING
+          cleanup_chain "${'$'}TOOL" nat PR_PORTAL_NAT PREROUTING
+          cleanup_chain "${'$'}TOOL" filter PR_PORTAL_FWD FORWARD
           cleanup_chain "${'$'}TOOL" nat PR_DNS PREROUTING
           cleanup_chain "${'$'}TOOL" filter PR_DNS_GUARD FORWARD
           cleanup_chain "${'$'}TOOL" filter PR_LAN_FWD FORWARD
@@ -140,7 +142,7 @@ object PolicyCleanupManager {
           ip -6 route flush table 192 2>/dev/null || true
           ip link del dev wgpr0 2>/dev/null || true
         fi
-        rm -f "${'$'}BASE/openvpn.ovpn" "${'$'}BASE/openvpn.pid" 2>/dev/null || true
+        rm -f "${'$'}BASE/openvpn.ovpn" "${'$'}BASE/openvpn.pid" "${'$'}BASE/portal_state.json" 2>/dev/null || true
         pkill -f "openvpn.*pocket-router" 2>/dev/null || true
 
         if command -v tc >/dev/null 2>&1; then

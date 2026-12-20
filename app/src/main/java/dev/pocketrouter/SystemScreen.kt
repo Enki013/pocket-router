@@ -116,6 +116,8 @@ internal fun SystemScreen(
     onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
     onGenerateWgKeypair: suspend () -> Pair<String, String>?,
     onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
+    onSavePortal: (NetworkPolicyManager.PortalPolicy) -> Unit,
+    onRevokePortalSession: (String) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -219,6 +221,8 @@ internal fun SystemScreen(
                 onSaveWireGuard = onSaveWireGuard,
                 onGenerateWgKeypair = onGenerateWgKeypair,
                 onSaveOpenVpn = onSaveOpenVpn,
+                onSavePortal = onSavePortal,
+                onRevokePortalSession = onRevokePortalSession,
                 onSavePortForwards = onSavePortForwards,
                 onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
@@ -283,6 +287,8 @@ private fun SystemMainContent(
     onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
     onGenerateWgKeypair: suspend () -> Pair<String, String>?,
     onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
+    onSavePortal: (NetworkPolicyManager.PortalPolicy) -> Unit,
+    onRevokePortalSession: (String) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -808,6 +814,22 @@ private fun SystemMainContent(
         Spacer(Modifier.height(18.dp))
         SectionLabel("Aktif DHCP kiraları")
         DhcpLeasesSection(leases = networkState?.status?.dhcpLeases.orEmpty())
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Captive Portal / Misafir Erişim")
+        CaptivePortalSection(
+            networkState = networkState,
+            clients = hotspotClients,
+            deviceNames = deviceNames,
+            isApplying = isApplyingNetwork,
+            onSave = onSavePortal,
+            onRevokeSession = onRevokePortalSession,
+            onCopyText = { label, text ->
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+                onFeedback("$label panoya kopyalandı.", false)
+            },
+            onFeedback = onFeedback,
+        )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Ağ tanılama ve Wake-on-LAN")
         NetworkToolsSection(

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -741,6 +742,85 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			return
 		}
 		writeAPIJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("/api/portal/sessions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.portalServer == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "sessions": []PortalSession{}, "voucherUses": map[string]int{}})
+			return
+		}
+		sessions, uses := engine.portalServer.SnapshotSessions(time.Now().Unix())
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "sessions": sessions, "voucherUses": uses})
+	})
+
+	mux.HandleFunc("/api/portal/voucher/generate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "code": generateVoucherCode()})
+	})
+
+	mux.HandleFunc("/api/portal/session/grant", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			MAC             string `json:"mac"`
+			IP              string `json:"ip"`
+			DurationMinutes int    `json:"durationMinutes"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		if engine.portalServer == nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "portal unavailable"})
+			return
+		}
+		sess, err := engine.portalServer.GrantSession(body.MAC, body.IP, "ADMIN", body.DurationMinutes, time.Now().Unix())
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "session": sess})
+	})
+
+	mux.HandleFunc("/api/portal/session/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			MAC string `json:"mac"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		revoked := engine.portalServer != nil && engine.portalServer.RevokeSession(body.MAC)
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": revoked})
 	})
 
 	return mux

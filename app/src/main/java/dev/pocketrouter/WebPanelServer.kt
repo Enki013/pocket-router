@@ -267,6 +267,18 @@ class WebPanelServer(
                     handleOpenVpn(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/network/portal" -> {
+                    handlePortal(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/portal/session/grant" -> {
+                    handlePortalSessionGrant(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/portal/session/revoke" -> {
+                    handlePortalSessionRevoke(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/dns/test" -> {
                     handleDnsTest(out, request.body)
                 }
@@ -680,6 +692,7 @@ class WebPanelServer(
                 .put("dhcp", net.dhcp.toJson())
                 .put("wireguard", net.wireguard.toJson(includeSecrets = false))
                 .put("openvpn", net.openvpn.toJson())
+                .put("portal", net.portal.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -739,6 +752,12 @@ class WebPanelServer(
                         .put("wgPeers", JSONArray().apply { net.status.wgPeers.forEach { put(it.toJson()) } })
                         .put("openvpnBinaryAvailable", net.status.openvpnBinaryAvailable)
                         .put("openvpnActive", net.status.openvpnActive)
+                        .put("portalActive", net.status.portalActive)
+                        .put("portalPort", net.status.portalPort)
+                        .put("portalMode", net.status.portalMode ?: JSONObject.NULL)
+                        .put("portalSessionsCount", net.status.portalSessionsCount)
+                        .put("portalVouchersCount", net.status.portalVouchersCount)
+                        .put("portalSessions", JSONArray().apply { net.status.portalSessions.forEach { put(it.toJson()) } })
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -1829,6 +1848,56 @@ class WebPanelServer(
         )
     }
 
+    private suspend fun handlePortal(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val portalObj = json.optJSONObject("portal") ?: json
+        val portal = NetworkPolicyManager.parsePortalPolicy(portalObj)
+        val result = NetworkPolicyManager.savePortal(portal)
+        AuditLogManager.record(context, "Web", "Captive Portal", "${portal.mode.key} · ${portal.vouchers.size} kod · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handlePortalSessionGrant(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase().trim()
+        val dur = json.optInt("durationMinutes", 60)
+        val result = NetworkPolicyManager.grantPortalSession(mac, dur)
+        AuditLogManager.record(context, "Web", "Portal oturum aç", "$mac · ${dur} dk", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handlePortalSessionRevoke(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase().trim()
+        val result = NetworkPolicyManager.revokePortalSession(mac)
+        AuditLogManager.record(context, "Web", "Portal oturum kes", mac, result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
     private suspend fun handleClientGroup(out: OutputStream, body: String) {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
             writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
@@ -2622,6 +2691,35 @@ function forceHotspotBand(band){
 function forceHotspotChannel(freqMhz,bandwidthMhz){
   act('/api/hotspot/radio',{freqMhz,bandwidthMhz:bandwidthMhz||0},'Hotspot kanalı ayarlandı (hotspot yeniden açılınca geçerli)');
 }
+function savePortal(){
+  const cur=S.data?.network?.portal||{};
+  act('/api/network/portal',{
+    portal:{
+      enabled:g('pt_en').checked,
+      mode:g('pt_mode').value,
+      title:g('pt_title').value.trim(),
+      message:g('pt_msg').value.trim(),
+      sessionMinutes:+g('pt_dur').value||60,
+      bypassMacs:cur.bypassMacs||[],
+      vouchers:cur.vouchers||[]
+    }
+  },'Captive portal kaydedildi');
+}
+function genPortalVoucher(){
+  const cur=S.data?.network?.portal||{enabled:false,mode:'voucher',bypassMacs:[],vouchers:[]};
+  const alpha='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code='';for(let i=0;i<8;i++){if(i===4)code+='-';code+=alpha[Math.floor(Math.random()*alpha.length)]}
+  const label=(g('pt_vlbl').value||'').trim()||'Misafir';
+  const durationMinutes=+g('pt_vdur').value||60;
+  const maxUses=+g('pt_vmax').value||1;
+  const list=[...(cur.vouchers||[]),{code,label,durationMinutes,maxUses,enabled:true}];
+  act('/api/network/portal',{portal:{...cur,vouchers:list}},'Kod üretildi: '+code);
+}
+function removePortalVoucher(code){
+  const cur=S.data?.network?.portal||{};
+  const list=(cur.vouchers||[]).filter(v=>v.code!==code);
+  act('/api/network/portal',{portal:{...cur,vouchers:list}},'Kod silindi');
+}
 function addStaticRoute(){
   const list=[...(S.data?.network?.staticRoutes||[])];
   const destination=g('sr_dest').value.trim();
@@ -3316,6 +3414,45 @@ function render(){
         <input id="dh_rhost" placeholder="Cihaz adı (opsiyonel)">
       </div>
       <div class="row"><button class="tonal" onclick="addDhcpRes()">Rezervasyon Ekle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Captive Portal / Misafir Erişim Kodu</h2><div class="mut">Karşılama/onay sayfası ve süreli voucher kodları (:8088)</div></div>
+        <span class="pill ${'$'}{ns.portalActive?'ok':''}">${'$'}{ns.portalActive?'Aktif · '+(ns.portalSessionsCount||0)+' oturum':'Pasif'}</span>
+      </div>
+      <label class="chk"><input id="pt_en" type="checkbox" ${'$'}{net.portal&&net.portal.enabled?'checked':''}> Captive Portal etkin</label>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <select id="pt_mode" class="grow">
+          <option value="clickthrough" ${'$'}{!net.portal||net.portal.mode==='clickthrough'?'selected':''}>Tek tık onay</option>
+          <option value="voucher" ${'$'}{net.portal&&net.portal.mode==='voucher'?'selected':''}>Erişim kodu (Voucher)</option>
+          <option value="both" ${'$'}{net.portal&&net.portal.mode==='both'?'selected':''}>Onay veya kod</option>
+        </select>
+        <input id="pt_dur" type="number" min="5" max="43200" value="${'$'}{(net.portal&&net.portal.sessionMinutes)||60}" placeholder="Süre (dk)" style="width:120px">
+      </div>
+      <div class="grid">
+        <input id="pt_title" value="${'$'}{esc((net.portal&&net.portal.title)||'Misafir Wi-Fi Erişimi')}" placeholder="Portal başlığı">
+        <input id="pt_msg" value="${'$'}{esc((net.portal&&net.portal.message)||'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.')}" placeholder="Karşılama mesajı">
+      </div>
+      <div class="row"><button class="tonal" onclick="savePortal()">Portal Ayarlarını Kaydet</button></div>
+      <div class="divider"></div>
+      <div class="mut sm"><strong>Erişim Kodları (${'$'}{((net.portal&&net.portal.vouchers)||[]).length})</strong></div>
+      ${'$'}{((net.portal&&net.portal.vouchers)||[]).map(v=>`
+      <div class="row between sm">
+        <span><code>${'$'}{esc(v.code)}</code> · ${'$'}{esc(v.label||'Misafir')} · ${'$'}{v.durationMinutes} dk · ${'$'}{v.maxUses} hak</span>
+        <button class="danger sm-btn" onclick="removePortalVoucher('${'$'}{esc(v.code)}')">Sil</button>
+      </div>`).join('')||`<div class="mut sm">Henüz erişim kodu yok.</div>`}
+      <div class="grid">
+        <input id="pt_vlbl" placeholder="Etiket (örn: Misafir)">
+        <input id="pt_vdur" type="number" min="1" value="60" placeholder="Dk">
+        <input id="pt_vmax" type="number" min="1" value="1" placeholder="Kullanım hakkı">
+      </div>
+      <div class="row"><button class="tonal" onclick="genPortalVoucher()">+ Kod Üret</button></div>
+      ${'$'}{(ns.portalSessions||[]).length?`<div class="divider"></div><div class="mut sm"><strong>Aktif Oturumlar (${'$'}{ns.portalSessions.length})</strong></div>`+ns.portalSessions.map(s=>`
+      <div class="row between sm">
+        <span>${'$'}{esc(s.mac)} (${'$'}{esc(s.ip||'')})${'$'}{s.voucherCode?' · '+esc(s.voucherCode):''}</span>
+        <button class="danger sm-btn" onclick="act('/api/portal/session/revoke',{mac:'${'$'}{esc(s.mac)}'},'Oturum kesildi')">Kes</button>
+      </div>`).join(''):''}
     </div>
 
     <div class="card">

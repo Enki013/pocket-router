@@ -53,6 +53,9 @@ func main() {
 		select {
 		case <-ctx.Done():
 			engine.stopOpenVPN()
+			if engine.portalServer != nil {
+				engine.portalServer.Stop()
+			}
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_ = server.Shutdown(shutdownCtx)
 			cancel()

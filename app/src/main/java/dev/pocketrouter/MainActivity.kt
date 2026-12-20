@@ -1273,6 +1273,31 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSavePortal = { portalPolicy ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.savePortal(portalPolicy)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Captive Portal", if (portalPolicy.enabled) "${portalPolicy.mode.label} · ${portalPolicy.vouchers.size} kod" else "Portal kapalı", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Captive Portal", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onRevokePortalSession = { mac ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.revokePortalSession(mac)
+                        if (result.success) networkState = NetworkPolicyManager.read()
+                        showFeedback(result.message, isError = !result.success)
+                        logAction("Portal oturum kes", mac, result.success)
+                        isApplyingNetwork = false
+                    }
+                },
                 onSavePortForwards = { rules ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true

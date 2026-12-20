@@ -1,0 +1,131 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNormalizePortalConfigAndVoucherGen(t *testing.T) {
+	code := generateVoucherCode()
+	if !voucherCodePattern.MatchString(code) || len(code) != 9 || code[4] != '-' {
+		t.Fatalf("unexpected voucher code: %q", code)
+	}
+	cfg, err := normalizePortalConfig(PortalConfig{
+		Enabled:        true,
+		Mode:           "both",
+		Title:          "Test",
+		SessionMinutes: 120,
+		BypassMACs:     []string{"AA:BB:CC:DD:EE:01", "aa:bb:cc:dd:ee:01"},
+		Vouchers: []PortalVoucher{
+			{Code: "test-1234", Label: "Misafir", DurationMinutes: 30, MaxUses: 2, Enabled: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("normalizePortalConfig: %v", err)
+	}
+	if len(cfg.BypassMACs) != 1 || cfg.BypassMACs[0] != "aa:bb:cc:dd:ee:01" {
+		t.Fatalf("unexpected bypass: %+v", cfg.BypassMACs)
+	}
+	if len(cfg.Vouchers) != 1 || cfg.Vouchers[0].Code != "TEST-1234" {
+		t.Fatalf("unexpected vouchers: %+v", cfg.Vouchers)
+	}
+
+	nat := buildPortalNATRules("10.65.176.16", cfg.BypassMACs)
+	if len(nat) != 3 || nat[2][len(nat[2])-1] != "8088" {
+		t.Fatalf("unexpected NAT rules: %+v", nat)
+	}
+	v4, v6 := buildPortalFwdRules(cfg.BypassMACs, true)
+	if len(v4) < 5 || len(v6) < 6 {
+		t.Fatalf("unexpected FWD rules: v4=%d v6=%d", len(v4), len(v6))
+	}
+}
+
+func TestPortalServerVoucherFlowAndExpiry(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	ps := newPortalServer(t.TempDir())
+	ps.nowFn = func() time.Time { return now }
+	ps.hotspotIP = "10.65.176.16"
+	ps.ipToMAC = map[string]string{"10.65.176.50": "aa:bb:cc:dd:ee:50"}
+	ps.arpLookupFn = func(string) string { return "" }
+	ps.cfg = PortalConfig{
+		Enabled:        true,
+		Mode:           "voucher",
+		Title:          "Guest <Net>",
+		Message:        "Enter code",
+		SessionMinutes: 60,
+		Vouchers: []PortalVoucher{
+			{Code: "ABCD-EFGH", DurationMinutes: 10, MaxUses: 1, Enabled: true},
+		},
+	}
+
+	h := ps.Handler()
+
+	// 1) Unauthorized captive probe -> 302 to /portal
+	req := httptest.NewRequest(http.MethodGet, "http://connectivitycheck.gstatic.com/generate_204", nil)
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusFound || !strings.Contains(rr.Header().Get("Location"), "/portal") {
+		t.Fatalf("expected 302 to /portal, got %d loc=%q", rr.Code, rr.Header().Get("Location"))
+	}
+
+	// 2) Portal page escapes HTML title
+	req = httptest.NewRequest(http.MethodGet, "http://10.65.176.16:8088/portal", nil)
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Guest &lt;Net&gt;") {
+		t.Fatalf("unexpected portal page: %d", rr.Code)
+	}
+
+	// 3) Bad voucher -> 403
+	form := url.Values{"code": {"WRONG"}}
+	req = httptest.NewRequest(http.MethodPost, "http://10.65.176.16:8088/portal/auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad voucher, got %d", rr.Code)
+	}
+
+	// 4) Valid voucher -> 200 and authorizes MAC
+	form = url.Values{"code": {"abcd-efgh"}}
+	req = httptest.NewRequest(http.MethodPost, "http://10.65.176.16:8088/portal/auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid voucher, got %d", rr.Code)
+	}
+
+	// 5) Reusing exhausted voucher -> 403
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://10.65.176.16:8088/portal/auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.65.176.50:12345"
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for exhausted voucher, got %d", rr.Code)
+	}
+
+	// 6) Authorized probe -> 204
+	req = httptest.NewRequest(http.MethodGet, "http://connectivitycheck.gstatic.com/generate_204", nil)
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for authorized client, got %d", rr.Code)
+	}
+
+	// 7) Expiry clears session
+	now = now.Add(11 * time.Minute)
+	if auth := ps.AuthorizedMACs(now.Unix()); len(auth) != 0 {
+		t.Fatalf("expected expired session cleared, got %+v", auth)
+	}
+}

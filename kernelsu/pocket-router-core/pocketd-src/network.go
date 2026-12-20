@@ -68,6 +68,7 @@ type NetworkConfig struct {
 	DHCP         DHCPConfig        `json:"dhcp"`
 	WireGuard    WireGuardConfig   `json:"wireguard"`
 	OpenVPN      OpenVPNConfig     `json:"openvpn"`
+	Portal       PortalConfig      `json:"portal"`
 }
 
 type networkRuntimeStatus struct {
@@ -127,6 +128,12 @@ type networkRuntimeStatus struct {
 	WGPeers                []WGPeerRuntimeStatus `json:"wgPeers,omitempty"`
 	OpenVPNBinaryAvailable bool                  `json:"openvpnBinaryAvailable"`
 	OpenVPNActive          bool                  `json:"openvpnActive"`
+	PortalActive           bool                  `json:"portalActive"`
+	PortalPort             int                   `json:"portalPort,omitempty"`
+	PortalMode             string                `json:"portalMode,omitempty"`
+	PortalSessionsCount    int                   `json:"portalSessionsCount"`
+	PortalVouchersCount    int                   `json:"portalVouchersCount"`
+	PortalSessions         []PortalSession       `json:"portalSessions,omitempty"`
 	LastError              string                `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
@@ -146,6 +153,7 @@ func defaultNetworkConfig() NetworkConfig {
 		DHCP:      defaultDHCPConfig(),
 		WireGuard: defaultWireGuardConfig(),
 		OpenVPN:   defaultOpenVPNConfig(),
+		Portal:    defaultPortalConfig(),
 	}
 }
 
@@ -288,6 +296,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.OpenVPN = ovpnCfg
+
+	portalCfg, err := normalizePortalConfig(cfg.Portal)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.Portal = portalCfg
 
 	return out, nil
 }
@@ -434,7 +448,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool, wantPortal ...bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -491,6 +505,14 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if len(wantPortal) > 0 && wantPortal[0] {
+		outN, errN := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
+		outF, errF := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+		if errN != nil || !strings.Contains(outN, "-j "+portalNATChain) ||
+			errF != nil || !strings.Contains(outF, "-j "+portalFwdChain) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -498,6 +520,12 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 	if e.dhcpServer != nil {
 		e.dhcpServer.Stop()
+	}
+	e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
+	e.removeChain(ctx, "iptables", "filter", portalFwdChain, "FORWARD")
+	e.removeChain(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD")
+	if e.portalServer != nil {
+		e.portalServer.Stop()
 	}
 	if e.appliedDHCPSub != "" {
 		parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
@@ -658,7 +686,10 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if e.dhcpServer != nil && !cfg.DHCP.Enabled {
 			e.dhcpServer.Stop()
 		}
-		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR && !cfg.WireGuard.Enabled && !cfg.OpenVPN.Enabled {
+		if e.portalServer != nil && !cfg.Portal.Enabled {
+			e.portalServer.Stop()
+		}
+		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR && !cfg.WireGuard.Enabled && !cfg.OpenVPN.Enabled && !cfg.Portal.Enabled {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
 		}
@@ -672,7 +703,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	cidr := ""
 	hotspotIP := ""
 	var hotspotNet *net.IPNet
-	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled {
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
 				if strings.Contains(field, "/") {
@@ -689,7 +720,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var macToIP map[string]string
 	ipToMAC := map[string]string{}
 	var clientIPSig []string
-	if len(effQoSClients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC || cfg.DNS.Filter.Enabled {
+	if len(effQoSClients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC || cfg.DNS.Filter.Enabled || cfg.Portal.Enabled {
 		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
 		for mac, ip := range macToIP {
 			if ip != "" && mac != "" {
@@ -732,6 +763,19 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.WANLatencyMs = wanLatencyMs
 	status.WANFailCount = wanFailCount
 
+	nowEpoch := time.Now().Unix()
+	var portalAuthMACs []string
+	var portalSessions []PortalSession
+	if e.portalServer != nil && cfg.Portal.Enabled {
+		portalAuthMACs = e.portalServer.AuthorizedMACs(nowEpoch)
+		portalSessions, _ = e.portalServer.SnapshotSessions(nowEpoch)
+	}
+	status.PortalMode = cfg.Portal.Mode
+	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
+	status.PortalSessionsCount = len(portalSessions)
+	status.PortalSessions = portalSessions
+	wantPortal := cfg.Portal.Enabled
+
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	wantWANFwd := wantWAN && (wanTarget != "" || !cfg.WAN.FallbackToAuto)
 	var shaperSigParts []string
@@ -740,8 +784,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	}
 	sort.Strings(shaperSigParts)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortal) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
@@ -848,6 +892,43 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			e.dhcpServer.Stop()
 		}
 		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+	}
+
+	// 0.7) Captive portal HTTP sunucusu (:8088) ve yönlendirme/filtre kuralları
+	if cfg.Portal.Enabled && e.portalServer != nil {
+		portalActive, pErr := e.portalServer.Sync(cfg.Portal, hotspotIP, ipToMAC)
+		if pErr != nil {
+			errs = append(errs, "Portal: "+pErr.Error())
+		} else {
+			status.PortalActive = portalActive
+			if portalActive {
+				status.PortalPort = localPortalPort
+			}
+			natRules := buildPortalNATRules(hotspotIP, portalAuthMACs)
+			if err := e.ensureChainRules(ctx, "iptables", "nat", portalNATChain, "PREROUTING", hotspotInterface, natRules); err != nil {
+				errs = append(errs, "PR_PORTAL_NAT: "+err.Error())
+			}
+			v4Fwd, v6Fwd := buildPortalFwdRules(portalAuthMACs, true)
+			if err := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Fwd); err != nil {
+				v4Drop, _ := buildPortalFwdRules(portalAuthMACs, false)
+				if err2 := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Drop); err2 != nil {
+					errs = append(errs, "PR_PORTAL_FWD v4: "+err2.Error())
+				}
+			}
+			if err := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Fwd); err != nil {
+				_, v6Drop := buildPortalFwdRules(portalAuthMACs, false)
+				if err2 := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Drop); err2 != nil {
+					logf("PR_PORTAL_FWD v6: %v", err2)
+				}
+			}
+		}
+	} else {
+		if e.portalServer != nil {
+			e.portalServer.Stop()
+		}
+		e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
+		e.removeChain(ctx, "iptables", "filter", portalFwdChain, "FORWARD")
+		e.removeChain(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD")
 	}
 
 	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
@@ -989,6 +1070,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		if cfg.DHCP.Enabled {
 			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", strconv.Itoa(localDHCPPort), "-j", "ACCEPT"})
+		}
+		if cfg.Portal.Enabled {
+			v4Rules = append(v4Rules, []string{"-p", "tcp", "--dport", strconv.Itoa(localPortalPort), "-j", "ACCEPT"})
 		}
 		if cfg.Firewall.AllowWebPanel {
 			wp := strconv.Itoa(cfg.Firewall.WebPanelPort)

@@ -73,6 +73,7 @@ type Engine struct {
 	runner        commandRunner
 	dnsProxy       *DNSProxy
 	dhcpServer     *DHCPServer
+	portalServer   *PortalServer
 	alerts         *AlertManager
 	appliedDHCPSub string
 	wgKernelChecked   bool
@@ -111,6 +112,7 @@ func newEngine(base, module string) *Engine {
 		runner:         systemRunner{},
 		dnsProxy:       newDNSProxy(),
 		dhcpServer:     newDHCPServer(base),
+		portalServer:   newPortalServer(base),
 		alerts:         newAlertManager(base),
 		htbShapedMACs:  map[string]bool{},
 		v6PrevCounters: map[string][2]int64{},

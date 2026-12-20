@@ -215,4 +215,30 @@ class NetworkPolicyManagerTest {
         assertFalse(ovpn.cleaned.contains("/tmp/x.so"))
         assertTrue(ovpn.cleaned.contains("script-security 1"))
     }
+
+    @Test
+    fun testPortalPolicyAndVoucherCode() {
+        val code = NetworkPolicyManager.generateVoucherCode()
+        assertTrue(NetworkPolicyManager.isValidVoucherCode(code))
+        assertEquals(9, code.length)
+        assertFalse(NetworkPolicyManager.isValidVoucherCode("ab"))
+
+        val portal = NetworkPolicyManager.PortalPolicy(
+            enabled = true,
+            mode = NetworkPolicyManager.PortalMode.BOTH,
+            title = "Misafir",
+            message = "Hoş geldiniz",
+            sessionMinutes = 90,
+            bypassMacs = listOf("AA:BB:CC:DD:EE:01", "aa:bb:cc:dd:ee:01"),
+            vouchers = listOf(NetworkPolicyManager.PortalVoucher(code = "test-2026", label = "VIP", durationMinutes = 120, maxUses = 3, enabled = true)),
+        )
+        val parsed = NetworkPolicyManager.parsePortalPolicy(portal.toJson())
+        assertTrue(parsed.enabled)
+        assertEquals(NetworkPolicyManager.PortalMode.BOTH, parsed.mode)
+        assertEquals(90, parsed.sessionMinutes)
+        assertEquals(listOf("aa:bb:cc:dd:ee:01"), parsed.bypassMacs)
+        assertEquals(1, parsed.vouchers.size)
+        assertEquals("TEST-2026", parsed.vouchers[0].code)
+        assertEquals(3, parsed.vouchers[0].maxUses)
+    }
 }

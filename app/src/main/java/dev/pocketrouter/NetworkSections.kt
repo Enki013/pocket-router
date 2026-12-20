@@ -1353,6 +1353,236 @@ internal fun WireGuardSection(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
+internal fun CaptivePortalSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient>,
+    deviceNames: Map<String, String>,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.PortalPolicy) -> Unit,
+    onRevokeSession: (String) -> Unit,
+    onCopyText: (String, String) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val portal = networkState?.portal ?: NetworkPolicyManager.PortalPolicy()
+    val status = networkState?.status
+
+    var enabled by remember(portal.enabled) { mutableStateOf(portal.enabled) }
+    var mode by remember(portal.mode) { mutableStateOf(portal.mode) }
+    var title by remember(portal.title) { mutableStateOf(portal.title) }
+    var message by remember(portal.message) { mutableStateOf(portal.message) }
+    var sessionMinText by remember(portal.sessionMinutes) { mutableStateOf(portal.sessionMinutes.toString()) }
+    var bypassMacs by remember(portal.bypassMacs) { mutableStateOf(portal.bypassMacs) }
+    var vouchers by remember(portal.vouchers) { mutableStateOf(portal.vouchers) }
+
+    var newLabel by remember { mutableStateOf("") }
+    var newDurText by remember { mutableStateOf("60") }
+    var newMaxText by remember { mutableStateOf("1") }
+
+    val parsedSessionMin = sessionMinText.toIntOrNull()?.coerceIn(5, 43200) ?: 60
+    val knownMacs = remember(clients, deviceNames, bypassMacs) {
+        val map = linkedMapOf<String, String>()
+        clients.forEach { map[it.mac.lowercase()] = deviceNames[it.mac.lowercase()] ?: it.displayName ?: it.mac }
+        bypassMacs.forEach { m -> map.putIfAbsent(m.lowercase(), deviceNames[m.lowercase()] ?: m) }
+        map.entries.toList()
+    }
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Captive Portal / Misafir Erişim", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Yeni misafir cihazları karşılama/onay sayfasına veya erişim kodu (voucher) girişine yönlendirir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (status?.portalActive == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Text(
+                        if (status?.portalActive == true) "Aktif :${status.portalPort} · ${status.portalSessionsCount} oturum" else "Pasif",
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status?.portalActive == true) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (vouchers.isNotEmpty()) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Text(
+                            "${vouchers.size} erişim kodu",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.PortalMode.entries,
+                selected = mode,
+                label = { it.label },
+                enabled = { !isApplying },
+                onSelect = { mode = it },
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(80) },
+                label = { Text("Portal başlığı") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = message,
+                onValueChange = { message = it.take(240) },
+                label = { Text("Karşılama mesajı") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = sessionMinText,
+                onValueChange = { sessionMinText = it.filter(Char::isDigit).take(5) },
+                label = { Text("Varsayılan oturum süresi (dakika)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (knownMacs.isNotEmpty()) {
+                Text("Muaf cihazlar (portal sormaz)", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    knownMacs.forEach { (mac, label) ->
+                        val sel = mac in bypassMacs
+                        FilterChip(
+                            selected = sel,
+                            onClick = { bypassMacs = if (sel) bypassMacs - mac else (bypassMacs + mac).distinct().sorted() },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Erişim kodları (Voucher)", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newLabel,
+                    onValueChange = { newLabel = it.take(40) },
+                    label = { Text("Etiket") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.2f),
+                )
+                OutlinedTextField(
+                    value = newDurText,
+                    onValueChange = { newDurText = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Dk") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(0.7f),
+                )
+                OutlinedTextField(
+                    value = newMaxText,
+                    onValueChange = { newMaxText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Adet") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(0.7f),
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    val code = NetworkPolicyManager.generateVoucherCode()
+                    val v = NetworkPolicyManager.PortalVoucher(
+                        code = code,
+                        label = newLabel.trim().ifBlank { "Misafir" },
+                        durationMinutes = (newDurText.toIntOrNull() ?: parsedSessionMin).coerceIn(1, 43200),
+                        maxUses = (newMaxText.toIntOrNull() ?: 1).coerceIn(1, 100),
+                        enabled = true,
+                    )
+                    vouchers = vouchers + v
+                    newLabel = ""
+                    onCopyText("Voucher", code)
+                    onFeedback("Erişim kodu üretildi ve kopyalandı: $code (kaydetmeyi unutma)", false)
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("+ Yeni erişim kodu üret") }
+
+            vouchers.forEach { v ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(v.code, style = MaterialTheme.typography.bodyMediumEmphasized.copy(fontFamily = FontFamily.Monospace))
+                        Text(
+                            "${v.label.ifBlank { "Misafir" }} · ${v.durationMinutes} dk · ${v.maxUses} kullanım",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { onCopyText("Voucher", v.code) }) { Text("Kopyala") }
+                    TextButton(
+                        onClick = { vouchers = vouchers.filterNot { it.code == v.code } },
+                        enabled = !isApplying,
+                    ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+
+            if (status?.portalSessions.orEmpty().isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Aktif misafir oturumları (${status?.portalSessions?.size ?: 0})", style = MaterialTheme.typography.labelLarge)
+                val nowSec = System.currentTimeMillis() / 1000L
+                status?.portalSessions.orEmpty().forEach { s ->
+                    val remMin = ((s.expiresAtEpoch - nowSec) / 60L).coerceAtLeast(0L)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(deviceNames[s.mac.lowercase()] ?: s.mac, style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(
+                                "${s.ip.ifBlank { s.mac }} · ${remMin} dk kaldı" + if (s.voucherCode.isNotBlank()) " · ${s.voucherCode}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { onRevokeSession(s.mac) }, enabled = !isApplying) {
+                            Text("Kes", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    onSave(
+                        portal.copy(
+                            enabled = enabled,
+                            mode = mode,
+                            title = title.trim().ifBlank { "Misafir Wi-Fi Erişimi" },
+                            message = message.trim().ifBlank { "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin." },
+                            sessionMinutes = parsedSessionMin,
+                            bypassMacs = bypassMacs,
+                            vouchers = vouchers,
+                        ),
+                    )
+                },
+                enabled = !isApplying,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else if (enabled) "Captive Portal kaydet" else "Portal kapat / kaydet") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
 internal fun WanPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplying: Boolean,
