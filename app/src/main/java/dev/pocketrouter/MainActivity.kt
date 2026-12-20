@@ -30,6 +30,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -147,8 +150,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -2022,36 +2028,28 @@ private fun ClientSettingsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isTimedBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                val nowSec = System.currentTimeMillis() / 1000L
-                                val tomorrowStartSec = java.util.Calendar.getInstance().apply {
-                                    add(java.util.Calendar.DAY_OF_YEAR, 1)
-                                    set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                    set(java.util.Calendar.MINUTE, 0)
-                                    set(java.util.Calendar.SECOND, 0)
-                                    set(java.util.Calendar.MILLISECOND, 0)
-                                }.timeInMillis / 1000L
-                                listOf(
-                                    "15 dk" to nowSec + 15 * 60L,
-                                    "30 dk" to nowSec + 30 * 60L,
-                                    "1 saat" to nowSec + 60 * 60L,
-                                    "2 saat" to nowSec + 2 * 60 * 60L,
-                                    "Yarına kadar" to tomorrowStartSec,
-                                ).forEach { (label, untilSec) ->
-                                    FilterChip(
-                                        selected = false,
-                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                        onClick = { onSetTimedBlock(client, untilSec, clientPreference) },
-                                        label = { Text(label) },
-                                    )
-                                }
-                                if (isTimedBlocked) {
-                                    TextButton(
-                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                        onClick = { onSetTimedBlock(client, 0L, clientPreference) },
-                                    ) { Text("Süreli engeli kaldır") }
-                                }
+                            val nowSec = System.currentTimeMillis() / 1000L
+                            val tomorrowStartSec = java.util.Calendar.getInstance().apply {
+                                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }.timeInMillis / 1000L
+                            val timedBlockOptions = buildList {
+                                add("15 dk" to nowSec + 15 * 60L)
+                                add("30 dk" to nowSec + 30 * 60L)
+                                add("1 saat" to nowSec + 60 * 60L)
+                                add("2 saat" to nowSec + 2 * 60 * 60L)
+                                add("Yarına kadar" to tomorrowStartSec)
+                                if (isTimedBlocked) add("Süreli engeli kaldır" to 0L)
                             }
+                            ScrollableConnectedActionButtonGroup(
+                                options = timedBlockOptions,
+                                label = { it.first },
+                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                onClick = { onSetTimedBlock(client, it.second, clientPreference) },
+                            )
                         }
                     }
                 }
@@ -2257,18 +2255,13 @@ private fun ClientSettingsScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Kota dönemi", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            QuotaPeriod.entries.forEach { period ->
-                                FilterChip(
-                                    selected = selectedPeriod == period,
-                                    onClick = { selectedPeriod = period },
-                                    label = { Text(period.label) },
-                                )
-                            }
-                        }
+                        ConnectedChoiceButtonGroup(
+                            options = QuotaPeriod.entries,
+                            selected = selectedPeriod,
+                            label = { it.label },
+                            onSelect = { selectedPeriod = it },
+                            scrollable = true,
+                        )
                     }
                     ExpressiveExpandable(visible = selectedPeriod == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2289,18 +2282,13 @@ private fun ClientSettingsScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Kota dolunca eylem", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            QuotaAction.entries.forEach { action ->
-                                FilterChip(
-                                    selected = selectedAction == action,
-                                    onClick = { selectedAction = action },
-                                    label = { Text(action.label) },
-                                )
-                            }
-                        }
+                        ConnectedChoiceButtonGroup(
+                            options = QuotaAction.entries,
+                            selected = selectedAction,
+                            label = { it.label },
+                            onSelect = { selectedAction = it },
+                            scrollable = true,
+                        )
                         ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
@@ -3636,9 +3624,10 @@ private fun <T> ConnectedChoiceButtonGroup(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: (T) -> Boolean = { true },
+    scrollable: Boolean = false,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (scrollable) modifier.horizontalScroll(rememberScrollState()) else modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
         options.forEachIndexed { index, option ->
@@ -3653,7 +3642,41 @@ private fun <T> ConnectedChoiceButtonGroup(
                 onCheckedChange = { if (it) onSelect(option) },
                 enabled = enabled(option),
                 shapes = shapes,
-                modifier = Modifier.weight(1f),
+                modifier = if (scrollable) Modifier.widthIn(min = 72.dp) else Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> ScrollableConnectedActionButtonGroup(
+    options: List<T>,
+    label: (T) -> String,
+    enabled: Boolean,
+    onClick: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, option ->
+            val shapes = when {
+                options.size <= 1 -> ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size)
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = false,
+                onCheckedChange = { if (it) onClick(option) },
+                enabled = enabled,
+                shapes = shapes,
+                modifier = Modifier.widthIn(min = 72.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -4040,9 +4063,11 @@ private fun GlobalQuotaSection(
 
 @Composable
 private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
+    val hapticFeedback = LocalHapticFeedback.current
     var dailyMode by remember { mutableStateOf(false) }
     val buckets = if (dailyMode) usageHistory.daily.takeLast(30) else usageHistory.hourly.takeLast(24)
     var selectedKey by remember(dailyMode) { mutableStateOf<String?>(null) }
+    var isPressing by remember(dailyMode) { mutableStateOf(false) }
     val selectedBucket = buckets.firstOrNull { it.key == selectedKey } ?: buckets.lastOrNull()
     val maxValue = (buckets.maxOfOrNull { it.totalBytes } ?: 1L).coerceAtLeast(1L)
     val totalDownload = buckets.sumOf { it.downloadBytes }
@@ -4086,13 +4111,41 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(92.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        buckets.forEach { bucket ->
-                            val isSelected = bucket.key == selectedBucket?.key
+                    Box(Modifier.fillMaxWidth().height(92.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(buckets) {
+                                    var lastSelectedKey: String? = null
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { offset ->
+                                            isPressing = true
+                                            val index = (offset.x / size.width * buckets.size).toInt()
+                                                .coerceIn(0, buckets.lastIndex)
+                                            val nextKey = buckets[index].key
+                                            lastSelectedKey = nextKey
+                                            selectedKey = nextKey
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, _ ->
+                                            val index = (change.position.x / size.width * buckets.size).toInt()
+                                                .coerceIn(0, buckets.lastIndex)
+                                            val nextKey = buckets[index].key
+                                            if (nextKey != lastSelectedKey) {
+                                                lastSelectedKey = nextKey
+                                                selectedKey = nextKey
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            }
+                                        },
+                                        onDragEnd = { isPressing = false },
+                                        onDragCancel = { isPressing = false },
+                                    )
+                                },
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            buckets.forEach { bucket ->
+                            val isSelected = isPressing && bucket.key == selectedBucket?.key
                             val totalFraction = (bucket.totalBytes.toFloat() / maxValue).coerceIn(0f, 1f)
                             val downRatio = if (bucket.totalBytes > 0L) {
                                 (bucket.downloadBytes.toFloat() / bucket.totalBytes).coerceIn(0f, 1f)
@@ -4116,43 +4169,60 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                 label = "chart_slot_highlight_${bucket.key}",
                             )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(
-                                        slotHighlight,
-                                        RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
-                                    )
-                                    .clickable { selectedKey = bucket.key },
-                                contentAlignment = Alignment.BottomCenter,
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 0.5.dp),
-                                    verticalArrangement = Arrangement.Bottom,
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(
+                                            slotHighlight,
+                                            RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
+                                        )
+                                        .clickable { selectedKey = bucket.key },
+                                    contentAlignment = Alignment.BottomCenter,
                                 ) {
-                                    if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 0.5.dp),
+                                        verticalArrangement = Arrangement.Bottom,
+                                    ) {
+                                        if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(animatedUpHeight)
+                                                    .background(
+                                                        MaterialTheme.colorScheme.tertiary,
+                                                        RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                    ),
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(animatedUpHeight)
+                                                .height(animatedDownHeight)
                                                 .background(
-                                                    MaterialTheme.colorScheme.tertiary,
-                                                    RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                    MaterialTheme.colorScheme.primary,
+                                                    if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) RoundedCornerShape(0.dp)
+                                                    else RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
                                                 ),
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(animatedDownHeight)
-                                            .background(
-                                                MaterialTheme.colorScheme.primary,
-                                                if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) RoundedCornerShape(0.dp)
-                                                else RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
-                                            ),
-                                    )
                                 }
+                            }
+                        }
+                        if (isPressing && selectedBucket != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
+                            ) {
+                                Text(
+                                    "${selectedBucket.key} · ↓ ${formatBytes(selectedBucket.downloadBytes)} ↑ ${formatBytes(selectedBucket.uploadBytes)}",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -4177,10 +4247,9 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
-                    Row(
+                    Column(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmallEmphasized)
                         Text(
