@@ -194,6 +194,52 @@ object NetworkPolicyManager {
             })
     }
 
+    enum class WanMode(val key: String, val label: String) {
+        AUTO("auto", "Otomatik (Android)"),
+        CELLULAR("cellular", "Mobil veri"),
+        WIFI("wifi", "Wi-Fi"),
+        USB("usb", "USB / Ethernet"),
+        CUSTOM("custom", "Özel arayüz");
+
+        companion object {
+            fun fromKey(key: String?): WanMode = entries.firstOrNull { it.key == key } ?: AUTO
+        }
+    }
+
+    data class WanInterfaceInfo(
+        val name: String,
+        val kind: String,
+        val ipv4: String = "",
+        val hasDefaultRoute: Boolean = false,
+    ) {
+        fun kindLabel(): String = when (kind) {
+            "cellular" -> "Mobil"
+            "wifi" -> "Wi-Fi"
+            "usb" -> "USB / Ethernet"
+            else -> "Diğer"
+        }
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("name", name)
+            .put("kind", kind)
+            .put("ipv4", ipv4)
+            .put("hasDefaultRoute", hasDefaultRoute)
+    }
+
+    data class WanPolicy(
+        val mode: WanMode = WanMode.AUTO,
+        val interfaceName: String = "",
+        val fallbackToAuto: Boolean = true,
+    ) {
+        val isDefault: Boolean
+            get() = mode == WanMode.AUTO && interfaceName.isBlank()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("mode", mode.key)
+            .put("interface", interfaceName.trim())
+            .put("fallbackToAuto", fallbackToAuto)
+    }
+
     data class NetworkStatus(
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
@@ -210,6 +256,11 @@ object NetworkPolicyManager {
         val vpnAvailableInterfaces: List<String> = emptyList(),
         val vpnKillSwitchActive: Boolean = false,
         val vpnClientsCount: Int = 0,
+        val wanApplied: Boolean = false,
+        val wanMode: String? = null,
+        val wanInterface: String? = null,
+        val wanDefaultInterface: String? = null,
+        val wanAvailable: List<WanInterfaceInfo> = emptyList(),
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -219,15 +270,17 @@ object NetworkPolicyManager {
         val firewall: FirewallPolicy = FirewallPolicy(),
         val qos: QosPolicy = QosPolicy(),
         val vpn: VpnPolicy = VpnPolicy(),
+        val wan: WanPolicy = WanPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
-        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault
+        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault && wan.isDefault
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
             .put("firewall", firewall.toJson())
             .put("qos", qos.toJson())
             .put("vpn", vpn.toJson())
+            .put("wan", wan.toJson())
     }
 
     fun isValidDnsIpv4(raw: String): Boolean {
@@ -333,7 +386,14 @@ object NetworkPolicyManager {
             killSwitch = vpnJson.optBoolean("killSwitch", false),
             clients = vpnClients.distinctBy { it.mac }.sortedBy { it.mac },
         )
-        return NetworkState(dns = dns, firewall = firewall, qos = qos, vpn = vpn)
+
+        val wanJson = json.optJSONObject("wan") ?: JSONObject()
+        val wan = WanPolicy(
+            mode = WanMode.fromKey(wanJson.optString("mode", "auto")),
+            interfaceName = wanJson.optString("interface", "").trim(),
+            fallbackToAuto = wanJson.optBoolean("fallbackToAuto", true),
+        )
+        return NetworkState(dns = dns, firewall = firewall, qos = qos, vpn = vpn, wan = wan)
     }
 
     private fun parseStatus(json: JSONObject?): NetworkStatus {
@@ -343,6 +403,20 @@ object NetworkPolicyManager {
             for (i in 0 until arr.length()) {
                 val iface = arr.optString(i).trim()
                 if (iface.isNotEmpty()) availVpns += iface
+            }
+        }
+        val availWans = mutableListOf<WanInterfaceInfo>()
+        json.optJSONArray("wanAvailable")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val name = item.optString("name").trim()
+                if (name.isEmpty()) continue
+                availWans += WanInterfaceInfo(
+                    name = name,
+                    kind = item.optString("kind", "other"),
+                    ipv4 = item.optString("ipv4"),
+                    hasDefaultRoute = item.optBoolean("hasDefaultRoute", false),
+                )
             }
         }
         return NetworkStatus(
@@ -361,6 +435,11 @@ object NetworkPolicyManager {
             vpnAvailableInterfaces = availVpns,
             vpnKillSwitchActive = json.optBoolean("vpnKillSwitchActive", false),
             vpnClientsCount = json.optInt("vpnClientsCount", 0),
+            wanApplied = json.optBoolean("wanApplied", false),
+            wanMode = json.optString("wanMode").takeIf(String::isNotBlank),
+            wanInterface = json.optString("wanInterface").takeIf(String::isNotBlank),
+            wanDefaultInterface = json.optString("wanDefaultInterface").takeIf(String::isNotBlank),
+            wanAvailable = availWans,
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -390,6 +469,7 @@ object NetworkPolicyManager {
         firewall: FirewallPolicy,
         qos: QosPolicy = QosPolicy(),
         vpn: VpnPolicy = VpnPolicy(),
+        wan: WanPolicy = WanPolicy(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -432,11 +512,19 @@ object NetworkPolicyManager {
         if (firewall.blockedPorts.any { it !in 1..65535 } || firewall.blockedPorts.distinct().size > MAX_BLOCKED_PORTS) {
             return@withContext RateLimitResult(false, "En fazla $MAX_BLOCKED_PORTS adet geçerli port (1–65535) engellenebilir.")
         }
+        val cleanedWanIface = wan.interfaceName.trim()
+        if (cleanedWanIface.isNotEmpty() && !cleanedWanIface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
+            return@withContext RateLimitResult(false, "Geçersiz WAN arayüz adı.")
+        }
+        if (wan.mode == WanMode.CUSTOM && cleanedWanIface.isEmpty()) {
+            return@withContext RateLimitResult(false, "Özel WAN modu için bir arayüz seç.")
+        }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
             qos = qos.copy(clients = cleanedQosClients),
             vpn = vpn.copy(interfaceName = cleanedVpnIface, clients = cleanedVpnClients),
+            wan = wan.copy(interfaceName = cleanedWanIface),
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -467,7 +555,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -481,7 +569,7 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn)
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
@@ -495,7 +583,7 @@ object NetworkPolicyManager {
         } else {
             remaining + VpnClientOverride(mac, action)
         }
-        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated))
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan)
         if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
     }
 
