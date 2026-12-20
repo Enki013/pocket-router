@@ -146,9 +146,18 @@ internal fun SystemScreen(
     onScan: () -> Unit,
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
+    requestedSubScreen: SystemSubScreen? = null,
+    onConsumeRequestedSubScreen: () -> Unit = {},
 ) {
     var subScreen by remember { mutableStateOf(SystemSubScreen.MAIN) }
     val motionScheme = MaterialTheme.motionScheme
+
+    LaunchedEffect(requestedSubScreen) {
+        if (requestedSubScreen != null) {
+            subScreen = requestedSubScreen
+            onConsumeRequestedSubScreen()
+        }
+    }
 
     BackHandler(enabled = subScreen != SystemSubScreen.MAIN) { subScreen = SystemSubScreen.MAIN }
 

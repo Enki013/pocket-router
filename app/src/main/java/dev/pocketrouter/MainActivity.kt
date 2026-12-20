@@ -45,6 +45,7 @@ import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -163,6 +164,7 @@ private fun PocketRouterApp() {
     val context = LocalContext.current
     var selectedDestination by remember { mutableIntStateOf(0) }
     var selectedDeviceClient by remember { mutableStateOf<HotspotClient?>(null) }
+    var requestedSystemSubScreen by remember { mutableStateOf<SystemSubScreen?>(null) }
     var scanResult by remember { mutableStateOf<RootScanResult?>(null) }
     var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
     var speedUnit by remember(context) { mutableStateOf(loadSpeedUnit(context)) }
@@ -206,6 +208,12 @@ private fun PocketRouterApp() {
                 duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short,
             )
         }
+    }
+
+    fun openSystemSection(sub: SystemSubScreen) {
+        selectedDeviceClient = null
+        requestedSystemSubScreen = sub
+        selectedDestination = Destination.System.ordinal
     }
 
     // Bilinmeyen cihazlar: yeni MAC görüldüğünde bildirir; kullanıcı politikayı
@@ -553,6 +561,9 @@ private fun PocketRouterApp() {
                             selected = selected,
                             onClick = {
                                 if (selected && selectedDeviceClient == null) {
+                                    if (destination == Destination.System) {
+                                        requestedSystemSubScreen = SystemSubScreen.MAIN
+                                    }
                                     scope.launch {
                                         when (destination) {
                                             Destination.Router -> routerScrollState.animateScrollTo(0)
@@ -604,6 +615,55 @@ private fun PocketRouterApp() {
                 isScanning = isScanning,
                 telemetry = telemetry,
                 webPanelStatus = webPanelStatus,
+                networkState = networkState,
+                globalPolicy = globalPolicyState,
+                webPasswordConfigured = webPasswordConfigured,
+                isApplyingNetwork = isApplyingNetwork,
+                onNavigateSystem = ::openSystemSection,
+                onToggleWebPanel = { enable ->
+                    if (enable) {
+                        if (!webPasswordConfigured) {
+                            openSystemSection(SystemSubScreen.SYSTEM_TOOLS)
+                            showFeedback("Web panelini açmak için önce parola belirle.")
+                        } else {
+                            WebPanelService.start(context, scanResult?.hotspotInterfaceName)
+                        }
+                    } else {
+                        WebPanelService.stop(context)
+                    }
+                },
+                onQuickVoucher = {
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val currentPortal = (networkState ?: NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()).portal
+                        val code = NetworkPolicyManager.generateVoucherCode()
+                        val voucher = NetworkPolicyManager.PortalVoucher(
+                            code = code,
+                            label = "Hızlı misafir",
+                            durationMinutes = 60,
+                            maxUses = 1,
+                            enabled = true,
+                        )
+                        val res = NetworkPolicyManager.savePortal(currentPortal.copy(vouchers = currentPortal.vouchers + voucher))
+                        if (res.success) {
+                            networkState = NetworkPolicyManager.read()
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router Misafir Kodu", code))
+                            logAction("Hızlı misafir kodu", "1 kullanım · 60 dk", true)
+                            showFeedback(
+                                if (currentPortal.enabled) {
+                                    "Misafir kodu kopyalandı: $code (60 dk)"
+                                } else {
+                                    "Misafir kodu oluşturuldu ve kopyalandı: $code · Portalı etkinleştirmeyi unutma"
+                                },
+                            )
+                        } else {
+                            showFeedback(res.message, isError = true)
+                            logAction("Hızlı misafir kodu", res.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onCopyWebUrl = { url ->
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Pocket Router Web Paneli", url))
@@ -804,15 +864,42 @@ private fun PocketRouterApp() {
                         val result = QuotaManager.setBlocked(interfaceName, client.address, client.mac, blocked, tcPreference)
                         if (result.success) {
                             telemetry.policyStates = QuotaManager.readAll()
-                            showFeedback(
-                                if (blocked) "${client.displayName ?: client.address} internet erişimi kesildi."
-                                else "${client.displayName ?: client.address} internet erişimi açıldı.",
-                            )
+                            val displayName = client.displayName ?: client.address
                             logAction(
                                 if (blocked) "Cihaz engellendi" else "Cihaz engeli kaldırıldı",
                                 client.displayName ?: client.mac,
                                 true,
                             )
+                            if (blocked) {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                scope.launch {
+                                    val snackResult = snackbarHostState.showSnackbar(
+                                        message = "$displayName internet erişimi kesildi.",
+                                        actionLabel = "Geri al",
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                    if (snackResult == SnackbarResult.ActionPerformed && !isApplyingRateLimit) {
+                                        isApplyingRateLimit = true
+                                        val undoResult = QuotaManager.setBlocked(
+                                            interfaceName,
+                                            client.address,
+                                            client.mac,
+                                            false,
+                                            tcPreference,
+                                        )
+                                        if (undoResult.success) {
+                                            telemetry.policyStates = QuotaManager.readAll()
+                                            showFeedback("$displayName internet erişimi geri açıldı.")
+                                            logAction("Cihaz engeli geri alındı", client.displayName ?: client.mac, true)
+                                        } else {
+                                            showFeedback(undoResult.message, isError = true)
+                                        }
+                                        isApplyingRateLimit = false
+                                    }
+                                }
+                            } else {
+                                showFeedback("$displayName internet erişimi açıldı.")
+                            }
                         } else {
                             showFeedback(result.message, isError = true)
                             logAction("Erişim değişikliği", "${client.mac} · ${result.message}", false)
@@ -1409,6 +1496,8 @@ private fun PocketRouterApp() {
                 onFeedback = ::showFeedback,
                 scrollState = systemScrollState,
                 modifier = Modifier.fillMaxSize(),
+                requestedSubScreen = requestedSystemSubScreen,
+                onConsumeRequestedSubScreen = { requestedSystemSubScreen = null },
             )
         }
         }

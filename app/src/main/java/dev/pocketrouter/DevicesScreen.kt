@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,11 +36,13 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -94,6 +97,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.util.Locale
+
+private enum class DeviceFilter(val label: String) {
+    ALL("Tümü"),
+    ONLINE("Bağlı"),
+    BLOCKED("Engelli"),
+    LIMITED("Limitli"),
+}
+
+private enum class ClientDetailTab(val label: String) {
+    CONTROL("Kontrol"),
+    POLICIES("Politikalar"),
+    CONNECTIONS("Bağlantılar"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -199,11 +215,73 @@ internal fun DevicesScreen(
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
         } else {
-            val (onlineClients, offlineClients) = remember(hotspotClients) {
-                hotspotClients.partition { it.isPresenceKnown && it.isOnline }
+            var searchQuery by remember { mutableStateOf("") }
+            var activeFilter by remember { mutableStateOf(DeviceFilter.ALL) }
+            val usedTcPreferences = remember(rateLimits, telemetry.policyStates) {
+                (rateLimits.values.mapNotNull { it.tcPreference } + telemetry.policyStates.values.map { it.tcPreference }).toSet()
             }
-            val onlineClientCount = onlineClients.size
-            val offlineClientCount = offlineClients.size
+            val filterCounts = remember(hotspotClients, telemetry.policyStates, rateLimits) {
+                var online = 0
+                var blocked = 0
+                var limited = 0
+                hotspotClients.forEach { c ->
+                    val m = c.mac.lowercase()
+                    val policy = telemetry.policyStates[m]
+                    if (c.isPresenceKnown && c.isOnline) online++
+                    val isBlocked = policy?.blocked == true ||
+                        policy?.isTimedBlocked == true ||
+                        policy?.activeReason == "schedule_block" ||
+                        policy?.activeReason == "group_schedule_block" ||
+                        ((policy?.quotaBytes ?: 0L) > 0L && policy?.exhausted == true && policy.quotaAction == QuotaAction.BLOCK)
+                    if (isBlocked) blocked++
+                    val isLimited = rateLimits[m] != null ||
+                        policy?.rateLimit != null ||
+                        (policy?.quotaBytes ?: 0L) > 0L ||
+                        policy?.rules?.schedule?.enabled == true
+                    if (isLimited) limited++
+                }
+                mapOf(
+                    DeviceFilter.ALL to hotspotClients.size,
+                    DeviceFilter.ONLINE to online,
+                    DeviceFilter.BLOCKED to blocked,
+                    DeviceFilter.LIMITED to limited,
+                )
+            }
+            val filteredClients = remember(hotspotClients, searchQuery, activeFilter, telemetry.policyStates, rateLimits) {
+                val query = searchQuery.trim().lowercase(Locale.getDefault())
+                hotspotClients.filter { c ->
+                    val m = c.mac.lowercase()
+                    val policy = telemetry.policyStates[m]
+                    val matchesFilter = when (activeFilter) {
+                        DeviceFilter.ALL -> true
+                        DeviceFilter.ONLINE -> c.isPresenceKnown && c.isOnline
+                        DeviceFilter.BLOCKED -> policy?.blocked == true ||
+                            policy?.isTimedBlocked == true ||
+                            policy?.activeReason == "schedule_block" ||
+                            policy?.activeReason == "group_schedule_block" ||
+                            ((policy?.quotaBytes ?: 0L) > 0L && policy?.exhausted == true && policy.quotaAction == QuotaAction.BLOCK)
+                        DeviceFilter.LIMITED -> rateLimits[m] != null ||
+                            policy?.rateLimit != null ||
+                            (policy?.quotaBytes ?: 0L) > 0L ||
+                            policy?.rules?.schedule?.enabled == true
+                    }
+                    if (!matchesFilter) return@filter false
+                    if (query.isEmpty()) return@filter true
+                    c.displayName?.lowercase(Locale.getDefault())?.contains(query) == true ||
+                        c.name?.lowercase(Locale.getDefault())?.contains(query) == true ||
+                        c.address.lowercase(Locale.getDefault()).contains(query) ||
+                        m.contains(query)
+                }
+            }
+            val (onlineClients, offlineClients) = remember(filteredClients) {
+                filteredClients.partition { it.isPresenceKnown && it.isOnline }
+            }
+            val onlineClientCount = remember(hotspotClients) {
+                hotspotClients.count { it.isPresenceKnown && it.isOnline }
+            }
+            val offlineClientCount = remember(hotspotClients) {
+                hotspotClients.size - hotspotClients.count { it.isPresenceKnown && it.isOnline }
+            }
             val refreshState = rememberPullToRefreshState()
             val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
             val pullToRefreshEnabled by remember(scrollBehavior) {
@@ -261,6 +339,74 @@ internal fun DevicesScreen(
                                 )
                             }
                         } else {
+                            item(key = "devices_search_and_filters", contentType = "search_filters") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = { Text("Cihaz, IP veya MAC ara…") },
+                                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                        trailingIcon = {
+                                            if (searchQuery.isNotBlank()) {
+                                                IconButton(onClick = { searchQuery = "" }) {
+                                                    Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        shape = MaterialTheme.shapes.large,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        DeviceFilter.entries.forEach { filter ->
+                                            val count = filterCounts[filter] ?: 0
+                                            FilterChip(
+                                                selected = activeFilter == filter,
+                                                onClick = { activeFilter = filter },
+                                                label = { Text("${filter.label} ($count)") },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (filteredClients.isEmpty()) {
+                                item(key = "devices_filter_empty", contentType = "empty_filter") {
+                                    Card(
+                                        shape = MaterialTheme.shapes.largeIncreased,
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text("Eşleşen cihaz yok", style = MaterialTheme.typography.titleMediumEmphasized)
+                                            Text(
+                                                "Arama terimini veya seçili filtreyi değiştirmeyi dene.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    searchQuery = ""
+                                                    activeFilter = DeviceFilter.ALL
+                                                },
+                                            ) {
+                                                Text("Filtreyi temizle")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (onlineClients.isNotEmpty()) {
                                 item(key = "online_devices_header", contentType = "section_header") {
                                     DeviceSectionHeader(
@@ -277,9 +423,13 @@ internal fun DevicesScreen(
                                         client = client,
                                         index = index,
                                         count = onlineClients.size,
+                                        hotspotInterfaceName = hotspotInterfaceName,
+                                        rateLimits = rateLimits,
+                                        usedTcPreferences = usedTcPreferences,
                                         telemetry = telemetry,
                                         networkState = networkState,
                                         isApplyingRateLimit = isApplyingRateLimit,
+                                        onToggleBlock = onToggleBlock,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
                                     )
@@ -302,9 +452,13 @@ internal fun DevicesScreen(
                                         client = client,
                                         index = index,
                                         count = offlineClients.size,
+                                        hotspotInterfaceName = hotspotInterfaceName,
+                                        rateLimits = rateLimits,
+                                        usedTcPreferences = usedTcPreferences,
                                         telemetry = telemetry,
                                         networkState = networkState,
                                         isApplyingRateLimit = isApplyingRateLimit,
+                                        onToggleBlock = onToggleBlock,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
                                     )
@@ -324,9 +478,13 @@ private fun DeviceListItem(
     client: HotspotClient,
     index: Int,
     count: Int,
+    hotspotInterfaceName: String?,
+    rateLimits: Map<String, RateLimitConfig>,
+    usedTcPreferences: Set<Int>,
     telemetry: LiveTelemetryState,
     networkState: NetworkPolicyManager.NetworkState?,
     isApplyingRateLimit: Boolean,
+    onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
     onOpenClient: (HotspotClient) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -334,6 +492,9 @@ private fun DeviceListItem(
     val clientGroup = networkState?.groupForMac(mac)
     val inAllowlist = networkState?.firewall?.allowlistClients?.any { it.equals(mac, ignoreCase = true) } == true
     val clientPolicy = telemetry.policyStates[mac]
+    val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
+    val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
+        ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
     val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
     val clientRate = telemetry.liveClientRates[mac]
     val wifiStation = telemetry.wifiStations[mac]
@@ -495,6 +656,11 @@ private fun DeviceListItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                InternetAccessSwitch(
+                    allowed = !(isManuallyBlocked || isTimedBlocked),
+                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                    onAllowedChange = { allowed -> onToggleBlock(client, !allowed, clientPreference) },
+                )
                 Icon(
                     Icons.Outlined.ChevronRight,
                     contentDescription = "Cihaz ayrıntılarını aç",
@@ -720,6 +886,15 @@ private fun ClientSettingsScreen(
         !LocalDate.parse(customStartDate).isAfter(LocalDate.parse(customEndDate))
     }.getOrDefault(false)
     val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
+    val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
+    val ttlCaps = ttlState?.capabilities
+    var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
+    var v4TtlText by remember(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
+    var v6HlMode by remember(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
+    var v6HlText by remember(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
+    val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
+    val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
+    var selectedTab by remember(client.mac) { mutableStateOf(ClientDetailTab.CONTROL) }
     val refreshState = rememberPullToRefreshState()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -818,62 +993,15 @@ private fun ClientSettingsScreen(
                     }
                 }
 
-                if (wifiStation != null) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text("Wi-Fi bağlantısı", style = MaterialTheme.typography.labelLarge)
-                            wifiStation.signalDbm?.let { dbm ->
-                                Text(
-                                    "Sinyal: $dbm dBm (${wifiStation.signalLabel()})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (wifiStation.txBitrateMbps != null || wifiStation.rxBitrateMbps != null) {
-                                val rateText = when {
-                                    wifiStation.txBitrateMbps != null && wifiStation.rxBitrateMbps != null ->
-                                        "TX ${wifiStation.txBitrateMbps} / RX ${wifiStation.rxBitrateMbps} Mbps"
-                                    wifiStation.txBitrateMbps != null -> "TX ${wifiStation.txBitrateMbps} Mbps"
-                                    else -> "RX ${wifiStation.rxBitrateMbps} Mbps"
-                                }
-                                Text(
-                                    "Link hızı: $rateText",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            wifiStation.formatDuration()?.let { dur ->
-                                Text(
-                                    "Bağlı kalma süresi: $dur",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = { onWakeClient(client) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text("Uyandır (Wake-on-LAN)")
-                }
-
-                ClientLiveConnectionsCard(
-                    clientMac = mac,
-                    clientLabel = client.displayName ?: client.address,
-                    onLogAction = onLogAction,
-                    onFeedback = onFeedback,
+                ConnectedChoiceButtonGroup(
+                    options = ClientDetailTab.entries,
+                    selected = selectedTab,
+                    label = { it.label },
+                    onSelect = { selectedTab = it },
                 )
 
+                when (selectedTab) {
+                    ClientDetailTab.CONTROL -> {
                 val isManuallyBlocked = clientPolicy?.blocked == true
                 val isTimedBlocked = clientPolicy?.isTimedBlocked == true
                 val isBlockedAny = isManuallyBlocked || isTimedBlocked
@@ -1326,14 +1454,33 @@ private fun ClientSettingsScreen(
                     }
                 }
 
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
+                    }
+                    ClientDetailTab.POLICIES -> {
                 ClientScheduleSection(
                     client = client,
                     currentRules = clientPolicy?.rules ?: ClientRules(),
                     isApplying = isApplyingRateLimit,
                     enabled = hotspotInterfaceName != null,
                     onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientGroupSection(
+                    mac = mac,
+                    networkState = networkState,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientGroup,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientFirewallSection(
+                    mac = mac,
+                    networkState = networkState,
+                    isApplying = isApplyingNetwork,
+                    onToggleAllowlist = onSaveClientAllowlist,
+                    onSaveFirewall = onSaveFirewall,
                 )
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1366,34 +1513,6 @@ private fun ClientSettingsScreen(
                 )
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ClientGroupSection(
-                    mac = mac,
-                    networkState = networkState,
-                    isApplying = isApplyingNetwork,
-                    onSave = onSaveClientGroup,
-                )
-
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ClientFirewallSection(
-                    mac = mac,
-                    networkState = networkState,
-                    isApplying = isApplyingNetwork,
-                    onToggleAllowlist = onSaveClientAllowlist,
-                    onSaveFirewall = onSaveFirewall,
-                )
-
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
-                val ttlCaps = ttlState?.capabilities
-                var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
-                var v4TtlText by remember(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
-                var v6HlMode by remember(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
-                var v6HlText by remember(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
-                val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
-                val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1508,6 +1627,65 @@ private fun ClientSettingsScreen(
                                 enabled = !isApplyingTtl,
                             ) { Text("Genel'e dön") }
                         }
+                    }
+                }
+                    }
+                    ClientDetailTab.CONNECTIONS -> {
+                        if (wifiStation != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("Wi-Fi bağlantısı", style = MaterialTheme.typography.labelLarge)
+                                    wifiStation.signalDbm?.let { dbm ->
+                                        Text(
+                                            "Sinyal: $dbm dBm (${wifiStation.signalLabel()})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (wifiStation.txBitrateMbps != null || wifiStation.rxBitrateMbps != null) {
+                                        val rateText = when {
+                                            wifiStation.txBitrateMbps != null && wifiStation.rxBitrateMbps != null ->
+                                                "TX ${wifiStation.txBitrateMbps} / RX ${wifiStation.rxBitrateMbps} Mbps"
+                                            wifiStation.txBitrateMbps != null -> "TX ${wifiStation.txBitrateMbps} Mbps"
+                                            else -> "RX ${wifiStation.rxBitrateMbps} Mbps"
+                                        }
+                                        Text(
+                                            "Link hızı: $rateText",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    wifiStation.formatDuration()?.let { dur ->
+                                        Text(
+                                            "Bağlı kalma süresi: $dur",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = { onWakeClient(client) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text("Uyandır (Wake-on-LAN)")
+                        }
+
+                        ClientLiveConnectionsCard(
+                            clientMac = mac,
+                            clientLabel = client.displayName ?: client.address,
+                            onLogAction = onLogAction,
+                            onFeedback = onFeedback,
+                        )
                     }
                 }
                 Spacer(Modifier.height(24.dp))

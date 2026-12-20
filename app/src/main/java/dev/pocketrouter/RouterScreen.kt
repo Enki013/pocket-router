@@ -2,12 +2,15 @@ package dev.pocketrouter
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,11 +21,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.outlined.ConfirmationNumber
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -31,6 +43,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +51,7 @@ import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -45,13 +59,20 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun RouterScreen(
     result: RootScanResult?,
     isScanning: Boolean,
     telemetry: LiveTelemetryState,
     webPanelStatus: WebPanelStatus,
+    networkState: NetworkPolicyManager.NetworkState?,
+    globalPolicy: GlobalPolicyManager.State?,
+    webPasswordConfigured: Boolean,
+    isApplyingNetwork: Boolean,
+    onNavigateSystem: (SystemSubScreen) -> Unit,
+    onToggleWebPanel: (Boolean) -> Unit,
+    onQuickVoucher: () -> Unit,
     onCopyWebUrl: (String) -> Unit,
     onScan: () -> Unit,
     scrollState: ScrollState,
@@ -105,6 +126,27 @@ internal fun RouterScreen(
 
             if (result?.rootGranted == true) {
                 LiveTrafficSection(result = result, telemetry = telemetry)
+                if (globalPolicy?.quotaConfigured == true) {
+                    Spacer(Modifier.height(18.dp))
+                    GlobalQuotaCard(
+                        globalPolicy = globalPolicy,
+                        onClick = { onNavigateSystem(SystemSubScreen.QUOTA_QOS) },
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                ActiveFeaturesSection(
+                    networkState = networkState,
+                    onNavigateSystem = onNavigateSystem,
+                )
+                Spacer(Modifier.height(18.dp))
+                QuickActionsSection(
+                    webPanelRunning = webPanelStatus.running,
+                    webPasswordConfigured = webPasswordConfigured,
+                    isApplyingNetwork = isApplyingNetwork,
+                    onToggleWebPanel = onToggleWebPanel,
+                    onNavigateSystem = onNavigateSystem,
+                    onQuickVoucher = onQuickVoucher,
+                )
             }
 
             Spacer(Modifier.height(18.dp))
@@ -278,6 +320,217 @@ private fun LiveTrafficSection(
                 counters = liveWanCounters,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun GlobalQuotaCard(
+    globalPolicy: GlobalPolicyManager.State,
+    onClick: () -> Unit,
+) {
+    val progress = (globalPolicy.usedBytes.toDouble() / globalPolicy.quotaBytes.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "router_global_quota_progress",
+    )
+    val containerColor = if (globalPolicy.exhausted) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (globalPolicy.exhausted) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Card(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Ortak kota (${globalPolicy.period.label})",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = contentColor,
+                )
+                Text(
+                    "${formatBytes(globalPolicy.usedBytes)} / ${formatBytes(globalPolicy.quotaBytes)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                )
+            }
+            LinearWavyProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxWidth(),
+                color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                "Kalan: ${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · Eylem: ${globalPolicy.action.label}",
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor.copy(alpha = 0.8f),
+            )
+        }
+    }
+}
+
+private data class FeaturePill(
+    val label: String,
+    val icon: ImageVector,
+    val destination: SystemSubScreen,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActiveFeaturesSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    onNavigateSystem: (SystemSubScreen) -> Unit,
+) {
+    val activePills = buildList {
+        if (networkState != null) {
+            if (networkState.status.dnsFilterActive || networkState.dns.filter.enabled) {
+                add(FeaturePill("AdBlock", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY))
+            }
+            if (networkState.status.dnsApplied || networkState.dns.enabled) {
+                add(FeaturePill("Özel DNS", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY))
+            }
+            if (networkState.status.wgActive || networkState.wireguard.enabled) {
+                add(FeaturePill("WireGuard", Icons.Outlined.VpnKey, SystemSubScreen.VPN))
+            }
+            if (networkState.status.vpnApplied || networkState.vpn.enabled) {
+                add(FeaturePill("VPN Tünel", Icons.Outlined.VpnKey, SystemSubScreen.VPN))
+            }
+            if (networkState.status.portalActive || networkState.portal.enabled) {
+                add(FeaturePill("Misafir Portalı", Icons.Outlined.Wifi, SystemSubScreen.WIFI_GUEST))
+            }
+            if (!networkState.firewall.isDefault) {
+                add(FeaturePill("Güvenlik Duvarı", Icons.Outlined.Security, SystemSubScreen.DNS_SECURITY))
+            }
+            if (networkState.wan.failoverEnabled) {
+                add(FeaturePill("WAN Failover", Icons.Outlined.Public, SystemSubScreen.INTERNET_ROUTING))
+            }
+            if (networkState.status.dhcpServerActive || networkState.dhcp.enabled) {
+                add(FeaturePill("DHCP Sunucu", Icons.Outlined.Hub, SystemSubScreen.INTERNET_ROUTING))
+            }
+        }
+    }
+    val hasActive = activePills.isNotEmpty()
+    val pillsToShow = if (hasActive) {
+        activePills
+    } else {
+        listOf(
+            FeaturePill("AdBlock", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY),
+            FeaturePill("WireGuard VPN", Icons.Outlined.VpnKey, SystemSubScreen.VPN),
+            FeaturePill("Misafir Portalı", Icons.Outlined.Wifi, SystemSubScreen.WIFI_GUEST),
+        )
+    }
+    Text(
+        if (hasActive) "Aktif özellikler" else "Hızlı kurulum",
+        style = MaterialTheme.typography.titleLargeEmphasized,
+    )
+    Spacer(Modifier.height(8.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        pillsToShow.forEach { pill ->
+            AssistChip(
+                onClick = { onNavigateSystem(pill.destination) },
+                label = { Text(pill.label) },
+                leadingIcon = {
+                    Icon(
+                        pill.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(AssistChipDefaults.IconSize),
+                    )
+                },
+                colors = if (hasActive) {
+                    AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                } else {
+                    AssistChipDefaults.assistChipColors()
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun QuickActionsSection(
+    webPanelRunning: Boolean,
+    webPasswordConfigured: Boolean,
+    isApplyingNetwork: Boolean,
+    onToggleWebPanel: (Boolean) -> Unit,
+    onNavigateSystem: (SystemSubScreen) -> Unit,
+    onQuickVoucher: () -> Unit,
+) {
+    Text("Hızlı işlemler", style = MaterialTheme.typography.titleLargeEmphasized)
+    Spacer(Modifier.height(10.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(
+                onClick = { onToggleWebPanel(!webPanelRunning) },
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    when {
+                        webPanelRunning -> "Web Paneli Kapat"
+                        !webPasswordConfigured -> "Web Paneli Kur"
+                        else -> "Web Paneli Aç"
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FilledTonalButton(
+                onClick = { onNavigateSystem(SystemSubScreen.CONNECTIONS) },
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Canlı Bağlantılar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(
+                onClick = { onNavigateSystem(SystemSubScreen.DIAGNOSTICS) },
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Tanılama", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalButton(
+                onClick = onQuickVoucher,
+                enabled = !isApplyingNetwork,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("+ Misafir Kodu", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
