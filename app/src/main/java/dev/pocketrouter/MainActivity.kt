@@ -23,6 +23,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,6 +127,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -460,6 +462,10 @@ private fun PocketRouterApp() {
         rateLimits = loadSavedRateLimits(context)
         selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
         policyStates = QuotaManager.readAll()
+        globalPolicyState = GlobalPolicyManager.read()
+        networkState = NetworkPolicyManager.read()
+        unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+        UsageHistory.read()?.let { usageHistorySnapshot = it }
         if (scanResult?.rootGranted == true) {
             ttlState = TtlManager.probeAndReadStatus(
                 scanResult?.hotspotInterfaceName,
@@ -3570,21 +3576,11 @@ private fun GlobalQuotaSection(
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Son 24 saat (saatlik) ve son 30 gün (günlük) toplam trafik.",
+                    "Son 24 saat (saatlik) ve son 30 gün (günlük) trafik dökümü.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                UsageSparkline(usageHistory.hourly.takeLast(24).map { it.totalBytes }, Modifier.fillMaxWidth().height(64.dp))
-                usageHistory.daily.takeLast(3).reversed().forEach { bucket ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(bucket.key, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        Text(
-                            "${formatBytes(bucket.downloadBytes)} ↓ · ${formatBytes(bucket.uploadBytes)} ↑",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                UsageHistoryChart(usageHistory)
                 TextButton(onClick = onExportCsv) { Text("CSV olarak dışa aktar") }
             } else {
                 Text(
@@ -3598,19 +3594,149 @@ private fun GlobalQuotaSection(
 }
 
 @Composable
-private fun UsageSparkline(values: List<Long>, modifier: Modifier = Modifier) {
-    if (values.isEmpty()) return
-    val maxValue = values.max().coerceAtLeast(1L)
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
-        values.forEach { value ->
-            val fraction = (value.toFloat() / maxValue).coerceIn(0.02f, 1f)
-            Box(
-                modifier = Modifier.weight(1f).fillMaxHeight().padding(top = 60.dp * (1f - fraction)),
+private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
+    var dailyMode by remember { mutableStateOf(false) }
+    val buckets = if (dailyMode) usageHistory.daily.takeLast(30) else usageHistory.hourly.takeLast(24)
+    var selectedKey by remember(dailyMode) { mutableStateOf<String?>(null) }
+    val selectedBucket = buckets.firstOrNull { it.key == selectedKey } ?: buckets.lastOrNull()
+    val maxValue = (buckets.maxOfOrNull { it.totalBytes } ?: 1L).coerceAtLeast(1L)
+    val totalDownload = buckets.sumOf { it.downloadBytes }
+    val totalUpload = buckets.sumOf { it.uploadBytes }
+    val peakBucket = buckets.maxByOrNull { it.totalBytes }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !dailyMode,
+                onClick = { dailyMode = false },
+                label = { Text("Saatlik (24 sa)") },
+            )
+            FilterChip(
+                selected = dailyMode,
+                onClick = { dailyMode = true },
+                label = { Text("Günlük (30 gün)") },
+            )
+        }
+        if (buckets.isEmpty()) {
+            Text(
+                if (dailyMode) "Günlük kullanım verisi henüz oluşmadı." else "Saatlik kullanım verisi henüz oluşmadı.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)),
-                )
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Dönem toplamı", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${formatBytes(totalDownload)} ↓ · ${formatBytes(totalUpload)} ↑",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (peakBucket != null) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Zirve: ${peakBucket.key}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    formatBytes(peakBucket.totalBytes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(92.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        buckets.forEach { bucket ->
+                            val isSelected = bucket.key == selectedBucket?.key
+                            val totalFraction = (bucket.totalBytes.toFloat() / maxValue).coerceIn(0f, 1f)
+                            val downRatio = if (bucket.totalBytes > 0L) {
+                                (bucket.downloadBytes.toFloat() / bucket.totalBytes).coerceIn(0f, 1f)
+                            } else 1f
+                            val barHeight = (88f * totalFraction).coerceAtLeast(if (bucket.totalBytes > 0L) 6f else 2f).dp
+                            val upHeight = barHeight * (1f - downRatio)
+                            val downHeight = barHeight * downRatio
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                        RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
+                                    )
+                                    .clickable { selectedKey = bucket.key },
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 0.5.dp),
+                                    verticalArrangement = Arrangement.Bottom,
+                                ) {
+                                    if (bucket.uploadBytes > 0L) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(upHeight)
+                                                .background(
+                                                    MaterialTheme.colorScheme.tertiary,
+                                                    RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                                ),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(downHeight.coerceAtLeast(2.dp))
+                                            .background(
+                                                MaterialTheme.colorScheme.primary,
+                                                if (bucket.uploadBytes > 0L) RoundedCornerShape(0.dp)
+                                                else RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(buckets.first().key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                                Text("İndirme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(2.dp)))
+                                Text("Yükleme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(buckets.last().key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (selectedBucket != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${formatBytes(selectedBucket.totalBytes)} (↓ ${formatBytes(selectedBucket.downloadBytes)} · ↑ ${formatBytes(selectedBucket.uploadBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }
