@@ -16,17 +16,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,15 +47,19 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Check
@@ -70,9 +81,10 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -80,40 +92,44 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -131,8 +147,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -153,10 +169,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Destination(val label: String, val icon: ImageVector) {
-    Router("Router", Icons.Outlined.Router),
-    Devices("Cihazlar", Icons.Outlined.Devices),
-    System("Sistem", Icons.Outlined.Settings),
+private enum class Destination(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    Router("Router", Icons.Filled.Router, Icons.Outlined.Router),
+    Devices("Cihazlar", Icons.Filled.Devices, Icons.Outlined.Devices),
+    System("Sistem", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 
 @Composable
@@ -165,16 +185,12 @@ private fun PocketRouterTheme(content: @Composable () -> Unit) {
     val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val colors = if (darkTheme) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(context) else darkColorScheme()
-    } else expressiveLightColorScheme()
-    val expressiveShapes = Shapes(
-        medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(24.dp),
-        extraLarge = RoundedCornerShape(32.dp),
-    )
+    } else {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicLightColorScheme(context) else expressiveLightColorScheme()
+    }
     MaterialExpressiveTheme(
         colorScheme = colors,
         motionScheme = MotionScheme.expressive(),
-        shapes = expressiveShapes,
         content = content,
     )
 }
@@ -573,17 +589,56 @@ private fun PocketRouterApp() {
 
     BackHandler(enabled = selectedDeviceClient != null) { selectedDeviceClient = null }
 
+    val routerScrollState = rememberScrollState()
+    val devicesListState = rememberLazyListState()
+    val systemScrollState = rememberScrollState()
+    val motionScheme = MaterialTheme.motionScheme
+    val onlineClientCount = scanResult?.hotspotClients?.count { it.isPresenceKnown && it.isOnline } ?: 0
+
     Scaffold(
-        contentWindowInsets = WindowInsets.statusBars,
+        contentWindowInsets = WindowInsets.navigationBars,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (selectedDeviceClient == null) {
-                NavigationBar(windowInsets = WindowInsets.navigationBars) {
+            AnimatedVisibility(
+                visible = selectedDeviceClient == null,
+                enter = expandVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeIn(animationSpec = motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
+            ) {
+                ShortNavigationBar {
                     Destination.entries.forEachIndexed { index, destination ->
-                        NavigationBarItem(
-                            selected = selectedDestination == index,
-                            onClick = { selectedDeviceClient = null; selectedDestination = index },
-                            icon = { Icon(destination.icon, contentDescription = null) },
+                        val selected = selectedDestination == index
+                        ShortNavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                if (selected && selectedDeviceClient == null) {
+                                    scope.launch {
+                                        when (destination) {
+                                            Destination.Router -> routerScrollState.animateScrollTo(0)
+                                            Destination.Devices -> devicesListState.animateScrollToItem(0)
+                                            Destination.System -> systemScrollState.animateScrollTo(0)
+                                        }
+                                    }
+                                } else {
+                                    selectedDeviceClient = null
+                                    selectedDestination = index
+                                }
+                            },
+                            icon = {
+                                val icon = if (selected) destination.selectedIcon else destination.unselectedIcon
+                                if (destination == Destination.Devices && onlineClientCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge {
+                                                Text(if (onlineClientCount > 999) "999+" else onlineClientCount.toString())
+                                            }
+                                        },
+                                    ) {
+                                        Icon(icon, contentDescription = "$onlineClientCount bağlı hotspot istemcisi")
+                                    }
+                                } else {
+                                    Icon(icon, contentDescription = null)
+                                }
+                            },
                             label = { Text(destination.label) },
                         )
                     }
@@ -591,7 +646,17 @@ private fun PocketRouterApp() {
             }
         },
     ) { innerPadding ->
-        when (Destination.entries[selectedDestination]) {
+        AnimatedContent(
+            targetState = Destination.entries[selectedDestination],
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            contentKey = { it },
+            transitionSpec = {
+                val effectsSpec = motionScheme.fastEffectsSpec<Float>()
+                fadeIn(animationSpec = effectsSpec) togetherWith fadeOut(animationSpec = effectsSpec)
+            },
+            label = "top_level_destination_transition",
+        ) { destination ->
+        when (destination) {
             Destination.Router -> RouterScreen(
                 result = scanResult,
                 isScanning = isScanning,
@@ -610,7 +675,8 @@ private fun PocketRouterApp() {
                         scope.launch { scanAndRefreshPolicies() }
                     }
                 },
-                modifier = Modifier.padding(innerPadding),
+                scrollState = routerScrollState,
+                modifier = Modifier.fillMaxSize(),
             )
             Destination.Devices -> DevicesScreen(
                 selectedClient = selectedDeviceClient,
@@ -624,6 +690,7 @@ private fun PocketRouterApp() {
                 onRefreshDevices = {
                     if (!isScanning) scope.launch { scanAndRefreshPolicies() }
                 },
+                listState = devicesListState,
                 hotspotInterfaceName = scanResult?.hotspotInterfaceName,
                 rateLimits = rateLimits,
                 usedTcPreferences = (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toSet(),
@@ -903,7 +970,7 @@ private fun PocketRouterApp() {
                     saveDeviceName(context, mac, cleanedName)
                     selectedDeviceClient = selectedDeviceClient?.copy(customName = cleanedName)
                 },
-                modifier = Modifier.padding(innerPadding),
+                modifier = Modifier.fillMaxSize(),
             )
             Destination.System -> SystemScreen(
                 result = scanResult,
@@ -1104,12 +1171,15 @@ private fun PocketRouterApp() {
                         isRestartingCore = false
                     }
                 },
-                modifier = Modifier.padding(innerPadding),
+                scrollState = systemScrollState,
+                modifier = Modifier.fillMaxSize(),
             )
+        }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun RouterScreen(
     result: RootScanResult?,
@@ -1121,123 +1191,145 @@ private fun RouterScreen(
     webPanelStatus: WebPanelStatus,
     onCopyWebUrl: (String) -> Unit,
     onScan: () -> Unit,
+    scrollState: ScrollState,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(22.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Pocket Router", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("Telefonunu yönetilebilir router’a dönüştür", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        HeroCard(result = result, isScanning = isScanning, onScan = onScan)
-        Spacer(Modifier.height(18.dp))
-
-        Text("İlk kontroller", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatusTile(
-                title = "Root erişimi",
-                value = when {
-                    isScanning -> "Kontrol ediliyor"
-                    result == null -> "Bekliyor"
-                    result.rootGranted -> "Açık"
-                    else -> "Yok"
-                },
-                icon = Icons.Outlined.Security,
-                positive = result?.rootGranted == true,
-                modifier = Modifier.weight(1f),
-            )
-            StatusTile(
-                title = "Hotspot arayüzü",
-                value = when {
-                    isScanning -> "Taranıyor"
-                    result == null -> "Bekliyor"
-                    result.hotspotInterfaceName == null -> "Bulunamadı"
-                    else -> result.hotspotInterfaceName
-                },
-                icon = Icons.Outlined.WifiTethering,
-                positive = result?.hotspotInterfaceName != null,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        if (result?.rootGranted == true && (liveHotspotCounters != null || liveWanCounters != null)) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
+        MediumFlexibleTopAppBar(
+            title = { Text("Pocket Router") },
+            subtitle = { Text("Telefonunu yönetilebilir router’a dönüştür") },
+            scrollBehavior = scrollBehavior,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(12.dp))
+            HeroCard(result = result, isScanning = isScanning, onScan = onScan)
             Spacer(Modifier.height(18.dp))
-            Text("Canlı trafik", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+            Text("İlk kontroller", style = MaterialTheme.typography.titleLargeEmphasized)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (liveHotspotCounters != null) {
-                    TrafficSummaryTile(
-                        title = "Hotspot (${result.hotspotInterfaceName ?: "LAN"})",
-                        rate = liveHotspotRate,
-                        counters = liveHotspotCounters,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (liveWanCounters != null) {
-                    TrafficSummaryTile(
-                        title = "WAN (${result.upstreamInterfaceName ?: "Mobil"})",
-                        rate = liveWanRate,
-                        counters = liveWanCounters,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                StatusTile(
+                    title = "Root erişimi",
+                    value = when {
+                        isScanning -> "Kontrol ediliyor"
+                        result == null -> "Bekliyor"
+                        result.rootGranted -> "Açık"
+                        else -> "Yok"
+                    },
+                    icon = Icons.Outlined.Security,
+                    positive = result?.rootGranted == true,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusTile(
+                    title = "Hotspot arayüzü",
+                    value = when {
+                        isScanning -> "Taranıyor"
+                        result == null -> "Bekliyor"
+                        result.hotspotInterfaceName == null -> "Bulunamadı"
+                        else -> result.hotspotInterfaceName
+                    },
+                    icon = Icons.Outlined.WifiTethering,
+                    positive = result?.hotspotInterfaceName != null,
+                    modifier = Modifier.weight(1f),
+                )
             }
-        }
 
-        Spacer(Modifier.height(18.dp))
-        if (webPanelStatus.running && webPanelStatus.url != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            "Yerel web paneli etkin",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                        Text(
-                            "${webPanelStatus.url} (yalnızca ${webPanelStatus.interfaceName ?: "LAN"})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
+            if (result?.rootGranted == true && (liveHotspotCounters != null || liveWanCounters != null)) {
+                Spacer(Modifier.height(18.dp))
+                Text("Canlı trafik", style = MaterialTheme.typography.titleLargeEmphasized)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (liveHotspotCounters != null) {
+                        TrafficSummaryTile(
+                            title = "Hotspot (${result.hotspotInterfaceName ?: "LAN"})",
+                            rate = liveHotspotRate,
+                            counters = liveHotspotCounters,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    FilledTonalButton(onClick = { onCopyWebUrl(webPanelStatus.url) }) {
-                        Text("Kopyala")
+                    if (liveWanCounters != null) {
+                        TrafficSummaryTile(
+                            title = "WAN (${result.upstreamInterfaceName ?: "Mobil"})",
+                            rate = liveWanRate,
+                            counters = liveWanCounters,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-        }
-        if (result?.error != null) {
-            Spacer(Modifier.height(14.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(result.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+
+            Spacer(Modifier.height(18.dp))
+            ExpressiveExpandable(
+                visible = webPanelStatus.running && webPanelStatus.url != null,
+                verticalSpacing = 0.dp,
+            ) {
+                webPanelStatus.url?.let { panelUrl ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                        shape = MaterialTheme.shapes.largeIncreased,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Yerel web paneli etkin",
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    "$panelUrl (yalnızca ${webPanelStatus.interfaceName ?: "LAN"})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onCopyWebUrl(panelUrl) },
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("Kopyala")
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
             }
+            if (result?.error != null) {
+                Spacer(Modifier.height(14.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = MaterialTheme.shapes.largeIncreased,
+                ) {
+                    Text(result.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
         }
-        Spacer(Modifier.height(28.dp))
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () -> Unit) {
+    val motionScheme = MaterialTheme.motionScheme
+    val headlineText = when {
+        isScanning -> "Telefonu inceliyorum…"
+        result == null -> "Önce cihazı tanıyalım"
+        result.rootGranted && result.interfaces.isNotEmpty() -> "İlk kontroller tamam"
+        result.rootGranted -> "Root var, arayüz bekleniyor"
+        else -> "Root izni gerekli"
+    }
     Card(
-        modifier = Modifier.fillMaxWidth().animateContentSize(),
-        shape = RoundedCornerShape(36.dp),
+        modifier = Modifier.fillMaxWidth().animateContentSize(animationSpec = motionScheme.defaultSpatialSpec()),
+        shape = MaterialTheme.shapes.extraLargeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
         Column(Modifier.padding(22.dp)) {
@@ -1245,18 +1337,20 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
                 Column(Modifier.weight(1f)) {
                     Text("Router hazırlığı", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     Spacer(Modifier.height(5.dp))
-                    Text(
-                        when {
-                            isScanning -> "Telefonu inceliyorum…"
-                            result == null -> "Önce cihazı tanıyalım"
-                            result.rootGranted && result.interfaces.isNotEmpty() -> "İlk kontroller tamam"
-                            result.rootGranted -> "Root var, arayüz bekleniyor"
-                            else -> "Root izni gerekli"
+                    AnimatedContent(
+                        targetState = headlineText,
+                        transitionSpec = {
+                            val effects = motionScheme.defaultEffectsSpec<Float>()
+                            fadeIn(animationSpec = effects) togetherWith fadeOut(animationSpec = effects)
                         },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                        label = "hero_status_headline",
+                    ) { text ->
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.headlineSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                 }
                 Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
             }
@@ -1267,9 +1361,16 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .82f),
             )
             Spacer(Modifier.height(16.dp))
-            Button(onClick = onScan, enabled = !isScanning) {
+            Button(
+                onClick = onScan,
+                enabled = !isScanning,
+                shapes = ButtonDefaults.shapes(),
+            ) {
                 if (isScanning) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    LoadingIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = LocalContentColor.current,
+                    )
                     Spacer(Modifier.width(10.dp))
                     Text("Taranıyor")
                 } else {
@@ -1300,7 +1401,7 @@ private fun StatusTile(
             Spacer(Modifier.height(12.dp))
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(3.dp))
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1315,6 +1416,7 @@ private fun DevicesScreen(
     scanDone: Boolean,
     isRefreshing: Boolean,
     onRefreshDevices: () -> Unit,
+    listState: LazyListState,
     hotspotInterfaceName: String?,
     rateLimits: Map<String, RateLimitConfig>,
     usedTcPreferences: Set<Int>,
@@ -1399,39 +1501,28 @@ private fun DevicesScreen(
             val onlineClientCount = hotspotClients.count { it.isPresenceKnown && it.isOnline }
             val verifiedClientsAvailable = onlineClientCount > 0
             val refreshState = rememberPullToRefreshState()
+            val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
             Column(
                 Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = 20.dp),
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
             ) {
-                Spacer(Modifier.height(22.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Bağlı cihazlar",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (scanDone && verifiedClientsAvailable) {
-                        BadgedBox(badge = { Badge { Text(onlineClientCount.toString()) } }) {
-                            Icon(
-                                Icons.Outlined.Devices,
-                                contentDescription = "$onlineClientCount bağlı hotspot istemcisi",
-                                modifier = Modifier.size(26.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                MediumFlexibleTopAppBar(
+                    title = { Text("Bağlı cihazlar") },
+                    subtitle = {
+                        Text(
+                            if (scanDone && verifiedClientsAvailable) "$onlineClientCount aktif hotspot istemcisi"
+                            else "Android hotspot istemcileri",
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = onRefreshDevices, enabled = !isRefreshing) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Cihaz listesini yenile")
                         }
-                    }
-                }
-                Text(
-                    "Android hotspot istemcileri",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    },
+                    scrollBehavior = scrollBehavior,
                 )
-                Spacer(Modifier.height(12.dp))
                 PullToRefreshBox(
                     isRefreshing = isRefreshing,
                     onRefresh = onRefreshDevices,
@@ -1448,9 +1539,10 @@ private fun DevicesScreen(
                     },
                 ) {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize().pullToRefreshContentOffset(refreshState),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
                     ) {
                         if (!scanDone || hotspotClients.isEmpty()) {
                             item(key = "devices_empty_state") {
@@ -1461,7 +1553,7 @@ private fun DevicesScreen(
                                 )
                             }
                         } else {
-                            items(hotspotClients, key = { "${it.address}-${it.mac}" }) { client ->
+                            itemsIndexed(hotspotClients, key = { _, it -> "${it.address}-${it.mac}" }) { index, client ->
                                 val mac = client.mac.lowercase()
                                 val clientPolicy = policyStates[mac]
                                 val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
@@ -1474,105 +1566,135 @@ private fun DevicesScreen(
                                 val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle"
                                 val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
                                 ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
+                                val isAlertState = isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true
+                                val statusLabel = when {
+                                    !client.isPresenceKnown -> "Durum bilinmiyor"
+                                    !client.isOnline -> "Çevrimdışı"
+                                    isManuallyBlocked -> "Engelli"
+                                    isTimedBlocked -> "Süreli engelli"
+                                    isScheduleBlocked -> "Zaman engeli"
+                                    isQuotaThrottled -> "Hız düşürüldü"
+                                    isScheduleThrottled -> "Planlı hız"
+                                    clientQuota?.exhausted == true -> when (clientQuota.quotaAction) {
+                                        QuotaAction.BLOCK -> "Kota doldu"
+                                        QuotaAction.THROTTLE -> "Hız düşürüldü"
+                                        QuotaAction.WARN -> "Kota aşıldı"
+                                    }
+                                    else -> "Bağlı"
+                                }
+                                val statusColor = when {
+                                    isAlertState -> MaterialTheme.colorScheme.error
+                                    isScheduleThrottled -> MaterialTheme.colorScheme.tertiary
+                                    !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                                val avatarContainerColor = when {
+                                    isAlertState -> MaterialTheme.colorScheme.errorContainer
+                                    client.isPresenceKnown && client.isOnline -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                }
+                                val avatarIconColor = when {
+                                    isAlertState -> MaterialTheme.colorScheme.onErrorContainer
+                                    client.isPresenceKnown && client.isOnline -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                val timedUntilText = if (isTimedBlocked) {
+                                    java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
+                                } else null
+                                val accessSummary = when {
+                                    !client.isPresenceKnown -> "Bağlantı durumu yenilenemedi"
+                                    !client.isOnline -> "Çevrimdışı · politika yeniden bağlanınca uygulanır"
+                                    isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
+                                    isTimedBlocked -> "Süreli engelli · $timedUntilText saatine kadar"
+                                    isScheduleBlocked -> "Zaman planı nedeniyle engelli"
+                                    isQuotaThrottled -> "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
+                                    isScheduleThrottled -> "Zaman planı · ${clientPolicy.effectiveDownMbps} Mbit/s"
+                                    clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
+                                    clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu · hız düşürüldü"
+                                    clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
+                                    else -> "İnternet erişimi açık"
+                                }
 
-                                Card(
+                                SegmentedListItem(
                                     onClick = { onOpenClient(client) },
                                     enabled = !isApplyingRateLimit,
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                                                Icon(Icons.Outlined.Devices, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    client.displayName ?: client.address,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    if (client.displayName != null) "${client.address} · ${client.mac}" else "${client.mac} · Ad bildirilmiyor",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (client.isPresenceKnown && !client.isOnline) {
-                                                    Text(
-                                                        "Son görülme: ${client.lastSeenAtMillis?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "bilinmiyor"}",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                }
-                                            }
-                                            val statusLabel = when {
-                                                !client.isPresenceKnown -> "Durum bilinmiyor"
-                                                !client.isOnline -> "Çevrimdışı"
-                                                isManuallyBlocked -> "Engelli"
-                                                isTimedBlocked -> "Süreli engelli"
-                                                isScheduleBlocked -> "Zaman engeli"
-                                                isQuotaThrottled -> "Hız düşürüldü"
-                                                isScheduleThrottled -> "Planlı hız"
-                                                clientQuota?.exhausted == true -> when (clientQuota.quotaAction) {
-                                                    QuotaAction.BLOCK -> "Kota doldu"
-                                                    QuotaAction.THROTTLE -> "Hız düşürüldü"
-                                                    QuotaAction.WARN -> "Kota aşıldı"
-                                                }
-                                                else -> "Bağlı"
-                                            }
-                                            val statusColor = when {
-                                                isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true -> MaterialTheme.colorScheme.error
-                                                isScheduleThrottled -> MaterialTheme.colorScheme.tertiary
-                                                !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                else -> MaterialTheme.colorScheme.primary
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Surface(Modifier.size(8.dp), shape = CircleShape, color = statusColor) {}
-                                                Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
-                                            }
+                                    shapes = ListItemDefaults.segmentedShapes(index = index, count = hotspotClients.size),
+                                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    leadingContent = {
+                                        Surface(shape = CircleShape, color = avatarContainerColor) {
                                             Icon(
-                                                Icons.Outlined.ChevronRight,
-                                                contentDescription = "Cihaz ayrıntılarını aç",
-                                                modifier = Modifier.size(20.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                Icons.Outlined.Devices,
+                                                contentDescription = null,
+                                                modifier = Modifier.padding(10.dp).size(22.dp),
+                                                tint = avatarIconColor,
                                             )
                                         }
-
-                                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text("İnternet erişimi", style = MaterialTheme.typography.labelLarge)
-                                                val timedUntilText = if (isTimedBlocked) {
-                                                    java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
-                                                } else null
+                                    },
+                                    overlineContent = {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Surface(Modifier.size(8.dp), shape = CircleShape, color = statusColor) {}
+                                            Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                                            if (clientRate != null) {
+                                                val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
                                                 Text(
-                                                    when {
-                                                        !client.isPresenceKnown -> "Bağlantı durumu yenilenemedi"
-                                                        !client.isOnline -> "Çevrimdışı · politika yeniden bağlanınca uygulanır"
-                                                        isManuallyBlocked -> "Engellendi · IPv4 trafiği kesildi"
-                                                        isTimedBlocked -> "Süreli engelli · $timedUntilText saatine kadar"
-                                                        isScheduleBlocked -> "Zaman planı nedeniyle engelli"
-                                                        isQuotaThrottled -> "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü"
-                                                        isScheduleThrottled -> "Zaman planı · ${clientPolicy.effectiveDownMbps} Mbit/s"
-                                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> "Kota dolduğu için durduruldu"
-                                                        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> "Kota doldu · hız düşürüldü"
-                                                        clientQuota?.exhausted == true -> "Açık (kota uyarı sınırında)"
-                                                        else -> "Açık"
-                                                    },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    "· ↓ ${formatSpeed(clientRate.downloadBytesPerSec)} ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                                    color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
+                                        }
+                                    },
+                                    supportingContent = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                if (client.displayName != null) "${client.address} · ${client.mac}" else "${client.mac} · Ad bildirilmiyor",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (client.isPresenceKnown && !client.isOnline) {
+                                                Text(
+                                                    "Son görülme: ${client.lastSeenAtMillis?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "bilinmiyor"}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Text(
+                                                accessSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (clientPolicy != null && clientPolicy.applyStatus != "applied") {
+                                                val applyLabel = when (clientPolicy.applyStatus) {
+                                                    "syncing" -> "Kurallar uygulanıyor"
+                                                    "waiting" -> "Hotspot bekleniyor"
+                                                    "failed" -> "Kurallar uygulanamadı"
+                                                    "disabled" -> "Politika kapalı"
+                                                    else -> "Uygulama durumu bekleniyor"
+                                                }
+                                                Text(
+                                                    clientPolicy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (clientPolicy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    trailingContent = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
                                             InternetAccessSwitch(
                                                 allowed = !isManuallyBlocked && !isTimedBlocked,
                                                 enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
@@ -1580,45 +1702,21 @@ private fun DevicesScreen(
                                                     onToggleBlock(client, !allowed, clientPreference)
                                                 },
                                             )
-                                        }
-
-                                        clientPolicy?.let { policy ->
-                                            val applyLabel = when (policy.applyStatus) {
-                                                "applied" -> "Kurallar uygulandı"
-                                                "syncing" -> "Kurallar uygulanıyor"
-                                                "waiting" -> "Hotspot bekleniyor"
-                                                "failed" -> "Kurallar uygulanamadı"
-                                                "disabled" -> "Politika kapalı"
-                                                else -> "Uygulama durumu bekleniyor"
-                                            }
-                                            Text(
-                                                policy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            Icon(
+                                                Icons.Outlined.ChevronRight,
+                                                contentDescription = "Cihaz ayrıntılarını aç",
+                                                modifier = Modifier.size(20.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-
-                                        if (clientRate != null) {
-                                            val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    "Anlık hız",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                                Text(
-                                                    "↓ ${formatSpeed(clientRate.downloadBytesPerSec)}   ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    }
+                                    },
+                                ) {
+                                    Text(
+                                        client.displayName ?: client.address,
+                                        style = MaterialTheme.typography.titleMediumEmphasized,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -1721,8 +1819,9 @@ private fun ClientSettingsScreen(
     }.getOrDefault(false)
     val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
     val refreshState = rememberPullToRefreshState()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         TopAppBar(
             title = { Text("Cihaz ayarları") },
             navigationIcon = {
@@ -1730,7 +1829,12 @@ private fun ClientSettingsScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cihaz listesine dön")
                 }
             },
-            windowInsets = WindowInsets(0, 0, 0, 0),
+            actions = {
+                IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Kullanımı yenile")
+                }
+            },
+            scrollBehavior = scrollBehavior,
         )
         PullToRefreshBox(
             isRefreshing = isReadingUsage,
@@ -1757,7 +1861,7 @@ private fun ClientSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Card(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 ) {
@@ -1778,8 +1882,7 @@ private fun ClientSettingsScreen(
                             Text("Hotspot cihazı", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text(
                                 client.displayName ?: client.address,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLargeEmphasized,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1819,9 +1922,25 @@ private fun ClientSettingsScreen(
                 val timedBlockUntilText = if (isTimedBlocked) {
                     java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
                 } else null
+                val accessEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+                val accessContainerColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_container_color",
+                )
+                val accessTitleColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_title_color",
+                )
+                val accessSubtitleColor by animateColorAsState(
+                    targetValue = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = accessEffectsSpec,
+                    label = "access_subtitle_color",
+                )
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = if (isBlockedAny) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = accessContainerColor,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -1832,9 +1951,8 @@ private fun ClientSettingsScreen(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     "İnternet erişimi",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = accessTitleColor,
                                 )
                                 Text(
                                     when {
@@ -1851,7 +1969,7 @@ private fun ClientSettingsScreen(
                                         else -> "Açık — IPv4 trafiğine izin veriliyor"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = accessSubtitleColor,
                                 )
                             }
                             InternetAccessSwitch(
@@ -1862,7 +1980,7 @@ private fun ClientSettingsScreen(
                                 },
                             )
                         }
-                        if (!isManuallyBlocked) {
+                        ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
                             Text(
                                 "Belirli süreli engelle",
                                 style = MaterialTheme.typography.labelMedium,
@@ -1940,7 +2058,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("Hız sınırı", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("Hız sınırı", style = MaterialTheme.typography.titleLargeEmphasized)
                             Text("İndirme ve yüklemeyi ayarla", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Surface(
@@ -1956,7 +2074,7 @@ private fun ClientSettingsScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextField(
+                        OutlinedTextField(
                             value = downloadLimit,
                             onValueChange = { downloadLimit = it.filter(Char::isDigit).take(4) },
                             label = { Text("İndirme") },
@@ -1965,7 +2083,7 @@ private fun ClientSettingsScreen(
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                         )
-                        TextField(
+                        OutlinedTextField(
                             value = uploadLimit,
                             onValueChange = { uploadLimit = it.filter(Char::isDigit).take(4) },
                             label = { Text("Yükleme") },
@@ -1997,6 +2115,7 @@ private fun ClientSettingsScreen(
                                     uploadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
                                     (downloadLimit.toIntOrNull() ?: 0) + (uploadLimit.toIntOrNull() ?: 0) > 0,
                             modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
                         ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }
                         if (clientLimit != null) {
                             TextButton(onClick = { onRemoveRateLimit(clientLimit) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
@@ -2019,7 +2138,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("Trafik kotası", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("Trafik kotası", style = MaterialTheme.typography.titleLargeEmphasized)
                             Text("Toplam indirme + yükleme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Surface(
@@ -2065,8 +2184,13 @@ private fun ClientSettingsScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     )
-                                    androidx.compose.material3.LinearProgressIndicator(
-                                        progress = { (periodUsed.toDouble() / clientQuota.quotaBytes).toFloat().coerceIn(0f, 1f) },
+                                    val animatedClientQuotaProgress by animateFloatAsState(
+                                        targetValue = (periodUsed.toDouble() / clientQuota.quotaBytes).toFloat().coerceIn(0f, 1f),
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                        label = "client_quota_progress",
+                                    )
+                                    LinearWavyProgressIndicator(
+                                        progress = { animatedClientQuotaProgress },
                                         modifier = Modifier.fillMaxWidth(),
                                         color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
                                     )
@@ -2110,14 +2234,16 @@ private fun ClientSettingsScreen(
                             }
                         }
                     }
-                    if (selectedPeriod == QuotaPeriod.CUSTOM) {
+                    ExpressiveExpandable(visible = selectedPeriod == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(
                                 onClick = { selectingCustomStartDate = true },
+                                shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f),
                             ) { Text("Başlangıç\n$customStartDate") }
                             FilledTonalButton(
                                 onClick = { selectingCustomEndDate = true },
+                                shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f),
                             ) { Text("Bitiş\n$customEndDate") }
                         }
@@ -2139,9 +2265,9 @@ private fun ClientSettingsScreen(
                                 )
                             }
                         }
-                        if (selectedAction == QuotaAction.THROTTLE) {
+                        ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextField(
+                                OutlinedTextField(
                                     value = quotaThrottleText,
                                     onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
                                     label = { Text("Kota sonrası hız") },
@@ -2161,7 +2287,7 @@ private fun ClientSettingsScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextField(
+                        OutlinedTextField(
                             value = quotaAmount,
                             onValueChange = { quotaAmount = it.filter(Char::isDigit).take(9) },
                             label = { Text("Kota miktarı") },
@@ -2170,7 +2296,7 @@ private fun ClientSettingsScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Box {
-                            FilledTonalButton(onClick = { quotaUnitMenuOpen = true }) { Text(quotaUnit) }
+                            FilledTonalButton(onClick = { quotaUnitMenuOpen = true }, shapes = ButtonDefaults.shapes()) { Text(quotaUnit) }
                             DropdownMenu(expanded = quotaUnitMenuOpen, onDismissRequest = { quotaUnitMenuOpen = false }) {
                                 listOf("MB", "GB").forEach { unit ->
                                     DropdownMenuItem(
@@ -2210,6 +2336,7 @@ private fun ClientSettingsScreen(
                                     (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
                                     (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
                             modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
                         ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
                         if (clientQuota != null) {
                             TextButton(onClick = { isConfirmingPeriodReset = true }, enabled = !isApplyingRateLimit && hotspotInterfaceName != null) {
@@ -2276,7 +2403,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("Cihaz TTL & Hop-Limit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("Cihaz TTL & Hop-Limit", style = MaterialTheme.typography.titleLargeEmphasized)
                             Text(
                                 if (!currentTtlOverride.isDefault) "Bu cihaza özel kural etkin"
                                 else if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) "Genel hotspot TTL kuralı uygulanıyor"
@@ -2299,18 +2426,14 @@ private fun ClientSettingsScreen(
                     }
 
                     Text("IPv4 TTL (${ttlCaps?.ipv4Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        ClientTtlMode.entries.forEachIndexed { index, mode ->
-                            SegmentedButton(
-                                selected = v4TtlMode == mode,
-                                onClick = { v4TtlMode = mode },
-                                enabled = !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv4Supported == true),
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ClientTtlMode.entries.size),
-                                label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                    if (v4TtlMode == ClientTtlMode.CUSTOM) {
+                    ConnectedChoiceButtonGroup(
+                        options = ClientTtlMode.entries,
+                        selected = v4TtlMode,
+                        label = { it.label },
+                        enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv4Supported == true) },
+                        onSelect = { v4TtlMode = it },
+                    )
+                    ExpressiveExpandable(visible = v4TtlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
                                 FilterChip(
@@ -2320,7 +2443,7 @@ private fun ClientSettingsScreen(
                                 )
                             }
                         }
-                        TextField(
+                        OutlinedTextField(
                             value = v4TtlText,
                             onValueChange = { v4TtlText = it.filter(Char::isDigit).take(3) },
                             label = { Text("Özel IPv4 TTL (1–255)") },
@@ -2331,18 +2454,14 @@ private fun ClientSettingsScreen(
                     }
 
                     Text("IPv6 Hop-Limit (${ttlCaps?.ipv6Backend?.label ?: "Kontrol ediliyor"})", style = MaterialTheme.typography.labelLarge)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        ClientTtlMode.entries.forEachIndexed { index, mode ->
-                            SegmentedButton(
-                                selected = v6HlMode == mode,
-                                onClick = { v6HlMode = mode },
-                                enabled = !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv6Supported == true),
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = ClientTtlMode.entries.size),
-                                label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                    if (v6HlMode == ClientTtlMode.CUSTOM) {
+                    ConnectedChoiceButtonGroup(
+                        options = ClientTtlMode.entries,
+                        selected = v6HlMode,
+                        label = { it.label },
+                        enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv6Supported == true) },
+                        onSelect = { v6HlMode = it },
+                    )
+                    ExpressiveExpandable(visible = v6HlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
                                 FilterChip(
@@ -2352,7 +2471,7 @@ private fun ClientSettingsScreen(
                                 )
                             }
                         }
-                        TextField(
+                        OutlinedTextField(
                             value = v6HlText,
                             onValueChange = { v6HlText = it.filter(Char::isDigit).take(3) },
                             label = { Text("Özel IPv6 Hop-Limit (1–255)") },
@@ -2379,6 +2498,7 @@ private fun ClientSettingsScreen(
                                     (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
                                     (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
                             modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
                         ) { Text(if (isApplyingTtl) "Kaydediliyor…" else "Cihaz TTL'ini kaydet") }
                         if (!currentTtlOverride.isDefault) {
                             TextButton(
@@ -2412,6 +2532,7 @@ private fun ClientSettingsScreen(
                         isConfirmingPeriodReset = false
                         onResetQuotaPeriod(hotspotInterfaceName, client.address, client.mac, clientPreference)
                     },
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text("Sıfırla") }
             },
             dismissButton = {
@@ -2458,7 +2579,7 @@ private fun ClientSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Bu ad yalnızca bu telefonda saklanır ve cihaza bağlı kalır.", style = MaterialTheme.typography.bodyMedium)
-                    TextField(
+                    OutlinedTextField(
                         value = deviceNameDraft,
                         onValueChange = { deviceNameDraft = it.take(40) },
                         label = { Text("Cihaz adı") },
@@ -2540,6 +2661,7 @@ private fun SystemScreen(
     isRestartingCore: Boolean,
     onRestartCore: () -> Unit,
     onScan: () -> Unit,
+    scrollState: ScrollState,
     modifier: Modifier = Modifier,
 ) {
     var selectedDiagnosticsOpen by remember { mutableStateOf(false) }
@@ -2610,12 +2732,13 @@ private fun SystemScreen(
                 isRestartingCore = isRestartingCore,
                 onRestartCore = onRestartCore,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
+                scrollState = scrollState,
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SystemMainContent(
     ttlState: TtlState?,
@@ -2651,6 +2774,7 @@ private fun SystemMainContent(
     coreModule: CoreModuleStatus?,
     isRestartingCore: Boolean,
     onRestartCore: () -> Unit,
+    scrollState: ScrollState,
 ) {
     val context = LocalContext.current
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
@@ -2672,26 +2796,30 @@ private fun SystemMainContent(
     val parsedV4Ttl = ipv4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
     val parsedV6Hl = ipv6HlText.toIntOrNull()?.takeIf { it in 1..255 }
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(22.dp))
-        Text("Sistem ayarları", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-
-        SectionLabel("Yerel Web Yönetim Paneli")
-        Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
+        MediumFlexibleTopAppBar(
+            title = { Text("Sistem ayarları") },
+            subtitle = { Text("Web panel, kota, ağ, güvenlik ve yedekleme") },
+            scrollBehavior = scrollBehavior,
+        )
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp),
         ) {
+            Spacer(Modifier.height(12.dp))
+
+            SectionLabel("Yerel Web Yönetim Paneli")
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            ) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (webPanelStatus.running) "Web paneli çalışıyor" else "Web paneli kapalı",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
                         )
                         Text(
                             if (webPanelStatus.running && webPanelStatus.url != null) {
@@ -2712,14 +2840,17 @@ private fun SystemMainContent(
                     )
                 }
 
-                if (webPanelStatus.running && webPanelStatus.url != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = { onCopyWebUrl(webPanelStatus.url) },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Adresi kopyala") }
-                        TextButton(onClick = { onToggleWebPanel(false, webPanelStatus.port) }) {
-                            Text("Durdur")
+                ExpressiveExpandable(visible = webPanelStatus.running && webPanelStatus.url != null, verticalSpacing = 0.dp) {
+                    webPanelStatus.url?.let { panelUrl ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalButton(
+                                onClick = { onCopyWebUrl(panelUrl) },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Adresi kopyala") }
+                            TextButton(onClick = { onToggleWebPanel(false, webPanelStatus.port) }) {
+                                Text("Durdur")
+                            }
                         }
                     }
                 }
@@ -2728,7 +2859,7 @@ private fun SystemMainContent(
                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
-                TextField(
+                OutlinedTextField(
                     value = webPortDraft,
                     onValueChange = { webPortDraft = it.filter(Char::isDigit).take(5) },
                     label = { Text("Port") },
@@ -2740,7 +2871,7 @@ private fun SystemMainContent(
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Açılışta otomatik başlat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Açılışta otomatik başlat", style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
                             if (webPasswordConfigured) "Uygulamayı açtığında, hotspot hazır olunca başlar."
                             else "Önce yönetici parolası oluştur.",
@@ -2768,7 +2899,7 @@ private fun SystemMainContent(
 
         SectionLabel("Genel Hotspot TTL ve Hop-Limit")
         Card(
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.largeIncreased,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
@@ -2782,7 +2913,7 @@ private fun SystemMainContent(
                 val v4Supported = caps?.ipv4Supported == true
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("IPv4 TTL değiştirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("IPv4 TTL değiştirme", style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
                             when {
                                 caps == null -> "Root taraması bekleniyor"
@@ -2800,7 +2931,7 @@ private fun SystemMainContent(
                         enabled = v4Supported && !isApplyingTtl,
                     )
                 }
-                if (v4Supported && ipv4EnabledDraft) {
+                ExpressiveExpandable(visible = v4Supported && ipv4EnabledDraft, verticalSpacing = 8.dp) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
                             FilterChip(
@@ -2810,7 +2941,7 @@ private fun SystemMainContent(
                             )
                         }
                     }
-                    TextField(
+                    OutlinedTextField(
                         value = ipv4TtlText,
                         onValueChange = { ipv4TtlText = it.filter(Char::isDigit).take(3) },
                         label = { Text("IPv4 TTL değeri (1–255)") },
@@ -2825,7 +2956,7 @@ private fun SystemMainContent(
                 val v6Supported = caps?.ipv6Supported == true
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("IPv6 Hop-Limit değiştirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("IPv6 Hop-Limit değiştirme", style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
                             when {
                                 caps == null -> "Root taraması bekleniyor"
@@ -2843,7 +2974,7 @@ private fun SystemMainContent(
                         enabled = v6Supported && !isApplyingTtl,
                     )
                 }
-                if (v6Supported && ipv6EnabledDraft) {
+                ExpressiveExpandable(visible = v6Supported && ipv6EnabledDraft, verticalSpacing = 8.dp) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
                             FilterChip(
@@ -2853,7 +2984,7 @@ private fun SystemMainContent(
                             )
                         }
                     }
-                    TextField(
+                    OutlinedTextField(
                         value = ipv6HlText,
                         onValueChange = { ipv6HlText = it.filter(Char::isDigit).take(3) },
                         label = { Text("IPv6 Hop-Limit değeri (1–255)") },
@@ -2891,6 +3022,7 @@ private fun SystemMainContent(
                                     (!ipv4EnabledDraft || parsedV4Ttl != null) &&
                                     (!ipv6EnabledDraft || parsedV6Hl != null),
                             modifier = Modifier.weight(1f),
+                            shapes = ButtonDefaults.shapes(),
                         ) { Text(if (isApplyingTtl) "Uygulanıyor…" else "Genel TTL uygula") }
                         if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) {
                             TextButton(
@@ -2919,13 +3051,13 @@ private fun SystemMainContent(
         Spacer(Modifier.height(18.dp))
         SectionLabel("Bilinmeyen cihazlar")
         Card(
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.largeIncreased,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Yeni cihazları otomatik engelle", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Yeni cihazları otomatik engelle", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "Ağa ilk kez bağlanan cihazlar pocketd tarafından arka planda (uygulama kapalıyken de) algılanır. Bu anahtar açıksa yeni MAC otomatik engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
                         style = MaterialTheme.typography.bodySmall,
@@ -3047,7 +3179,7 @@ private fun SystemMainContent(
 
         Card(
             onClick = onOpenDiagnostics,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.largeIncreased,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
@@ -3060,17 +3192,19 @@ private fun SystemMainContent(
                     Icon(Icons.AutoMirrored.Outlined.FactCheck, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Sistem tanılama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Sistem tanılama", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text("Ağ araçları, arayüzler ve komşu tablosu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun WebPasswordSection(
     configured: Boolean,
     onSave: (String) -> Boolean,
@@ -3092,7 +3226,7 @@ private fun WebPasswordSection(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -3110,7 +3244,7 @@ private fun WebPasswordSection(
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Yönetici parolası", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Yönetici parolası", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         if (configured) "Ayarlandı" else "Web paneli için gerekli",
                         style = MaterialTheme.typography.bodySmall,
@@ -3118,13 +3252,18 @@ private fun WebPasswordSection(
                     )
                 }
                 if (configured) {
-                    FilledTonalButton(onClick = { if (editing) reset() else editing = true }) {
+                    FilledTonalButton(onClick = { if (editing) reset() else editing = true }, shapes = ButtonDefaults.shapes()) {
                         Text(if (editing) "Vazgeç" else "Değiştir")
                     }
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            val motionScheme = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = motionScheme.defaultSpatialSpec()) + fadeIn(animationSpec = motionScheme.defaultEffectsSpec()),
+                exit = shrinkVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
+            ) {
                 Column(
                     modifier = Modifier.padding(top = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3148,7 +3287,7 @@ private fun WebPasswordSection(
                             }
                         },
                         singleLine = true,
-                        shape = MaterialTheme.shapes.large,
+                        shape = MaterialTheme.shapes.small,
                         visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None
                         else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -3162,6 +3301,7 @@ private fun WebPasswordSection(
                         onClick = { save() },
                         enabled = valid,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Icon(Icons.Outlined.Check, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -3176,7 +3316,7 @@ private fun WebPasswordSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SystemDiagnosticsScreen(
     result: RootScanResult?,
@@ -3187,7 +3327,8 @@ private fun SystemDiagnosticsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Column(modifier.fillMaxSize()) {
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         TopAppBar(
             title = { Text("Sistem tanılama") },
             navigationIcon = {
@@ -3195,7 +3336,7 @@ private fun SystemDiagnosticsScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri dön")
                 }
             },
-            windowInsets = WindowInsets(0, 0, 0, 0),
+            scrollBehavior = scrollBehavior,
         )
         Column(
             modifier = Modifier
@@ -3205,7 +3346,7 @@ private fun SystemDiagnosticsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Cihazda bulunan root ve ağ yetenekleri", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onScan, enabled = !isScanning) {
+            Button(onClick = onScan, enabled = !isScanning, shapes = ButtonDefaults.shapes()) {
                 Icon(Icons.Outlined.Refresh, null)
                 Spacer(Modifier.width(8.dp))
                 Text(if (isScanning) "Taranıyor…" else "Taramayı çalıştır")
@@ -3215,7 +3356,7 @@ private fun SystemDiagnosticsScreen(
                 EmptyState(Icons.AutoMirrored.Outlined.FactCheck, "Henüz tanılama yok", "Tarama henüz yapılmadı.")
             } else {
                 Card(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3228,7 +3369,7 @@ private fun SystemDiagnosticsScreen(
                 }
 
                 Card(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3244,7 +3385,7 @@ private fun SystemDiagnosticsScreen(
                 }
 
                 Card(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3261,7 +3402,7 @@ private fun SystemDiagnosticsScreen(
                 }
 
                 Card(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3285,6 +3426,7 @@ private fun SystemDiagnosticsScreen(
                 FilledTonalButton(
                     onClick = { copyReport(context, result, ttlState) },
                     modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
                     Spacer(Modifier.width(8.dp))
@@ -3312,7 +3454,7 @@ private fun ToolRow(name: String, value: String) {
             modifier = Modifier.padding(top = 2.dp).size(19.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(name, style = MaterialTheme.typography.labelLargeEmphasized)
             Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -3320,7 +3462,7 @@ private fun ToolRow(name: String, value: String) {
 
 @Composable
 private fun SectionLabel(label: String) {
-    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(label, style = MaterialTheme.typography.titleMediumEmphasized)
     Spacer(Modifier.height(4.dp))
 }
 
@@ -3328,7 +3470,7 @@ private fun SectionLabel(label: String) {
 private fun EmptyState(icon: ImageVector, title: String, body: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -3336,7 +3478,7 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
                 Icon(icon, null, Modifier.padding(18.dp).size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Spacer(Modifier.height(14.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.titleLargeEmphasized)
             Spacer(Modifier.height(6.dp))
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -3381,8 +3523,7 @@ private fun TrafficSummaryTile(
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 if (rate != null) "↓ ${formatSpeed(rate.downloadBytesPerSec)}" else "↓ —",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
@@ -3428,7 +3569,64 @@ private fun InternetAccessSwitch(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Expand/collapse container using M3 Expressive spatial (bounce) and effects (no overshoot) springs. */
+@Composable
+private fun ExpressiveExpandable(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    verticalSpacing: androidx.compose.ui.unit.Dp = 12.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val motionScheme = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = expandVertically(animationSpec = motionScheme.defaultSpatialSpec()) +
+            fadeIn(animationSpec = motionScheme.defaultEffectsSpec()),
+        exit = shrinkVertically(animationSpec = motionScheme.fastSpatialSpec()) +
+            fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(verticalSpacing), content = content)
+    }
+}
+
+/** M3 Expressive connected button group replacing deprecated segmented buttons and mode chips. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> ConnectedChoiceButtonGroup(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: (T) -> Boolean = { true },
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, option ->
+            val shapes = when {
+                options.size <= 1 -> ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size)
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = selected == option,
+                onCheckedChange = { if (it) onSelect(option) },
+                enabled = enabled(option),
+                shapes = shapes,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientScheduleSection(
     client: HotspotClient,
@@ -3451,7 +3649,7 @@ private fun ClientScheduleSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Zaman planı", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("Zaman planı", style = MaterialTheme.typography.titleLargeEmphasized)
                 Text(
                     "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.",
                     style = MaterialTheme.typography.bodySmall,
@@ -3460,14 +3658,17 @@ private fun ClientScheduleSection(
             }
             Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
         }
-        if (schedEnabled) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = mode == "block", onClick = { mode = "block" }, label = { Text("İnterneti kes") })
-                FilterChip(selected = mode == "throttle", onClick = { mode = "throttle" }, label = { Text("Hızı düşür") })
-            }
-            if (mode == "throttle") {
+        ExpressiveExpandable(visible = schedEnabled) {
+            ConnectedChoiceButtonGroup(
+                options = listOf("block", "throttle"),
+                selected = mode,
+                label = { if (it == "block") "İnterneti kes" else "Hızı düşür" },
+                onSelect = { mode = it },
+                enabled = { enabled && !isApplying },
+            )
+            ExpressiveExpandable(visible = mode == "throttle", verticalSpacing = 8.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextField(
+                    OutlinedTextField(
                         value = throttleText,
                         onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
                         label = { Text("Planlı hız") },
@@ -3549,13 +3750,14 @@ private fun ClientScheduleSection(
             },
             enabled = enabled && !isApplying && (!schedEnabled || (timeValid && days.isNotEmpty() && (mode != "throttle" || parsedThrottle != null))),
             modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
         ) {
             Text(if (isApplying) "Kaydediliyor…" else "Zaman planını kaydet")
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun GlobalQuotaSection(
     globalPolicy: GlobalPolicyManager.State?,
@@ -3591,19 +3793,19 @@ private fun GlobalQuotaSection(
     val knownClients = clientStates.values.filter { it.lifetimeUsedBytes > 0L }
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
             Text(
                 "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextField(
+                OutlinedTextField(
                     value = downMbpsText,
                     onValueChange = { downMbpsText = it.filter(Char::isDigit).take(4) },
                     label = { Text("Toplam indirme") },
@@ -3612,7 +3814,7 @@ private fun GlobalQuotaSection(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                     modifier = Modifier.weight(1f),
                 )
-                TextField(
+                OutlinedTextField(
                     value = upMbpsText,
                     onValueChange = { upMbpsText = it.filter(Char::isDigit).take(4) },
                     label = { Text("Toplam yükleme") },
@@ -3625,7 +3827,7 @@ private fun GlobalQuotaSection(
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Ortak kota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Ortak kota", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "Hotspot ağındaki tüm cihazların toplam kullanımı. Cihaz başına hız sınırları ayrıca korunur.",
                         style = MaterialTheme.typography.bodySmall,
@@ -3635,9 +3837,14 @@ private fun GlobalQuotaSection(
                 Switch(checked = enabled, onCheckedChange = { enabled = it })
             }
             if (globalPolicy?.quotaConfigured == true) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(8.dp),
+                val animatedGlobalQuotaProgress by animateFloatAsState(
+                    targetValue = progress,
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    label = "global_quota_progress",
+                )
+                LinearWavyProgressIndicator(
+                    progress = { animatedGlobalQuotaProgress },
+                    modifier = Modifier.fillMaxWidth(),
                     color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
                 Text(
@@ -3658,8 +3865,8 @@ private fun GlobalQuotaSection(
                     color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
             }
-            if (enabled) {
-                TextField(
+            ExpressiveExpandable(visible = enabled) {
+                OutlinedTextField(
                     value = quotaText,
                     onValueChange = { quotaText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
                     label = { Text("Toplam kota (GB)") },
@@ -3687,7 +3894,7 @@ private fun GlobalQuotaSection(
                         )
                     }
                 }
-                if (period == QuotaPeriod.CUSTOM) {
+                ExpressiveExpandable(visible = period == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = startText,
@@ -3714,9 +3921,9 @@ private fun GlobalQuotaSection(
                         )
                     }
                 }
-                if (action == QuotaAction.THROTTLE) {
+                ExpressiveExpandable(visible = action == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextField(
+                        OutlinedTextField(
                             value = throttleText,
                             onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
                             label = { Text("Kota sonrası hız") },
@@ -3750,12 +3957,13 @@ private fun GlobalQuotaSection(
                     (!enabled || action != QuotaAction.THROTTLE || parsedThrottleMbps != null) &&
                     (period != QuotaPeriod.CUSTOM || !enabled || (startText.length == 10 && endText.length == 10)),
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(if (isApplying) "Uygulanıyor…" else "Ortak politikayı kaydet")
             }
             if (knownClients.isNotEmpty()) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Cihaz başına kullanım", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("Cihaz başına kullanım", style = MaterialTheme.typography.titleSmallEmphasized)
                 knownClients.sortedByDescending { it.lifetimeUsedBytes }.take(5).forEach { state ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -3775,7 +3983,7 @@ private fun GlobalQuotaSection(
             }
             if (usageHistory.hasData) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmallEmphasized)
                 Text(
                     "Son 24 saat (saatlik) ve son 30 gün (günlük) trafik dökümü.",
                     style = MaterialTheme.typography.bodySmall,
@@ -3806,18 +4014,12 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
     val peakBucket = buckets.maxByOrNull { it.totalBytes }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = !dailyMode,
-                onClick = { dailyMode = false },
-                label = { Text("Saatlik (24 sa)") },
-            )
-            FilterChip(
-                selected = dailyMode,
-                onClick = { dailyMode = true },
-                label = { Text("Günlük (30 gün)") },
-            )
-        }
+        ConnectedChoiceButtonGroup(
+            options = listOf(false, true),
+            selected = dailyMode,
+            label = { if (it) "Günlük (30 gün)" else "Saatlik (24 sa)" },
+            onSelect = { dailyMode = it },
+        )
         if (buckets.isEmpty()) {
             Text(
                 if (dailyMode) "Günlük kullanım verisi henüz oluşmadı." else "Saatlik kullanım verisi henüz oluşmadı.",
@@ -3835,8 +4037,7 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                             Text("Dönem toplamı", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 "${formatBytes(totalDownload)} ↓ · ${formatBytes(totalUpload)} ↑",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodySmallEmphasized,
                             )
                         }
                         if (peakBucket != null) {
@@ -3844,8 +4045,7 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                                 Text("Zirve: ${peakBucket.key}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
                                     formatBytes(peakBucket.totalBytes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmallEmphasized,
                                 )
                             }
                         }
@@ -3862,14 +4062,30 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                                 (bucket.downloadBytes.toFloat() / bucket.totalBytes).coerceIn(0f, 1f)
                             } else 1f
                             val barHeight = (88f * totalFraction).coerceAtLeast(if (bucket.totalBytes > 0L) 6f else 2f).dp
-                            val upHeight = barHeight * (1f - downRatio)
-                            val downHeight = barHeight * downRatio
+                            val targetUpHeight = if (bucket.uploadBytes > 0L) barHeight * (1f - downRatio) else 0.dp
+                            val targetDownHeight = (barHeight * downRatio).coerceAtLeast(2.dp)
+                            val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.Dp>()
+                            val animatedUpHeight by animateDpAsState(
+                                targetValue = targetUpHeight,
+                                animationSpec = spatialSpec,
+                                label = "chart_bar_up_${bucket.key}",
+                            )
+                            val animatedDownHeight by animateDpAsState(
+                                targetValue = targetDownHeight,
+                                animationSpec = spatialSpec,
+                                label = "chart_bar_down_${bucket.key}",
+                            )
+                            val slotHighlight by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                label = "chart_slot_highlight_${bucket.key}",
+                            )
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                        slotHighlight,
                                         RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
                                     )
                                     .clickable { selectedKey = bucket.key },
@@ -3879,11 +4095,11 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 0.5.dp),
                                     verticalArrangement = Arrangement.Bottom,
                                 ) {
-                                    if (bucket.uploadBytes > 0L) {
+                                    if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(upHeight)
+                                                .height(animatedUpHeight)
                                                 .background(
                                                     MaterialTheme.colorScheme.tertiary,
                                                     RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
@@ -3893,10 +4109,10 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(downHeight.coerceAtLeast(2.dp))
+                                            .height(animatedDownHeight)
                                             .background(
                                                 MaterialTheme.colorScheme.primary,
-                                                if (bucket.uploadBytes > 0L) RoundedCornerShape(0.dp)
+                                                if (bucket.uploadBytes > 0L || animatedUpHeight > 0.dp) RoundedCornerShape(0.dp)
                                                 else RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
                                             ),
                                     )
@@ -3922,7 +4138,7 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
             }
             if (selectedBucket != null) {
                 Surface(
-                    shape = MaterialTheme.shapes.small,
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
                     Row(
@@ -3930,7 +4146,7 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmallEmphasized)
                         Text(
                             "${formatBytes(selectedBucket.totalBytes)} (↓ ${formatBytes(selectedBucket.downloadBytes)} · ↑ ${formatBytes(selectedBucket.uploadBytes)})",
                             style = MaterialTheme.typography.bodySmall,
@@ -3944,13 +4160,14 @@ private fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun CoreModuleSection(
     coreModule: CoreModuleStatus?,
     isRestarting: Boolean,
     onRestart: () -> Unit,
 ) {
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -3964,7 +4181,7 @@ private fun CoreModuleSection(
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(coreModule.rootManager, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(coreModule.rootManager, style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
                             if (coreModule.installed) "Pocket Router Core v${coreModule.version ?: "?"} (kod ${coreModule.versionCode})"
                             else "Pocket Router Core modülü kurulu değil",
@@ -3979,7 +4196,7 @@ private fun CoreModuleSection(
                         (if (coreModule.pocketTtlRunning) "pocket_ttl: aktif" else "pocket_ttl: pasif") to coreModule.pocketTtlRunning,
                     ).forEach { (label, active) ->
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = CircleShape,
                             color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
                         ) {
                             Text(
@@ -4016,6 +4233,7 @@ private fun CoreModuleSection(
                     onClick = onRestart,
                     enabled = coreModule.installed && !coreModule.disabled && !isRestarting,
                     modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(if (isRestarting) "Yeniden başlatılıyor…" else "Servisi yeniden başlat")
                 }
@@ -4025,10 +4243,11 @@ private fun CoreModuleSection(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestore: () -> Unit) {
     var includeCounters by remember { mutableStateOf(true) }
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4050,14 +4269,18 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
                 Switch(checked = includeCounters, onCheckedChange = { includeCounters = it })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onRestore,
+                    enabled = !isBusy,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Geri yükle") }
                 FilledTonalButton(
                     onClick = { onExport(includeCounters) },
                     enabled = !isBusy,
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.weight(1f),
                 ) { Text(if (isBusy) "İşleniyor…" else "Yedek oluştur") }
-                OutlinedButton(onClick = onRestore, enabled = !isBusy, modifier = Modifier.weight(1f)) {
-                    Text("Geri yükle")
-                }
             }
         }
     }
@@ -4080,14 +4303,14 @@ private fun parseGigabytes(text: String): Long? {
 
 private fun Float.formatPercent(): String = String.format(Locale.ROOT, "%.0f%%", this * 100)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HotspotConfigSection(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     onOpenSettings: () -> Unit,
 ) {
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4095,7 +4318,7 @@ private fun HotspotConfigSection(
             if (hotspotInfo != null) {
                 Row(Modifier.fillMaxWidth()) {
                     Text("Ağ adı (SSID)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMediumEmphasized)
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Text("Bant / Kanal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -4139,14 +4362,14 @@ private fun HotspotConfigSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                 Text("Android hotspot ayarlarını aç")
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DnsPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4163,14 +4386,14 @@ private fun DnsPolicySection(
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Hotspot DNS yönlendirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Hotspot DNS yönlendirme", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "Tüm cihazların IPv4 DNS sorgularını seçilen sunucuya yönlendirir.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4189,7 +4412,7 @@ private fun DnsPolicySection(
             status?.lastError?.let {
                 Text("Hata: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            if (enabled) {
+            ExpressiveExpandable(visible = enabled) {
                 OutlinedTextField(
                     value = serverText,
                     onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
@@ -4229,6 +4452,7 @@ private fun DnsPolicySection(
                     onClick = { onTest(serverText) },
                     enabled = !isTesting && validServer,
                     modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et") }
                 FilledTonalButton(
                     onClick = {
@@ -4236,13 +4460,14 @@ private fun DnsPolicySection(
                     },
                     enabled = !isApplying && (!enabled || validServer),
                     modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet") }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FirewallPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4258,14 +4483,14 @@ private fun FirewallPolicySection(
     val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("İstemci izolasyonu (L3)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("İstemci izolasyonu (L3)", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "Bağlı cihazların birbirine erişmesini yönlendirme katmanında engeller. Tam L2 izolasyonu için Android hotspot ayarını da aç.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4277,7 +4502,7 @@ private fun FirewallPolicySection(
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Telefona yerel erişimi kısıtla", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Telefona yerel erişimi kısıtla", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "DHCP, DNS ve ICMP dışında telefona açılan bağlantıları kapatır.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4286,7 +4511,7 @@ private fun FirewallPolicySection(
                 }
                 Switch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
             }
-            if (blockRouter) {
+            ExpressiveExpandable(visible = blockRouter, verticalSpacing = 0.dp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Web yönetim paneline izin ver", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     Switch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
@@ -4340,12 +4565,13 @@ private fun FirewallPolicySection(
                 },
                 enabled = !isApplying && parsedPorts != null,
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "Güvenlik duvarını kaydet") }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientDnsSection(
     client: HotspotClient,
@@ -4363,7 +4589,7 @@ private fun ClientDnsSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Cihaz DNS politikası", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("Cihaz DNS politikası", style = MaterialTheme.typography.titleLargeEmphasized)
                 Text(
                     when {
                         mode == NetworkPolicyManager.DnsClientMode.CUSTOM -> "Bu cihaz için özel IPv4 DNS kullanılıyor"
@@ -4376,17 +4602,14 @@ private fun ClientDnsSection(
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            NetworkPolicyManager.DnsClientMode.entries.forEach { option ->
-                FilterChip(
-                    selected = mode == option,
-                    onClick = { mode = option },
-                    enabled = !isApplying,
-                    label = { Text(option.label) },
-                )
-            }
-        }
-        if (mode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.DnsClientMode.entries,
+            selected = mode,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { mode = it },
+        )
+        ExpressiveExpandable(visible = mode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
             OutlinedTextField(
                 value = serverText,
                 onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
@@ -4421,11 +4644,12 @@ private fun ClientDnsSection(
             },
             enabled = !isApplying && (mode != NetworkPolicyManager.DnsClientMode.CUSTOM || validServer),
             modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz DNS'ini kaydet") }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun QosPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4439,14 +4663,14 @@ private fun QosPolicySection(
     var fairQueue by remember(current.fairQueue) { mutableStateOf(current.fairQueue) }
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Genel QoS önceliklendirme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Genel QoS önceliklendirme", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "DSCP paket sınıflandırma ile düşük gecikmeli trafiği öne alır.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4467,7 +4691,7 @@ private fun QosPolicySection(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("fq_codel adil kuyruklama", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("fq_codel adil kuyruklama", style = MaterialTheme.typography.bodyMediumEmphasized)
                     Text(
                         "Bufferbloat ve ping artışlarını azaltır.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4502,12 +4726,13 @@ private fun QosPolicySection(
                 },
                 enabled = !isApplying,
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "QoS politikasını kaydet") }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientQosSection(
     mac: String,
@@ -4517,31 +4742,29 @@ private fun ClientQosSection(
 ) {
     var priority by remember(mac, currentPriority) { mutableStateOf(currentPriority) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Cihaz önceliği (QoS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text("Cihaz önceliği (QoS)", style = MaterialTheme.typography.titleSmallEmphasized)
         Text(
             "Bu cihaza özel trafik önceliği atar; genel profil kurallarından önce uygulanır.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            NetworkPolicyManager.QosPriority.entries.forEach { option ->
-                FilterChip(
-                    selected = priority == option,
-                    onClick = { priority = option },
-                    enabled = !isApplying,
-                    label = { Text(option.label) },
-                )
-            }
-        }
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.QosPriority.entries,
+            selected = priority,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { priority = it },
+        )
         FilledTonalButton(
             onClick = { onSave(mac, priority) },
             enabled = !isApplying,
             modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz önceliğini kaydet") }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun VpnPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4557,14 +4780,14 @@ private fun VpnPolicySection(
     var killSwitch by remember(current.killSwitch) { mutableStateOf(current.killSwitch) }
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Hotspot VPN tüneli", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Hotspot VPN tüneli", style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         "Telefondaki aktif VPN arayüzü (tun0/wg0) üzerinden istemci trafiğini yönlendirir.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4602,7 +4825,7 @@ private fun VpnPolicySection(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Kill-Switch", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Kill-Switch", style = MaterialTheme.typography.bodyMediumEmphasized)
                     Text(
                         "VPN bağlantısı koparsa trafiğin normal ağa sızmasını engeller.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4641,12 +4864,13 @@ private fun VpnPolicySection(
                 },
                 enabled = !isApplying,
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "VPN politikasını kaydet") }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientVpnSection(
     mac: String,
@@ -4656,31 +4880,29 @@ private fun ClientVpnSection(
 ) {
     var action by remember(mac, currentAction) { mutableStateOf(currentAction) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Cihaz VPN politikası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text("Cihaz VPN politikası", style = MaterialTheme.typography.titleSmallEmphasized)
         Text(
             "Bu cihaz için split-tunnel kuralı belirler (genel moda göre muafiyet veya zorunlu VPN).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            NetworkPolicyManager.VpnClientAction.entries.forEach { option ->
-                FilterChip(
-                    selected = action == option,
-                    onClick = { action = option },
-                    enabled = !isApplying,
-                    label = { Text(option.label) },
-                )
-            }
-        }
+        ConnectedChoiceButtonGroup(
+            options = NetworkPolicyManager.VpnClientAction.entries,
+            selected = action,
+            label = { it.label },
+            enabled = { !isApplying },
+            onSelect = { action = it },
+        )
         FilledTonalButton(
             onClick = { onSave(mac, action) },
             enabled = !isApplying,
             modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz VPN ayarını kaydet") }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WanPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4695,7 +4917,7 @@ private fun WanPolicySection(
     var fallback by remember(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4715,7 +4937,7 @@ private fun WanPolicySection(
                     )
                 }
             }
-            if (available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM) {
+            ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
                 Text("Aday arayüzler", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(
@@ -4736,7 +4958,7 @@ private fun WanPolicySection(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Otomatik kaynağa dön", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Otomatik kaynağa dön", style = MaterialTheme.typography.bodyMediumEmphasized)
                     Text(
                         "Seçili kaynak koparsa Android varsayılan çıkışını kullanır.",
                         style = MaterialTheme.typography.bodySmall,
@@ -4772,12 +4994,13 @@ private fun WanPolicySection(
                 },
                 enabled = !isApplying && (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "WAN politikasını kaydet") }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PortForwardSection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -4800,7 +5023,7 @@ private fun PortForwardSection(
         (targetMac.isNotBlank() || NetworkPolicyManager.isValidDnsIpv4(targetIp))
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4811,13 +5034,12 @@ private fun PortForwardSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             rules.forEachIndexed { idx, rule ->
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 rule.name.ifBlank { rule.protocol.label },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
                             )
                             Text(
                                 "${rule.protocol.label} ${rule.externalPort} → ${rule.targetMac.ifBlank { rule.targetIp }}:${rule.targetPort}",
@@ -4874,12 +5096,14 @@ private fun PortForwardSection(
                 },
                 enabled = canAdd,
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text("Port yönlendirme ekle") }
         }
     }
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun StaticRoutesSection(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplying: Boolean,
@@ -4896,7 +5120,7 @@ private fun StaticRoutesSection(
         (NetworkPolicyManager.isValidDnsIpv4(gateway) || iface.isNotBlank())
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4907,10 +5131,10 @@ private fun StaticRoutesSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             rules.forEachIndexed { idx, route ->
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(route.name.ifBlank { route.destination }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(route.name.ifBlank { route.destination }, style = MaterialTheme.typography.bodyMediumEmphasized)
                             Text(
                                 buildString {
                                     append(route.destination)
@@ -4949,6 +5173,7 @@ private fun StaticRoutesSection(
                 },
                 enabled = canAdd,
                 modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
             ) { Text("Statik rota ekle") }
         }
     }
@@ -4957,7 +5182,7 @@ private fun StaticRoutesSection(
 @Composable
 private fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) {
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -4972,10 +5197,10 @@ private fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) 
                 leases.forEach { lease ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(lease.hostname.ifBlank { lease.mac }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(lease.hostname.ifBlank { lease.mac }, style = MaterialTheme.typography.bodyMediumEmphasized)
                             Text(lease.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                             Text(
                                 lease.ipv4,
                                 style = MaterialTheme.typography.labelMedium,
