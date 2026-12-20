@@ -16,8 +16,8 @@
 
 ## Faz 3 — Seyahat Router'ı Güvenilirliği ve Toplu Yönetim
 - [x] **Otomatik WAN Failover & Watchdog:** Birincil WAN (Wi-Fi/USB) koptuğunda otomatik mobil veriye geçiş, bağlantı geri gelince dönüş ve periyodik sağlık kontrolü (`ping` watchdog).
-- [ ] **Cihaz Grupları / Profilleri:** Örneğin *Çocuklar*, *Misafirler*, *İş* grupları tanımlayarak toplu hız sınırı, zamanlama, DNS ve QoS atama.
-- [ ] **İleri Güvenlik Duvarı:** Cihaz bazlı IP/CIDR/port kuralları, *allowlist* ("yalnızca izin verilenlere çık") modu ve temel SYN flood / rate-limit koruması.
+- [x] **Cihaz Grupları / Profilleri:** Örneğin *Çocuklar*, *Misafirler*, *İş* grupları tanımlayarak toplu hız sınırı, zamanlama, DNS ve QoS atama.
+- [x] **İleri Güvenlik Duvarı:** Cihaz bazlı IP/CIDR/port kuralları, *allowlist* ("yalnızca izin verilenlere çık") modu ve temel SYN flood / rate-limit koruması.
 - [ ] **Web Panel HTTPS (Yerel TLS):** Hotspot LAN üzerinde kendinden imzalı TLS sertifikası ile şifreli web panel erişimi.
 - [x] **Olay Bildirimleri / Webhook:** Kota `%80` / `%100`, bilinmeyen yeni cihaz ve WAN kesintisi için yerel bildirim ve isteğe bağlı webhook desteği.
 

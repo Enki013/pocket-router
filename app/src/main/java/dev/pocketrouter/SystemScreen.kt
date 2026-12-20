@@ -108,6 +108,7 @@ internal fun SystemScreen(
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
+    onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -203,6 +204,7 @@ internal fun SystemScreen(
                 isTestingDns = isTestingDns,
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
                 onSaveAlertPolicy = onSaveAlertPolicy,
+                onSaveGroups = onSaveGroups,
                 onSavePortForwards = onSavePortForwards,
                 onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
@@ -259,6 +261,7 @@ private fun SystemMainContent(
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
+    onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -662,9 +665,20 @@ private fun SystemMainContent(
             },
         )
         Spacer(Modifier.height(18.dp))
+        SectionLabel("Cihaz grupları ve profilleri")
+        DeviceGroupsSection(
+            networkState = networkState,
+            clients = hotspotClients,
+            deviceNames = deviceNames,
+            isApplying = isApplyingNetwork,
+            onSave = onSaveGroups,
+        )
+        Spacer(Modifier.height(18.dp))
         SectionLabel("LAN izolasyonu ve güvenlik duvarı")
         FirewallPolicySection(
             networkState = networkState,
+            clients = hotspotClients,
+            deviceNames = deviceNames,
             isApplying = isApplyingNetwork,
             onSave = { updatedFirewall ->
                 onSaveNetworkPolicy(

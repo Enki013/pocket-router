@@ -38,14 +38,20 @@ type DNSConfig struct {
 	Filter  DNSFilterConfig `json:"filter,omitempty"`
 }
 
-// FirewallConfig, istemci izolasyonu ve temel güvenlik duvarı ayarlarıdır.
+// FirewallConfig, istemci izolasyonu ve ileri güvenlik duvarı ayarlarıdır.
 type FirewallConfig struct {
-	ClientIsolation   bool  `json:"clientIsolation"`
-	BlockRouterAccess bool  `json:"blockRouterAccess"`
-	BlockIPv6         bool  `json:"blockIpv6"`
-	AllowWebPanel     bool  `json:"allowWebPanel"`
-	WebPanelPort      int   `json:"webPanelPort"`
-	BlockedPorts      []int `json:"blockedPorts,omitempty"`
+	ClientIsolation    bool           `json:"clientIsolation"`
+	BlockRouterAccess  bool           `json:"blockRouterAccess"`
+	BlockIPv6          bool           `json:"blockIpv6"`
+	AllowWebPanel      bool           `json:"allowWebPanel"`
+	WebPanelPort       int            `json:"webPanelPort"`
+	BlockedPorts       []int          `json:"blockedPorts,omitempty"`
+	AllowlistMode      bool           `json:"allowlistMode"`
+	AllowlistClients   []string       `json:"allowlistClients,omitempty"`
+	SynFloodProtection bool           `json:"synFloodProtection"`
+	SynRatePerSec      int            `json:"synRatePerSec,omitempty"`
+	SynBurst           int            `json:"synBurst,omitempty"`
+	Rules              []FirewallRule `json:"rules,omitempty"`
 }
 
 // NetworkConfig, `/data/adb/pocket-router/network.json` dosyasının şemasıdır.
@@ -58,6 +64,7 @@ type NetworkConfig struct {
 	PortForwards []PortForwardRule `json:"portForwards,omitempty"`
 	StaticRoutes []StaticRouteRule `json:"staticRoutes,omitempty"`
 	Alerts       AlertConfig       `json:"alerts"`
+	Groups       []DeviceGroup     `json:"groups,omitempty"`
 }
 
 type networkRuntimeStatus struct {
@@ -71,6 +78,11 @@ type networkRuntimeStatus struct {
 	RouterGuardApplied     bool               `json:"routerGuardApplied"`
 	IPv6BlockedApplied     bool               `json:"ipv6BlockedApplied"`
 	BlockedPortsCount      int                `json:"blockedPortsCount"`
+	FirewallRulesApplied   int                `json:"firewallRulesApplied"`
+	AllowlistApplied       bool               `json:"allowlistApplied"`
+	SynFloodApplied        bool               `json:"synFloodApplied"`
+	GroupsCount            int                `json:"groupsCount"`
+	GroupMembersCount      int                `json:"groupMembersCount"`
 	QoSApplied             bool               `json:"qosApplied"`
 	QoSProfile             string             `json:"qosProfile,omitempty"`
 	QoSFairQueueApplied    bool               `json:"qosFairQueueApplied"`
@@ -101,6 +113,8 @@ func defaultNetworkConfig() NetworkConfig {
 		Firewall: FirewallConfig{
 			AllowWebPanel: true,
 			WebPanelPort:  defaultPanelPort,
+			SynRatePerSec: defaultSynRate,
+			SynBurst:      defaultSynBurst,
 		},
 		QoS:    defaultQoSConfig(),
 		VPN:    defaultVPNConfig(),
@@ -183,28 +197,11 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 	}
 	sort.Slice(out.DNS.Clients, func(i, j int) bool { return out.DNS.Clients[i].MAC < out.DNS.Clients[j].MAC })
 
-	if out.Firewall.WebPanelPort == 0 {
-		out.Firewall.WebPanelPort = defaultPanelPort
+	fw, err := normalizeFirewallConfig(cfg.Firewall)
+	if err != nil {
+		return NetworkConfig{}, err
 	}
-	if out.Firewall.WebPanelPort < 1024 || out.Firewall.WebPanelPort > 65535 {
-		return NetworkConfig{}, fmt.Errorf("invalid web panel port %d", out.Firewall.WebPanelPort)
-	}
-
-	seenPort := map[int]struct{}{}
-	for _, port := range cfg.Firewall.BlockedPorts {
-		if port < 1 || port > 65535 {
-			return NetworkConfig{}, fmt.Errorf("invalid blocked port %d", port)
-		}
-		if _, dup := seenPort[port]; dup {
-			continue
-		}
-		seenPort[port] = struct{}{}
-		out.Firewall.BlockedPorts = append(out.Firewall.BlockedPorts, port)
-	}
-	sort.Ints(out.Firewall.BlockedPorts)
-	if len(out.Firewall.BlockedPorts) > maxBlockedPorts {
-		out.Firewall.BlockedPorts = out.Firewall.BlockedPorts[:maxBlockedPorts]
-	}
+	out.Firewall = fw
 
 	qos, err := normalizeQoSConfig(cfg.QoS)
 	if err != nil {
@@ -241,6 +238,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.Alerts = alerts
+
+	groups, err := normalizeDeviceGroups(cfg.Groups)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.Groups = groups
 
 	return out, nil
 }
@@ -453,6 +456,8 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
 	e.removeChain(ctx, "iptables", "filter", lanForwardChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
+	e.removeChain(ctx, "iptables", "filter", synFloodChain, lanForwardChain)
+	e.removeChain(ctx, "ip6tables", "filter", synFloodChain, lanForwardChain)
 	e.removeChain(ctx, "iptables", "filter", lanInputChain, "INPUT")
 	e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
 	e.removeChain(ctx, "iptables", "mangle", qosChain, "FORWARD")
@@ -473,9 +478,14 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		return
 	}
 
+	effDNSClients := effectiveDNSClients(cfg.DNS, cfg.Groups)
+	effQoSClients := effectiveQoSClients(cfg.QoS, cfg.Groups)
+	status.GroupsCount = len(cfg.Groups)
+	status.GroupMembersCount = countGroupMembers(cfg.Groups)
+
 	hasCustomDNS := false
 	var bypassMACs []string
-	for _, client := range cfg.DNS.Clients {
+	for _, client := range effDNSClients {
 		if client.Mode == "custom" {
 			hasCustomDNS = true
 		} else if client.Mode == "bypass" {
@@ -484,10 +494,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 	wantDNS := (cfg.DNS.Enabled && cfg.DNS.Server != "") || cfg.DNS.Filter.Enabled || hasCustomDNS
 	wantGuard := cfg.DNS.Enforce && ((cfg.DNS.Enabled && cfg.DNS.Server != "") || cfg.DNS.Filter.Enabled)
-	wantFwdV4 := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
+	wantFwdV4 := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0 ||
+		cfg.Firewall.AllowlistMode || len(cfg.Firewall.AllowlistClients) > 0 ||
+		cfg.Firewall.SynFloodProtection || hasEnabledFirewallRules(cfg.Firewall.Rules)
 	wantFwdV6 := wantFwdV4 || cfg.Firewall.BlockIPv6
 	wantInput := cfg.Firewall.BlockRouterAccess
-	wantQoS := cfg.QoS.Enabled || len(cfg.QoS.Clients) > 0
+	wantQoS := cfg.QoS.Enabled || len(effQoSClients) > 0
 	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
 	wantVPN := cfg.VPN.Enabled
 	wantWAN := cfg.WAN.Mode != "" && cfg.WAN.Mode != "auto"
@@ -556,14 +568,14 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	var macToIP map[string]string
 	ipToMAC := map[string]string{}
 	var clientIPSig []string
-	if len(cfg.QoS.Clients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC || cfg.DNS.Filter.Enabled {
+	if len(effQoSClients) > 0 || (cfg.VPN.Enabled && len(cfg.VPN.Clients) > 0) || wantPFMAC || cfg.DNS.Filter.Enabled {
 		macToIP = e.discoverClientIPs(ctx, hotspotInterface)
 		for mac, ip := range macToIP {
 			if ip != "" && mac != "" {
 				ipToMAC[ip] = strings.ToLower(mac)
 			}
 		}
-		for _, client := range cfg.QoS.Clients {
+		for _, client := range effQoSClients {
 			clientIPSig = append(clientIPSig, "q:"+client.MAC+"="+macToIP[client.MAC])
 		}
 		for _, client := range cfg.VPN.Clients {
@@ -626,7 +638,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
 	if wantDNS {
 		var rules [][]string
-		for _, client := range cfg.DNS.Clients {
+		for _, client := range effDNSClients {
 			if client.Mode == "bypass" {
 				rules = append(rules,
 					[]string{"-m", "mac", "--mac-source", client.MAC, "-p", "udp", "--dport", "53", "-j", "RETURN"},
@@ -690,63 +702,51 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
 	}
 
-	// 3) LAN istemci izolasyonu, IPv6 engeli ve engellenen portlar (PR_LAN_FWD)
-	if wantFwdV4 {
-		var v4Rules [][]string
-		if cfg.Firewall.ClientIsolation {
-			v4Rules = append(v4Rules, []string{"-o", hotspotInterface, "-j", "DROP"})
-			if cidr != "" {
-				v4Rules = append(v4Rules, []string{"-d", cidr, "-j", "DROP"})
+	// 3) LAN istemci izolasyonu, SYN flood, özel kurallar, allowlist, IPv6 ve engellenen portlar (PR_LAN_FWD)
+	synRules, fwV4Rules, fwV6Rules, enabledFWRules := buildFirewallRules(hotspotInterface, cidr, cfg.Firewall)
+	if cfg.Firewall.SynFloodProtection {
+		if err := e.ensureStandaloneChain(ctx, "iptables", "filter", synFloodChain, synRules); err != nil {
+			errs = append(errs, "PR_SYN_FLOOD v4: "+err.Error())
+		} else {
+			status.SynFloodApplied = true
+		}
+		if !cfg.Firewall.BlockIPv6 && !cfg.Firewall.AllowlistMode {
+			if err := e.ensureStandaloneChain(ctx, "ip6tables", "filter", synFloodChain, synRules); err != nil {
+				logf("PR_SYN_FLOOD v6: %v", err)
 			}
 		}
-		for _, port := range cfg.Firewall.BlockedPorts {
-			p := strconv.Itoa(port)
-			v4Rules = append(v4Rules,
-				[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
-				[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
-			)
-		}
-		if err := e.ensureChainRules(ctx, "iptables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v4Rules); err != nil {
+	}
+
+	if wantFwdV4 {
+		if err := e.ensureChainRules(ctx, "iptables", "filter", lanForwardChain, "FORWARD", hotspotInterface, fwV4Rules); err != nil {
 			errs = append(errs, "PR_LAN_FWD v4: "+err.Error())
 		} else {
 			status.IsolationApplied = cfg.Firewall.ClientIsolation
 			status.BlockedPortsCount = len(cfg.Firewall.BlockedPorts)
+			status.FirewallRulesApplied = enabledFWRules
+			status.AllowlistApplied = cfg.Firewall.AllowlistMode || len(cfg.Firewall.AllowlistClients) > 0
 		}
 	} else {
 		e.removeChain(ctx, "iptables", "filter", lanForwardChain, "FORWARD")
 	}
 
 	if wantFwdV6 {
-		var v6Rules [][]string
-		if cfg.Firewall.BlockIPv6 {
-			v6Rules = [][]string{{"-j", "DROP"}}
-		} else {
-			if cfg.Firewall.ClientIsolation {
-				v6Rules = append(v6Rules,
-					[]string{"-o", hotspotInterface, "-j", "DROP"},
-					[]string{"-d", "fc00::/7", "-j", "DROP"},
-					[]string{"-d", "fe80::/10", "-j", "DROP"},
-				)
-			}
-			for _, port := range cfg.Firewall.BlockedPorts {
-				p := strconv.Itoa(port)
-				v6Rules = append(v6Rules,
-					[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
-					[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
-				)
-			}
-		}
-		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
-			if cfg.Firewall.BlockIPv6 {
+		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD", hotspotInterface, fwV6Rules); err != nil {
+			if cfg.Firewall.BlockIPv6 || cfg.Firewall.AllowlistMode {
 				errs = append(errs, "PR_LAN_FWD v6: "+err.Error())
 			} else {
 				logf("PR_LAN_FWD v6: %v", err)
 			}
 		} else {
-			status.IPv6BlockedApplied = cfg.Firewall.BlockIPv6
+			status.IPv6BlockedApplied = cfg.Firewall.BlockIPv6 || cfg.Firewall.AllowlistMode
 		}
 	} else {
 		e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
+	}
+
+	if !cfg.Firewall.SynFloodProtection {
+		e.removeChain(ctx, "iptables", "filter", synFloodChain, lanForwardChain)
+		e.removeChain(ctx, "ip6tables", "filter", synFloodChain, lanForwardChain)
 	}
 
 	// 4) Telefona (router) yerel erişim kısıtı (PR_LAN_INPUT)
@@ -794,7 +794,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 
 	// 5) QoS öncelik profilleri ve cihaz öncelikleri (PR_QOS / mangle FORWARD)
 	if wantQoS {
-		v4Rules, v6Rules := buildQoSRules(hotspotInterface, cfg.QoS, macToIP)
+		effQoSCfg := cfg.QoS
+		effQoSCfg.Clients = effQoSClients
+		v4Rules, v6Rules := buildQoSRules(hotspotInterface, effQoSCfg, macToIP)
 		if err := e.ensureBidirectionalChain(ctx, "iptables", "mangle", qosChain, "FORWARD", hotspotInterface, v4Rules); err != nil {
 			errs = append(errs, "PR_QOS v4: "+err.Error())
 		} else {
@@ -802,7 +804,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 			if cfg.QoS.Enabled {
 				status.QoSProfile = cfg.QoS.Profile
 			}
-			status.QoSClientsCount = len(cfg.QoS.Clients)
+			status.QoSClientsCount = len(effQoSClients)
 		}
 		if err := e.ensureBidirectionalChain(ctx, "ip6tables", "mangle", qosChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
 			logf("PR_QOS v6: %v", err)

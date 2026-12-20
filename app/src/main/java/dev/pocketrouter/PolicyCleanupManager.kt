@@ -96,6 +96,7 @@ object PolicyCleanupManager {
           cleanup_chain "${'$'}TOOL" nat PR_DNS PREROUTING
           cleanup_chain "${'$'}TOOL" filter PR_DNS_GUARD FORWARD
           cleanup_chain "${'$'}TOOL" filter PR_LAN_FWD FORWARD
+          cleanup_chain "${'$'}TOOL" filter PR_SYN_FLOOD PR_LAN_FWD
           cleanup_chain "${'$'}TOOL" filter PR_LAN_INPUT INPUT
           cleanup_chain "${'$'}TOOL" filter PR_GLOBAL_QUOTA FORWARD
           cleanup_chain "${'$'}TOOL" filter PR_GLOBAL_QUOTA INPUT

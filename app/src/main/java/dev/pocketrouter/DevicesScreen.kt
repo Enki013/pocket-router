@@ -125,6 +125,9 @@ internal fun DevicesScreen(
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+    onSaveClientGroup: (String, String?) -> Unit,
+    onSaveClientAllowlist: (String, Boolean) -> Unit,
+    onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -178,6 +181,9 @@ internal fun DevicesScreen(
                 onSaveClientDns = onSaveClientDns,
                 onSaveClientQos = onSaveClientQos,
                 onSaveClientVpn = onSaveClientVpn,
+                onSaveClientGroup = onSaveClientGroup,
+                onSaveClientAllowlist = onSaveClientAllowlist,
+                onSaveFirewall = onSaveFirewall,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 speedUnit = speedUnit,
@@ -269,6 +275,7 @@ internal fun DevicesScreen(
                                         index = index,
                                         count = onlineClients.size,
                                         telemetry = telemetry,
+                                        networkState = networkState,
                                         isApplyingRateLimit = isApplyingRateLimit,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
@@ -293,6 +300,7 @@ internal fun DevicesScreen(
                                         index = index,
                                         count = offlineClients.size,
                                         telemetry = telemetry,
+                                        networkState = networkState,
                                         isApplyingRateLimit = isApplyingRateLimit,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
@@ -314,20 +322,23 @@ private fun DeviceListItem(
     index: Int,
     count: Int,
     telemetry: LiveTelemetryState,
+    networkState: NetworkPolicyManager.NetworkState?,
     isApplyingRateLimit: Boolean,
     onOpenClient: (HotspotClient) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val mac = client.mac.lowercase()
+    val clientGroup = networkState?.groupForMac(mac)
+    val inAllowlist = networkState?.firewall?.allowlistClients?.any { it.equals(mac, ignoreCase = true) } == true
     val clientPolicy = telemetry.policyStates[mac]
     val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
     val clientRate = telemetry.liveClientRates[mac]
     val wifiStation = telemetry.wifiStations[mac]
     val isManuallyBlocked = clientPolicy?.blocked == true
     val isTimedBlocked = clientPolicy?.isTimedBlocked == true
-    val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block"
+    val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block" || clientPolicy?.activeReason == "group_schedule_block"
     val isQuotaThrottled = clientPolicy?.activeReason == "quota_throttle"
-    val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle"
+    val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle" || clientPolicy?.activeReason == "group_schedule_throttle"
     val isAlertState = isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true
     val statusLabel = when {
         !client.isPresenceKnown -> "Durum bilinmiyor"
@@ -410,6 +421,12 @@ private fun DeviceListItem(
                 ) {
                     if (statusLabel != "Bağlı") {
                         Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                    }
+                    if (clientGroup != null) {
+                        Text("Grup: ${clientGroup.name}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    if (inAllowlist) {
+                        Text("Allowlist", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                     }
                 }
                 if (client.isPresenceKnown && client.isOnline) {
@@ -613,6 +630,9 @@ private fun ClientSettingsScreen(
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
+    onSaveClientGroup: (String, String?) -> Unit,
+    onSaveClientAllowlist: (String, Boolean) -> Unit,
+    onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -1337,6 +1357,25 @@ private fun ClientSettingsScreen(
 
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                ClientGroupSection(
+                    mac = mac,
+                    networkState = networkState,
+                    isApplying = isApplyingNetwork,
+                    onSave = onSaveClientGroup,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ClientFirewallSection(
+                    mac = mac,
+                    networkState = networkState,
+                    isApplying = isApplyingNetwork,
+                    onToggleAllowlist = onSaveClientAllowlist,
+                    onSaveFirewall = onSaveFirewall,
+                )
+
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
                 val ttlCaps = ttlState?.capabilities
                 var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
@@ -1833,5 +1872,170 @@ private fun ClientVpnSection(
             modifier = Modifier.fillMaxWidth(),
             shapes = ButtonDefaults.shapes(),
         ) { Text(if (isApplying) "Kaydediliyor…" else "Cihaz VPN ayarını kaydet") }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientGroupSection(
+    mac: String,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (String, String?) -> Unit,
+) {
+    val groups = networkState?.groups.orEmpty()
+    val currentGroupId = networkState?.groupForMac(mac)?.id
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cihaz grubu", style = MaterialTheme.typography.titleSmallEmphasized)
+        if (groups.isEmpty()) {
+            Text(
+                "Henüz grup tanımlanmadı. Sistem → Cihaz grupları bölümünden Çocuklar, Misafirler veya İş gibi gruplar oluşturabilirsin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = currentGroupId == null,
+                    onClick = { onSave(mac, null) },
+                    enabled = !isApplying,
+                    label = { Text("Grup yok") },
+                )
+                groups.forEach { group ->
+                    FilterChip(
+                        selected = currentGroupId == group.id,
+                        onClick = { onSave(mac, group.id) },
+                        enabled = !isApplying,
+                        label = { Text(group.name) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClientFirewallSection(
+    mac: String,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onToggleAllowlist: (String, Boolean) -> Unit,
+    onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+) {
+    val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
+    val inAllowlist = fw.allowlistClients.any { it.equals(mac, ignoreCase = true) }
+    val clientRules = fw.rules.withIndex().filter { it.value.mac.equals(mac, ignoreCase = true) }
+    var showAdd by remember { mutableStateOf(false) }
+    var action by remember { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
+    var proto by remember { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
+    var dest by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("") }
+    val portAllowed = proto == NetworkPolicyManager.FirewallProtocol.TCP ||
+        proto == NetworkPolicyManager.FirewallProtocol.UDP ||
+        proto == NetworkPolicyManager.FirewallProtocol.BOTH
+    val destValid = dest.isBlank() || NetworkPolicyManager.isValidFirewallDest(dest)
+    val portValid = port.isBlank() || (portAllowed && NetworkPolicyManager.isValidFirewallPortSpec(port))
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Cihaz güvenlik duvarı", style = MaterialTheme.typography.titleSmallEmphasized)
+                Text(
+                    "Allowlist modu açılırsa bu cihaz yalnızca DNS (53) ve aşağıdaki \"İzin ver\" kurallarına çıkabilir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = inAllowlist,
+                onCheckedChange = { onToggleAllowlist(mac, it) },
+                enabled = !isApplying,
+            )
+        }
+        clientRules.forEach { (idx, r) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${r.action.label}: ${r.dest.ifBlank { "herhangi IP" }} · ${r.protocol.label}${if (r.port.isNotBlank()) ":${r.port}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (r.action == NetworkPolicyManager.FirewallAction.ACCEPT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
+                    enabled = !isApplying,
+                ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+        TextButton(onClick = { showAdd = !showAdd }, enabled = !isApplying) {
+            Text(if (showAdd) "Kural formunu gizle" else "+ Bu cihaza kural ekle")
+        }
+        ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConnectedChoiceButtonGroup(
+                    options = NetworkPolicyManager.FirewallAction.entries,
+                    selected = action,
+                    label = { it.label },
+                    enabled = { !isApplying },
+                    onSelect = { action = it },
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        NetworkPolicyManager.FirewallProtocol.TCP,
+                        NetworkPolicyManager.FirewallProtocol.UDP,
+                        NetworkPolicyManager.FirewallProtocol.BOTH,
+                        NetworkPolicyManager.FirewallProtocol.ANY,
+                    ).forEach { p ->
+                        FilterChip(
+                            selected = proto == p,
+                            onClick = {
+                                proto = p
+                                if (p == NetworkPolicyManager.FirewallProtocol.ANY) port = ""
+                            },
+                            label = { Text(p.label) },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = dest,
+                        onValueChange = { dest = it.trim().take(24) },
+                        label = { Text("Hedef IP / CIDR") },
+                        singleLine = true,
+                        isError = !destValid,
+                        modifier = Modifier.weight(1.3f),
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        enabled = portAllowed,
+                        isError = !portValid,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val rule = NetworkPolicyManager.FirewallRule(
+                            enabled = true,
+                            name = "",
+                            mac = mac.lowercase(),
+                            action = action,
+                            protocol = proto,
+                            dest = dest.trim(),
+                            port = if (portAllowed) port.trim() else "",
+                        )
+                        onSaveFirewall(fw.copy(rules = fw.rules + rule))
+                        dest = ""
+                        port = ""
+                        showAdd = false
+                    },
+                    enabled = !isApplying && destValid && portValid,
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Kuralı kaydet") }
+            }
+        }
     }
 }

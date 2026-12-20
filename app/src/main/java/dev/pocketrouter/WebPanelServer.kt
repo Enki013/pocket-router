@@ -217,6 +217,10 @@ class WebPanelServer(
                     handleStaticRoutes(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/network/groups" -> {
+                    handleGroups(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/dns/test" -> {
                     handleDnsTest(out, request.body)
                 }
@@ -299,6 +303,14 @@ class WebPanelServer(
 
                 request.method == "POST" && request.path == "/api/client/vpn" -> {
                     handleClientVpn(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/client/group" -> {
+                    handleClientGroup(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/client/firewall" -> {
+                    handleClientFirewall(out, request.body)
                 }
 
                 request.method == "POST" && request.path == "/api/client/speed" -> {
@@ -476,6 +488,9 @@ class WebPanelServer(
                             .put("server", dnsOverride.server),
                     )
                     .put("qosPriority", (networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL).key)
+                    .put("groupId", networkState?.groupForMac(mac)?.id ?: JSONObject.NULL)
+                    .put("groupName", networkState?.groupForMac(mac)?.name ?: JSONObject.NULL)
+                    .put("inAllowlist", networkState?.firewall?.allowlistClients?.any { it.equals(mac, ignoreCase = true) } == true)
                     .put("vpnAction", (networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT).key)
                     .put("downloadBytes", policy?.downloadedBytes ?: 0L)
                     .put("uploadBytes", policy?.uploadedBytes ?: 0L)
@@ -600,6 +615,7 @@ class WebPanelServer(
                 .put("portForwards", JSONArray().apply { net.portForwards.forEach { put(it.toJson()) } })
                 .put("staticRoutes", JSONArray().apply { net.staticRoutes.forEach { put(it.toJson()) } })
                 .put("alerts", net.alerts.toJson())
+                .put("groups", JSONArray().apply { net.groups.forEach { put(it.toJson()) } })
                 .put(
                     "status",
                     JSONObject()
@@ -613,6 +629,11 @@ class WebPanelServer(
                         .put("routerGuardApplied", net.status.routerGuardApplied)
                         .put("ipv6BlockedApplied", net.status.ipv6BlockedApplied)
                         .put("blockedPortsCount", net.status.blockedPortsCount)
+                        .put("firewallRulesApplied", net.status.firewallRulesApplied)
+                        .put("allowlistApplied", net.status.allowlistApplied)
+                        .put("synFloodApplied", net.status.synFloodApplied)
+                        .put("groupsCount", net.status.groupsCount)
+                        .put("groupMembersCount", net.status.groupMembersCount)
                         .put("qosApplied", net.status.qosApplied)
                         .put("qosProfile", net.status.qosProfile ?: JSONObject.NULL)
                         .put("qosFairQueueApplied", net.status.qosFairQueueApplied)
@@ -1101,6 +1122,24 @@ class WebPanelServer(
             clients = current.dns.clients,
             filter = filter,
         )
+        val fwAllowlistClients = if (fwJson.has("allowlistClients")) {
+            val arr = fwJson.optJSONArray("allowlistClients")
+            val list = mutableListOf<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optString(i, "").lowercase().trim()
+                    if (m.isNotEmpty()) list += m
+                }
+            }
+            list.distinct().sorted()
+        } else {
+            current.firewall.allowlistClients
+        }
+        val fwRules = if (fwJson.has("rules")) {
+            NetworkPolicyManager.parseFirewallRules(fwJson.optJSONArray("rules"))
+        } else {
+            current.firewall.rules
+        }
         val firewall = NetworkPolicyManager.FirewallPolicy(
             clientIsolation = fwJson.optBoolean("clientIsolation", current.firewall.clientIsolation),
             blockRouterAccess = fwJson.optBoolean("blockRouterAccess", current.firewall.blockRouterAccess),
@@ -1108,6 +1147,12 @@ class WebPanelServer(
             allowWebPanel = fwJson.optBoolean("allowWebPanel", current.firewall.allowWebPanel),
             webPanelPort = port,
             blockedPorts = blockedPorts,
+            allowlistMode = fwJson.optBoolean("allowlistMode", current.firewall.allowlistMode),
+            allowlistClients = fwAllowlistClients,
+            synFloodProtection = fwJson.optBoolean("synFloodProtection", current.firewall.synFloodProtection),
+            synRatePerSec = fwJson.optInt("synRatePerSec", current.firewall.synRatePerSec).coerceIn(5, 500),
+            synBurst = fwJson.optInt("synBurst", current.firewall.synBurst).coerceIn(10, 1000),
+            rules = fwRules,
         )
         val qosJson = json.optJSONObject("qos")
         val qos = if (qosJson != null) {
@@ -1160,7 +1205,7 @@ class WebPanelServer(
         } else {
             current.alerts
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes, alerts)
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes, alerts, current.groups)
         AuditLogManager.record(context, "Web", "Ağ politikası", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
@@ -1540,6 +1585,68 @@ class WebPanelServer(
         val action = NetworkPolicyManager.VpnClientAction.fromKey(json.optString("action", "inherit"))
         val result = NetworkPolicyManager.setClientVpn(mac, action)
         AuditLogManager.record(context, "Web", "Cihaz VPN", "$mac · ${action.label}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleGroups(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val groups = NetworkPolicyManager.parseGroups(json.optJSONArray("groups"))
+        val result = NetworkPolicyManager.saveGroups(groups)
+        AuditLogManager.record(context, "Web", "Cihaz grupları", "${groups.size} grup · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleClientGroup(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").lowercase().trim()
+        val groupId = json.optString("groupId", "").trim().takeIf { it.isNotEmpty() }
+        val result = NetworkPolicyManager.setClientGroup(mac, groupId)
+        AuditLogManager.record(context, "Web", "Cihaz grubu", "$mac · ${groupId ?: "yok"} · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleClientFirewall(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val result = if (json.has("firewall")) {
+            val fwObj = json.optJSONObject("firewall") ?: run {
+                writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz firewall verisi."))
+                return
+            }
+            val current = NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()
+            val updated = NetworkPolicyManager.parseConfig(JSONObject().put("firewall", fwObj)).firewall
+            NetworkPolicyManager.saveFirewall(
+                updated.copy(webPanelPort = current.firewall.webPanelPort),
+            )
+        } else {
+            val mac = json.optString("mac", "").lowercase().trim()
+            val allowlist = json.optBoolean("allowlist", false)
+            NetworkPolicyManager.setClientAllowlist(mac, allowlist)
+        }
+        AuditLogManager.record(context, "Web", "Güvenlik duvarı", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -2019,7 +2126,11 @@ function saveNetwork(){
       blockRouterAccess:g('fw_rtr').checked,
       blockIpv6:g('fw_v6').checked,
       allowWebPanel:g('fw_web').checked,
-      blockedPorts:g('fw_ports').value.trim()
+      blockedPorts:g('fw_ports').value.trim(),
+      allowlistMode:g('fw_alw')?g('fw_alw').checked:false,
+      synFloodProtection:g('fw_syn')?g('fw_syn').checked:false,
+      synRatePerSec:g('fw_syn_r')?+g('fw_syn_r').value||25:25,
+      synBurst:g('fw_syn_b')?+g('fw_syn_b').value||50:50
     },
     qos:{
       enabled:g('qos_en').checked,
@@ -2098,6 +2209,74 @@ function saveClientVpn(mac){
     mac,
     action:g('m_vpn_a').value
   },'Cihaz VPN politikası kaydedildi');
+}
+function saveClientGroup(mac){
+  act('/api/client/group',{
+    mac,
+    groupId:g('m_grp_id').value
+  },'Cihaz grubu güncellendi');
+}
+function toggleClientAllowlist(mac,checked){
+  act('/api/client/firewall',{
+    mac,
+    allowlist:checked
+  },checked?'Cihaz allowlist moduna alındı':'Cihaz allowlist modundan çıkarıldı');
+}
+function addFwRule(){
+  const fw=S.data?.network?.firewall||{};
+  const list=[...(fw.rules||[])];
+  const proto=g('fwr_proto').value;
+  const port=(g('fwr_port')?.value||'').trim();
+  const dest=(g('fwr_dest')?.value||'').trim();
+  const mac=g('fwr_mac').value;
+  if(!mac&&!dest&&!port&&proto==='any'){toast('En az bir seçici (cihaz, IP/CIDR, port veya protokol) gir',true);return}
+  list.push({enabled:true,name:g('fwr_name').value.trim(),mac,action:g('fwr_act').value,protocol:proto,dest,port:(proto==='tcp'||proto==='udp'||proto==='both')?port:''});
+  act('/api/client/firewall',{firewall:{...fw,rules:list}},'Güvenlik duvarı kuralı eklendi');
+}
+function toggleFwRule(idx){
+  const fw=S.data?.network?.firewall||{};
+  const list=[...(fw.rules||[])].map((r,i)=>i===idx?{...r,enabled:!r.enabled}:r);
+  act('/api/client/firewall',{firewall:{...fw,rules:list}},'Kural güncellendi');
+}
+function removeFwRule(idx){
+  const fw=S.data?.network?.firewall||{};
+  const list=[...(fw.rules||[])].filter((_,i)=>i!==idx);
+  act('/api/client/firewall',{firewall:{...fw,rules:list}},'Kural silindi');
+}
+function addGroupTemplate(kind){
+  const list=[...(S.data?.network?.groups||[])];
+  const tpls={
+    cocuklar:{id:'cocuklar',name:'Çocuklar',members:[],downMbps:5,upMbps:2,schedule:{enabled:true,mode:'block',startTime:'22:00',endTime:'07:00',days:'1234567',throttleMbps:1},dnsMode:'custom',dnsServer:'1.1.1.3',qosPriority:'low'},
+    misafirler:{id:'misafirler',name:'Misafirler',members:[],downMbps:10,upMbps:5,schedule:{enabled:false,mode:'block',startTime:'22:00',endTime:'07:00',days:'1234567',throttleMbps:1},dnsMode:'inherit',dnsServer:'',qosPriority:'low'},
+    is:{id:'is',name:'İş',members:[],downMbps:0,upMbps:0,schedule:{enabled:false,mode:'block',startTime:'22:00',endTime:'07:00',days:'1234567',throttleMbps:1},dnsMode:'custom',dnsServer:'1.1.1.1',qosPriority:'high'}
+  };
+  const tpl=tpls[kind];
+  if(!tpl)return;
+  if(list.some(x=>x.id===tpl.id)){toast(tpl.name+' grubu zaten mevcut',true);return}
+  list.push(tpl);
+  act('/api/network/groups',{groups:list},tpl.name+' grubu eklendi');
+}
+function addCustomGroup(){
+  const name=(g('grp_name')?.value||'').trim();
+  if(!name){toast('Grup adı gerekli',true);return}
+  const id=name.toLowerCase().replace(/ç/g,'c').replace(/ğ/g,'g').replace(/ı/g,'i').replace(/ö/g,'o').replace(/ş/g,'s').replace(/ü/g,'u').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32)||('grup-'+(Date.now()%10000));
+  const members=[...document.querySelectorAll('.grp_m:checked')].map(el=>el.value);
+  const dnsMode=g('grp_dns_m').value;
+  const dnsServer=(g('grp_dns_s')?.value||'').trim();
+  const list=[...(S.data?.network?.groups||[])].map(gr=>({...gr,members:(gr.members||[]).filter(m=>!members.includes(m))})).filter(gr=>gr.id!==id);
+  list.push({
+    id,name,members,
+    downMbps:+g('grp_down').value||0,
+    upMbps:+g('grp_up').value||0,
+    schedule:{enabled:g('grp_sc_en').checked,mode:g('grp_sc_m').value,startTime:g('grp_sc_s').value||'22:00',endTime:g('grp_sc_e').value||'07:00',days:'1234567',throttleMbps:1},
+    dnsMode,dnsServer:dnsMode==='custom'?dnsServer:'',
+    qosPriority:g('grp_qos').value
+  });
+  act('/api/network/groups',{groups:list},name+' grubu kaydedildi');
+}
+function removeGroup(id){
+  const list=[...(S.data?.network?.groups||[])].filter(gr=>gr.id!==id);
+  act('/api/network/groups',{groups:list},'Grup silindi');
 }
 function addPortForward(){
   const list=[...(S.data?.network?.portForwards||[])];
@@ -2335,6 +2514,8 @@ function render(){
           <div class="row">
             <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
             ${'$'}{c.qosPriority==='high'?`<span class="pill ok">Yüksek öncelik</span>`:(c.qosPriority==='low'?`<span class="pill warn">Düşük öncelik</span>`:'')}
+            ${'$'}{c.groupName?`<span class="pill">${'$'}{esc(c.groupName)}</span>`:''}
+            ${'$'}{c.inAllowlist?`<span class="pill warn">Allowlist</span>`:''}
             ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
             <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
             <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
@@ -2568,22 +2749,86 @@ function render(){
 
     <div class="card">
       <div class="row between">
-        <div><h2>LAN İzolasyonu &amp; Güvenlik Duvarı</h2><div class="mut">İstemci-istemci ve yönlendirici erişim denetimi</div></div>
-        <div class="row">
+        <div><h2>Cihaz Grupları / Profilleri</h2><div class="mut">Ortak hız sınırı, zaman planı, DNS ve QoS önceliğini toplu atayın</div></div>
+        <span class="pill ${'$'}{(ns.groupsCount||0)>0?'ok':''}">${'$'}{ns.groupsCount||0} grup · ${'$'}{ns.groupMembersCount||0} cihaz</span>
+      </div>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="chip" onclick="addGroupTemplate('cocuklar')">+ Çocuklar</button>
+        <button class="chip" onclick="addGroupTemplate('misafirler')">+ Misafirler</button>
+        <button class="chip" onclick="addGroupTemplate('is')">+ İş</button>
+      </div>
+      ${'$'}{(net.groups||[]).map(gr=>`
+      <div class="row between sm" style="align-items:flex-start;padding:6px 0">
+        <div>
+          <strong>${'$'}{esc(gr.name)}</strong> <span class="mut">(${'$'}{(gr.members||[]).length} cihaz)</span>
+          <div class="mut">${'$'}{[gr.downMbps||gr.upMbps?`↓${'$'}{gr.downMbps}/↑${'$'}{gr.upMbps} Mbit/s`:'',gr.schedule&&gr.schedule.enabled?`${'$'}{esc(gr.schedule.startTime)}–${'$'}{esc(gr.schedule.endTime)} ${'$'}{gr.schedule.mode==='block'?'engel':'hız'}`:'',gr.dnsMode==='custom'?`DNS ${'$'}{esc(gr.dnsServer)}`:'',gr.qosPriority&&gr.qosPriority!=='normal'?`QoS ${'$'}{esc(gr.qosPriority)}`:''].filter(Boolean).join(' · ')||'Varsayılan profil'}</div>
+        </div>
+        <button class="danger sm-btn" onclick="removeGroup('${'$'}{esc(gr.id)}')">Sil</button>
+      </div>`).join('')||`<div class="mut sm">Henüz tanımlı grup yok.</div>`}
+      <div class="divider"></div>
+      <div class="grid">
+        <input id="grp_name" placeholder="Grup adı (örn: Tabletler)">
+        <input id="grp_down" type="number" min="0" max="1000" value="0" placeholder="İndirme Mbit/s">
+        <input id="grp_up" type="number" min="0" max="1000" value="0" placeholder="Yükleme Mbit/s">
+        <select id="grp_dns_m"><option value="inherit">DNS: Genel</option><option value="custom">DNS: Özel</option><option value="bypass">DNS: Muaf</option></select>
+        <input id="grp_dns_s" placeholder="Grup DNS IPv4">
+        <select id="grp_qos"><option value="normal">QoS: Normal</option><option value="high">QoS: Yüksek</option><option value="low">QoS: Düşük</option></select>
+      </div>
+      <div class="row" style="flex-wrap:wrap">
+        <label class="chk"><input id="grp_sc_en" type="checkbox"> Zaman planı</label>
+        <select id="grp_sc_m" style="width:auto"><option value="block">Engelle</option><option value="throttle">Hız düşür</option></select>
+        <input id="grp_sc_s" type="time" value="22:00" style="width:auto">
+        <input id="grp_sc_e" type="time" value="07:00" style="width:auto">
+      </div>
+      ${'$'}{clients.length?`<div class="row" style="flex-wrap:wrap">${'$'}{clients.map(c=>`<label class="chk sm"><input class="grp_m" type="checkbox" value="${'$'}{esc(c.mac)}">${'$'}{esc(c.displayName)}</label>`).join('')}</div>`:''}
+      <div class="row"><button class="tonal" onclick="addCustomGroup()">Grup Ekle / Güncelle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>LAN İzolasyonu &amp; Güvenlik Duvarı</h2><div class="mut">İstemci-istemci, SYN flood, allowlist ve özel IP/CIDR/port kuralları</div></div>
+        <div class="row" style="flex-wrap:wrap">
           <span class="pill ${'$'}{ns.isolationApplied?'ok':''}">İzolasyon: ${'$'}{ns.isolationApplied?'Açık':'Kapalı'}</span>
           <span class="pill ${'$'}{ns.routerGuardApplied?'ok':''}">Koruma: ${'$'}{ns.routerGuardApplied?'Açık':'Kapalı'}</span>
           <span class="pill ${'$'}{ns.ipv6BlockedApplied?'warn':''}">IPv6: ${'$'}{ns.ipv6BlockedApplied?'Engelli':'Açık'}</span>
+          ${'$'}{ns.synFloodApplied?`<span class="pill ok">SYN Koruması</span>`:''}
+          ${'$'}{ns.allowlistApplied?`<span class="pill warn">Allowlist</span>`:''}
         </div>
       </div>
       <label class="chk"><input id="fw_iso" type="checkbox" ${'$'}{net.firewall.clientIsolation?'checked':''}> İstemciler arası L3 izolasyonu uygula</label>
       <label class="chk"><input id="fw_rtr" type="checkbox" ${'$'}{net.firewall.blockRouterAccess?'checked':''}> İstemcilerin yönlendirici portlarına erişimini kısıtla</label>
       <label class="chk"><input id="fw_v6" type="checkbox" ${'$'}{net.firewall.blockIpv6?'checked':''}> Hotspot IPv6 trafiğini engelle (kota/engel atlamasını önler)</label>
       <label class="chk"><input id="fw_web" type="checkbox" ${'$'}{net.firewall.allowWebPanel!==false?'checked':''}> Yerel web paneline (${'$'}{esc(net.firewall.webPanelPort||8080)}) izin ver</label>
+      <label class="chk"><input id="fw_syn" type="checkbox" ${'$'}{net.firewall.synFloodProtection?'checked':''}> SYN flood / rate-limit koruması (PR_SYN_FLOOD)</label>
+      <div class="row">
+        <input id="fw_syn_r" type="number" min="5" max="500" value="${'$'}{net.firewall.synRatePerSec||25}" placeholder="Hız (paket/sn)" class="grow">
+        <input id="fw_syn_b" type="number" min="10" max="1000" value="${'$'}{net.firewall.synBurst||50}" placeholder="Burst" class="grow">
+      </div>
+      <label class="chk"><input id="fw_alw" type="checkbox" ${'$'}{net.firewall.allowlistMode?'checked':''}> Allowlist modu (yalnızca DNS ve &ldquo;İzin ver&rdquo; kuralları geçer; IPv6 kapatılır)</label>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label class="mut sm" for="fw_ports">Engellenecek TCP/UDP portları (virgülle, en fazla 16)</label>
         <input id="fw_ports" value="${'$'}{esc((net.firewall.blockedPorts||[]).join(', '))}" placeholder="Örn: 445, 3389">
       </div>
       <div class="row"><button onclick="saveNetwork()">Ağ ve Güvenlik Duvarını Kaydet</button></div>
+      <div class="divider"></div>
+      <div class="mut sm"><strong>Özel Kurallar (${'$'}{(net.firewall.rules||[]).length})</strong></div>
+      ${'$'}{(net.firewall.rules||[]).map((r,i)=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(r.action==='accept'?'İzin ver':'Engelle')}</strong> ${'$'}{esc(r.name||'')} · ${'$'}{esc(r.mac||'Tümü')} → ${'$'}{esc(r.dest||'herhangi')} ${'$'}{esc((r.protocol||'any').toUpperCase())}${'$'}{r.port?':'+esc(r.port):''}</span>
+        <span class="row">
+          <button class="chip ${'$'}{r.enabled?'active':''}" onclick="toggleFwRule(${'$'}{i})">${'$'}{r.enabled?'Açık':'Kapalı'}</button>
+          <button class="danger sm-btn" onclick="removeFwRule(${'$'}{i})">Sil</button>
+        </span>
+      </div>`).join('')||`<div class="mut sm">Henüz özel güvenlik duvarı kuralı yok.</div>`}
+      <div class="grid">
+        <input id="fwr_name" placeholder="Kural adı">
+        <select id="fwr_act"><option value="drop">Engelle</option><option value="accept">İzin ver</option></select>
+        <select id="fwr_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option><option value="icmp">ICMP</option><option value="any">Herhangi</option></select>
+        <select id="fwr_mac"><option value="">Tüm cihazlar</option>${'$'}{clients.map(c=>`<option value="${'$'}{esc(c.mac)}">${'$'}{esc(c.displayName)}</option>`).join('')}</select>
+        <input id="fwr_dest" placeholder="Hedef IP / CIDR">
+        <input id="fwr_port" placeholder="Port / 8000:8080">
+      </div>
+      <div class="row"><button class="tonal" onclick="addFwRule()">Özel Kural Ekle</button></div>
     </div>
 
     <div class="card">
@@ -2980,6 +3225,18 @@ function render(){
               </select>
               <button class="tonal" onclick="saveClientQos('${'$'}{esc(mc.mac)}')">Öncelik Kaydet</button>
             </div>
+          </div>
+
+          <div class="modal-sec">
+            <div class="modal-sec-title">Cihaz Grubu &amp; Allowlist</div>
+            <div class="row">
+              <select id="m_grp_id" class="grow">
+                <option value="" ${'$'}{!mc.groupId?'selected':''}>Grup yok</option>
+                ${'$'}{(S.data?.network?.groups||[]).map(gr=>`<option value="${'$'}{esc(gr.id)}" ${'$'}{mc.groupId===gr.id?'selected':''}>${'$'}{esc(gr.name)}</option>`).join('')}
+              </select>
+              <button class="tonal" onclick="saveClientGroup('${'$'}{esc(mc.mac)}')">Grup Kaydet</button>
+            </div>
+            <label class="chk" style="margin-top:6px"><input type="checkbox" ${'$'}{mc.inAllowlist?'checked':''} onchange="toggleClientAllowlist('${'$'}{esc(mc.mac)}',this.checked)"> Allowlist modu (yalnızca DNS ve &ldquo;İzin ver&rdquo; kuralları)</label>
           </div>
 
           <div class="modal-sec">

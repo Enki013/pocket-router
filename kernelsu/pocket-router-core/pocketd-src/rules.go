@@ -204,9 +204,17 @@ func capSpeed(current, capMbps int64) int64 {
 // effectivePolicy, profil, kota durumu, süreli engel ve zaman planını
 // birleştirerek o anda uygulanacak gerçek engelleme ve hız limitini üretir.
 func effectivePolicy(profile Profile, rules ClientRules, exhausted bool, dt deviceTime) (blocked bool, downMbps, upMbps int64, activeReason string) {
+	return effectivePolicyWithGroup(profile, rules, nil, exhausted, dt)
+}
+
+// effectivePolicyWithGroup, bireysel politika ile isteğe bağlı cihaz grubu
+// varsayılanlarını birleştirir. Bireysel engel/zaman planı/hız limiti her zaman
+// grup ayarlarına göre önceliklidir.
+func effectivePolicyWithGroup(profile Profile, rules ClientRules, group *DeviceGroup, exhausted bool, dt deviceTime) (blocked bool, downMbps, upMbps int64, activeReason string) {
 	rules = normalizeClientRules(rules)
 	timedBlock := rules.BlockUntilEpoch > 0 && dt.Unix < rules.BlockUntilEpoch
 	schedOn := scheduleActive(rules.Schedule, dt)
+	groupSchedOn := !rules.Schedule.Enabled && group != nil && scheduleActive(group.Schedule, dt)
 	quotaHit := exhausted && profile.Quota > 0
 
 	switch {
@@ -218,10 +226,22 @@ func effectivePolicy(profile Profile, rules ClientRules, exhausted bool, dt devi
 		return true, 0, 0, "quota_block"
 	case schedOn && rules.Schedule.Mode == "block":
 		return true, 0, 0, "schedule_block"
+	case groupSchedOn && group.Schedule.Mode == "block":
+		return true, 0, 0, "group_schedule_block"
 	}
 
 	downMbps = profile.DownMbps
 	upMbps = profile.UpMbps
+	if downMbps == 0 && group != nil && group.DownMbps > 0 {
+		downMbps = group.DownMbps
+		activeReason = "group_limit"
+	}
+	if upMbps == 0 && group != nil && group.UpMbps > 0 {
+		upMbps = group.UpMbps
+		if activeReason == "" {
+			activeReason = "group_limit"
+		}
+	}
 	if quotaHit && profile.Action == "throttle" {
 		downMbps = capSpeed(downMbps, rules.ThrottleMbps)
 		upMbps = capSpeed(upMbps, rules.ThrottleMbps)
@@ -230,8 +250,14 @@ func effectivePolicy(profile Profile, rules ClientRules, exhausted bool, dt devi
 	if schedOn && rules.Schedule.Mode == "throttle" {
 		downMbps = capSpeed(downMbps, rules.Schedule.ThrottleMbps)
 		upMbps = capSpeed(upMbps, rules.Schedule.ThrottleMbps)
-		if activeReason == "" {
+		if activeReason == "" || activeReason == "group_limit" {
 			activeReason = "schedule_throttle"
+		}
+	} else if groupSchedOn && group.Schedule.Mode == "throttle" {
+		downMbps = capSpeed(downMbps, group.Schedule.ThrottleMbps)
+		upMbps = capSpeed(upMbps, group.Schedule.ThrottleMbps)
+		if activeReason == "" || activeReason == "group_limit" {
+			activeReason = "group_schedule_throttle"
 		}
 	}
 	return false, downMbps, upMbps, activeReason

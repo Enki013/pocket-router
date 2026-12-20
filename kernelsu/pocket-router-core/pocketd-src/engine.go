@@ -109,6 +109,9 @@ func (e *Engine) runOnce(ctx context.Context) {
 	e.syncNetworkPolicy(ctx, hotspotInterface)
 	dt := e.now(ctx)
 	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
+	netCfg, _ := loadNetworkConfig(e.base)
+	groupMap := groupByMAC(netCfg.Groups)
+	e.ensureGroupMemberProfiles(ctx, hotspotInterface, tetheringOutput, netCfg.Groups)
 	profiles, err := filepath.Glob(filepath.Join(e.base, "clients", "*.conf"))
 	if err != nil {
 		logf("list client profiles: %v", err)
@@ -118,7 +121,8 @@ func (e *Engine) runOnce(ctx context.Context) {
 		if err := ctx.Err(); err != nil {
 			return
 		}
-		e.processProfile(ctx, path, hotspotInterface, dt)
+		mac := strings.ToLower(strings.TrimSuffix(filepath.Base(path), ".conf"))
+		e.processProfile(ctx, path, hotspotInterface, dt, groupMap[mac])
 	}
 	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles, dt)
 }
@@ -143,7 +147,11 @@ func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
 	return iface
 }
 
-func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime) {
+func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime, group ...*DeviceGroup) {
+	var clientGroup *DeviceGroup
+	if len(group) > 0 {
+		clientGroup = group[0]
+	}
 	lock := strings.TrimSuffix(path, ".conf") + ".lock"
 	if err := os.Mkdir(lock, 0700); err != nil {
 		if !staleLockRemovable(lock) {
@@ -293,7 +301,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		state.Status = "active"
 	}
 
-	effBlocked, effDown, effUp, activeReason := effectivePolicy(profile, rules, state.Status == "exhausted", dt)
+	effBlocked, effDown, effUp, activeReason := effectivePolicyWithGroup(profile, rules, clientGroup, state.Status == "exhausted", dt)
 	signature := fmt.Sprintf("%s|eff=%t,%d,%d", profile.line(), effBlocked, effDown, effUp)
 	signatureChanged := previousSignatureRaw != signature
 	if signatureChanged {
@@ -422,7 +430,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		state.PeriodKey = nowKey
 	}
 
-	newBlocked, newDown, newUp, newReason := effectivePolicy(profile, rules, state.Status == "exhausted", dt)
+	newBlocked, newDown, newUp, newReason := effectivePolicyWithGroup(profile, rules, clientGroup, state.Status == "exhausted", dt)
 	status.ActiveReason = newReason
 	status.EffectiveDownMbps = newDown
 	status.EffectiveUpMbps = newUp

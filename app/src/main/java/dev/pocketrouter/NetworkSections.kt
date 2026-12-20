@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
@@ -218,6 +220,8 @@ internal fun DnsPolicySection(
 @Composable
 internal fun FirewallPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient> = emptyList(),
+    deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
 ) {
@@ -227,8 +231,29 @@ internal fun FirewallPolicySection(
     var blockRouter by remember(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
     var blockIpv6 by remember(fw.blockIpv6) { mutableStateOf(fw.blockIpv6) }
     var allowWeb by remember(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
+    var allowlistMode by remember(fw.allowlistMode) { mutableStateOf(fw.allowlistMode) }
+    var synFlood by remember(fw.synFloodProtection) { mutableStateOf(fw.synFloodProtection) }
+    var synRateText by remember(fw.synRatePerSec) { mutableStateOf(fw.synRatePerSec.toString()) }
+    var synBurstText by remember(fw.synBurst) { mutableStateOf(fw.synBurst.toString()) }
     var portsText by remember(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
+    var rules by remember(fw.rules) { mutableStateOf(fw.rules) }
     val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
+    val parsedSynRate = synRateText.toIntOrNull()?.takeIf { it in 5..500 }
+    val parsedSynBurst = synBurstText.toIntOrNull()?.takeIf { it in 10..1000 }
+
+    var showAddRule by remember { mutableStateOf(false) }
+    var ruleName by remember { mutableStateOf("") }
+    var ruleMac by remember { mutableStateOf("") }
+    var ruleAction by remember { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
+    var ruleProto by remember { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
+    var ruleDest by remember { mutableStateOf("") }
+    var rulePort by remember { mutableStateOf("") }
+    val destValid = ruleDest.isBlank() || NetworkPolicyManager.isValidFirewallDest(ruleDest)
+    val portAllowed = ruleProto == NetworkPolicyManager.FirewallProtocol.TCP ||
+        ruleProto == NetworkPolicyManager.FirewallProtocol.UDP ||
+        ruleProto == NetworkPolicyManager.FirewallProtocol.BOTH
+    val portValid = rulePort.isBlank() || (portAllowed && NetworkPolicyManager.isValidFirewallPortSpec(rulePort))
+    val ruleHasSelector = ruleMac.isNotBlank() || ruleDest.isNotBlank() || rulePort.isNotBlank() || ruleProto != NetworkPolicyManager.FirewallProtocol.ANY
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -278,6 +303,52 @@ internal fun FirewallPolicySection(
                 Switch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it }, enabled = !isApplying)
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("SYN flood / rate-limit koruması", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Aşırı yeni TCP bağlantı isteklerini PR_SYN_FLOOD zincirinde sınırlar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = synFlood, onCheckedChange = { synFlood = it }, enabled = !isApplying)
+            }
+            ExpressiveExpandable(visible = synFlood, verticalSpacing = 0.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = synRateText,
+                        onValueChange = { synRateText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Hız (paket/sn)") },
+                        singleLine = true,
+                        isError = parsedSynRate == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = synBurstText,
+                        onValueChange = { synBurstText = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Burst (10–1000)") },
+                        singleLine = true,
+                        isError = parsedSynBurst == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Allowlist modu (yalnızca izin verilenlere çık)", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Açıldığında DNS (53) dışındaki tüm trafik engellenir; yalnızca aşağıdaki \"İzin ver\" kuralları geçer. IPv6 atlamayı önlemek için kapatılır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (allowlistMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = allowlistMode, onCheckedChange = { allowlistMode = it }, enabled = !isApplying)
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(
                 value = portsText,
                 onValueChange = { portsText = it.filter { ch -> ch.isDigit() || ch == ',' || ch == ' ' }.take(80) },
@@ -300,12 +371,166 @@ internal fun FirewallPolicySection(
                     )
                 }
             }
-            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.ipv6BlockedApplied || status.blockedPortsCount > 0)) {
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Özel kurallar (IP / CIDR / Port / Cihaz)",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { showAddRule = !showAddRule }) {
+                    Text(if (showAddRule) "Gizle" else "+ Kural ekle")
+                }
+            }
+            if (rules.isEmpty()) {
+                Text(
+                    "Henüz özel güvenlik duvarı kuralı yok.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                rules.forEachIndexed { idx, r ->
+                    val targetLabel = buildString {
+                        if (r.mac.isNotBlank()) {
+                            append(deviceNames[r.mac.lowercase()] ?: r.mac)
+                            append(" → ")
+                        } else {
+                            append("Tümü → ")
+                        }
+                        append(r.dest.ifBlank { "herhangi IP" })
+                        if (r.protocol != NetworkPolicyManager.FirewallProtocol.ANY) {
+                            append(" · ${r.protocol.label}")
+                        }
+                        if (r.port.isNotBlank()) {
+                            append(":${r.port}")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                (r.name.ifBlank { r.action.label }) + " · " + r.action.label,
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                                color = if (r.action == NetworkPolicyManager.FirewallAction.ACCEPT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                targetLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = r.enabled,
+                            onCheckedChange = { checked ->
+                                rules = rules.toMutableList().also { it[idx] = r.copy(enabled = checked) }
+                            },
+                            enabled = !isApplying,
+                        )
+                        TextButton(onClick = { rules = rules.toMutableList().also { it.removeAt(idx) } }, enabled = !isApplying) {
+                            Text("Sil", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            ExpressiveExpandable(visible = showAddRule, verticalSpacing = 0.dp) {
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = ruleName,
+                        onValueChange = { ruleName = it.take(40) },
+                        label = { Text("Kural adı (opsiyonel)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Eylem", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ConnectedChoiceButtonGroup(
+                        options = NetworkPolicyManager.FirewallAction.entries,
+                        selected = ruleAction,
+                        label = { it.label },
+                        enabled = { !isApplying },
+                        onSelect = { ruleAction = it },
+                    )
+                    Text("Protokol", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NetworkPolicyManager.FirewallProtocol.entries.forEach { proto ->
+                            FilterChip(
+                                selected = ruleProto == proto,
+                                onClick = {
+                                    ruleProto = proto
+                                    if (proto == NetworkPolicyManager.FirewallProtocol.ANY || proto == NetworkPolicyManager.FirewallProtocol.ICMP) {
+                                        rulePort = ""
+                                    }
+                                },
+                                label = { Text(proto.label) },
+                            )
+                        }
+                    }
+                    Text("Cihaz seçimi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = ruleMac.isBlank(),
+                            onClick = { ruleMac = "" },
+                            label = { Text("Tüm cihazlar") },
+                        )
+                        clients.distinctBy { it.mac.lowercase() }.take(8).forEach { client ->
+                            val m = client.mac.lowercase()
+                            FilterChip(
+                                selected = ruleMac == m,
+                                onClick = { ruleMac = m },
+                                label = { Text(deviceNames[m] ?: client.address) },
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = ruleDest,
+                            onValueChange = { ruleDest = it.trim().take(24) },
+                            label = { Text("Hedef IP / CIDR") },
+                            placeholder = { Text("1.2.3.4 / 10.0.0.0/8") },
+                            singleLine = true,
+                            isError = !destValid,
+                            modifier = Modifier.weight(1.4f),
+                        )
+                        OutlinedTextField(
+                            value = rulePort,
+                            onValueChange = { rulePort = it.filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
+                            label = { Text("Port / Aralık") },
+                            placeholder = { Text("443 / 8000:8080") },
+                            singleLine = true,
+                            enabled = portAllowed,
+                            isError = !portValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            rules = rules + NetworkPolicyManager.FirewallRule(
+                                enabled = true,
+                                name = ruleName.trim(),
+                                mac = ruleMac.lowercase().trim(),
+                                action = ruleAction,
+                                protocol = ruleProto,
+                                dest = ruleDest.trim(),
+                                port = if (portAllowed) rulePort.trim() else "",
+                            )
+                            ruleName = ""
+                            ruleDest = ""
+                            rulePort = ""
+                            showAddRule = false
+                        },
+                        enabled = !isApplying && destValid && portValid && ruleHasSelector,
+                        modifier = Modifier.fillMaxWidth(),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Listeye ekle (aşağıdan kaydet)") }
+                }
+            }
+            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.ipv6BlockedApplied || status.blockedPortsCount > 0 || status.synFloodApplied || status.allowlistApplied || status.firewallRulesApplied > 0)) {
                 val parts = buildList {
                     if (status.isolationApplied) add("İzolasyon açık")
                     if (status.routerGuardApplied) add("Telefon koruması açık")
                     if (status.ipv6BlockedApplied) add("IPv6 engelli")
+                    if (status.synFloodApplied) add("SYN koruması")
+                    if (status.allowlistApplied) add("Allowlist")
                     if (status.blockedPortsCount > 0) add("${status.blockedPortsCount} port engelli")
+                    if (status.firewallRulesApplied > 0) add("${status.firewallRulesApplied} özel kural")
                 }
                 Text(
                     "Durum: ${parts.joinToString(" · ")}",
@@ -322,10 +547,15 @@ internal fun FirewallPolicySection(
                             blockIpv6 = blockIpv6,
                             allowWebPanel = allowWeb,
                             blockedPorts = parsedPorts.orEmpty(),
+                            allowlistMode = allowlistMode,
+                            synFloodProtection = synFlood,
+                            synRatePerSec = parsedSynRate ?: NetworkPolicyManager.DEFAULT_SYN_RATE,
+                            synBurst = parsedSynBurst ?: NetworkPolicyManager.DEFAULT_SYN_BURST,
+                            rules = rules,
                         ),
                     )
                 },
-                enabled = !isApplying && parsedPorts != null,
+                enabled = !isApplying && parsedPorts != null && (!synFlood || (parsedSynRate != null && parsedSynBurst != null)),
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else "Güvenlik duvarını kaydet") }
@@ -1701,6 +1931,383 @@ internal fun AlertPolicySection(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (ev.severity == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DeviceGroupsSection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient>,
+    deviceNames: Map<String, String>,
+    isApplying: Boolean,
+    onSave: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
+) {
+    val savedGroups = networkState?.groups.orEmpty()
+    val status = networkState?.status
+    var editingGroupId by remember { mutableStateOf<String?>(null) }
+    var showForm by remember { mutableStateOf(false) }
+
+    var nameText by remember { mutableStateOf("") }
+    var downText by remember { mutableStateOf("0") }
+    var upText by remember { mutableStateOf("0") }
+    var schedEnabled by remember { mutableStateOf(false) }
+    var schedMode by remember { mutableStateOf("block") }
+    var schedStart by remember { mutableStateOf("22:00") }
+    var schedEnd by remember { mutableStateOf("07:00") }
+    var schedDays by remember { mutableStateOf("1234567") }
+    var schedThrottleText by remember { mutableStateOf("1") }
+    var dnsMode by remember { mutableStateOf(NetworkPolicyManager.DnsClientMode.INHERIT) }
+    var dnsServerText by remember { mutableStateOf("") }
+    var qosPrio by remember { mutableStateOf(NetworkPolicyManager.QosPriority.NORMAL) }
+    var selectedMembers by remember { mutableStateOf(setOf<String>()) }
+
+    val knownMacs = remember(clients, deviceNames, savedGroups) {
+        buildMap {
+            clients.forEach { c ->
+                val m = c.mac.lowercase()
+                put(m, deviceNames[m] ?: c.address)
+            }
+            deviceNames.forEach { (m, name) -> putIfAbsent(m.lowercase(), name) }
+            savedGroups.forEach { g -> g.members.forEach { m -> putIfAbsent(m.lowercase(), m) } }
+        }.toList().sortedBy { it.second.lowercase() }
+    }
+
+    fun slugifyGroupId(raw: String): String {
+        val map = mapOf('ç' to 'c', 'ğ' to 'g', 'ı' to 'i', 'ö' to 'o', 'ş' to 's', 'ü' to 'u')
+        val clean = raw.lowercase().map { map[it] ?: it }.joinToString("")
+            .replace(Regex("[^a-z0-9_-]+"), "-")
+            .trim('-')
+            .take(32)
+        return clean.ifBlank { "grup-${System.currentTimeMillis() % 10000}" }
+    }
+
+    fun openEditor(group: NetworkPolicyManager.DeviceGroup?) {
+        editingGroupId = group?.id
+        nameText = group?.name.orEmpty()
+        downText = (group?.downMbps ?: 0L).toString()
+        upText = (group?.upMbps ?: 0L).toString()
+        schedEnabled = group?.schedule?.enabled == true
+        schedMode = group?.schedule?.mode?.takeIf { it == "block" || it == "throttle" } ?: "block"
+        schedStart = group?.schedule?.startTime?.ifBlank { "22:00" } ?: "22:00"
+        schedEnd = group?.schedule?.endTime?.ifBlank { "07:00" } ?: "07:00"
+        schedDays = group?.schedule?.days?.ifBlank { "1234567" } ?: "1234567"
+        schedThrottleText = (group?.schedule?.throttleMbps ?: 1).toString()
+        dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT
+        dnsServerText = group?.dnsServer.orEmpty()
+        qosPrio = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL
+        selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty()
+        showForm = true
+    }
+
+    fun addTemplate(id: String, name: String, down: Long, up: Long, schedule: ClientSchedule, dns: NetworkPolicyManager.DnsClientMode, server: String, qos: NetworkPolicyManager.QosPriority) {
+        if (savedGroups.any { it.id == id }) {
+            openEditor(savedGroups.first { it.id == id })
+            return
+        }
+        val tpl = NetworkPolicyManager.DeviceGroup(
+            id = id,
+            name = name,
+            downMbps = down,
+            upMbps = up,
+            schedule = schedule,
+            dnsMode = dns,
+            dnsServer = server,
+            qosPriority = qos,
+        )
+        onSave(savedGroups + tpl)
+    }
+
+    val downVal = downText.toLongOrNull()?.takeIf { it in 0L..1000L }
+    val upVal = upText.toLongOrNull()?.takeIf { it in 0L..1000L }
+    val throttleVal = schedThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val dnsValid = dnsMode != NetworkPolicyManager.DnsClientMode.CUSTOM || NetworkPolicyManager.isValidDnsIpv4(dnsServerText)
+    val schedValid = !schedEnabled || (ClientSchedule.isValidClock(schedStart) && ClientSchedule.isValidClock(schedEnd) && schedStart.trim() != schedEnd.trim() && schedDays.isNotBlank() && (schedMode != "throttle" || throttleVal != null))
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Cihaz grupları ile ortak hız sınırı, zaman planı, DNS ve QoS önceliğini toplu olarak atayabilirsin. Bireysel cihaz ayarları her zaman grup ayarlarından önceliklidir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = savedGroups.any { it.id == "cocuklar" },
+                    onClick = {
+                        addTemplate(
+                            id = "cocuklar",
+                            name = "Çocuklar",
+                            down = 5L,
+                            up = 2L,
+                            schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
+                            dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                            server = "1.1.1.3",
+                            qos = NetworkPolicyManager.QosPriority.LOW,
+                        )
+                    },
+                    enabled = !isApplying,
+                    label = { Text("+ Çocuklar") },
+                )
+                FilterChip(
+                    selected = savedGroups.any { it.id == "misafirler" },
+                    onClick = {
+                        addTemplate(
+                            id = "misafirler",
+                            name = "Misafirler",
+                            down = 10L,
+                            up = 5L,
+                            schedule = ClientSchedule(),
+                            dns = NetworkPolicyManager.DnsClientMode.INHERIT,
+                            server = "",
+                            qos = NetworkPolicyManager.QosPriority.LOW,
+                        )
+                    },
+                    enabled = !isApplying,
+                    label = { Text("+ Misafirler") },
+                )
+                FilterChip(
+                    selected = savedGroups.any { it.id == "is" },
+                    onClick = {
+                        addTemplate(
+                            id = "is",
+                            name = "İş",
+                            down = 0L,
+                            up = 0L,
+                            schedule = ClientSchedule(),
+                            dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                            server = "1.1.1.1",
+                            qos = NetworkPolicyManager.QosPriority.HIGH,
+                        )
+                    },
+                    enabled = !isApplying,
+                    label = { Text("+ İş") },
+                )
+                FilterChip(
+                    selected = showForm && editingGroupId == null,
+                    onClick = { if (showForm && editingGroupId == null) showForm = false else openEditor(null) },
+                    enabled = !isApplying,
+                    label = { Text("+ Özel grup") },
+                )
+            }
+            if (status != null && status.groupsCount > 0) {
+                Text(
+                    "Aktif: ${status.groupsCount} grup · ${status.groupMembersCount} atanmış cihaz",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (savedGroups.isEmpty()) {
+                Text(
+                    "Henüz tanımlı cihaz grubu yok. Yukarıdan hazır şablon ekleyebilirsin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                savedGroups.forEach { group ->
+                    val summary = buildList {
+                        if (group.downMbps > 0 || group.upMbps > 0) add("↓${group.downMbps}/↑${group.upMbps} Mbit/s")
+                        if (group.schedule.enabled) add("${group.schedule.startTime}–${group.schedule.endTime} ${if (group.schedule.mode == "block") "engel" else "${group.schedule.throttleMbps} Mbit/s"}")
+                        if (group.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) add("DNS ${group.dnsServer}")
+                        if (group.dnsMode == NetworkPolicyManager.DnsClientMode.BYPASS) add("DNS muaf")
+                        if (group.qosPriority != NetworkPolicyManager.QosPriority.NORMAL) add("QoS ${group.qosPriority.label}")
+                    }.joinToString(" · ").ifBlank { "Varsayılan profil" }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${group.name} (${group.members.size} cihaz)", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { openEditor(group) }, enabled = !isApplying) { Text("Düzenle") }
+                                TextButton(
+                                    onClick = { onSave(savedGroups.filterNot { it.id == group.id }) },
+                                    enabled = !isApplying,
+                                ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                            }
+                            if (group.members.isNotEmpty()) {
+                                Text(
+                                    "Üyeler: " + group.members.joinToString(", ") { deviceNames[it.lowercase()] ?: it },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            ExpressiveExpandable(visible = showForm, verticalSpacing = 0.dp) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        if (editingGroupId == null) "Yeni cihaz grubu" else "Grubu düzenle",
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                    )
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it.take(32) },
+                        label = { Text("Grup adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = downText,
+                            onValueChange = { downText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("İndirme (Mbit/s, 0=limitsiz)") },
+                            singleLine = true,
+                            isError = downVal == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = upText,
+                            onValueChange = { upText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Yükleme (Mbit/s, 0=limitsiz)") },
+                            singleLine = true,
+                            isError = upVal == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Zaman planı", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = !isApplying)
+                    }
+                    if (schedEnabled) {
+                        ConnectedChoiceButtonGroup(
+                            options = listOf("block", "throttle"),
+                            selected = schedMode,
+                            label = { if (it == "block") "Engelle" else "Hızı düşür" },
+                            enabled = { !isApplying },
+                            onSelect = { schedMode = it },
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = schedStart,
+                                onValueChange = { schedStart = it.take(5) },
+                                label = { Text("Başlangıç (SS:DD)") },
+                                singleLine = true,
+                                isError = !ClientSchedule.isValidClock(schedStart),
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = schedEnd,
+                                onValueChange = { schedEnd = it.take(5) },
+                                label = { Text("Bitiş (SS:DD)") },
+                                singleLine = true,
+                                isError = !ClientSchedule.isValidClock(schedEnd),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (schedMode == "throttle") {
+                            OutlinedTextField(
+                                value = schedThrottleText,
+                                onValueChange = { schedThrottleText = it.filter(Char::isDigit).take(4) },
+                                label = { Text("Planlı hız sınırı (Mbit/s)") },
+                                singleLine = true,
+                                isError = throttleVal == null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (d, lbl) ->
+                                val sel = d in schedDays
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = {
+                                        schedDays = if (sel) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
+                                    },
+                                    label = { Text(lbl) },
+                                )
+                            }
+                        }
+                    }
+                    Text("DNS politikası", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ConnectedChoiceButtonGroup(
+                        options = NetworkPolicyManager.DnsClientMode.entries,
+                        selected = dnsMode,
+                        label = { it.label },
+                        enabled = { !isApplying },
+                        onSelect = { dnsMode = it },
+                    )
+                    if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
+                        OutlinedTextField(
+                            value = dnsServerText,
+                            onValueChange = { dnsServerText = it.trim().take(15) },
+                            label = { Text("Grup DNS IPv4 (ör. 1.1.1.3)") },
+                            singleLine = true,
+                            isError = !dnsValid,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text("QoS önceliği", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ConnectedChoiceButtonGroup(
+                        options = NetworkPolicyManager.QosPriority.entries,
+                        selected = qosPrio,
+                        label = { it.label },
+                        enabled = { !isApplying },
+                        onSelect = { qosPrio = it },
+                    )
+                    if (knownMacs.isNotEmpty()) {
+                        Text("Üye cihazlar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            knownMacs.forEach { (mac, label) ->
+                                val sel = mac in selectedMembers
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = { selectedMembers = if (sel) selectedMembers - mac else selectedMembers + mac },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { showForm = false }, modifier = Modifier.weight(1f)) { Text("İptal") }
+                        FilledTonalButton(
+                            onClick = {
+                                val id = editingGroupId ?: slugifyGroupId(nameText)
+                                val newGroup = NetworkPolicyManager.DeviceGroup(
+                                    id = id,
+                                    name = nameText.trim().ifBlank { id },
+                                    members = selectedMembers.sorted(),
+                                    downMbps = downVal ?: 0L,
+                                    upMbps = upVal ?: 0L,
+                                    schedule = ClientSchedule(
+                                        enabled = schedEnabled,
+                                        mode = schedMode,
+                                        startTime = schedStart.trim(),
+                                        endTime = schedEnd.trim(),
+                                        days = schedDays,
+                                        throttleMbps = throttleVal ?: 1,
+                                    ),
+                                    dnsMode = dnsMode,
+                                    dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
+                                    qosPriority = qosPrio,
+                                )
+                                val updated = savedGroups.mapNotNull { existing ->
+                                    if (existing.id == id) null
+                                    else existing.copy(members = existing.members.filterNot { it.lowercase() in selectedMembers })
+                                } + newGroup
+                                onSave(updated)
+                                showForm = false
+                            },
+                            enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
+                            modifier = Modifier.weight(1.5f),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text("Grubu kaydet") }
                     }
                 }
             }

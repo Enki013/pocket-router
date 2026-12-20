@@ -913,6 +913,51 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveClientGroup = { mac, groupId ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.setClientGroup(mac, groupId)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Cihaz grubu", "$mac · ${groupId ?: "yok"}", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Cihaz grubu", "$mac · ${result.message}", false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveClientAllowlist = { mac, enabled ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.setClientAllowlist(mac, enabled)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Cihaz allowlist", "$mac · ${if (enabled) "açık" else "kapalı"}", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Cihaz allowlist", "$mac · ${result.message}", false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveFirewall = { updatedFirewall ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveFirewall(updatedFirewall)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Güvenlik duvarı", "${updatedFirewall.rules.size} kural kaydedildi", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Güvenlik duvarı", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true
@@ -1095,6 +1140,7 @@ private fun PocketRouterApp() {
                             current.portForwards,
                             current.staticRoutes,
                             current.alerts,
+                            current.groups,
                         )
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
@@ -1118,6 +1164,21 @@ private fun PocketRouterApp() {
                         } else {
                             showFeedback(result.message, isError = true)
                             logAction("Bildirim ayarları", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveGroups = { groups ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveGroups(groups)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("Cihaz grupları", "${groups.size} grup kaydedildi", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("Cihaz grupları", result.message, false)
                         }
                         isApplyingNetwork = false
                     }

@@ -21,7 +21,13 @@ object NetworkPolicyManager {
     private const val STATUS_PATH = "$BASE/network.status.json"
     private const val MODULE = "/data/adb/modules/pocket_router_core"
     private const val MAX_BLOCKED_PORTS = 16
+    private const val MAX_FIREWALL_RULES = 64
+    private const val MAX_DEVICE_GROUPS = 16
+    private const val MAX_GROUP_MEMBERS = 64
+    const val DEFAULT_SYN_RATE = 25
+    const val DEFAULT_SYN_BURST = 50
     private val macPattern = Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+    private val groupIdPattern = Regex("^[a-z0-9_-]{1,32}$")
     private val ipv4Pattern = Regex("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$")
 
     enum class DnsClientMode(val key: String, val label: String) {
@@ -118,6 +124,47 @@ object NetworkPolicyManager {
             .put("filter", filter.toJson())
     }
 
+    enum class FirewallAction(val key: String, val label: String) {
+        DROP("drop", "Engelle"),
+        ACCEPT("accept", "İzin ver");
+
+        companion object {
+            fun fromKey(key: String?): FirewallAction = entries.firstOrNull { it.key == key } ?: DROP
+        }
+    }
+
+    enum class FirewallProtocol(val key: String, val label: String) {
+        ANY("any", "Herhangi"),
+        TCP("tcp", "TCP"),
+        UDP("udp", "UDP"),
+        BOTH("both", "TCP + UDP"),
+        ICMP("icmp", "ICMP");
+
+        companion object {
+            fun fromKey(key: String?): FirewallProtocol = entries.firstOrNull { it.key == key } ?: ANY
+        }
+    }
+
+    @Immutable
+    data class FirewallRule(
+        val enabled: Boolean = true,
+        val name: String = "",
+        val mac: String = "",
+        val action: FirewallAction = FirewallAction.DROP,
+        val protocol: FirewallProtocol = FirewallProtocol.ANY,
+        val dest: String = "",
+        val port: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("name", name.trim().take(40))
+            .put("mac", mac.lowercase().trim())
+            .put("action", action.key)
+            .put("protocol", protocol.key)
+            .put("dest", dest.trim())
+            .put("port", port.trim())
+    }
+
     @Immutable
     data class FirewallPolicy(
         val clientIsolation: Boolean = false,
@@ -126,9 +173,16 @@ object NetworkPolicyManager {
         val allowWebPanel: Boolean = true,
         val webPanelPort: Int = 8080,
         val blockedPorts: List<Int> = emptyList(),
+        val allowlistMode: Boolean = false,
+        val allowlistClients: List<String> = emptyList(),
+        val synFloodProtection: Boolean = false,
+        val synRatePerSec: Int = DEFAULT_SYN_RATE,
+        val synBurst: Int = DEFAULT_SYN_BURST,
+        val rules: List<FirewallRule> = emptyList(),
     ) {
         val isDefault: Boolean
-            get() = !clientIsolation && !blockRouterAccess && !blockIpv6 && blockedPorts.isEmpty()
+            get() = !clientIsolation && !blockRouterAccess && !blockIpv6 && blockedPorts.isEmpty() &&
+                !allowlistMode && allowlistClients.isEmpty() && !synFloodProtection && rules.isEmpty()
 
         fun toJson(): JSONObject = JSONObject()
             .put("clientIsolation", clientIsolation)
@@ -139,6 +193,42 @@ object NetworkPolicyManager {
             .put("blockedPorts", JSONArray().apply {
                 blockedPorts.distinct().sorted().take(MAX_BLOCKED_PORTS).forEach { put(it) }
             })
+            .put("allowlistMode", allowlistMode)
+            .put("allowlistClients", JSONArray().apply {
+                allowlistClients.map { it.lowercase() }.distinct().sorted().forEach { put(it) }
+            })
+            .put("synFloodProtection", synFloodProtection)
+            .put("synRatePerSec", synRatePerSec.coerceIn(5, 500))
+            .put("synBurst", synBurst.coerceIn(10, 1000))
+            .put("rules", JSONArray().apply {
+                rules.take(MAX_FIREWALL_RULES).forEach { put(it.toJson()) }
+            })
+    }
+
+    @Immutable
+    data class DeviceGroup(
+        val id: String,
+        val name: String,
+        val members: List<String> = emptyList(),
+        val downMbps: Long = 0L,
+        val upMbps: Long = 0L,
+        val schedule: ClientSchedule = ClientSchedule(),
+        val dnsMode: DnsClientMode = DnsClientMode.INHERIT,
+        val dnsServer: String = "",
+        val qosPriority: QosPriority = QosPriority.NORMAL,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id.lowercase().trim())
+            .put("name", name.trim().take(32))
+            .put("members", JSONArray().apply {
+                members.map { it.lowercase().trim() }.distinct().sorted().take(MAX_GROUP_MEMBERS).forEach { put(it) }
+            })
+            .put("downMbps", downMbps.coerceIn(0L, 1000L))
+            .put("upMbps", upMbps.coerceIn(0L, 1000L))
+            .put("schedule", schedule.toJson())
+            .put("dnsMode", dnsMode.key)
+            .put("dnsServer", if (dnsMode == DnsClientMode.CUSTOM) dnsServer.trim() else "")
+            .put("qosPriority", qosPriority.key)
     }
 
     enum class QosProfile(val key: String, val label: String) {
@@ -402,6 +492,11 @@ object NetworkPolicyManager {
         val routerGuardApplied: Boolean = false,
         val ipv6BlockedApplied: Boolean = false,
         val blockedPortsCount: Int = 0,
+        val firewallRulesApplied: Int = 0,
+        val allowlistApplied: Boolean = false,
+        val synFloodApplied: Boolean = false,
+        val groupsCount: Int = 0,
+        val groupMembersCount: Int = 0,
         val qosApplied: Boolean = false,
         val qosProfile: String? = null,
         val qosFairQueueApplied: Boolean = false,
@@ -437,11 +532,18 @@ object NetworkPolicyManager {
         val portForwards: List<PortForwardRule> = emptyList(),
         val staticRoutes: List<StaticRouteRule> = emptyList(),
         val alerts: AlertPolicy = AlertPolicy(),
+        val groups: List<DeviceGroup> = emptyList(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
         val isDefault: Boolean
             get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
-                wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault
+                wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault &&
+                groups.isEmpty()
+
+        fun groupForMac(mac: String): DeviceGroup? {
+            val normalized = mac.lowercase()
+            return groups.firstOrNull { g -> g.members.any { it.equals(normalized, ignoreCase = true) } }
+        }
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
@@ -452,6 +554,7 @@ object NetworkPolicyManager {
             .put("portForwards", JSONArray().apply { portForwards.forEach { put(it.toJson()) } })
             .put("staticRoutes", JSONArray().apply { staticRoutes.forEach { put(it.toJson()) } })
             .put("alerts", alerts.toJson())
+            .put("groups", JSONArray().apply { groups.forEach { put(it.toJson()) } })
     }
 
     fun isValidIpv4Cidr(raw: String): Boolean {
@@ -460,6 +563,96 @@ object NetworkPolicyManager {
         if (!ipv4Pattern.matches(parts[0])) return false
         val prefix = parts[1].toIntOrNull() ?: return false
         return prefix in 1..32
+    }
+
+    fun isValidFirewallDest(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.contains('/')) return isValidIpv4Cidr(trimmed)
+        if (!ipv4Pattern.matches(trimmed)) return false
+        val first = trimmed.substringBefore('.').toIntOrNull() ?: return false
+        return first != 0
+    }
+
+    fun isValidFirewallPortSpec(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.contains(':')) {
+            val parts = trimmed.split(':')
+            if (parts.size != 2) return false
+            val start = parts[0].trim().toIntOrNull() ?: return false
+            val end = parts[1].trim().toIntOrNull() ?: return false
+            return start in 1..65535 && end in 1..65535 && start <= end
+        }
+        val port = trimmed.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
+
+    fun isValidGroupId(raw: String): Boolean = groupIdPattern.matches(raw.trim().lowercase())
+
+    fun parseFirewallRules(array: JSONArray?): List<FirewallRule> {
+        if (array == null) return emptyList()
+        val list = mutableListOf<FirewallRule>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val mac = item.optString("mac", "").lowercase().trim().takeIf { macPattern.matches(it) }.orEmpty()
+            val action = FirewallAction.fromKey(item.optString("action", "drop"))
+            val proto = FirewallProtocol.fromKey(item.optString("protocol", "any"))
+            val dest = item.optString("dest", "").trim().takeIf(::isValidFirewallDest).orEmpty()
+            val port = item.optString("port", "").trim()
+                .takeIf { it.isNotEmpty() && isValidFirewallPortSpec(it) && (proto == FirewallProtocol.TCP || proto == FirewallProtocol.UDP || proto == FirewallProtocol.BOTH) }
+                .orEmpty()
+            if (mac.isEmpty() && dest.isEmpty() && port.isEmpty() && proto == FirewallProtocol.ANY) continue
+            list += FirewallRule(
+                enabled = item.optBoolean("enabled", true),
+                name = item.optString("name", "").trim().take(40),
+                mac = mac,
+                action = action,
+                protocol = proto,
+                dest = dest,
+                port = port,
+            )
+            if (list.size >= MAX_FIREWALL_RULES) break
+        }
+        return list
+    }
+
+    fun parseGroups(array: JSONArray?): List<DeviceGroup> {
+        if (array == null) return emptyList()
+        val seenIds = mutableSetOf<String>()
+        val seenMacs = mutableSetOf<String>()
+        val list = mutableListOf<DeviceGroup>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim().lowercase()
+            if (!isValidGroupId(id) || !seenIds.add(id)) continue
+            val name = item.optString("name", "").trim().ifBlank { id }.take(32)
+            val dnsMode = DnsClientMode.fromKey(item.optString("dnsMode", "inherit"))
+            val dnsServer = item.optString("dnsServer", "").trim().takeIf(::isValidDnsIpv4).orEmpty()
+            val effectiveDnsMode = if (dnsMode == DnsClientMode.CUSTOM && dnsServer.isEmpty()) DnsClientMode.INHERIT else dnsMode
+            val members = mutableListOf<String>()
+            item.optJSONArray("members")?.let { mArr ->
+                for (j in 0 until mArr.length()) {
+                    val mac = mArr.optString(j, "").lowercase().trim()
+                    if (!macPattern.matches(mac) || !seenMacs.add(mac)) continue
+                    members += mac
+                    if (members.size >= MAX_GROUP_MEMBERS) break
+                }
+            }
+            list += DeviceGroup(
+                id = id,
+                name = name,
+                members = members.sorted(),
+                downMbps = item.optLong("downMbps", 0L).coerceIn(0L, 1000L),
+                upMbps = item.optLong("upMbps", 0L).coerceIn(0L, 1000L),
+                schedule = ClientSchedule.fromJson(item.optJSONObject("schedule")),
+                dnsMode = effectiveDnsMode,
+                dnsServer = if (effectiveDnsMode == DnsClientMode.CUSTOM) dnsServer else "",
+                qosPriority = QosPriority.fromKey(item.optString("qosPriority", "normal")),
+            )
+            if (list.size >= MAX_DEVICE_GROUPS) break
+        }
+        return list
     }
 
     fun isValidDnsIpv4(raw: String): Boolean {
@@ -566,6 +759,13 @@ object NetworkPolicyManager {
                 if (port in 1..65535) ports += port
             }
         }
+        val allowlistClients = mutableListOf<String>()
+        fwJson.optJSONArray("allowlistClients")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val mac = arr.optString(i, "").lowercase().trim()
+                if (macPattern.matches(mac)) allowlistClients += mac
+            }
+        }
         val firewall = FirewallPolicy(
             clientIsolation = fwJson.optBoolean("clientIsolation", false),
             blockRouterAccess = fwJson.optBoolean("blockRouterAccess", false),
@@ -573,6 +773,12 @@ object NetworkPolicyManager {
             allowWebPanel = fwJson.optBoolean("allowWebPanel", true),
             webPanelPort = fwJson.optInt("webPanelPort", 8080).coerceIn(1024, 65535),
             blockedPorts = ports.distinct().sorted().take(MAX_BLOCKED_PORTS),
+            allowlistMode = fwJson.optBoolean("allowlistMode", false),
+            allowlistClients = allowlistClients.distinct().sorted(),
+            synFloodProtection = fwJson.optBoolean("synFloodProtection", false),
+            synRatePerSec = fwJson.optInt("synRatePerSec", DEFAULT_SYN_RATE).let { if (it == 0) DEFAULT_SYN_RATE else it }.coerceIn(5, 500),
+            synBurst = fwJson.optInt("synBurst", DEFAULT_SYN_BURST).let { if (it == 0) DEFAULT_SYN_BURST else it }.coerceIn(10, 1000),
+            rules = parseFirewallRules(fwJson.optJSONArray("rules")),
         )
 
         val qosJson = json.optJSONObject("qos") ?: JSONObject()
@@ -638,6 +844,7 @@ object NetworkPolicyManager {
         )
         val portForwards = parsePortForwards(json.optJSONArray("portForwards"))
         val staticRoutes = parseStaticRoutes(json.optJSONArray("staticRoutes"))
+        val groups = parseGroups(json.optJSONArray("groups"))
         return NetworkState(
             dns = dns,
             firewall = firewall,
@@ -647,6 +854,7 @@ object NetworkPolicyManager {
             portForwards = portForwards,
             staticRoutes = staticRoutes,
             alerts = alerts,
+            groups = groups,
         )
     }
 
@@ -744,6 +952,11 @@ object NetworkPolicyManager {
             routerGuardApplied = json.optBoolean("routerGuardApplied", false),
             ipv6BlockedApplied = json.optBoolean("ipv6BlockedApplied", false),
             blockedPortsCount = json.optInt("blockedPortsCount", 0),
+            firewallRulesApplied = json.optInt("firewallRulesApplied", 0),
+            allowlistApplied = json.optBoolean("allowlistApplied", false),
+            synFloodApplied = json.optBoolean("synFloodApplied", false),
+            groupsCount = json.optInt("groupsCount", 0),
+            groupMembersCount = json.optInt("groupMembersCount", 0),
             qosApplied = json.optBoolean("qosApplied", false),
             qosProfile = json.optString("qosProfile").takeIf(String::isNotBlank),
             qosFairQueueApplied = json.optBoolean("qosFairQueueApplied", false),
@@ -798,6 +1011,7 @@ object NetworkPolicyManager {
         portForwards: List<PortForwardRule> = emptyList(),
         staticRoutes: List<StaticRouteRule> = emptyList(),
         alerts: AlertPolicy = AlertPolicy(),
+        groups: List<DeviceGroup> = emptyList(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -890,15 +1104,73 @@ object NetworkPolicyManager {
         if (cleanedWebhook.isNotEmpty() && !cleanedWebhook.startsWith("https://") && !cleanedWebhook.startsWith("http://")) {
             return@withContext RateLimitResult(false, "Webhook URL http:// veya https:// ile başlamalı.")
         }
+        val cleanedAllowlistClients = firewall.allowlistClients.mapNotNull { raw ->
+            raw.lowercase().trim().takeIf { macPattern.matches(it) }
+        }.distinct().sorted()
+        val cleanedFwRules = firewall.rules.take(MAX_FIREWALL_RULES).map { rule ->
+            val mac = rule.mac.lowercase().trim()
+            if (mac.isNotEmpty() && !macPattern.matches(mac)) {
+                return@withContext RateLimitResult(false, "Güvenlik duvarı kuralı MAC geçersiz: $mac")
+            }
+            val dest = rule.dest.trim()
+            if (dest.isNotEmpty() && !isValidFirewallDest(dest)) {
+                return@withContext RateLimitResult(false, "Geçersiz hedef IP/CIDR: $dest")
+            }
+            val port = rule.port.trim()
+            if (port.isNotEmpty()) {
+                if (rule.protocol != FirewallProtocol.TCP && rule.protocol != FirewallProtocol.UDP && rule.protocol != FirewallProtocol.BOTH) {
+                    return@withContext RateLimitResult(false, "Port belirtmek için protokol TCP, UDP veya TCP+UDP olmalı.")
+                }
+                if (!isValidFirewallPortSpec(port)) {
+                    return@withContext RateLimitResult(false, "Geçersiz port veya aralık: $port")
+                }
+            }
+            if (mac.isEmpty() && dest.isEmpty() && port.isEmpty() && rule.protocol == FirewallProtocol.ANY) {
+                return@withContext RateLimitResult(false, "Güvenlik duvarı kuralı en az bir seçici (cihaz, hedef, port veya protokol) içermeli.")
+            }
+            rule.copy(name = rule.name.trim().take(40), mac = mac, dest = dest, port = port)
+        }
+        val seenGroupIds = mutableSetOf<String>()
+        val seenGroupMacs = mutableSetOf<String>()
+        val cleanedGroups = groups.take(MAX_DEVICE_GROUPS).mapNotNull { group ->
+            val id = group.id.lowercase().trim()
+            if (!isValidGroupId(id)) {
+                return@withContext RateLimitResult(false, "Geçersiz grup kimliği: $id")
+            }
+            if (!seenGroupIds.add(id)) return@mapNotNull null
+            val dnsServer = group.dnsServer.trim()
+            if (group.dnsMode == DnsClientMode.CUSTOM && !isValidDnsIpv4(dnsServer)) {
+                return@withContext RateLimitResult(false, "${group.name} grubu için geçerli bir DNS IPv4 gir.")
+            }
+            val members = group.members.mapNotNull { raw ->
+                val m = raw.lowercase().trim()
+                if (!macPattern.matches(m) || !seenGroupMacs.add(m)) null else m
+            }.sorted().take(MAX_GROUP_MEMBERS)
+            group.copy(
+                id = id,
+                name = group.name.trim().ifBlank { id }.take(32),
+                members = members,
+                downMbps = group.downMbps.coerceIn(0L, 1000L),
+                upMbps = group.upMbps.coerceIn(0L, 1000L),
+                dnsServer = if (group.dnsMode == DnsClientMode.CUSTOM) dnsServer else "",
+            )
+        }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
-            firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
+            firewall = firewall.copy(
+                blockedPorts = firewall.blockedPorts.distinct().sorted(),
+                allowlistClients = cleanedAllowlistClients,
+                synRatePerSec = firewall.synRatePerSec.coerceIn(5, 500),
+                synBurst = firewall.synBurst.coerceIn(10, 1000),
+                rules = cleanedFwRules,
+            ),
             qos = qos.copy(clients = cleanedQosClients),
             vpn = vpn.copy(interfaceName = cleanedVpnIface, clients = cleanedVpnClients),
             wan = wan.copy(interfaceName = cleanedWanIface),
             portForwards = cleanedPf,
             staticRoutes = cleanedSr,
             alerts = alerts.copy(webhookUrl = cleanedWebhook),
+            groups = cleanedGroups,
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -929,7 +1201,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -943,7 +1215,7 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts)
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
@@ -957,26 +1229,64 @@ object NetworkPolicyManager {
         } else {
             remaining + VpnClientOverride(mac, action)
         }
-        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts)
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
         if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
     }
 
     suspend fun savePortForwards(rules: List<PortForwardRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts, current.groups)
         if (res.success) RateLimitResult(true, "Port yönlendirme kuralları kaydedildi.") else res
     }
 
     suspend fun saveStaticRoutes(rules: List<StaticRouteRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts, current.groups)
         if (res.success) RateLimitResult(true, "Statik rotalar kaydedildi.") else res
     }
 
     suspend fun saveAlerts(alerts: AlertPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts, current.groups)
         if (res.success) RateLimitResult(true, "Bildirim ayarları kaydedildi.") else res
+    }
+
+    suspend fun saveFirewall(firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
+        if (res.success) RateLimitResult(true, "Güvenlik duvarı kuralları kaydedildi.") else res
+    }
+
+    suspend fun saveGroups(groups: List<DeviceGroup>): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, groups)
+        if (res.success) RateLimitResult(true, "Cihaz grupları kaydedildi.") else res
+    }
+
+    suspend fun setClientGroup(macAddress: String, groupId: String?): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase().trim()
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val current = read() ?: NetworkState()
+        val targetId = groupId?.lowercase()?.trim()?.takeIf { it.isNotEmpty() }
+        if (targetId != null && current.groups.none { it.id == targetId }) {
+            return@withContext RateLimitResult(false, "Seçili grup bulunamadı.")
+        }
+        val updatedGroups = current.groups.map { group ->
+            val without = group.members.filterNot { it.equals(mac, ignoreCase = true) }
+            if (group.id == targetId) group.copy(members = (without + mac).distinct().sorted()) else group.copy(members = without)
+        }
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, updatedGroups)
+        if (res.success) RateLimitResult(true, "Cihaz grubu güncellendi.") else res
+    }
+
+    suspend fun setClientAllowlist(macAddress: String, enabled: Boolean): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase().trim()
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val current = read() ?: NetworkState()
+        val remaining = current.firewall.allowlistClients.filterNot { it.equals(mac, ignoreCase = true) }
+        val updated = if (enabled) (remaining + mac).distinct().sorted() else remaining
+        val res = saveFirewall(current.firewall.copy(allowlistClients = updated))
+        if (res.success) RateLimitResult(true, if (enabled) "Cihaz allowlist moduna alındı." else "Cihaz allowlist modundan çıkarıldı.") else res
     }
 
     /**
