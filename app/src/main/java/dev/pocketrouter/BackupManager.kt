@@ -37,19 +37,19 @@ object BackupManager {
               n=${'$'}{f##*/}; n=${'$'}{n%.conf}
               printf 'CLIENT\t%s\t' "${'$'}n"
               tr -d '\n' < "${'$'}f"; printf '\t'
-              tr -d '\n' < "${'$'}{f%.conf}.state" 2>/dev/null || printf '0 0 0 0 active 0 total'; printf '\n'
+              if [ -r "${'$'}{f%.conf}.state" ]; then tr -d '\n' < "${'$'}{f%.conf}.state"; else printf '0 0 0 0 active 0 total'; fi; printf '\n'
             done
             echo __GLOBAL__
-            tr -d '\n' < '$BASE/global.conf' 2>/dev/null || true
+            [ -r '$BASE/global.conf' ] && tr -d '\n' < '$BASE/global.conf' || true
             echo
             echo __GLOBAL_STATE__
-            tr -d '\n' < '$BASE/global.state' 2>/dev/null || true
+            [ -r '$BASE/global.state' ] && tr -d '\n' < '$BASE/global.state' || true
             echo
             echo __TTL__
-            tr -d '\n' < '$BASE/ttl.conf' 2>/dev/null || true
+            [ -r '$BASE/ttl.conf' ] && tr -d '\n' < '$BASE/ttl.conf' || true
             echo
             echo __TTL_CLIENTS__
-            cat '$BASE/ttl_clients.conf' 2>/dev/null || true
+            [ -r '$BASE/ttl_clients.conf' ] && cat '$BASE/ttl_clients.conf' || true
             echo
             echo __DONE__
             """.trimIndent(),
@@ -85,13 +85,13 @@ object BackupManager {
         doc.put("unknownClientBlock", UnknownClientManager.isBlockEnabled(context))
 
         val globalPolicy = sectionBlock(listing, "__GLOBAL__", "__GLOBAL_STATE__").trim()
-        if (globalPolicy.isNotEmpty()) doc.put("globalPolicy", globalPolicy)
+        if (globalPolicy.isNotEmpty() && safeLine.matches(globalPolicy)) doc.put("globalPolicy", globalPolicy)
         if (includeCounters) {
             val globalState = sectionBlock(listing, "__GLOBAL_STATE__", "__TTL__").trim()
-            if (globalState.isNotEmpty()) doc.put("globalState", globalState)
+            if (globalState.isNotEmpty() && safeLine.matches(globalState)) doc.put("globalState", globalState)
         }
         val ttl = sectionBlock(listing, "__TTL__", "__TTL_CLIENTS__").trim()
-        if (ttl.isNotEmpty()) doc.put("ttlConfig", ttl)
+        if (ttl.isNotEmpty() && safeLine.matches(ttl)) doc.put("ttlConfig", ttl)
         val ttlClients = sectionBlock(listing, "__TTL_CLIENTS__", "__DONE__")
             .lineSequence().map(String::trim).filter(String::isNotBlank).toList()
         if (ttlClients.isNotEmpty()) {

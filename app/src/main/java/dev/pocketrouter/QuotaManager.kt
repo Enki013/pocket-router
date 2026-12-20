@@ -171,16 +171,16 @@ object QuotaManager {
           printf 'PROFILE\t%s\t' "${'$'}mac"
           tr -d '\n' < "${'$'}conf"
           printf '\t'
-          tr -d '\n' < "${'$'}state" 2>/dev/null || printf '0 0 0 0 active'
+          if [ -r "${'$'}state" ]; then tr -d '\n' < "${'$'}state"; else printf '0 0 0 0 active'; fi
           printf '\t'
-          tr -d '\n' < "${'$'}status" 2>/dev/null || printf '{}'
+          if [ -r "${'$'}status" ]; then tr -d '\n' < "${'$'}status"; else printf '{}'; fi
           printf '\n'
         done
         if [ -r '$BASE/quota.conf' ]; then
           printf 'LEGACY\t'
           tr -d '\n' < '$BASE/quota.conf'
           printf '\t'
-          tr -d '\n' < '$BASE/quota.state' 2>/dev/null || printf '0 0 0 0 active'
+          if [ -r '$BASE/quota.state' ]; then tr -d '\n' < '$BASE/quota.state'; else printf '0 0 0 0 active'; fi
           printf '\n'
         fi
     """.trimIndent()

@@ -35,10 +35,10 @@ object GlobalPolicyManager {
         val output = runRootOutput(
             """
             echo __POLICY__
-            tr -d '\n' < '$BASE/global.conf' 2>/dev/null || true
+            [ -r '$BASE/global.conf' ] && tr -d '\n' < '$BASE/global.conf' || true
             echo
             echo __STATE__
-            tr -d '\n' < '$BASE/global.state' 2>/dev/null || true
+            [ -r '$BASE/global.state' ] && tr -d '\n' < '$BASE/global.state' || true
             echo
             echo __DONE__
             """.trimIndent(),
@@ -110,7 +110,7 @@ object GlobalPolicyManager {
         return State(
             enabled = enabled,
             quotaBytes = parsed.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
-            period = QuotaPeriod.fromKey(parsed.getOrNull(2)),
+            period = parsed.getOrNull(2)?.let(QuotaPeriod::fromKey) ?: QuotaPeriod.MONTHLY,
             action = QuotaAction.fromKey(parsed.getOrNull(3)),
             startDate = parsed.getOrNull(4)?.takeIf(String::isNotBlank),
             endDate = parsed.getOrNull(5)?.takeIf(String::isNotBlank),
