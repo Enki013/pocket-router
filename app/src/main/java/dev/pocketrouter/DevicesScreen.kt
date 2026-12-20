@@ -124,6 +124,9 @@ internal fun DevicesScreen(
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
+    speedUnit: SpeedUnit,
+    onChangeSpeedUnit: (SpeedUnit) -> Unit,
+    onWakeClient: (HotspotClient) -> Unit,
     onSaveDeviceName: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -172,6 +175,9 @@ internal fun DevicesScreen(
                 onSaveClientVpn = onSaveClientVpn,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
+                speedUnit = speedUnit,
+                onChangeSpeedUnit = onChangeSpeedUnit,
+                onWakeClient = onWakeClient,
                 onSaveDeviceName = onSaveDeviceName,
                 onBack = onCloseClient,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -309,6 +315,7 @@ private fun DeviceListItem(
     val clientPolicy = telemetry.policyStates[mac]
     val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
     val clientRate = telemetry.liveClientRates[mac]
+    val wifiStation = telemetry.wifiStations[mac]
     val isManuallyBlocked = clientPolicy?.blocked == true
     val isTimedBlocked = clientPolicy?.isTimedBlocked == true
     val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block"
@@ -416,6 +423,18 @@ private fun DeviceListItem(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (wifiStation != null) {
+                        val stationSummary = wifiStation.formatSummary()
+                        if (stationSummary.isNotBlank()) {
+                            Text(
+                                "Wi-Fi: $stationSummary",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || isScheduleThrottled || clientQuota?.exhausted == true) {
                     Text(
@@ -509,6 +528,9 @@ private fun ClientSettingsScreen(
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
+    speedUnit: SpeedUnit,
+    onChangeSpeedUnit: (SpeedUnit) -> Unit,
+    onWakeClient: (HotspotClient) -> Unit,
     onSaveDeviceName: (String, String?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -525,6 +547,7 @@ private fun ClientSettingsScreen(
     val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
     val clientTraffic = telemetry.trafficUsage[mac]
     val clientRate = telemetry.liveClientRates[mac]
+    val wifiStation = telemetry.wifiStations[mac]
     val usedTcPreferences = remember(rateLimits, policyStates) {
         (rateLimits.values.mapNotNull { it.tcPreference } + policyStates.values.map { it.tcPreference }).toSet()
     }
@@ -533,10 +556,17 @@ private fun ClientSettingsScreen(
     val timeFormatter = remember { java.text.SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance() }
     var downloadLimit by remember(client.mac, clientLimit?.downloadMbps) {
-        mutableStateOf(clientLimit?.downloadMbps?.toString() ?: "")
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, speedUnit) } ?: "")
     }
     var uploadLimit by remember(client.mac, clientLimit?.uploadMbps) {
-        mutableStateOf(clientLimit?.uploadMbps?.toString() ?: "")
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, speedUnit) } ?: "")
+    }
+    val parsedDownloadMbps = parseSpeedLimitToMbps(downloadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
+    val parsedUploadMbps = parseSpeedLimitToMbps(uploadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
+    val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) {
+        androidx.compose.ui.text.input.KeyboardType.Decimal
+    } else {
+        androidx.compose.ui.text.input.KeyboardType.Number
     }
     var quotaAmount by remember(client.mac, clientQuota?.quotaBytes) {
         mutableStateOf(
@@ -673,6 +703,55 @@ private fun ClientSettingsScreen(
                             )
                         }
                     }
+                }
+
+                if (wifiStation != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text("Wi-Fi bağlantısı", style = MaterialTheme.typography.labelLarge)
+                            wifiStation.signalDbm?.let { dbm ->
+                                Text(
+                                    "Sinyal: $dbm dBm (${wifiStation.signalLabel()})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (wifiStation.txBitrateMbps != null || wifiStation.rxBitrateMbps != null) {
+                                val rateText = when {
+                                    wifiStation.txBitrateMbps != null && wifiStation.rxBitrateMbps != null ->
+                                        "TX ${wifiStation.txBitrateMbps} / RX ${wifiStation.rxBitrateMbps} Mbps"
+                                    wifiStation.txBitrateMbps != null -> "TX ${wifiStation.txBitrateMbps} Mbps"
+                                    else -> "RX ${wifiStation.rxBitrateMbps} Mbps"
+                                }
+                                Text(
+                                    "Link hızı: $rateText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            wifiStation.formatDuration()?.let { dur ->
+                                Text(
+                                    "Bağlı kalma süresi: $dur",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { onWakeClient(client) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text("Uyandır (Wake-on-LAN)")
                 }
 
                 val isManuallyBlocked = clientPolicy?.blocked == true
@@ -824,37 +903,70 @@ private fun ClientSettingsScreen(
                             )
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Birim:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SpeedUnit.entries.forEach { unit ->
+                            FilterChip(
+                                selected = speedUnit == unit,
+                                onClick = {
+                                    if (speedUnit != unit) {
+                                        val curDown = parseSpeedLimitToMbps(downloadLimit, speedUnit, 0, 1000)
+                                        val curUp = parseSpeedLimitToMbps(uploadLimit, speedUnit, 0, 1000)
+                                        if (curDown != null) downloadLimit = formatSpeedLimitInput(curDown, unit)
+                                        if (curUp != null) uploadLimit = formatSpeedLimitInput(curUp, unit)
+                                        onChangeSpeedUnit(unit)
+                                    }
+                                },
+                                label = { Text(unit.label) },
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = downloadLimit,
-                            onValueChange = { downloadLimit = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { value ->
+                                downloadLimit = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                else value.filter(Char::isDigit).take(4)
+                            },
                             label = { Text("İndirme") },
-                            suffix = { Text("Mbit/s") },
+                            suffix = { Text(speedUnit.label) },
                             singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = uploadLimit,
-                            onValueChange = { uploadLimit = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { value ->
+                                uploadLimit = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                else value.filter(Char::isDigit).take(4)
+                            },
                             label = { Text("Yükleme") },
-                            suffix = { Text("Mbit/s") },
+                            suffix = { Text(speedUnit.label) },
                             singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if ((parsedDownloadMbps ?: 0) > 0 || (parsedUploadMbps ?: 0) > 0) {
+                        Text(
+                            "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownloadMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUploadMbps ?: 0, speedUnit)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text("Bir yönde 0 girerek yalnızca diğer yönü sınırla.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(
                             onClick = {
-                                if (hotspotInterfaceName != null) {
+                                val downVal = parsedDownloadMbps
+                                val upVal = parsedUploadMbps
+                                if (hotspotInterfaceName != null && downVal != null && upVal != null) {
                                     onApplyRateLimit(
                                         RateLimitConfig(
                                             interfaceName = hotspotInterfaceName,
                                             address = client.address,
-                                            downloadMbps = downloadLimit.toInt(),
-                                            uploadMbps = uploadLimit.toInt(),
+                                            downloadMbps = downVal,
+                                            uploadMbps = upVal,
                                             macAddress = client.mac,
                                             tcPreference = clientPreference,
                                         ),
@@ -862,9 +974,9 @@ private fun ClientSettingsScreen(
                                 }
                             },
                             enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
-                                    downloadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
-                                    uploadLimit.toIntOrNull()?.let { it in 0..1000 } == true &&
-                                    (downloadLimit.toIntOrNull() ?: 0) + (uploadLimit.toIntOrNull() ?: 0) > 0,
+                                    parsedDownloadMbps != null &&
+                                    parsedUploadMbps != null &&
+                                    (parsedDownloadMbps + parsedUploadMbps) > 0,
                             modifier = Modifier.weight(1f),
                             shapes = ButtonDefaults.shapes(),
                         ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }

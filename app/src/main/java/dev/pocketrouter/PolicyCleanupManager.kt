@@ -81,8 +81,10 @@ object PolicyCleanupManager {
           CHAIN=${'$'}3
           PARENT=${'$'}4
           if [ -n "${'$'}PARENT" ]; then
-            while "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -C "${'$'}PARENT" -j "${'$'}CHAIN" 2>/dev/null; do
-              "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -D "${'$'}PARENT" -j "${'$'}CHAIN" 2>/dev/null || break
+            "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -S "${'$'}PARENT" 2>/dev/null | grep -- "-j ${'$'}CHAIN" | while IFS= read -r RULE; do
+              DEL_RULE=$(printf '%s\n' "${'$'}RULE" | sed "s/^-A ${'$'}PARENT /-D ${'$'}PARENT /")
+              # shellcheck disable=SC2086
+              "${'$'}TOOL" -w 2 -t "${'$'}TABLE" ${'$'}DEL_RULE 2>/dev/null || true
             done
           fi
           "${'$'}TOOL" -w 2 -t "${'$'}TABLE" -F "${'$'}CHAIN" 2>/dev/null || true

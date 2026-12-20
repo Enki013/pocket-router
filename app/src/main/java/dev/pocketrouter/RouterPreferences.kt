@@ -3,8 +3,11 @@ package dev.pocketrouter
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val RATE_LIMIT_PREFERENCES = "pocket_router_rate_limit"
+private const val SPEED_UNIT_KEY = "speed_limit_unit"
 private const val DEVICE_NAME_PREFERENCES = "pocket_router_device_names"
 private const val DEVICE_PRESENCE_PREFERENCES = "pocket_router_device_presence"
 private const val DEVICE_PRESENCE_KEY = "records"
@@ -182,6 +185,62 @@ internal fun formatSpeed(bytesPerSec: Long): String = when {
 internal fun computeRate(current: Long, previous: Long?, elapsedMs: Long): Long {
     if (previous == null || current <= previous || elapsedMs <= 0L) return 0L
     return (current - previous) * 1000L / elapsedMs
+}
+
+internal enum class SpeedUnit(val key: String, val label: String) {
+    MBPS("mbps", "Mbit/s"),
+    MBS("mbs", "MB/s");
+
+    companion object {
+        fun fromKey(key: String?): SpeedUnit = entries.firstOrNull { it.key == key } ?: MBPS
+    }
+}
+
+internal fun loadSpeedUnit(context: Context): SpeedUnit {
+    val raw = context.getSharedPreferences(RATE_LIMIT_PREFERENCES, Context.MODE_PRIVATE)
+        .getString(SPEED_UNIT_KEY, SpeedUnit.MBPS.key)
+    return SpeedUnit.fromKey(raw)
+}
+
+internal fun saveSpeedUnit(context: Context, unit: SpeedUnit) {
+    context.getSharedPreferences(RATE_LIMIT_PREFERENCES, Context.MODE_PRIVATE).edit()
+        .putString(SPEED_UNIT_KEY, unit.key)
+        .apply()
+}
+
+internal fun formatSpeedLimitInput(mbps: Int, unit: SpeedUnit): String {
+    if (mbps <= 0) return "0"
+    return when (unit) {
+        SpeedUnit.MBPS -> mbps.toString()
+        SpeedUnit.MBS -> {
+            val formatted = String.format(Locale.US, "%.2f", mbps / 8.0)
+            formatted.trimEnd('0').trimEnd('.')
+        }
+    }
+}
+
+internal fun formatSpeedEquivalent(mbps: Int, currentUnit: SpeedUnit): String = when (currentUnit) {
+    SpeedUnit.MBPS -> "${formatSpeedLimitInput(mbps, SpeedUnit.MBS)} MB/s"
+    SpeedUnit.MBS -> "$mbps Mbit/s"
+}
+
+internal fun parseSpeedLimitToMbps(
+    raw: String,
+    unit: SpeedUnit,
+    minMbps: Int = 0,
+    maxMbps: Int = 1000,
+): Int? {
+    val normalized = raw.trim().replace(',', '.')
+    if (normalized.isEmpty()) return null
+    val mbps = when (unit) {
+        SpeedUnit.MBPS -> normalized.toIntOrNull() ?: return null
+        SpeedUnit.MBS -> {
+            val value = normalized.toDoubleOrNull() ?: return null
+            if (!value.isFinite() || value < 0.0) return null
+            if (value == 0.0) 0 else (value * 8.0).roundToInt().coerceAtLeast(1)
+        }
+    }
+    return mbps.takeIf { it in minMbps..maxMbps }
 }
 
 internal fun quotaBytes(amountText: String, unit: String): Long? {

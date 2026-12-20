@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,10 +28,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -207,6 +211,7 @@ internal fun FirewallPolicySection(
     val status = networkState?.status
     var isolation by remember(fw.clientIsolation) { mutableStateOf(fw.clientIsolation) }
     var blockRouter by remember(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
+    var blockIpv6 by remember(fw.blockIpv6) { mutableStateOf(fw.blockIpv6) }
     var allowWeb by remember(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
     var portsText by remember(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
     val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
@@ -247,6 +252,18 @@ internal fun FirewallPolicySection(
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hotspot IPv6 trafiğini engelle", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "İstemcilerin IPv6 üzerinden kota, hız sınırı veya erişim engelini aşmasını önler.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it }, enabled = !isApplying)
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(
                 value = portsText,
                 onValueChange = { portsText = it.filter { ch -> ch.isDigit() || ch == ',' || ch == ' ' }.take(80) },
@@ -269,10 +286,11 @@ internal fun FirewallPolicySection(
                     )
                 }
             }
-            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.blockedPortsCount > 0)) {
+            if (status != null && (status.isolationApplied || status.routerGuardApplied || status.ipv6BlockedApplied || status.blockedPortsCount > 0)) {
                 val parts = buildList {
                     if (status.isolationApplied) add("İzolasyon açık")
                     if (status.routerGuardApplied) add("Telefon koruması açık")
+                    if (status.ipv6BlockedApplied) add("IPv6 engelli")
                     if (status.blockedPortsCount > 0) add("${status.blockedPortsCount} port engelli")
                 }
                 Text(
@@ -287,6 +305,7 @@ internal fun FirewallPolicySection(
                         fw.copy(
                             clientIsolation = isolation,
                             blockRouterAccess = blockRouter,
+                            blockIpv6 = blockIpv6,
                             allowWebPanel = allowWeb,
                             blockedPorts = parsedPorts.orEmpty(),
                         ),
@@ -793,6 +812,169 @@ internal fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>)
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun NetworkToolsSection(
+    clients: List<HotspotClient>,
+    deviceNames: Map<String, String>,
+    hotspotInterfaceName: String?,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var hostInput by remember { mutableStateOf("1.1.1.1") }
+    var macInput by remember { mutableStateOf("") }
+    var isRunning by remember { mutableStateOf(false) }
+    var activeTool by remember { mutableStateOf<String?>(null) }
+    var toolResult by remember { mutableStateOf<NetworkToolsManager.ToolResult?>(null) }
+
+    val validHost = NetworkToolsManager.isValidHost(hostInput)
+    val validMac = NetworkToolsManager.isValidMac(macInput)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Bağlantı ve rota testi", style = MaterialTheme.typography.titleMediumEmphasized)
+            OutlinedTextField(
+                value = hostInput,
+                onValueChange = { hostInput = it.trim().take(128) },
+                label = { Text("Hedef alan adı veya IP") },
+                singleLine = true,
+                isError = hostInput.isNotBlank() && !validHost,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            isRunning = true
+                            activeTool = "Ping"
+                            val res = NetworkToolsManager.ping(hostInput)
+                            toolResult = res
+                            isRunning = false
+                            activeTool = null
+                        }
+                    },
+                    enabled = !isRunning && validHost,
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Ping") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isRunning = true
+                            activeTool = "Traceroute"
+                            val res = NetworkToolsManager.traceroute(hostInput)
+                            toolResult = res
+                            isRunning = false
+                            activeTool = null
+                        }
+                    },
+                    enabled = !isRunning && validHost,
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Traceroute") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isRunning = true
+                            activeTool = "DNS"
+                            val res = NetworkToolsManager.dnsLookup(hostInput)
+                            toolResult = res
+                            isRunning = false
+                            activeTool = null
+                        }
+                    },
+                    enabled = !isRunning && validHost,
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("DNS Sorgula") }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Wake-on-LAN (Cihaz uyandır)", style = MaterialTheme.typography.titleMediumEmphasized)
+            OutlinedTextField(
+                value = macInput,
+                onValueChange = { macInput = it.trim().lowercase().take(17) },
+                label = { Text("Hedef MAC (aa:bb:cc:dd:ee:ff)") },
+                singleLine = true,
+                isError = macInput.isNotBlank() && !validMac,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (clients.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    clients.take(6).forEach { client ->
+                        val label = deviceNames[client.mac.lowercase()] ?: client.displayName ?: client.address
+                        FilterChip(
+                            selected = macInput.equals(client.mac, ignoreCase = true),
+                            onClick = { macInput = client.mac.lowercase() },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        isRunning = true
+                        activeTool = "Wake-on-LAN"
+                        val res = NetworkToolsManager.sendWakeOnLan(macInput, hotspotInterfaceName)
+                        toolResult = res
+                        onLogAction("Wake-on-LAN", "${macInput.lowercase()} · ${res.summary}", res.ok)
+                        onFeedback(res.summary, !res.ok)
+                        isRunning = false
+                        activeTool = null
+                    }
+                },
+                enabled = !isRunning && validMac,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Uyandır (WoL)") }
+
+            if (isRunning) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LoadingIndicator()
+                    Text("${activeTool ?: "Araç"} çalışıyor…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            toolResult?.let { res ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (res.ok) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                res.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (res.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                "${res.durationMs} ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        Text(
+                            res.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (res.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        if (res.output.isNotBlank()) {
+                            Text(
+                                res.output,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
                     }

@@ -116,6 +116,7 @@ internal class LiveTelemetryState {
     var liveHotspotCounters by mutableStateOf<InterfaceCounters?>(null)
     var liveWanRate by mutableStateOf<LiveTrafficRate?>(null)
     var liveWanCounters by mutableStateOf<InterfaceCounters?>(null)
+    var wifiStations by mutableStateOf<Map<String, WifiStationInfo>>(emptyMap())
     private var previousSnapshot: LiveTrafficSnapshot? = null
 
     fun applySnapshot(snapshot: LiveTrafficSnapshot) {
@@ -164,6 +165,7 @@ private fun PocketRouterApp() {
     var selectedDeviceClient by remember { mutableStateOf<HotspotClient?>(null) }
     var scanResult by remember { mutableStateOf<RootScanResult?>(null) }
     var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
+    var speedUnit by remember(context) { mutableStateOf(loadSpeedUnit(context)) }
     var isScanning by remember { mutableStateOf(false) }
     var rateLimits by remember(context) { mutableStateOf(loadSavedRateLimits(context)) }
     var isApplyingRateLimit by remember { mutableStateOf(false) }
@@ -260,6 +262,7 @@ private fun PocketRouterApp() {
                 ),
             )
             scanResult = scanned
+            telemetry.wifiStations = scanned.wifiStations
             var states = QuotaManager.readAll()
             val usedPreferences = (rateLimits.values.mapNotNull { it.tcPreference } + states.values.map { it.tcPreference }).toMutableSet()
             states.filterKeys { it.startsWith("legacy:") }.values.filter { it.quotaBytes > 0L }.forEach { legacy ->
@@ -923,6 +926,18 @@ private fun PocketRouterApp() {
                     }
                 },
                 isApplyingTtl = isApplyingTtl,
+                speedUnit = speedUnit,
+                onChangeSpeedUnit = { unit ->
+                    speedUnit = unit
+                    saveSpeedUnit(context, unit)
+                },
+                onWakeClient = { client ->
+                    scope.launch {
+                        val res = NetworkToolsManager.sendWakeOnLan(client.mac, scanResult?.hotspotInterfaceName)
+                        showFeedback(res.summary, isError = !res.ok)
+                        logAction("Wake-on-LAN", "${client.displayName ?: client.mac} · ${res.summary}", res.ok)
+                    }
+                },
                 onSaveDeviceName = { mac, name ->
                     val cleanedName = name?.trim()?.takeIf(String::isNotEmpty)?.take(40)
                     deviceNames = deviceNames.toMutableMap().apply {
@@ -1189,6 +1204,13 @@ private fun PocketRouterApp() {
                     auditEntries = emptyList()
                     showFeedback("Yerel işlem günlüğü temizlendi.")
                 },
+                speedUnit = speedUnit,
+                onChangeSpeedUnit = { unit ->
+                    speedUnit = unit
+                    saveSpeedUnit(context, unit)
+                },
+                onLogAction = ::logAction,
+                onFeedback = ::showFeedback,
                 scrollState = systemScrollState,
                 modifier = Modifier.fillMaxSize(),
             )

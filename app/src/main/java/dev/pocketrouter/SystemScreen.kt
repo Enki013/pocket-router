@@ -120,6 +120,10 @@ internal fun SystemScreen(
     daemonErrTail: String,
     onRefreshLogs: () -> Unit,
     onClearAuditLog: () -> Unit,
+    speedUnit: SpeedUnit,
+    onChangeSpeedUnit: (SpeedUnit) -> Unit,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
     onScan: () -> Unit,
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
@@ -198,6 +202,12 @@ internal fun SystemScreen(
                 onRestartCore = onRestartCore,
                 isClearingAllPolicies = isClearingAllPolicies,
                 onClearAllPolicies = onClearAllPolicies,
+                speedUnit = speedUnit,
+                onChangeSpeedUnit = onChangeSpeedUnit,
+                hotspotClients = result?.hotspotClients.orEmpty(),
+                hotspotInterfaceName = result?.hotspotInterfaceName,
+                onLogAction = onLogAction,
+                onFeedback = onFeedback,
                 onOpenDiagnostics = { selectedDiagnosticsOpen = true },
                 scrollState = scrollState,
             )
@@ -243,6 +253,12 @@ private fun SystemMainContent(
     onRestartCore: () -> Unit,
     isClearingAllPolicies: Boolean,
     onClearAllPolicies: () -> Unit,
+    speedUnit: SpeedUnit,
+    onChangeSpeedUnit: (SpeedUnit) -> Unit,
+    hotspotClients: List<HotspotClient>,
+    hotspotInterfaceName: String?,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
     scrollState: ScrollState,
 ) {
     val context = LocalContext.current
@@ -515,6 +531,8 @@ private fun SystemMainContent(
             telemetry = telemetry,
             deviceNames = deviceNames,
             usageHistory = usageHistory,
+            speedUnit = speedUnit,
+            onChangeSpeedUnit = onChangeSpeedUnit,
             onSave = onSaveGlobalPolicy,
             onExportCsv = onExportUsageCsv,
         )
@@ -636,6 +654,15 @@ private fun SystemMainContent(
         Spacer(Modifier.height(18.dp))
         SectionLabel("Aktif DHCP kiraları")
         DhcpLeasesSection(leases = networkState?.status?.dhcpLeases.orEmpty())
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Ağ tanılama ve Wake-on-LAN")
+        NetworkToolsSection(
+            clients = hotspotClients,
+            deviceNames = deviceNames,
+            hotspotInterfaceName = hotspotInterfaceName,
+            onLogAction = onLogAction,
+            onFeedback = onFeedback,
+        )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Ayar yedekleme")
         BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)

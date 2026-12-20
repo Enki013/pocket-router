@@ -207,3 +207,52 @@ func TestSyncNetworkPolicyInstallsAndCleansChains(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncNetworkPolicyBlockIPv6Only(t *testing.T) {
+	base := t.TempDir()
+	cfg := NetworkConfig{
+		Firewall: FirewallConfig{
+			BlockIPv6:     true,
+			AllowWebPanel: true,
+			WebPanelPort:  8080,
+		},
+	}
+	data, _ := json.Marshal(cfg)
+	if err := atomicWrite(filepath.Join(base, "network.json"), string(data)+"\n", 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := newStatefulNetRunner("50: ap0    inet 10.52.93.149/24 brd 10.52.93.255 scope global ap0")
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+
+	if _, exists := runner.tables["iptables:filter"][lanForwardChain]; exists {
+		t.Fatalf("did not expect iptables %s when only BlockIPv6 is enabled", lanForwardChain)
+	}
+	fwdV6 := runner.tables["ip6tables:filter"][lanForwardChain]
+	if len(fwdV6) != 1 || fwdV6[0] != "-A PR_LAN_FWD -j DROP" {
+		t.Fatalf("expected single IPv6 DROP rule, got %v", fwdV6)
+	}
+	rawStatus, err := os.ReadFile(filepath.Join(base, "network.status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st networkRuntimeStatus
+	if err := json.Unmarshal(rawStatus, &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.IPv6BlockedApplied || st.IsolationApplied || st.LastError != "" {
+		t.Fatalf("unexpected network status for BlockIPv6: %+v", st)
+	}
+
+	cfg.Firewall.BlockIPv6 = false
+	data, _ = json.Marshal(cfg)
+	if err := atomicWrite(filepath.Join(base, "network.json"), string(data)+"\n", 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+	if _, exists := runner.tables["ip6tables:filter"][lanForwardChain]; exists {
+		t.Fatalf("expected ip6tables %s to be removed when BlockIPv6 disabled", lanForwardChain)
+	}
+}

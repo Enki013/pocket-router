@@ -75,16 +75,18 @@ object NetworkPolicyManager {
     data class FirewallPolicy(
         val clientIsolation: Boolean = false,
         val blockRouterAccess: Boolean = false,
+        val blockIpv6: Boolean = false,
         val allowWebPanel: Boolean = true,
         val webPanelPort: Int = 8080,
         val blockedPorts: List<Int> = emptyList(),
     ) {
         val isDefault: Boolean
-            get() = !clientIsolation && !blockRouterAccess && blockedPorts.isEmpty()
+            get() = !clientIsolation && !blockRouterAccess && !blockIpv6 && blockedPorts.isEmpty()
 
         fun toJson(): JSONObject = JSONObject()
             .put("clientIsolation", clientIsolation)
             .put("blockRouterAccess", blockRouterAccess)
+            .put("blockIpv6", blockIpv6)
             .put("allowWebPanel", allowWebPanel)
             .put("webPanelPort", webPanelPort.coerceIn(1024, 65535))
             .put("blockedPorts", JSONArray().apply {
@@ -317,6 +319,7 @@ object NetworkPolicyManager {
         val dnsEnforceApplied: Boolean = false,
         val isolationApplied: Boolean = false,
         val routerGuardApplied: Boolean = false,
+        val ipv6BlockedApplied: Boolean = false,
         val blockedPortsCount: Int = 0,
         val qosApplied: Boolean = false,
         val qosProfile: String? = null,
@@ -430,6 +433,7 @@ object NetworkPolicyManager {
         val firewall = FirewallPolicy(
             clientIsolation = fwJson.optBoolean("clientIsolation", false),
             blockRouterAccess = fwJson.optBoolean("blockRouterAccess", false),
+            blockIpv6 = fwJson.optBoolean("blockIpv6", false),
             allowWebPanel = fwJson.optBoolean("allowWebPanel", true),
             webPanelPort = fwJson.optInt("webPanelPort", 8080).coerceIn(1024, 65535),
             blockedPorts = ports.distinct().sorted().take(MAX_BLOCKED_PORTS),
@@ -584,6 +588,7 @@ object NetworkPolicyManager {
             dnsEnforceApplied = json.optBoolean("dnsEnforceApplied", false),
             isolationApplied = json.optBoolean("isolationApplied", false),
             routerGuardApplied = json.optBoolean("routerGuardApplied", false),
+            ipv6BlockedApplied = json.optBoolean("ipv6BlockedApplied", false),
             blockedPortsCount = json.optInt("blockedPortsCount", 0),
             qosApplied = json.optBoolean("qosApplied", false),
             qosProfile = json.optString("qosProfile").takeIf(String::isNotBlank),

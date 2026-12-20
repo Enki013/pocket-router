@@ -57,6 +57,8 @@ internal fun GlobalQuotaSection(
     telemetry: LiveTelemetryState,
     deviceNames: Map<String, String>,
     usageHistory: UsageHistory.Snapshot,
+    speedUnit: SpeedUnit,
+    onChangeSpeedUnit: (SpeedUnit) -> Unit,
     onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     onExportCsv: () -> Unit,
 ) {
@@ -71,14 +73,25 @@ internal fun GlobalQuotaSection(
     var action by remember(policyKey) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
     var startText by remember(policyKey) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
     var endText by remember(policyKey) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
-    var downMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.downMbps ?: 0) > 0) globalPolicy!!.downMbps.toString() else "0") }
-    var upMbpsText by remember(policyKey) { mutableStateOf(if ((globalPolicy?.upMbps ?: 0) > 0) globalPolicy!!.upMbps.toString() else "0") }
-    var throttleText by remember(policyKey) { mutableStateOf((globalPolicy?.throttleMbps ?: 1).toString()) }
+    var downSpeedText by remember(policyKey) {
+        mutableStateOf(formatSpeedLimitInput(globalPolicy?.downMbps ?: 0, speedUnit))
+    }
+    var upSpeedText by remember(policyKey) {
+        mutableStateOf(formatSpeedLimitInput(globalPolicy?.upMbps ?: 0, speedUnit))
+    }
+    var throttleText by remember(policyKey) {
+        mutableStateOf(formatSpeedLimitInput(globalPolicy?.throttleMbps ?: 1, speedUnit))
+    }
 
     val quotaBytes = parseGigabytes(quotaText)
-    val parsedDownMbps = downMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
-    val parsedUpMbps = upMbpsText.toIntOrNull()?.takeIf { it in 0..1000 }
-    val parsedThrottleMbps = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val parsedDownMbps = parseSpeedLimitToMbps(downSpeedText, speedUnit, minMbps = 0, maxMbps = 1000)
+    val parsedUpMbps = parseSpeedLimitToMbps(upSpeedText, speedUnit, minMbps = 0, maxMbps = 1000)
+    val parsedThrottleMbps = parseSpeedLimitToMbps(throttleText, speedUnit, minMbps = 1, maxMbps = 1000)
+    val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) {
+        androidx.compose.ui.text.input.KeyboardType.Decimal
+    } else {
+        androidx.compose.ui.text.input.KeyboardType.Number
+    }
     val used = globalPolicy?.usedBytes ?: 0L
     val limit = globalPolicy?.quotaBytes ?: 0L
     val progress = if (limit > 0L) (used.toDouble() / limit).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -89,7 +102,28 @@ internal fun GlobalQuotaSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SpeedUnit.entries.forEach { unit ->
+                        FilterChip(
+                            selected = speedUnit == unit,
+                            onClick = {
+                                if (speedUnit != unit) {
+                                    val curDown = parseSpeedLimitToMbps(downSpeedText, speedUnit, 0, 1000) ?: 0
+                                    val curUp = parseSpeedLimitToMbps(upSpeedText, speedUnit, 0, 1000) ?: 0
+                                    val curThrottle = parseSpeedLimitToMbps(throttleText, speedUnit, 1, 1000) ?: 1
+                                    downSpeedText = formatSpeedLimitInput(curDown, unit)
+                                    upSpeedText = formatSpeedLimitInput(curUp, unit)
+                                    throttleText = formatSpeedLimitInput(curThrottle, unit)
+                                    onChangeSpeedUnit(unit)
+                                }
+                            },
+                            label = { Text(unit.label) },
+                        )
+                    }
+                }
+            }
             Text(
                 "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
                 style = MaterialTheme.typography.bodySmall,
@@ -97,22 +131,35 @@ internal fun GlobalQuotaSection(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = downMbpsText,
-                    onValueChange = { downMbpsText = it.filter(Char::isDigit).take(4) },
+                    value = downSpeedText,
+                    onValueChange = { value ->
+                        downSpeedText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                        else value.filter(Char::isDigit).take(4)
+                    },
                     label = { Text("Toplam indirme") },
-                    suffix = { Text("Mbit/s") },
+                    suffix = { Text(speedUnit.label) },
                     singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
-                    value = upMbpsText,
-                    onValueChange = { upMbpsText = it.filter(Char::isDigit).take(4) },
+                    value = upSpeedText,
+                    onValueChange = { value ->
+                        upSpeedText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                        else value.filter(Char::isDigit).take(4)
+                    },
                     label = { Text("Toplam yükleme") },
-                    suffix = { Text("Mbit/s") },
+                    suffix = { Text(speedUnit.label) },
                     singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                     modifier = Modifier.weight(1f),
+                )
+            }
+            if ((parsedDownMbps ?: 0) > 0 || (parsedUpMbps ?: 0) > 0) {
+                Text(
+                    "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -216,16 +263,30 @@ internal fun GlobalQuotaSection(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = throttleText,
-                            onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { value ->
+                                throttleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                else value.filter(Char::isDigit).take(4)
+                            },
                             label = { Text("Kota sonrası hız") },
-                            suffix = { Text("Mbit/s") },
+                            suffix = { Text(speedUnit.label) },
                             singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
                         )
                         listOf(1, 2, 5).forEach { preset ->
-                            FilterChip(selected = parsedThrottleMbps == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
+                            FilterChip(
+                                selected = parsedThrottleMbps == preset,
+                                onClick = { throttleText = formatSpeedLimitInput(preset, speedUnit) },
+                                label = { Text(formatSpeedLimitInput(preset, speedUnit)) },
+                            )
                         }
+                    }
+                    parsedThrottleMbps?.let { th ->
+                        Text(
+                            "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

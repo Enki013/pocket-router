@@ -50,6 +50,51 @@ data class CoreModuleStatus(
 )
 
 @Immutable
+data class WifiStationInfo(
+    val mac: String,
+    val signalDbm: Int? = null,
+    val txBitrateMbps: Double? = null,
+    val rxBitrateMbps: Double? = null,
+    val connectedSeconds: Long? = null,
+) {
+    fun signalLabel(): String = when {
+        signalDbm == null -> "Bilinmiyor"
+        signalDbm >= -55 -> "Çok iyi"
+        signalDbm >= -67 -> "İyi"
+        signalDbm >= -75 -> "Orta"
+        else -> "Zayıf"
+    }
+
+    fun formatDuration(): String? {
+        val sec = connectedSeconds?.takeIf { it >= 0L } ?: return null
+        val hours = sec / 3600L
+        val minutes = (sec % 3600L) / 60L
+        val remSec = sec % 60L
+        return when {
+            hours > 0L -> "${hours}s ${minutes}dk"
+            minutes > 0L -> "${minutes}dk ${remSec}sn"
+            else -> "${remSec}sn"
+        }
+    }
+
+    fun formatSummary(): String = buildList {
+        signalDbm?.let { add("$it dBm (${signalLabel()})") }
+        val tx = txBitrateMbps?.let { formatMbpsCompact(it) }
+        val rx = rxBitrateMbps?.let { formatMbpsCompact(it) }
+        when {
+            tx != null && rx != null -> add("$tx / $rx Mbps")
+            tx != null -> add("TX $tx Mbps")
+            rx != null -> add("RX $rx Mbps")
+        }
+        formatDuration()?.let { add(it) }
+    }.joinToString(" · ")
+
+    private fun formatMbpsCompact(value: Double): String =
+        if (value == value.toLong().toDouble()) value.toLong().toString()
+        else String.format(java.util.Locale.ROOT, "%.1f", value)
+}
+
+@Immutable
 data class RootScanResult(
     val rootGranted: Boolean,
     val tools: Map<String, String>,
@@ -58,6 +103,7 @@ data class RootScanResult(
     val upstreamInterfaceName: String? = null,
     val neighbors: List<NetworkNeighbor>,
     val hotspotClients: List<HotspotClient>,
+    val wifiStations: Map<String, WifiStationInfo> = emptyMap(),
     val scannedAt: String,
     val error: String? = null,
     val coreModule: CoreModuleStatus? = null,
@@ -79,6 +125,20 @@ object RootDiagnostics {
         ip neigh show 2>/dev/null
         echo __HOTSPOT_CLIENTS__
         dumpsys tethering 2>/dev/null | sed -n '/TetheredState/p; /Current upstream interface/p; /Client Information:/,/IPv4 Upstream Indices:/p'
+        echo __WIFI_STATIONS__
+        HOTSPOT_IF=$(dumpsys tethering 2>/dev/null | sed -n 's/^[[:space:]]*\([a-zA-Z0-9_.-]*\)[[:space:]]*-[[:space:]]*TetheredState.*/\1/p' | head -n 1)
+        if [ -n "${'$'}HOTSPOT_IF" ] && command -v iw >/dev/null 2>&1; then
+          STATION_OUT=$(iw dev "${'$'}HOTSPOT_IF" station dump 2>/dev/null || true)
+          if [ -n "${'$'}STATION_OUT" ]; then
+            printf '%s\n' "${'$'}STATION_OUT"
+          else
+            NEIGH_MACS=$(ip neigh show dev "${'$'}HOTSPOT_IF" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(${'$'}i=="lladdr" && (i+1)<=NF) print tolower(${'$'}(i+1))}')
+            TETHER_MACS=$(dumpsys tethering 2>/dev/null | grep -oE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}' | tr 'A-F' 'a-f')
+            for MAC in $(printf '%s\n%s\n' "${'$'}NEIGH_MACS" "${'$'}TETHER_MACS" | grep -E '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$' | sort -u); do
+              iw dev "${'$'}HOTSPOT_IF" station get "${'$'}MAC" 2>/dev/null || true
+            done
+          fi
+        fi
         echo __DHCP_HOSTNAMES__
         dumpsys network_stack 2>/dev/null | grep '\.DHCP.Repository' | grep 'hwAddr:'
         echo __ROOT_ENV__
@@ -141,6 +201,7 @@ object RootDiagnostics {
                     sections["HOTSPOT_CLIENTS"].orEmpty(),
                     sections["DHCP_HOSTNAMES"].orEmpty(),
                 ),
+                wifiStations = parseWifiStations(sections["WIFI_STATIONS"].orEmpty()),
                 scannedAt = timestamp,
                 error = if (rootGranted) null else "Root izni verilmedi veya su komutu başarısız oldu.",
                 coreModule = if (rootGranted) parseCoreModule(sections["ROOT_ENV"].orEmpty()) else null,
@@ -171,7 +232,7 @@ object RootDiagnostics {
     }
 
     private fun splitSections(output: String): Map<String, String> {
-        val markers = listOf("UID", "TOOLS", "ADDR4", "ADDR6", "NEIGHBORS", "HOTSPOT_CLIENTS", "DHCP_HOSTNAMES", "ROOT_ENV")
+        val markers = listOf("UID", "TOOLS", "ADDR4", "ADDR6", "NEIGHBORS", "HOTSPOT_CLIENTS", "WIFI_STATIONS", "DHCP_HOSTNAMES", "ROOT_ENV")
         return markers.mapIndexedNotNull { index, marker ->
             val start = output.indexOf("__${marker}__")
             if (start < 0) return@mapIndexedNotNull null
@@ -245,6 +306,41 @@ object RootDiagnostics {
             }
             .distinctBy { it.address to it.mac }
             .toList()
+    }
+
+    internal fun parseWifiStations(section: String): Map<String, WifiStationInfo> {
+        if (section.isBlank()) return emptyMap()
+        val stationHeader = Regex("(?m)^Station\\s+([0-9a-fA-F:]{17})\\b")
+        val signalPattern = Regex("(?m)^\\s*signal:\\s*(-?\\d+)")
+        val signalAvgPattern = Regex("(?m)^\\s*signal avg:\\s*(-?\\d+)")
+        val txBitratePattern = Regex("(?m)^\\s*tx bitrate:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*MBit/s")
+        val rxBitratePattern = Regex("(?m)^\\s*rx bitrate:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*MBit/s")
+        val connectedPattern = Regex("(?m)^\\s*connected time:\\s*(\\d+)\\s*seconds")
+
+        val matches = stationHeader.findAll(section).toList()
+        if (matches.isEmpty()) return emptyMap()
+        val out = linkedMapOf<String, WifiStationInfo>()
+        matches.forEachIndexed { index, match ->
+            val mac = match.groupValues[1].lowercase()
+            val start = match.range.last + 1
+            val end = matches.getOrNull(index + 1)?.range?.first ?: section.length
+            val block = section.substring(start, end)
+            val rawSignal = signalPattern.find(block)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: signalAvgPattern.find(block)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            // MediaTek sürücüleri gerçek RSSI yerine -108 dBm gibi yer tutucu döndürebiliyor.
+            val signal = rawSignal?.takeIf { it in -99..-1 }
+            val tx = txBitratePattern.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            val rx = rxBitratePattern.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            val connected = connectedPattern.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            out[mac] = WifiStationInfo(
+                mac = mac,
+                signalDbm = signal,
+                txBitrateMbps = tx,
+                rxBitrateMbps = rx,
+                connectedSeconds = connected,
+            )
+        }
+        return out
     }
 
     private fun parseHotspotInterface(section: String): String? =

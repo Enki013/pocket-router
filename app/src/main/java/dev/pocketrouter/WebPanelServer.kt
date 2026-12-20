@@ -213,6 +213,22 @@ class WebPanelServer(
                     handleDnsTest(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/tools/ping" -> {
+                    handleToolPing(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/tools/traceroute" -> {
+                    handleToolTraceroute(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/tools/dns" -> {
+                    handleToolDns(out, request.body)
+                }
+
+                request.method == "POST" && request.path == "/api/tools/wol" -> {
+                    handleToolWol(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/unknown-block" -> {
                     handleUnknownBlock(out, request.body)
                 }
@@ -466,6 +482,19 @@ class WebPanelServer(
                         } ?: JSONObject.NULL,
                     )
                     .put(
+                        "wifiStation",
+                        currentScan.wifiStations[mac]?.let { st ->
+                            JSONObject()
+                                .put("signalDbm", st.signalDbm ?: JSONObject.NULL)
+                                .put("signalLabel", st.signalLabel())
+                                .put("txBitrateMbps", st.txBitrateMbps ?: JSONObject.NULL)
+                                .put("rxBitrateMbps", st.rxBitrateMbps ?: JSONObject.NULL)
+                                .put("connectedSeconds", st.connectedSeconds ?: JSONObject.NULL)
+                                .put("duration", st.formatDuration() ?: JSONObject.NULL)
+                                .put("summary", st.formatSummary())
+                        } ?: JSONObject.NULL,
+                    )
+                    .put(
                         "ttlOverride",
                         JSONObject()
                             .put("ipv4Mode", ttlOverride.ipv4Mode.key)
@@ -550,6 +579,7 @@ class WebPanelServer(
                         .put("dnsEnforceApplied", net.status.dnsEnforceApplied)
                         .put("isolationApplied", net.status.isolationApplied)
                         .put("routerGuardApplied", net.status.routerGuardApplied)
+                        .put("ipv6BlockedApplied", net.status.ipv6BlockedApplied)
                         .put("blockedPortsCount", net.status.blockedPortsCount)
                         .put("qosApplied", net.status.qosApplied)
                         .put("qosProfile", net.status.qosProfile ?: JSONObject.NULL)
@@ -1032,6 +1062,7 @@ class WebPanelServer(
         val firewall = NetworkPolicyManager.FirewallPolicy(
             clientIsolation = fwJson.optBoolean("clientIsolation", current.firewall.clientIsolation),
             blockRouterAccess = fwJson.optBoolean("blockRouterAccess", current.firewall.blockRouterAccess),
+            blockIpv6 = fwJson.optBoolean("blockIpv6", current.firewall.blockIpv6),
             allowWebPanel = fwJson.optBoolean("allowWebPanel", current.firewall.allowWebPanel),
             webPanelPort = port,
             blockedPorts = blockedPorts,
@@ -1119,6 +1150,61 @@ class WebPanelServer(
         val server = json.optString("server", "").trim()
         val (ok, message) = NetworkPolicyManager.testDnsReachability(server)
         writeJson(out, if (ok) 200 else 400, JSONObject().put("ok", ok).put("message", message))
+    }
+
+    private fun writeToolResult(out: OutputStream, res: NetworkToolsManager.ToolResult) {
+        writeJson(
+            out,
+            if (res.ok) 200 else 400,
+            JSONObject()
+                .put("ok", res.ok)
+                .put("title", res.title)
+                .put("message", res.summary)
+                .put("output", res.output)
+                .put("durationMs", res.durationMs),
+        )
+    }
+
+    private suspend fun handleToolPing(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val host = json.optString("host", "").trim()
+        val count = json.optInt("count", 4).coerceIn(1, 5)
+        writeToolResult(out, NetworkToolsManager.ping(host, count))
+    }
+
+    private suspend fun handleToolTraceroute(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val host = json.optString("host", "").trim()
+        val maxHops = json.optInt("maxHops", 12).coerceIn(1, 20)
+        writeToolResult(out, NetworkToolsManager.traceroute(host, maxHops))
+    }
+
+    private suspend fun handleToolDns(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val host = json.optString("host", "").trim()
+        writeToolResult(out, NetworkToolsManager.dnsLookup(host))
+    }
+
+    private suspend fun handleToolWol(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val mac = json.optString("mac", "").trim().lowercase()
+        val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
+        val res = NetworkToolsManager.sendWakeOnLan(mac, iface)
+        AuditLogManager.record(context, "Web", "Wake-on-LAN", "$mac · ${res.summary}", res.ok)
+        if (res.ok) onStateMutated()
+        writeToolResult(out, res)
     }
 
     private suspend fun handleUnknownBlock(out: OutputStream, body: String) {
@@ -1564,7 +1650,51 @@ label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-siz
 <div class="wrap" id="app"><div class="card">Yükleniyor…</div></div>
 <div class="toast" id="toast"></div>
 <script>
-const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null};
+const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false};
+function speedLabel(){return S.speedUnit==='mbs'?'MB/s':'Mbit/s'}
+function fromMbps(m){const n=+m||0;if(n<=0)return'0';if(S.speedUnit==='mbs')return(n/8).toFixed(2).replace(/\.?0+$/,'');return String(Math.round(n))}
+function toMbps(v,minV){const s=String(v??'').trim().replace(',','.');if(!s)return 0;const n=parseFloat(s);if(!isFinite(n)||n<0)return minV||0;if(S.speedUnit==='mbs'){if(n===0)return minV||0;return Math.min(1000,Math.max(minV||1,Math.round(n*8)))}return Math.min(1000,Math.max(minV||0,Math.round(n)))}
+function setSpeedUnit(u){
+  if(S.speedUnit===u)return;
+  const gDl=g('gp_dl'),gUl=g('gp_ul'),gTh=g('gp_thr'),mDl=g('m_dl'),mUl=g('m_ul');
+  const vGDl=gDl?toMbps(gDl.value,0):null,vGUl=gUl?toMbps(gUl.value,0):null,vGTh=gTh?toMbps(gTh.value,1):null;
+  const vMDl=mDl&&mDl.value!==''?toMbps(mDl.value,0):null,vMUl=mUl&&mUl.value!==''?toMbps(mUl.value,0):null;
+  S.speedUnit=u;try{localStorage.setItem('pr_speed_unit',u)}catch(_){}
+  render();
+  if(vGDl!==null&&g('gp_dl'))g('gp_dl').value=fromMbps(vGDl);
+  if(vGUl!==null&&g('gp_ul'))g('gp_ul').value=fromMbps(vGUl);
+  if(vGTh!==null&&g('gp_thr'))g('gp_thr').value=fromMbps(vGTh);
+  if(vMDl!==null&&g('m_dl'))g('m_dl').value=fromMbps(vMDl);
+  if(vMUl!==null&&g('m_ul'))g('m_ul').value=fromMbps(vMUl);
+}
+async function runNetTool(kind){
+  const host=(g('tl_host')?.value||S.toolHost||'').trim();
+  S.toolHost=host;
+  if(!host){toast('Önce hedef gir',true);return}
+  S.toolBusy=true;S.toolRes={ok:true,title:kind.toUpperCase(),message:'Çalışıyor…',output:'',durationMs:0};render();
+  try{
+    const r=await api('/api/tools/'+kind,{host});
+    S.toolRes=r;
+  }catch(e){
+    S.toolRes={ok:false,title:kind.toUpperCase(),message:e.message||'Hata',output:'',durationMs:0};
+    toast(e.message,true);
+  }finally{
+    S.toolBusy=false;render();
+  }
+}
+async function sendWol(mac){
+  const target=(mac||g('tl_mac')?.value||S.toolMac||'').trim().toLowerCase();
+  if(!target){toast('Geçerli MAC adresi gir',true);return}
+  S.toolMac=target;
+  try{
+    const r=await api('/api/tools/wol',{mac:target});
+    if(!mac){S.toolRes=r;render()}
+    toast(r.message);
+  }catch(e){
+    if(!mac){S.toolRes={ok:false,title:'Wake-on-LAN',message:e.message,output:'',durationMs:0};render()}
+    toast(e.message,true);
+  }
+}
 function esc(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function fmtB(b){const n=b||0;if(n<1024)return n+' B';if(n<1048576)return(n/1024).toFixed(1)+' KB';const m=n/1048576;return m>=1024?(m/1024).toFixed(2)+' GB':m.toFixed(1)+' MB'}
 function fmtS(b){if(!b||b<=0)return'0 B/s';if(b<1024)return b+' B/s';if(b<1048576)return(b/1024).toFixed(1)+' KB/s';return(b/1048576).toFixed(2)+' MB/s'}
@@ -1627,9 +1757,9 @@ function saveGlobal(){
     action,
     startDate,
     endDate,
-    downMbps:+g('gp_dl').value||0,
-    upMbps:+g('gp_ul').value||0,
-    throttleMbps:+g('gp_thr').value||1
+    downMbps:toMbps(g('gp_dl').value,0),
+    upMbps:toMbps(g('gp_ul').value,0),
+    throttleMbps:toMbps(g('gp_thr').value,1)
   },'Ortak politika kaydedildi');
 }
 function saveNetwork(){
@@ -1642,6 +1772,7 @@ function saveNetwork(){
     firewall:{
       clientIsolation:g('fw_iso').checked,
       blockRouterAccess:g('fw_rtr').checked,
+      blockIpv6:g('fw_v6').checked,
       allowWebPanel:g('fw_web').checked,
       blockedPorts:g('fw_ports').value.trim()
     },
@@ -1949,6 +2080,7 @@ function render(){
             <h3>${'$'}{esc(c.displayName)}</h3>
             <div class="mut sm">${'$'}{esc(c.address)} · ${'$'}{esc(c.mac)}</div>
             ${'$'}{c.presenceKnown!==false&&!c.isOnline&&c.lastSeenAtMillis?`<div class="mut sm">Son görülme: ${'$'}{esc(new Date(c.lastSeenAtMillis).toLocaleString())}</div>`:''}
+            ${'$'}{c.wifiStation&&c.wifiStation.summary?`<div class="mut sm">Wi-Fi: ${'$'}{esc(c.wifiStation.summary)}</div>`:''}
           </div>
           <div class="row">
             <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
@@ -1995,11 +2127,15 @@ function render(){
     <div class="card">
       <div class="row between">
         <div><h2>Ortak Hız Sınırı &amp; Kota</h2><div class="mut">Hız sınırı kotadan bağımsız çalışır</div></div>
-        <button onclick="saveGlobal()">Ortak Politikayı Kaydet</button>
+        <div class="row">
+          <button class="chip ${'$'}{S.speedUnit==='mbps'?'active':''}" onclick="setSpeedUnit('mbps')">Mbit/s</button>
+          <button class="chip ${'$'}{S.speedUnit==='mbs'?'active':''}" onclick="setSpeedUnit('mbs')">MB/s</button>
+          <button onclick="saveGlobal()">Ortak Politikayı Kaydet</button>
+        </div>
       </div>
       <div class="grid">
-        <div class="stat"><div class="mut">İndirme Sınırı (Mbps)</div><input id="gp_dl" type="number" min="0" max="1000" value="${'$'}{gp.downMbps||0}"></div>
-        <div class="stat"><div class="mut">Yükleme Sınırı (Mbps)</div><input id="gp_ul" type="number" min="0" max="1000" value="${'$'}{gp.upMbps||0}"></div>
+        <div class="stat"><div class="mut">İndirme Sınırı (${'$'}{speedLabel()})</div><input id="gp_dl" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="0" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{fromMbps(gp.downMbps||0)}"></div>
+        <div class="stat"><div class="mut">Yükleme Sınırı (${'$'}{speedLabel()})</div><input id="gp_ul" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="0" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{fromMbps(gp.upMbps||0)}"></div>
       </div>
       <label class="chk"><input id="gp_en" type="checkbox" ${'$'}{gp.enabled?'checked':''}> Ortak toplam kota etkin</label>
       <div class="row">
@@ -2026,8 +2162,8 @@ function render(){
         <input id="gp_end" type="date" value="${'$'}{esc(gp.endDate||new Date().toISOString().slice(0,10))}" class="grow">
       </div>
       <div class="row" id="gp_thr_wrap" style="display:${'$'}{gp.action==='throttle'?'flex':'none'}">
-        <span class="mut sm">Kota sonrası hız (Mbit/s):</span>
-        <input id="gp_thr" type="number" min="1" max="1000" value="${'$'}{gp.throttleMbps||1}" style="width:110px">
+        <span class="mut sm">Kota sonrası hız (${'$'}{speedLabel()}):</span>
+        <input id="gp_thr" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{fromMbps(gp.throttleMbps||1)}" style="width:110px">
       </div>
     </div>
 
@@ -2122,10 +2258,12 @@ function render(){
         <div class="row">
           <span class="pill ${'$'}{ns.isolationApplied?'ok':''}">İzolasyon: ${'$'}{ns.isolationApplied?'Açık':'Kapalı'}</span>
           <span class="pill ${'$'}{ns.routerGuardApplied?'ok':''}">Koruma: ${'$'}{ns.routerGuardApplied?'Açık':'Kapalı'}</span>
+          <span class="pill ${'$'}{ns.ipv6BlockedApplied?'warn':''}">IPv6: ${'$'}{ns.ipv6BlockedApplied?'Engelli':'Açık'}</span>
         </div>
       </div>
       <label class="chk"><input id="fw_iso" type="checkbox" ${'$'}{net.firewall.clientIsolation?'checked':''}> İstemciler arası L3 izolasyonu uygula</label>
       <label class="chk"><input id="fw_rtr" type="checkbox" ${'$'}{net.firewall.blockRouterAccess?'checked':''}> İstemcilerin yönlendirici portlarına erişimini kısıtla</label>
+      <label class="chk"><input id="fw_v6" type="checkbox" ${'$'}{net.firewall.blockIpv6?'checked':''}> Hotspot IPv6 trafiğini engelle (kota/engel atlamasını önler)</label>
       <label class="chk"><input id="fw_web" type="checkbox" ${'$'}{net.firewall.allowWebPanel!==false?'checked':''}> Yerel web paneline (${'$'}{esc(net.firewall.webPanelPort||8080)}) izin ver</label>
       <div style="display:flex;flex-direction:column;gap:4px">
         <label class="mut sm" for="fw_ports">Engellenecek TCP/UDP portları (virgülle, en fazla 16)</label>
@@ -2193,6 +2331,23 @@ function render(){
         <span><strong>${'$'}{esc(l.hostname||l.mac)}</strong> · ${'$'}{esc(l.mac)}</span>
         <span class="pill ok">${'$'}{esc(l.ipv4)}</span>
       </div>`).join('')||`<div class="mut sm">Aktif DHCP kirası kaydı bulunamadı.</div>`}
+    </div>
+
+    <div class="card">
+      <div><h2>Ağ Araçları</h2><div class="mut">Ping, traceroute, DNS sorgusu ve Wake-on-LAN</div></div>
+      <div class="row">
+        <input id="tl_host" value="${'$'}{esc(S.toolHost||'1.1.1.1')}" placeholder="Hedef alan adı veya IP" class="grow" oninput="S.toolHost=this.value">
+        <button class="tonal sm-btn" onclick="runNetTool('ping')" ${'$'}{S.toolBusy?'disabled':''}>Ping</button>
+        <button class="tonal sm-btn" onclick="runNetTool('traceroute')" ${'$'}{S.toolBusy?'disabled':''}>Traceroute</button>
+        <button class="tonal sm-btn" onclick="runNetTool('dns')" ${'$'}{S.toolBusy?'disabled':''}>DNS</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <input id="tl_mac" value="${'$'}{esc(S.toolMac||'')}" placeholder="Wake-on-LAN MAC (aa:bb:cc:dd:ee:ff)" class="grow" oninput="S.toolMac=this.value">
+        <button class="tonal sm-btn" onclick="sendWol('')">Uyandır (WoL)</button>
+      </div>
+      ${'$'}{clients.length?`<div class="row">${'$'}{clients.slice(0,6).map(c=>`<button class="chip" onclick="S.toolMac='${'$'}{esc(c.mac)}';if(g('tl_mac'))g('tl_mac').value='${'$'}{esc(c.mac)}'">${'$'}{esc(c.displayName)}</button>`).join('')}</div>`:''}
+      ${'$'}{S.toolRes?`<div class="stat"><div class="row between sm"><strong>${'$'}{esc(S.toolRes.title)}</strong><span class="mut">${'$'}{S.toolRes.durationMs||0} ms</span></div><div class="sm" style="color:${'$'}{S.toolRes.ok?'var(--ok-fg)':'var(--err-fg)'}">${'$'}{esc(S.toolRes.message||'')}</div>${'$'}{S.toolRes.output?`<pre style="white-space:pre-wrap;font-size:12px;margin:4px 0 0;overflow-x:auto">${'$'}{esc(S.toolRes.output)}</pre>`:''}</div>`:''}
     </div>
 
     ${'$'}{ttl&&ttl.capabilities?`
@@ -2309,12 +2464,19 @@ function render(){
       <div class="modal-overlay" onclick="if(event.target===this)closeManage()">
         <div class="modal-card">
           <div class="modal-header">
-            <div><h2>${'$'}{esc(mc.displayName)}</h2><div class="mut sm">${'$'}{esc(mc.address)} · ${'$'}{esc(mc.mac)}</div></div>
+            <div>
+              <h2>${'$'}{esc(mc.displayName)}</h2>
+              <div class="mut sm">${'$'}{esc(mc.address)} · ${'$'}{esc(mc.mac)}</div>
+              ${'$'}{mc.wifiStation&&mc.wifiStation.summary?`<div class="mut sm">Wi-Fi: ${'$'}{esc(mc.wifiStation.summary)}</div>`:''}
+            </div>
             <button class="close-btn" onclick="closeManage()">&times;</button>
           </div>
 
           <div class="modal-sec">
-            <div class="modal-sec-title">Cihaz Adı</div>
+            <div class="row between">
+              <div class="modal-sec-title">Cihaz Adı</div>
+              <button class="tonal sm-btn" onclick="sendWol('${'$'}{esc(mc.mac)}')">Uyandır (WoL)</button>
+            </div>
             <div class="row">
               <input id="m_name" value="${'$'}{esc(mc.customName||mc.name||'')}" placeholder="Cihaz adı" class="grow">
               <button class="tonal" onclick="act('/api/client/name',{mac:'${'$'}{esc(mc.mac)}',name:g('m_name').value},'Ad kaydedildi')">Adı Kaydet</button>
@@ -2333,11 +2495,17 @@ function render(){
           </div>
 
           <div class="modal-sec">
-            <div class="modal-sec-title">Hız Sınırı (Mbit/s)</div>
+            <div class="row between">
+              <div class="modal-sec-title">Hız Sınırı (${'$'}{speedLabel()})</div>
+              <div class="row">
+                <button class="chip ${'$'}{S.speedUnit==='mbps'?'active':''}" onclick="setSpeedUnit('mbps')">Mbit/s</button>
+                <button class="chip ${'$'}{S.speedUnit==='mbs'?'active':''}" onclick="setSpeedUnit('mbs')">MB/s</button>
+              </div>
+            </div>
             <div class="row">
-              <input id="m_dl" type="number" min="0" max="1000" value="${'$'}{mrl?mrl.downloadMbps:''}" placeholder="İndirme Mbps" class="grow">
-              <input id="m_ul" type="number" min="0" max="1000" value="${'$'}{mrl?mrl.uploadMbps:''}" placeholder="Yükleme Mbps" class="grow">
-              <button onclick="act('/api/client/speed',{mac:'${'$'}{esc(mc.mac)}',address:'${'$'}{esc(mc.address)}',tcPreference:${'$'}{mc.tcPreference},downloadMbps:+g('m_dl').value,uploadMbps:+g('m_ul').value})">Uygula</button>
+              <input id="m_dl" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="0" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{mrl?fromMbps(mrl.downloadMbps):''}" placeholder="İndirme ${'$'}{speedLabel()}" class="grow">
+              <input id="m_ul" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="0" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{mrl?fromMbps(mrl.uploadMbps):''}" placeholder="Yükleme ${'$'}{speedLabel()}" class="grow">
+              <button onclick="act('/api/client/speed',{mac:'${'$'}{esc(mc.mac)}',address:'${'$'}{esc(mc.address)}',tcPreference:${'$'}{mc.tcPreference},downloadMbps:toMbps(g('m_dl').value,0),uploadMbps:toMbps(g('m_ul').value,0)})">Uygula</button>
               ${'$'}{mrl?`<button class="tonal" onclick="act('/api/client/speed',{mac:'${'$'}{esc(mc.mac)}',address:'${'$'}{esc(mc.address)}',tcPreference:${'$'}{mc.tcPreference},remove:true})">Kaldır</button>`:''}
             </div>
           </div>

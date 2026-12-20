@@ -41,6 +41,7 @@ type DNSConfig struct {
 type FirewallConfig struct {
 	ClientIsolation   bool  `json:"clientIsolation"`
 	BlockRouterAccess bool  `json:"blockRouterAccess"`
+	BlockIPv6         bool  `json:"blockIpv6"`
 	AllowWebPanel     bool  `json:"allowWebPanel"`
 	WebPanelPort      int   `json:"webPanelPort"`
 	BlockedPorts      []int `json:"blockedPorts,omitempty"`
@@ -63,6 +64,7 @@ type networkRuntimeStatus struct {
 	DNSEnforceApplied      bool               `json:"dnsEnforceApplied"`
 	IsolationApplied       bool               `json:"isolationApplied"`
 	RouterGuardApplied     bool               `json:"routerGuardApplied"`
+	IPv6BlockedApplied     bool               `json:"ipv6BlockedApplied"`
 	BlockedPortsCount      int                `json:"blockedPortsCount"`
 	QoSApplied             bool               `json:"qosApplied"`
 	QoSProfile             string             `json:"qosProfile,omitempty"`
@@ -122,6 +124,7 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		Firewall: FirewallConfig{
 			ClientIsolation:   cfg.Firewall.ClientIsolation,
 			BlockRouterAccess: cfg.Firewall.BlockRouterAccess,
+			BlockIPv6:         cfg.Firewall.BlockIPv6,
 			AllowWebPanel:     cfg.Firewall.AllowWebPanel,
 			WebPanelPort:      cfg.Firewall.WebPanelPort,
 		},
@@ -363,7 +366,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -376,8 +379,14 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
-	if wantFwd {
+	if wantFwdV4 {
 		out, err := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+		if err != nil || !strings.Contains(out, "-A FORWARD -i "+iface+" -j "+lanForwardChain) {
+			return false
+		}
+	}
+	if wantFwdV6 {
+		out, err := e.run(ctx, "ip6tables", "-t", "filter", "-S", "FORWARD")
 		if err != nil || !strings.Contains(out, "-A FORWARD -i "+iface+" -j "+lanForwardChain) {
 			return false
 		}
@@ -454,7 +463,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	}
 	wantDNS := (cfg.DNS.Enabled && cfg.DNS.Server != "") || hasCustomDNS
 	wantGuard := cfg.DNS.Enabled && cfg.DNS.Enforce && cfg.DNS.Server != ""
-	wantFwd := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
+	wantFwdV4 := cfg.Firewall.ClientIsolation || len(cfg.Firewall.BlockedPorts) > 0
+	wantFwdV6 := wantFwdV4 || cfg.Firewall.BlockIPv6
 	wantInput := cfg.Firewall.BlockRouterAccess
 	wantQoS := cfg.QoS.Enabled || len(cfg.QoS.Clients) > 0
 	wantFairQueue := cfg.QoS.Enabled && cfg.QoS.FairQueue
@@ -491,7 +501,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	status.DHCPLeases = leases
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
-		if !wantDNS && !wantGuard && !wantFwd && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
+		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
 			e.clearAllNetworkChains(ctx)
 			e.networkHash = ""
 		}
@@ -531,7 +541,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 	wantWANFwd := wantWAN && (selectWANTarget(cfg.WAN, availableWANs, defaultUpstream) != "" || !cfg.WAN.FallbackToAuto)
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwd, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF) {
 		return
 	}
 
@@ -598,27 +608,18 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 		e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
 	}
 
-	// 3) LAN istemci izolasyonu ve engellenen portlar (PR_LAN_FWD)
-	if wantFwd {
-		var v4Rules, v6Rules [][]string
+	// 3) LAN istemci izolasyonu, IPv6 engeli ve engellenen portlar (PR_LAN_FWD)
+	if wantFwdV4 {
+		var v4Rules [][]string
 		if cfg.Firewall.ClientIsolation {
 			v4Rules = append(v4Rules, []string{"-o", hotspotInterface, "-j", "DROP"})
 			if cidr != "" {
 				v4Rules = append(v4Rules, []string{"-d", cidr, "-j", "DROP"})
 			}
-			v6Rules = append(v6Rules,
-				[]string{"-o", hotspotInterface, "-j", "DROP"},
-				[]string{"-d", "fc00::/7", "-j", "DROP"},
-				[]string{"-d", "fe80::/10", "-j", "DROP"},
-			)
 		}
 		for _, port := range cfg.Firewall.BlockedPorts {
 			p := strconv.Itoa(port)
 			v4Rules = append(v4Rules,
-				[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
-				[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
-			)
-			v6Rules = append(v6Rules,
 				[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
 				[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
 			)
@@ -629,11 +630,40 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string)
 			status.IsolationApplied = cfg.Firewall.ClientIsolation
 			status.BlockedPortsCount = len(cfg.Firewall.BlockedPorts)
 		}
-		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
-			logf("PR_LAN_FWD v6: %v", err)
-		}
 	} else {
 		e.removeChain(ctx, "iptables", "filter", lanForwardChain, "FORWARD")
+	}
+
+	if wantFwdV6 {
+		var v6Rules [][]string
+		if cfg.Firewall.BlockIPv6 {
+			v6Rules = [][]string{{"-j", "DROP"}}
+		} else {
+			if cfg.Firewall.ClientIsolation {
+				v6Rules = append(v6Rules,
+					[]string{"-o", hotspotInterface, "-j", "DROP"},
+					[]string{"-d", "fc00::/7", "-j", "DROP"},
+					[]string{"-d", "fe80::/10", "-j", "DROP"},
+				)
+			}
+			for _, port := range cfg.Firewall.BlockedPorts {
+				p := strconv.Itoa(port)
+				v6Rules = append(v6Rules,
+					[]string{"-p", "tcp", "--dport", p, "-j", "DROP"},
+					[]string{"-p", "udp", "--dport", p, "-j", "DROP"},
+				)
+			}
+		}
+		if err := e.ensureChainRules(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD", hotspotInterface, v6Rules); err != nil {
+			if cfg.Firewall.BlockIPv6 {
+				errs = append(errs, "PR_LAN_FWD v6: "+err.Error())
+			} else {
+				logf("PR_LAN_FWD v6: %v", err)
+			}
+		} else {
+			status.IPv6BlockedApplied = cfg.Firewall.BlockIPv6
+		}
+	} else {
 		e.removeChain(ctx, "ip6tables", "filter", lanForwardChain, "FORWARD")
 	}
 
