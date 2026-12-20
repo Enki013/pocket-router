@@ -39,11 +39,14 @@ type commandRunner interface {
 }
 
 type policyRuntimeStatus struct {
-	MAC              string `json:"mac"`
-	State            string `json:"state"`
-	Interface        string `json:"interface"`
-	LastSyncAtMillis int64  `json:"lastSyncAtMillis"`
-	LastError        string `json:"lastError,omitempty"`
+	MAC               string `json:"mac"`
+	State             string `json:"state"`
+	Interface         string `json:"interface"`
+	LastSyncAtMillis  int64  `json:"lastSyncAtMillis"`
+	LastError         string `json:"lastError,omitempty"`
+	ActiveReason      string `json:"activeReason,omitempty"`
+	EffectiveDownMbps int64  `json:"effectiveDownMbps,omitempty"`
+	EffectiveUpMbps   int64  `json:"effectiveUpMbps,omitempty"`
 }
 
 type systemRunner struct{}
@@ -62,13 +65,15 @@ func (systemRunner) Run(ctx context.Context, name string, args ...string) (strin
 }
 
 type Engine struct {
-	base       string
-	module     string
-	netDevPath string
-	runner     commandRunner
-	ttlHash    string
-	ttlChecked bool
-	ttlCaps    ttlCapabilities
+	base          string
+	module        string
+	netDevPath    string
+	runner        commandRunner
+	nowFn         func(context.Context) deviceTime
+	globalRateSig string
+	ttlHash       string
+	ttlChecked    bool
+	ttlCaps       ttlCapabilities
 	// Yardımcı sürümü dosya değişmedikçe sabittir; her tick'te yeniden
 	// yürütmemek için yol/boyut/mtime ile birlikte önbelleklenir.
 	helperVersionCached bool
@@ -95,6 +100,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 	}
 	hotspotInterface := e.discoverHotspotInterface(ctx)
 	e.syncTTL(ctx, hotspotInterface)
+	dt := e.now(ctx)
 	profiles, err := filepath.Glob(filepath.Join(e.base, "clients", "*.conf"))
 	if err != nil {
 		logf("list client profiles: %v", err)
@@ -104,9 +110,9 @@ func (e *Engine) runOnce(ctx context.Context) {
 		if err := ctx.Err(); err != nil {
 			return
 		}
-		e.processProfile(ctx, path, hotspotInterface)
+		e.processProfile(ctx, path, hotspotInterface, dt)
 	}
-	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles)
+	e.evaluateGlobalPolicy(ctx, hotspotInterface, profiles, dt)
 }
 
 func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
@@ -124,7 +130,7 @@ func (e *Engine) discoverHotspotInterface(ctx context.Context) string {
 	return iface[1]
 }
 
-func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string) {
+func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface string, dt deviceTime) {
 	lock := strings.TrimSuffix(path, ".conf") + ".lock"
 	if err := os.Mkdir(lock, 0700); err != nil {
 		if !staleLockRemovable(lock) {
@@ -183,18 +189,24 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	profile.Interface = hotspotInterface
 	status.MAC = profile.MAC
 	status.Interface = profile.Interface
-	signature := profile.line()
-	signaturePath := strings.TrimSuffix(path, ".conf") + ".policy"
-	previousSignature, _ := os.ReadFile(signaturePath)
-	signatureChanged := strings.TrimSpace(string(previousSignature)) != signature
-	if signatureChanged {
-		if oldProfile, parseErr := parseProfile(string(previousSignature)); parseErr == nil {
-			if oldProfile.Interface != profile.Interface || oldProfile.Preference != profile.Preference {
-				e.deleteOwnedFilters(ctx, oldProfile)
-			}
-			e.cleanupLegacyFilters(ctx, oldProfile)
+
+	rulesPath := strings.TrimSuffix(path, ".conf") + ".rules.json"
+	rules := loadClientRules(rulesPath)
+	if rules.BlockUntilEpoch > 0 && dt.Unix >= rules.BlockUntilEpoch {
+		rules.BlockUntilEpoch = 0
+		if writeErr := writeClientRules(rulesPath, rules); writeErr != nil {
+			logf("clear expired timed block for %s: %v", profile.MAC, writeErr)
 		}
-		e.cleanupLegacyFilters(ctx, profile)
+	}
+
+	signaturePath := strings.TrimSuffix(path, ".conf") + ".policy"
+	previousSignatureBytes, _ := os.ReadFile(signaturePath)
+	previousSignatureRaw := strings.TrimSpace(string(previousSignatureBytes))
+	previousProfileLine := strings.SplitN(previousSignatureRaw, "|eff=", 2)[0]
+	oldProfile, oldErr := parseProfile(previousProfileLine)
+	if oldErr == nil && (oldProfile.Interface != profile.Interface || oldProfile.Preference != profile.Preference) {
+		e.deleteOwnedFilters(ctx, oldProfile)
+		e.cleanupLegacyFilters(ctx, oldProfile)
 	}
 	if _, err := e.run(ctx, "ip", "link", "show", "dev", profile.Interface); err != nil {
 		setStatus("waiting", fmt.Sprintf("Hotspot interface %s is not active.", profile.Interface))
@@ -223,7 +235,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		}
 	}
 
-	nowKey, customQuotaActive, err := periodKey(ctx, profile)
+	nowKey, customQuotaActive, err := periodKeyForTime(profile, dt)
 	if err != nil {
 		logf("read current period for %s: %v", filepath.Base(path), err)
 		setStatus("failed", fmt.Sprintf("Read quota period: %v", err))
@@ -264,12 +276,39 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		underQuota = true
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference))
+	} else if state.Status == "exhausted" && underQuota {
+		state.Status = "active"
 	}
+
+	effBlocked, effDown, effUp, activeReason := effectivePolicy(profile, rules, state.Status == "exhausted", dt)
+	signature := fmt.Sprintf("%s|eff=%t,%d,%d", profile.line(), effBlocked, effDown, effUp)
+	signatureChanged := previousSignatureRaw != signature
+	if signatureChanged {
+		e.cleanupLegacyFilters(ctx, profile)
+	}
+
+	status.ActiveReason = activeReason
+	status.EffectiveDownMbps = effDown
+	status.EffectiveUpMbps = effUp
 
 	up1, up2, down1, down2 := macMatches(profile.MAC)
 	ingress, _ := e.run(ctx, "tc", "filter", "show", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference), "protocol", "ip")
 	egress, _ := e.run(ctx, "tc", "filter", "show", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference), "protocol", "ip")
+
 	if signatureChanged {
+		// Hız değişimi (ör. normal -> hız düşürme) sırasında mevcut bayt
+		// sayaçlarını kaybetmemek için eski filtre silinmeden önce okunur.
+		if filterOwned(ingress) && filterOwned(egress) && !strings.Contains(ingress, "drop/drop") && !strings.Contains(egress, "drop/drop") {
+			if inNow, inOK := filterCounter(ctx, e, profile, "ingress", up1); inOK {
+				state.Uploaded = saturatingAdd(state.Uploaded, counterDelta(inNow, state.PreviousUp))
+			}
+			if outNow, outOK := filterCounter(ctx, e, profile, "egress", down1); outOK {
+				state.Downloaded = saturatingAdd(state.Downloaded, counterDelta(outNow, state.PreviousDown))
+			}
+			state.PreviousUp = 0
+			state.PreviousDown = 0
+			_ = atomicWrite(statePath, state.line()+"\n", 0600)
+		}
 		if filterOwned(ingress) {
 			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 		}
@@ -279,29 +318,22 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 		ingress, egress = "", ""
 	}
 
-	if profile.Blocked || state.Status == "exhausted" && profile.Action == "block" {
-		if !profile.Blocked && state.Status == "exhausted" && underQuota {
-			state.Status = "active"
-			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
-			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference))
-			ingress, egress = "", ""
-		} else {
-			if !filterMatches(ingress, up1, up2) || !strings.Contains(ingress, "drop/drop") {
-				if err := e.installDropFilter(ctx, "ingress", profile, "src"); err != nil {
-					setStatus("failed", fmt.Sprintf("Install upload block: %v", err))
-					return
-				}
+	if effBlocked {
+		if !filterMatches(ingress, up1, up2) || !strings.Contains(ingress, "drop/drop") {
+			if err := e.installDropFilter(ctx, "ingress", profile, "src"); err != nil {
+				setStatus("failed", fmt.Sprintf("Install upload block: %v", err))
+				return
 			}
-			if !filterMatches(egress, down1, down2) || !strings.Contains(egress, "drop/drop") {
-				if err := e.installDropFilter(ctx, "egress", profile, "dst"); err != nil {
-					setStatus("failed", fmt.Sprintf("Install download block: %v", err))
-					return
-				}
-			}
-			_ = atomicWrite(signaturePath, signature+"\n", 0600)
-			setStatus("applied", "")
-			return
 		}
+		if !filterMatches(egress, down1, down2) || !strings.Contains(egress, "drop/drop") {
+			if err := e.installDropFilter(ctx, "egress", profile, "dst"); err != nil {
+				setStatus("failed", fmt.Sprintf("Install download block: %v", err))
+				return
+			}
+		}
+		_ = atomicWrite(signaturePath, signature+"\n", 0600)
+		setStatus("applied", "")
+		return
 	}
 
 	if strings.Contains(ingress, "drop/drop") || strings.Contains(egress, "drop/drop") {
@@ -311,11 +343,11 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	}
 
 	if strings.TrimSpace(ingress) == "" && strings.TrimSpace(egress) == "" {
-		if err := e.installRateFilter(ctx, "ingress", "src", profile, profile.UpMbps); err != nil {
+		if err := e.installRateFilter(ctx, "ingress", "src", profile, effUp); err != nil {
 			setStatus("failed", fmt.Sprintf("Install upload filter: %v", err))
 			return
 		}
-		if err := e.installRateFilter(ctx, "egress", "dst", profile, profile.DownMbps); err != nil {
+		if err := e.installRateFilter(ctx, "egress", "dst", profile, effDown); err != nil {
 			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
 			setStatus("failed", fmt.Sprintf("Install download filter: %v", err))
 			return
@@ -354,13 +386,21 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	if state.PeriodKey == "" {
 		state.PeriodKey = nowKey
 	}
-	if stateErr := atomicWrite(statePath, state.line()+"\n", 0600); stateErr != nil {
-		logf("write state %s: %v", filepath.Base(statePath), stateErr)
-		setStatus("failed", fmt.Sprintf("Write quota state: %v", stateErr))
-		return
-	}
-	_ = atomicWrite(signaturePath, signature+"\n", 0600)
-	if state.Status == "exhausted" && profile.Action == "block" {
+
+	newBlocked, newDown, newUp, newReason := effectivePolicy(profile, rules, state.Status == "exhausted", dt)
+	status.ActiveReason = newReason
+	status.EffectiveDownMbps = newDown
+	status.EffectiveUpMbps = newUp
+	newSignature := fmt.Sprintf("%s|eff=%t,%d,%d", profile.line(), newBlocked, newDown, newUp)
+
+	if newBlocked {
+		state.PreviousUp = inNow
+		state.PreviousDown = outNow
+		if stateErr := atomicWrite(statePath, state.line()+"\n", 0600); stateErr != nil {
+			logf("write state %s: %v", filepath.Base(statePath), stateErr)
+			setStatus("failed", fmt.Sprintf("Write quota state: %v", stateErr))
+			return
+		}
 		if err := e.installDropFilter(ctx, "ingress", profile, "src"); err != nil {
 			setStatus("failed", fmt.Sprintf("Install upload quota block: %v", err))
 			return
@@ -369,7 +409,43 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			setStatus("failed", fmt.Sprintf("Install download quota block: %v", err))
 			return
 		}
+		_ = atomicWrite(signaturePath, newSignature+"\n", 0600)
+		setStatus("applied", "")
+		return
 	}
+
+	if newDown != effDown || newUp != effUp {
+		// Kota yeni doldu ve hız düşürme devreye girdi: sayaç zaten yukarıda
+		// toplandı, yeni filtreler 0'dan başlayacağı için prev değerlerini sıfırla.
+		state.PreviousUp = 0
+		state.PreviousDown = 0
+		if stateErr := atomicWrite(statePath, state.line()+"\n", 0600); stateErr != nil {
+			logf("write state %s: %v", filepath.Base(statePath), stateErr)
+			setStatus("failed", fmt.Sprintf("Write quota state: %v", stateErr))
+			return
+		}
+		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
+		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference))
+		if err := e.installRateFilter(ctx, "ingress", "src", profile, newUp); err != nil {
+			setStatus("failed", fmt.Sprintf("Install throttled upload filter: %v", err))
+			return
+		}
+		if err := e.installRateFilter(ctx, "egress", "dst", profile, newDown); err != nil {
+			_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
+			setStatus("failed", fmt.Sprintf("Install throttled download filter: %v", err))
+			return
+		}
+		_ = atomicWrite(signaturePath, newSignature+"\n", 0600)
+		setStatus("applied", "")
+		return
+	}
+
+	if stateErr := atomicWrite(statePath, state.line()+"\n", 0600); stateErr != nil {
+		logf("write state %s: %v", filepath.Base(statePath), stateErr)
+		setStatus("failed", fmt.Sprintf("Write quota state: %v", stateErr))
+		return
+	}
+	_ = atomicWrite(signaturePath, newSignature+"\n", 0600)
 	setStatus("applied", "")
 }
 
@@ -483,24 +559,20 @@ func macMatches(mac string) (up1, up2, down1, down2 string) {
 		"match " + strings.Join(bytes[2:], "") + "/ffffffff at -12"
 }
 
-func periodKey(ctx context.Context, profile Profile) (string, bool, error) {
-	if profile.Period == "total" {
+func periodKeyForTime(profile Profile, dt deviceTime) (string, bool, error) {
+	switch profile.Period {
+	case "total":
 		return "total", true, nil
+	case "daily":
+		return dt.Date, true, nil
+	case "weekly":
+		return dt.ISOWeek, true, nil
+	case "monthly":
+		return dt.YearMonth, true, nil
+	case "custom":
+		return customQuotaPeriodKey(profile.PeriodStartDate, profile.PeriodEndDate, dt.Date)
 	}
-	format := map[string]string{"daily": "+%Y-%m-%d", "weekly": "+%G-W%V", "monthly": "+%Y-%m", "custom": "+%Y-%m-%d"}[profile.Period]
-	if format == "" {
-		return "", false, fmt.Errorf("unsupported period %q", profile.Period)
-	}
-	// Android's date command follows the device timezone, unlike Go's static TZ defaults.
-	output, err := exec.CommandContext(ctx, "date", format).Output()
-	if err != nil {
-		return "", false, err
-	}
-	today := strings.TrimSpace(string(output))
-	if profile.Period == "custom" {
-		return customQuotaPeriodKey(profile.PeriodStartDate, profile.PeriodEndDate, today)
-	}
-	return today, true, nil
+	return "", false, fmt.Errorf("unsupported period %q", profile.Period)
 }
 
 func customQuotaPeriodKey(startDate, endDate, today string) (string, bool, error) {

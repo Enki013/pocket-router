@@ -104,7 +104,7 @@ func TestNoPolicyProfileInstallsPassThroughCounters(t *testing.T) {
 	runner := &fakeRunner{}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.processProfile(context.Background(), profilePath, "ap0")
+	engine.processProfile(context.Background(), profilePath, "ap0", readDeviceTime(context.Background()))
 
 	var addedPassThrough bool
 	for _, call := range runner.calls {
@@ -225,7 +225,7 @@ func TestStaleProfileLockIsRecovered(t *testing.T) {
 	}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = &fakeRunner{qdiscMissing: true}
-	engine.processProfile(context.Background(), profilePath, "ap0")
+	engine.processProfile(context.Background(), profilePath, "ap0", readDeviceTime(context.Background()))
 
 	if _, err := os.Stat(lock); !os.IsNotExist(err) {
 		t.Fatalf("stale lock was not released: %v", err)
@@ -261,7 +261,7 @@ func TestFreshProfileLockStillBlocksConcurrentSync(t *testing.T) {
 	}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = &fakeRunner{}
-	engine.processProfile(context.Background(), profilePath, "ap0")
+	engine.processProfile(context.Background(), profilePath, "ap0", readDeviceTime(context.Background()))
 
 	if _, err := os.Stat(lock); err != nil {
 		t.Fatalf("fresh lock should have been left alone: %v", err)
@@ -322,7 +322,7 @@ func TestProfileTickPersistsCountersAndBlocksAtQuota(t *testing.T) {
 	runner := &fakeRunner{qdiscMissing: true}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.processProfile(context.Background(), profilePath, "ap0")
+	engine.processProfile(context.Background(), profilePath, "ap0", readDeviceTime(context.Background()))
 
 	stateData, err := os.ReadFile(filepath.Join(clients, "aa-bb-cc-dd-ee-ff.state"))
 	if err != nil {
@@ -411,7 +411,7 @@ func TestPeriodChangeSetsNewBaseAndPreservesTotals(t *testing.T) {
 	runner := &fakeRunner{}
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.processProfile(context.Background(), profilePath, "ap0")
+	engine.processProfile(context.Background(), profilePath, "ap0", readDeviceTime(context.Background()))
 
 	stateData, err := os.ReadFile(statePath)
 	if err != nil {

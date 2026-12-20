@@ -101,7 +101,7 @@ func parseProfile(line string) (Profile, error) {
 	if len(fields) > 9 && fields[9] != "" {
 		action = fields[9]
 	}
-	if action != "block" && action != "warn" {
+	if action != "block" && action != "warn" && action != "throttle" {
 		return Profile{}, fmt.Errorf("invalid quota action")
 	}
 	startDate, endDate := "", ""

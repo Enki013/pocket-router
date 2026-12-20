@@ -17,25 +17,27 @@ import (
 	"time"
 )
 
-// GlobalPolicy, tüm hotspot istemcileri için geçerli ortak kota ayarlarıdır.
-// Toplam hız sınırı için cihaz başına tc kuralları kullanılmaya devam eder;
-// bu yapı yalnızca ortak kota sayacını ve eşiği taşır.
+// GlobalPolicy, tüm hotspot istemcileri için geçerli ortak kota ve ortak hız
+// ayarlarıdır. Ortak hız sınırı, ortak kota kapalıyken de uygulanabilir.
 type GlobalPolicy struct {
-	Quota     int64  `json:"quotaBytes"`
-	Period    string `json:"period"`
-	Action    string `json:"action"`
-	StartDate string `json:"startDate,omitempty"`
-	EndDate   string `json:"endDate,omitempty"`
-	Enabled   bool   `json:"enabled"`
+	Quota        int64  `json:"quotaBytes"`
+	Period       string `json:"period"`
+	Action       string `json:"action"`
+	StartDate    string `json:"startDate,omitempty"`
+	EndDate      string `json:"endDate,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	DownMbps     int64  `json:"downMbps"`
+	UpMbps       int64  `json:"upMbps"`
+	ThrottleMbps int64  `json:"throttleMbps"`
 }
 
 func defaultGlobalPolicy() GlobalPolicy {
-	return GlobalPolicy{Period: "monthly", Action: "block"}
+	return GlobalPolicy{Period: "monthly", Action: "block", ThrottleMbps: 1}
 }
 
 // parseGlobalPolicy, `global.conf` dosya biçimini okur:
 //
-//	enabled|quotaBytes|period|action|startDate|endDate
+//	enabled|quotaBytes|period|action|startDate|endDate[|downMbps|upMbps[|throttleMbps]]
 func parseGlobalPolicy(line string) (GlobalPolicy, error) {
 	policy := defaultGlobalPolicy()
 	trimmed := strings.TrimSpace(line)
@@ -43,8 +45,8 @@ func parseGlobalPolicy(line string) (GlobalPolicy, error) {
 		return policy, nil
 	}
 	fields := strings.Split(trimmed, "|")
-	if len(fields) != 6 {
-		return GlobalPolicy{}, fmt.Errorf("global policy must contain 6 fields")
+	if len(fields) != 6 && len(fields) != 8 && len(fields) != 9 {
+		return GlobalPolicy{}, fmt.Errorf("global policy must contain 6, 8, or 9 fields")
 	}
 	if fields[0] != "0" && fields[0] != "1" {
 		return GlobalPolicy{}, fmt.Errorf("invalid global policy enabled flag")
@@ -60,7 +62,7 @@ func parseGlobalPolicy(line string) (GlobalPolicy, error) {
 		return GlobalPolicy{}, fmt.Errorf("invalid global quota period")
 	}
 	action := fields[3]
-	if action != "block" && action != "warn" {
+	if action != "block" && action != "warn" && action != "throttle" {
 		return GlobalPolicy{}, fmt.Errorf("invalid global quota action")
 	}
 	startDate, endDate := fields[4], fields[5]
@@ -73,12 +75,35 @@ func parseGlobalPolicy(line string) (GlobalPolicy, error) {
 	} else {
 		startDate, endDate = "", ""
 	}
+	var downMbps, upMbps int64
+	throttleMbps := int64(1)
+	if len(fields) >= 8 {
+		d, errD := parseBoundedInt(fields[6], 0, 1000)
+		u, errU := parseBoundedInt(fields[7], 0, 1000)
+		if errD != nil || errU != nil {
+			return GlobalPolicy{}, fmt.Errorf("invalid global speed limit")
+		}
+		downMbps = int64(d)
+		upMbps = int64(u)
+	}
+	if len(fields) == 9 && fields[8] != "" {
+		th, errT := parseBoundedInt(fields[8], 0, 1000)
+		if errT != nil {
+			return GlobalPolicy{}, fmt.Errorf("invalid global throttle speed")
+		}
+		if th > 0 {
+			throttleMbps = int64(th)
+		}
+	}
 	policy.Enabled = fields[0] == "1"
 	policy.Quota = quota
 	policy.Period = period
 	policy.Action = action
 	policy.StartDate = startDate
 	policy.EndDate = endDate
+	policy.DownMbps = downMbps
+	policy.UpMbps = upMbps
+	policy.ThrottleMbps = throttleMbps
 	return policy, nil
 }
 
@@ -87,6 +112,10 @@ func (p GlobalPolicy) line() string {
 	if p.Enabled {
 		enabled = "1"
 	}
+	throttle := p.ThrottleMbps
+	if throttle < 1 || throttle > 1000 {
+		throttle = 1
+	}
 	return strings.Join([]string{
 		enabled,
 		strconv.FormatInt(p.Quota, 10),
@@ -94,6 +123,9 @@ func (p GlobalPolicy) line() string {
 		p.Action,
 		p.StartDate,
 		p.EndDate,
+		strconv.FormatInt(p.DownMbps, 10),
+		strconv.FormatInt(p.UpMbps, 10),
+		strconv.FormatInt(throttle, 10),
 	}, "|")
 }
 
@@ -288,14 +320,14 @@ func writeUsageHistory(base string, history usageHistory) error {
 	return atomicWrite(historyPath(base), string(data)+"\n", 0600)
 }
 
-// addUsageDelta, geçmişe saatlik ve günlük toplam artışını ekler. Kovalar
-// en fazla maxHourlyHours saat ve maxDailyDays gün tutulur.
-func addUsageDelta(history usageHistory, now time.Time, downloadDelta, uploadDelta int64) usageHistory {
+// addUsageDelta, geçmişe saatlik ve günlük toplam artışını yerel saat diliminde
+// ekler. Kovalar en fazla 24 saat ve 30 gün tutulur.
+func addUsageDelta(history usageHistory, dt deviceTime, downloadDelta, uploadDelta int64) usageHistory {
 	if downloadDelta == 0 && uploadDelta == 0 {
 		return history
 	}
-	hourKey := now.Format("2006-01-02 15")
-	dayKey := now.Format("2006-01-02")
+	hourKey := dt.Date + " " + dt.Hour
+	dayKey := dt.Date
 	history.Hourly = bumpBucket(history.Hourly, hourKey, downloadDelta, uploadDelta, 24)
 	history.Daily = bumpBucket(history.Daily, dayKey, downloadDelta, uploadDelta, 30)
 	return history
@@ -318,31 +350,29 @@ func bumpBucket(samples []usageSample, key string, downloadDelta, uploadDelta in
 }
 
 // globalPeriodKey, ortak kota için geçerli dönem anahtarını ve özel kotanın
-// aktif olup olmadığını döndürür.
-func globalPeriodKey(ctx context.Context, policy GlobalPolicy, now time.Time) (string, bool, error) {
+// aktif olup olmadığını cihaz yerel tarihine göre döndürür.
+func globalPeriodKey(policy GlobalPolicy, dt deviceTime) (string, bool, error) {
 	switch policy.Period {
 	case "total":
 		return "total", true, nil
 	case "daily":
-		return now.Format("2006-01-02"), true, nil
+		return dt.Date, true, nil
 	case "weekly":
-		year, week := now.ISOWeek()
-		return fmt.Sprintf("%04d-W%02d", year, week), true, nil
+		return dt.ISOWeek, true, nil
 	case "monthly":
-		return now.Format("2006-01"), true, nil
+		return dt.YearMonth, true, nil
 	case "custom":
-		return customQuotaPeriodKey(policy.StartDate, policy.EndDate, now.Format("2006-01-02"))
+		return customQuotaPeriodKey(policy.StartDate, policy.EndDate, dt.Date)
 	}
 	return "", false, fmt.Errorf("unsupported global quota period %q", policy.Period)
 }
 
 // evaluateGlobalPolicy, tüm istemcilerin toplam kullanımını kaydeder ve ortak
-// kotaya göre değerlendirir. Hotspot arayüzü aktifken `/proc/net/dev` sayacı
-// esas alınır (böylece bireysel tc kuralı olmayan cihazlar ve IPv6 trafiği de
-// sayılır); arayüz sayacı okunamadığında istemci `.state` dosyalarına düşer.
-func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface string, profiles []string) {
+// kota ile ortak hız sınırını değerlendirir. Hotspot arayüzü aktifken
+// `/proc/net/dev` sayacı esas alınır; okunamadığında istemci `.state`
+// dosyalarına düşer.
+func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface string, profiles []string, dt deviceTime) {
 	previous, hasPrevious := loadGlobalState(e.base)
-	now := time.Now()
 
 	var (
 		totalDown     int64
@@ -388,7 +418,7 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 	}
 
 	if recordHistory && (downDelta > 0 || upDelta > 0) {
-		history := addUsageDelta(loadUsageHistory(e.base), now, downDelta, upDelta)
+		history := addUsageDelta(loadUsageHistory(e.base), dt, downDelta, upDelta)
 		if err := writeUsageHistory(e.base, history); err != nil {
 			logf("write usage history: %v", err)
 		}
@@ -415,15 +445,19 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 	}()
 
 	policy := loadGlobalPolicy(e.base)
+	effDown, effUp := policy.DownMbps, policy.UpMbps
 	if !policy.Enabled || policy.Quota <= 0 {
 		e.removeGlobalBlock(ctx)
 		next.PeriodKey, next.PeriodBase, next.Exhausted = "", 0, false
+		if hotspotInterface != "" && ifacePattern.MatchString(hotspotInterface) {
+			e.syncGlobalRateLimit(ctx, hotspotInterface, effDown, effUp)
+		}
 		return
 	}
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
 		return
 	}
-	key, active, err := globalPeriodKey(ctx, policy, now)
+	key, active, err := globalPeriodKey(policy, dt)
 	if err != nil {
 		logf("read global quota period: %v", err)
 		return
@@ -445,7 +479,89 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 	} else {
 		e.removeGlobalBlock(ctx)
 	}
+	if exhausted && policy.Action == "throttle" {
+		effDown = capSpeed(effDown, policy.ThrottleMbps)
+		effUp = capSpeed(effUp, policy.ThrottleMbps)
+	}
+	e.syncGlobalRateLimit(ctx, hotspotInterface, effDown, effUp)
 	next.Exhausted = exhausted
+}
+
+// globalRatePref, ortak toplam hız sınırının tc önceliğidir. Cihaz başına
+// kurallar 1000..60000 aralığında olduğundan pref 500 tüm istemcilerden önce
+// çalışır ve `continue` ile cihaz sayaçlarının işlemeye devam etmesini sağlar.
+const globalRatePref = 500
+
+func (e *Engine) syncGlobalRateLimit(ctx context.Context, iface string, downMbps, upMbps int64) {
+	if iface == "" || !ifacePattern.MatchString(iface) {
+		return
+	}
+	prefStr := strconv.Itoa(globalRatePref)
+	if downMbps <= 0 && upMbps <= 0 {
+		for _, dir := range []string{"egress", "ingress"} {
+			out, _ := e.run(ctx, "tc", "filter", "show", "dev", iface, dir, "pref", prefStr)
+			if filterOwned(out) {
+				_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, dir, "pref", prefStr)
+			}
+		}
+		e.globalRateSig = ""
+		return
+	}
+
+	desiredSig := fmt.Sprintf("%s|%d|%d", iface, downMbps, upMbps)
+	showOut, _ := e.run(ctx, "tc", "filter", "show", "dev", iface, "egress", "pref", prefStr)
+	if e.globalRateSig == desiredSig && filterOwned(showOut) {
+		return
+	}
+
+	qdisc, err := e.run(ctx, "tc", "qdisc", "show", "dev", iface)
+	if err != nil {
+		logf("read clsact qdisc for global rate limit: %v", err)
+		return
+	}
+	if !strings.Contains(qdisc, "clsact") {
+		if _, addErr := e.run(ctx, "tc", "qdisc", "add", "dev", iface, "clsact"); addErr != nil {
+			logf("create clsact qdisc for global rate limit: %v", addErr)
+			return
+		}
+	}
+
+	// Android iproute2-ss171113 bazı çekirdeklerde egress ve ingress kancalarını
+	// birlikte listelediği için güncelleme öncesi her iki yön temizlenir.
+	if filterOwned(showOut) {
+		_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, "egress", "pref", prefStr)
+		_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, "ingress", "pref", prefStr)
+	}
+
+	allOK := true
+	specs := []struct {
+		dir  string
+		rate int64
+	}{
+		{"egress", downMbps},
+		{"ingress", upMbps},
+	}
+	for _, spec := range specs {
+		if spec.rate <= 0 {
+			continue
+		}
+		_, addErr := e.run(
+			ctx, "tc", "filter", "add", "dev", iface, spec.dir,
+			"protocol", "all", "pref", prefStr, "handle", "0x5052",
+			"u32", "match", "u32", "0", "0",
+			"action", "police", "rate", strconv.FormatInt(spec.rate, 10)+"mbit",
+			"burst", "256kb", "conform-exceed", "drop/continue",
+		)
+		if addErr != nil {
+			logf("install global %s rate filter: %v", spec.dir, addErr)
+			allOK = false
+		}
+	}
+	if allOK {
+		e.globalRateSig = desiredSig
+	} else {
+		e.globalRateSig = ""
+	}
 }
 
 // globalBlockChain, ortak kota engelinin zincir adıdır.

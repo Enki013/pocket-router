@@ -19,8 +19,18 @@ func TestGlobalPolicyRoundTrip(t *testing.T) {
 	if !policy.Enabled || policy.Quota != 10737418240 || policy.Period != "monthly" || policy.Action != "block" {
 		t.Fatalf("unexpected global policy: %+v", policy)
 	}
-	if got := policy.line(); got != "1|10737418240|monthly|block||" {
+	if got := policy.line(); got != "1|10737418240|monthly|block|||0|0|1" {
 		t.Fatalf("round trip changed global policy: got %q", got)
+	}
+	extended, err := parseGlobalPolicy("1|10737418240|monthly|throttle|||50|20|2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extended.Action != "throttle" || extended.DownMbps != 50 || extended.UpMbps != 20 || extended.ThrottleMbps != 2 {
+		t.Fatalf("unexpected extended global policy: %+v", extended)
+	}
+	if got := extended.line(); got != "1|10737418240|monthly|throttle|||50|20|2" {
+		t.Fatalf("extended round trip mismatch: got %q", got)
 	}
 }
 
@@ -32,7 +42,7 @@ func TestGlobalCustomPolicyKeepsDates(t *testing.T) {
 	if policy.StartDate != "2026-12-01" || policy.EndDate != "2026-12-31" || policy.Action != "warn" {
 		t.Fatalf("custom dates were not parsed: %+v", policy)
 	}
-	if got := policy.line(); got != "1|1048576|custom|warn|2026-12-01|2026-12-31" {
+	if got := policy.line(); got != "1|1048576|custom|warn|2026-12-01|2026-12-31|0|0|1" {
 		t.Fatalf("round trip changed custom global policy: got %q", got)
 	}
 }
@@ -78,8 +88,8 @@ func TestUsageHistoryKeepsHourlyAndDailyBuckets(t *testing.T) {
 	base := t.TempDir()
 	now := time.Date(2026, 12, 18, 18, 30, 0, 0, time.Local)
 	history := loadUsageHistory(base)
-	history = addUsageDelta(history, now, 100, 50)
-	history = addUsageDelta(history, now.Add(10*time.Minute), 100, 50)
+	history = addUsageDelta(history, deviceTimeFromTime(now), 100, 50)
+	history = addUsageDelta(history, deviceTimeFromTime(now.Add(10*time.Minute)), 100, 50)
 	if err := writeUsageHistory(base, history); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +110,7 @@ func TestUsageHistoryTrimsOldBuckets(t *testing.T) {
 	now := time.Date(2026, 12, 18, 18, 0, 0, 0, time.Local)
 	history := usageHistory{}
 	for day := 0; day < 40; day++ {
-		history = addUsageDelta(history, now.AddDate(0, 0, -day), 1, 1)
+		history = addUsageDelta(history, deviceTimeFromTime(now.AddDate(0, 0, -day)), 1, 1)
 	}
 	if len(history.Daily) != 30 {
 		t.Fatalf("daily buckets = %d, want 30", len(history.Daily))
@@ -125,7 +135,7 @@ func TestGlobalPeriodKeyCoversAllPeriods(t *testing.T) {
 		{GlobalPolicy{Period: "custom", StartDate: "2027-01-01", EndDate: "2027-01-31"}, "custom:2027-01-01:2027-01-31:pending", false},
 	}
 	for _, test := range cases {
-		key, active, err := globalPeriodKey(nil, test.policy, now)
+		key, active, err := globalPeriodKey(test.policy, deviceTimeFromTime(now))
 		if err != nil {
 			t.Fatalf("%s: %v", test.policy.Period, err)
 		}
@@ -155,7 +165,7 @@ func TestGlobalQuotaBlockInstalledAndRemoved(t *testing.T) {
 	engine := newEngine(base, t.TempDir())
 	engine.netDevPath = ""
 	engine.runner = runner
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profilePath})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profilePath}, deviceTimeFromTime(time.Now()))
 
 	installed := false
 	for _, call := range runner.calls {
@@ -174,7 +184,7 @@ func TestGlobalQuotaBlockInstalledAndRemoved(t *testing.T) {
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: false, Quota: 1000, Period: "total", Action: "block"}); err != nil {
 		t.Fatal(err)
 	}
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profilePath})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profilePath}, deviceTimeFromTime(time.Now()))
 	for _, call := range runner.calls {
 		if len(call) >= 5 && call[3] == "-F" && call[4] == globalBlockChain {
 			return
@@ -209,20 +219,20 @@ func TestGlobalPeriodBasePersistsAcrossTicks(t *testing.T) {
 	engine.runner = &fakeRunner{}
 
 	// İlk tick: mevcut 5000 bayt dönem tabanı olur, kota dolmamalı.
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, ok := loadGlobalState(base)
 	if !ok || state.PeriodBase != 5000 || state.Exhausted {
 		t.Fatalf("first tick state = %+v", state)
 	}
 	// İkinci tick: taban korunmalı; 500 bayt artış kotayı doldurmaz.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "5500 0 0 0 active 0 total")
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if state, _ = loadGlobalState(base); state.PeriodBase != 5000 || state.Exhausted {
 		t.Fatalf("second tick lost the period base: %+v", state)
 	}
 	// Üçüncü tick: dönem içi kullanım 1000 bayta ulaşınca dolmalı.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "6000 0 0 0 active 0 total")
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if state, _ = loadGlobalState(base); !state.Exhausted {
 		t.Fatalf("quota should be exhausted after 1000 bytes in the period: %+v", state)
 	}
@@ -235,19 +245,19 @@ func TestUsageHistoryRecordedWhileGlobalPolicyDisabled(t *testing.T) {
 	engine.netDevPath = ""
 	engine.runner = &fakeRunner{}
 
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if history := loadUsageHistory(base); len(history.Daily) != 0 {
 		t.Fatalf("first sample must only set the baseline: %+v", history)
 	}
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "300 80 0 0 active 0 total")
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	history := loadUsageHistory(base)
 	if len(history.Daily) != 1 || history.Daily[0].Download != 200 || history.Daily[0].Upload != 30 {
 		t.Fatalf("usage history = %+v", history)
 	}
 	// Sayaç azalırsa (profil silindi) sahte artış yazılmamalı.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "10 10 0 0 active 0 total")
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if history = loadUsageHistory(base); history.Daily[0].Download != 200 || history.Daily[0].Upload != 30 {
 		t.Fatalf("counter decrease leaked into history: %+v", history)
 	}
@@ -281,7 +291,7 @@ func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 	}
 
 	// İlk tick: mevcut ap0 sayacı yalnızca referans alınır; geçmişe sıçrama yazılmaz.
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, _ := loadGlobalState(base)
 	if state.Down != 1000 || state.Up != 500 || state.PeriodBase != 1500 || state.Exhausted {
 		t.Fatalf("seed tick state = %+v", state)
@@ -289,7 +299,7 @@ func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 
 	// İkinci tick: ap0 üzerinden 800 B indirme (tx), 200 B yükleme (rx).
 	writeFakeNetDev(t, netDev, 4200, 9800)
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, _ = loadGlobalState(base)
 	if state.Down != 1800 || state.Up != 700 || state.Exhausted {
 		t.Fatalf("delta tick state = %+v", state)
@@ -300,9 +310,9 @@ func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 	}
 
 	// Hotspot kapanıp açıldığında yeni ap0 sayacı 0'dan başlar; 600 B daha gelince kota (1500 B) dolar.
-	engine.evaluateGlobalPolicy(context.Background(), "", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "", []string{profile}, deviceTimeFromTime(time.Now()))
 	writeFakeNetDev(t, netDev, 100, 500)
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, _ = loadGlobalState(base)
 	if state.Down != 2300 || state.Up != 800 || !state.Exhausted {
 		t.Fatalf("after hotspot restart state = %+v", state)
@@ -400,8 +410,8 @@ func TestGlobalBlockRemainsActiveAcrossRepeatedTicks(t *testing.T) {
 	engine.runner = ipt
 
 	// Ardışık iki tick çalıştırıldığında zincir boşalmamalı; DROP korunmalı.
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		rules := ipt.chains[ipt.key(tool, globalBlockChain)]
@@ -417,7 +427,7 @@ func TestGlobalBlockRemainsActiveAcrossRepeatedTicks(t *testing.T) {
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: false, Quota: 1000, Period: "total", Action: "block"}); err != nil {
 		t.Fatal(err)
 	}
-	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile})
+	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		if _, exists := ipt.chains[ipt.key(tool, globalBlockChain)]; exists {
 			t.Fatalf("%s chain still exists after disable", tool)
