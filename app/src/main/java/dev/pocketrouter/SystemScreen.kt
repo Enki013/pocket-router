@@ -903,14 +903,15 @@ private fun WebPasswordSection(
     configured: Boolean,
     onSave: (String) -> Boolean,
 ) {
-    var draft by remember { mutableStateOf("") }
+    val passwordState = androidx.compose.foundation.text.input.rememberTextFieldState()
     var visible by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     val expanded = !configured || editing
+    val draft = passwordState.text.toString()
     val valid = draft.length >= 6
 
     fun reset() {
-        draft = ""
+        passwordState.edit { replace(0, length, "") }
         visible = false
         editing = false
     }
@@ -962,9 +963,13 @@ private fun WebPasswordSection(
                     modifier = Modifier.padding(top = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it.take(128) },
+                    androidx.compose.material3.OutlinedSecureTextField(
+                        state = passwordState,
+                        inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                            if (length > 128) replace(128, length, "")
+                        },
+                        textObfuscationMode = if (visible) androidx.compose.foundation.text.input.TextObfuscationMode.Visible
+                        else androidx.compose.foundation.text.input.TextObfuscationMode.Hidden,
                         label = { Text(if (configured) "Yeni parola" else "Parola") },
                         supportingText = {
                             Text(
@@ -980,15 +985,12 @@ private fun WebPasswordSection(
                                 )
                             }
                         },
-                        singleLine = true,
                         shape = MaterialTheme.shapes.small,
-                        visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None
-                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
                             imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                         ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
+                        onKeyboardAction = { save() },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(

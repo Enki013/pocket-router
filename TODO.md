@@ -34,13 +34,13 @@
 ---
 
 ## Kalite, Test ve Doğrulama
-- [ ] **Android/Kotlin Unit Testleri:** `app/src/test` altında yönetici ve yardımcı sınıflar için birim testleri (`testDebugUnitTest` şu an `NO-SOURCE`).
+- [x] **Android/Kotlin Unit Testleri:** `app/src/test` altında yönetici ve yardımcı sınıflar için birim testleri (`testDebugUnitTest` şu an `NO-SOURCE`).
 - [ ] **Fiziksel Kabul Testleri:**
   - [ ] İki istemciyle indirme/yükleme hız limiti doğrulaması (offload açık/kapalı karşılaştırmalı).
   - [ ] Kontrollü IPv4 aktarımı ile sayaç, kota eşiği ve `Hızı düşür` / `Engelle` doğrulaması.
   - [ ] Hotspot kapat/aç ve telefon yeniden başlatma sonrası kural kalıcılığı.
   - [ ] Magisk ve APatch üzerinde evrensel Core modül testi.
-  - [ ] `SystemScreen.kt` içindeki deprecated `VisualTransformation` / `PasswordVisualTransformation` kullanımını `BasicSecureTextField` / `SecureTextField` ile güncelleme.
+  - [x] `SystemScreen.kt` içindeki deprecated `VisualTransformation` / `PasswordVisualTransformation` kullanımını `BasicSecureTextField` / `SecureTextField` ile güncelleme.
 
 ---
 

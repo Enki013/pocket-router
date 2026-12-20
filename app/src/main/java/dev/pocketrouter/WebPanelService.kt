@@ -45,7 +45,7 @@ class WebPanelService : Service() {
                 return START_STICKY
             }
             ACTION_RESTART -> {
-                val requestedIface = intent?.getStringExtra(EXTRA_HOTSPOT_IFACE)
+                val requestedIface = intent.getStringExtra(EXTRA_HOTSPOT_IFACE)
                 startServer(requestedIface, forceRestart = true)
                 return START_STICKY
             }

@@ -1,0 +1,153 @@
+package dev.pocketrouter
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NetworkPolicyManagerTest {
+
+    @Test
+    fun testIpAndCidrValidators() {
+        assertTrue(NetworkPolicyManager.isValidDnsIpv4("1.1.1.1"))
+        assertTrue(NetworkPolicyManager.isValidDnsIpv4("8.8.4.4"))
+        assertFalse(NetworkPolicyManager.isValidDnsIpv4("0.0.0.0"))
+        assertFalse(NetworkPolicyManager.isValidDnsIpv4("127.0.0.1"))
+        assertFalse(NetworkPolicyManager.isValidDnsIpv4("224.0.0.1"))
+        assertFalse(NetworkPolicyManager.isValidDnsIpv4("999.1.1.1"))
+
+        assertTrue(NetworkPolicyManager.isValidIpv4Cidr("10.0.0.0/8"))
+        assertFalse(NetworkPolicyManager.isValidIpv4Cidr("10.0.0.0/0"))
+        assertFalse(NetworkPolicyManager.isValidIpv4Cidr("10.0.0.0/33"))
+
+        assertTrue(NetworkPolicyManager.isValidIpv6("2001:db8::1"))
+        assertTrue(NetworkPolicyManager.isValidIpv6("fe80::1"))
+        assertFalse(NetworkPolicyManager.isValidIpv6("::"))
+        assertFalse(NetworkPolicyManager.isValidIpv6("1.1.1.1"))
+
+        assertTrue(NetworkPolicyManager.isValidIpv6Cidr("2001:db8:42::/48"))
+        assertFalse(NetworkPolicyManager.isValidIpv6Cidr("::/0"))
+        assertFalse(NetworkPolicyManager.isValidIpv6Cidr("2001:db8::/129"))
+
+        assertTrue(NetworkPolicyManager.isValidIpCidr("192.168.10.0/24"))
+        assertTrue(NetworkPolicyManager.isValidIpCidr("2001:db8::/32"))
+
+        assertTrue(NetworkPolicyManager.isValidTargetIp("10.65.176.20"))
+        assertTrue(NetworkPolicyManager.isValidTargetIp("2001:db8::20"))
+        assertFalse(NetworkPolicyManager.isValidTargetIp("fe80::1"))
+        assertFalse(NetworkPolicyManager.isValidTargetIp("127.0.0.1"))
+
+        assertTrue(NetworkPolicyManager.isValidFirewallDest("198.51.100.42"))
+        assertTrue(NetworkPolicyManager.isValidFirewallDest("198.51.100.0/24"))
+        assertTrue(NetworkPolicyManager.isValidFirewallDest("2001:db8:42::/48"))
+        assertFalse(NetworkPolicyManager.isValidFirewallDest("0.0.0.0"))
+        assertFalse(NetworkPolicyManager.isValidFirewallDest("::/0"))
+    }
+
+    @Test
+    fun testPortDomainAndGroupValidators() {
+        assertTrue(NetworkPolicyManager.isValidFirewallPortSpec("443"))
+        assertTrue(NetworkPolicyManager.isValidFirewallPortSpec("8000:8080"))
+        assertFalse(NetworkPolicyManager.isValidFirewallPortSpec("9000:8000"))
+        assertFalse(NetworkPolicyManager.isValidFirewallPortSpec("0"))
+        assertFalse(NetworkPolicyManager.isValidFirewallPortSpec("70000"))
+
+        assertEquals(listOf(22, 445, 3389), NetworkPolicyManager.parsePorts("3389, 22 445, 22"))
+        assertNull(NetworkPolicyManager.parsePorts("99999"))
+        assertEquals(emptyList<Int>(), NetworkPolicyManager.parsePorts("   "))
+
+        assertTrue(NetworkPolicyManager.isValidDomain("router.lan"))
+        assertTrue(NetworkPolicyManager.isValidDomain("*.doubleclick.net"))
+        assertFalse(NetworkPolicyManager.isValidDomain("-bad.com"))
+        assertEquals(listOf("ads.example.com", "tracker.io"), NetworkPolicyManager.parseDomainList("tracker.io\n*.ads.example.com; -bad.com; not_valid!"))
+
+        assertTrue(NetworkPolicyManager.isValidGroupId("cocuklar"))
+        assertTrue(NetworkPolicyManager.isValidGroupId("iot_2-home"))
+        assertFalse(NetworkPolicyManager.isValidGroupId("bad id!"))
+    }
+
+    @Test
+    fun testFullNetworkStateRoundTripAndCrossGroupDedup() {
+        val original = NetworkPolicyManager.NetworkState(
+            dns = NetworkPolicyManager.DnsPolicy(
+                enabled = true,
+                server = "1.1.1.1",
+                enforce = true,
+                clients = listOf(
+                    NetworkPolicyManager.DnsClientOverride("aa:bb:cc:dd:ee:01", NetworkPolicyManager.DnsClientMode.CUSTOM, "1.1.1.3"),
+                ),
+                filter = NetworkPolicyManager.DnsFilterPolicy(
+                    enabled = true,
+                    upstreamMode = NetworkPolicyManager.DnsUpstreamMode.DOH,
+                    upstreamUrl = "https://cloudflare-dns.com/dns-query",
+                    categories = listOf("ads", "malware"),
+                    customBlock = listOf("bad.example"),
+                    customAllow = listOf("good.example"),
+                    localRecords = listOf(NetworkPolicyManager.LocalDnsRecord("nas.lan", "10.65.176.50")),
+                    autoRouterLan = true,
+                ),
+            ),
+            firewall = NetworkPolicyManager.FirewallPolicy(
+                clientIsolation = true,
+                blockRouterAccess = true,
+                blockIpv6 = false,
+                allowWebPanel = true,
+                webPanelPort = 8080,
+                blockedPorts = listOf(22, 445),
+                allowlistMode = false,
+                allowlistClients = listOf("aa:bb:cc:dd:ee:02"),
+                synFloodProtection = true,
+                synRatePerSec = 30,
+                synBurst = 60,
+                rules = listOf(
+                    NetworkPolicyManager.FirewallRule(true, "v4", "aa:bb:cc:dd:ee:01", NetworkPolicyManager.FirewallAction.DROP, NetworkPolicyManager.FirewallProtocol.TCP, "198.51.100.42", "443"),
+                    NetworkPolicyManager.FirewallRule(true, "v6", "", NetworkPolicyManager.FirewallAction.DROP, NetworkPolicyManager.FirewallProtocol.ICMPV6, "2001:db8:42::/48", ""),
+                ),
+            ),
+            qos = NetworkPolicyManager.QosPolicy(
+                enabled = true,
+                profile = NetworkPolicyManager.QosProfile.GAMING,
+                fairQueue = true,
+                shaperMode = NetworkPolicyManager.ShaperMode.HTB,
+                totalDownMbps = 50,
+                totalUpMbps = 20,
+                minGuaranteePct = 35,
+                clients = listOf(NetworkPolicyManager.QosClientOverride("aa:bb:cc:dd:ee:01", NetworkPolicyManager.QosPriority.HIGH)),
+            ),
+            vpn = NetworkPolicyManager.VpnPolicy(enabled = true, interfaceName = "tun0", mode = NetworkPolicyManager.VpnMode.SELECTED, killSwitch = true),
+            wan = NetworkPolicyManager.WanPolicy(mode = NetworkPolicyManager.WanMode.WIFI, failoverEnabled = true, backupMode = NetworkPolicyManager.WanMode.CELLULAR, watchdogHost = "1.1.1.1", checkIntervalSec = 10, failThreshold = 2),
+            portForwards = listOf(
+                NetworkPolicyManager.PortForwardRule(true, "web4", NetworkPolicyManager.PortForwardProtocol.TCP, 8443, "10.65.176.20", "", 443),
+                NetworkPolicyManager.PortForwardRule(true, "web6", NetworkPolicyManager.PortForwardProtocol.TCP, 9443, "2001:db8::20", "", 443),
+            ),
+            staticRoutes = listOf(
+                NetworkPolicyManager.StaticRouteRule(true, "r4", "192.168.10.0/24", "10.65.176.2", "ap0"),
+                NetworkPolicyManager.StaticRouteRule(true, "r6", "2001:db8:99::/48", "10.0.0.1", "ap0"),
+            ),
+            alerts = NetworkPolicyManager.AlertPolicy(enabled = true, webhookUrl = "https://example.com/hook"),
+            groups = listOf(
+                NetworkPolicyManager.DeviceGroup("kids", "Çocuklar", listOf("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"), 5, 2, ClientSchedule(true, "block", "22:00", "07:00", "1234567", 1), NetworkPolicyManager.DnsClientMode.CUSTOM, "1.1.1.3", NetworkPolicyManager.QosPriority.LOW),
+                NetworkPolicyManager.DeviceGroup("guest", "Misafirler", listOf("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:03"), 10, 5),
+            ),
+        )
+
+        val reparsed = NetworkPolicyManager.parseConfig(original.toConfigJson())
+        assertEquals(NetworkPolicyManager.DnsUpstreamMode.DOH, reparsed.dns.filter.upstreamMode)
+        assertEquals(1, reparsed.dns.filter.localRecords.size)
+        assertTrue(reparsed.firewall.synFloodProtection)
+        assertEquals(30, reparsed.firewall.synRatePerSec)
+        assertEquals(2, reparsed.firewall.rules.size)
+        assertEquals(NetworkPolicyManager.FirewallProtocol.ICMPV6, reparsed.firewall.rules[1].protocol)
+        assertEquals(NetworkPolicyManager.ShaperMode.HTB, reparsed.qos.shaperMode)
+        assertEquals(50L, reparsed.qos.totalDownMbps)
+        assertEquals(35, reparsed.qos.minGuaranteePct)
+        assertEquals(2, reparsed.portForwards.size)
+        assertEquals("2001:db8::20", reparsed.portForwards[1].targetIp)
+        // Mixed IPv6 destination with IPv4 gateway must drop the mismatched gateway.
+        assertEquals("", reparsed.staticRoutes[1].gateway)
+        // Cross-group MAC deduplication: aa:bb:cc:dd:ee:01 stays in "kids".
+        assertEquals("kids", reparsed.groupForMac("aa:bb:cc:dd:ee:01")?.id)
+        assertEquals(listOf("aa:bb:cc:dd:ee:03"), reparsed.groups[1].members)
+    }
+}
