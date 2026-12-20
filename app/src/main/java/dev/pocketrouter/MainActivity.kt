@@ -1499,9 +1499,9 @@ private fun DevicesScreen(
             )
         } else {
             val onlineClientCount = hotspotClients.count { it.isPresenceKnown && it.isOnline }
-            val verifiedClientsAvailable = onlineClientCount > 0
+            val offlineClientCount = hotspotClients.count { !it.isPresenceKnown || !it.isOnline }
             val refreshState = rememberPullToRefreshState()
-            val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+            val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
             Column(
                 Modifier
                     .fillMaxSize()
@@ -1509,10 +1509,10 @@ private fun DevicesScreen(
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
             ) {
                 MediumFlexibleTopAppBar(
-                    title = { Text("Bağlı cihazlar") },
+                    title = { Text("Cihazlar") },
                     subtitle = {
                         Text(
-                            if (scanDone && verifiedClientsAvailable) "$onlineClientCount aktif hotspot istemcisi"
+                            if (scanDone) "$onlineClientCount cihaz bağlı · $offlineClientCount çevrimdışı"
                             else "Android hotspot istemcileri",
                         )
                     },
@@ -1527,6 +1527,7 @@ private fun DevicesScreen(
                     isRefreshing = isRefreshing,
                     onRefresh = onRefreshDevices,
                     state = refreshState,
+                    enabled = scrollBehavior.state.collapsedFraction == 0f,
                     modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
                     indicator = {
                         PullToRefreshDefaults.LoadingIndicator(
@@ -1553,10 +1554,11 @@ private fun DevicesScreen(
                                 )
                             }
                         } else {
-                            itemsIndexed(hotspotClients, key = { _, it -> "${it.address}-${it.mac}" }) { index, client ->
+                            val onlineClients = hotspotClients.filter { it.isPresenceKnown && it.isOnline }
+                            val offlineClients = hotspotClients.filter { !it.isPresenceKnown || !it.isOnline }
+                            val clientItem: @Composable (HotspotClient, Int, Int) -> Unit = { client, index, count ->
                                 val mac = client.mac.lowercase()
                                 val clientPolicy = policyStates[mac]
-                                val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
                                 val clientQuota = clientPolicy?.takeIf { it.quotaBytes > 0L }
                                 val clientRate = liveClientRates[mac]
                                 val isManuallyBlocked = clientPolicy?.blocked == true
@@ -1564,8 +1566,6 @@ private fun DevicesScreen(
                                 val isScheduleBlocked = clientPolicy?.activeReason == "schedule_block"
                                 val isQuotaThrottled = clientPolicy?.activeReason == "quota_throttle"
                                 val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle"
-                                val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
-                                ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
                                 val isAlertState = isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true
                                 val statusLabel = when {
                                     !client.isPresenceKnown -> "Durum bilinmiyor"
@@ -1618,7 +1618,7 @@ private fun DevicesScreen(
                                 SegmentedListItem(
                                     onClick = { onOpenClient(client) },
                                     enabled = !isApplyingRateLimit,
-                                    shapes = ListItemDefaults.segmentedShapes(index = index, count = hotspotClients.size),
+                                    shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
                                     colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                                     leadingContent = {
                                         Surface(shape = CircleShape, color = avatarContainerColor) {
@@ -1630,34 +1630,8 @@ private fun DevicesScreen(
                                             )
                                         }
                                     },
-                                    overlineContent = {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Surface(Modifier.size(8.dp), shape = CircleShape, color = statusColor) {}
-                                            Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
-                                            if (clientRate != null) {
-                                                val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
-                                                Text(
-                                                    "· ↓ ${formatSpeed(clientRate.downloadBytesPerSec)} ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
-                                                    style = MaterialTheme.typography.labelMediumEmphasized,
-                                                    color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                    },
                                     supportingContent = {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                if (client.displayName != null) "${client.address} · ${client.mac}" else "${client.mac} · Ad bildirilmiyor",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
                                             if (client.isPresenceKnown && !client.isOnline) {
                                                 Text(
                                                     "Son görülme: ${client.lastSeenAtMillis?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "bilinmiyor"}",
@@ -1665,13 +1639,42 @@ private fun DevicesScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
-                                            Text(
-                                                accessSummary,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (statusLabel != "Bağlı") {
+                                                    Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                                                }
+                                            }
+                                            if (client.isPresenceKnown && client.isOnline) {
+                                                Text(
+                                                    "${client.address} · ${client.mac}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (clientRate != null) {
+                                                    val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
+                                                    Text(
+                                                        "↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                                        color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || isScheduleThrottled || clientQuota?.exhausted == true) {
+                                                Text(
+                                                    accessSummary,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                             if (clientPolicy != null && clientPolicy.applyStatus != "applied") {
                                                 val applyLabel = when (clientPolicy.applyStatus) {
                                                     "syncing" -> "Kurallar uygulanıyor"
@@ -1695,13 +1698,6 @@ private fun DevicesScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            InternetAccessSwitch(
-                                                allowed = !isManuallyBlocked && !isTimedBlocked,
-                                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                                onAllowedChange = { allowed ->
-                                                    onToggleBlock(client, !allowed, clientPreference)
-                                                },
-                                            )
                                             Icon(
                                                 Icons.Outlined.ChevronRight,
                                                 contentDescription = "Cihaz ayrıntılarını aç",
@@ -1719,11 +1715,51 @@ private fun DevicesScreen(
                                     )
                                 }
                             }
+
+                            if (onlineClients.isNotEmpty()) {
+                                item(key = "online_devices_header") {
+                                    DeviceSectionHeader(
+                                        title = "Bağlı cihazlar",
+                                        count = "${onlineClients.size} aktif",
+                                    )
+                                }
+                                itemsIndexed(onlineClients, key = { _, it -> "online-${it.address}-${it.mac}" }) { index, client ->
+                                    clientItem(client, index, onlineClients.size)
+                                }
+                            }
+
+                            if (offlineClients.isNotEmpty()) {
+                                item(key = "offline_devices_header") {
+                                    DeviceSectionHeader(
+                                        title = "Son görülen cihazlar",
+                                        count = "${offlineClients.size} cihaz",
+                                    )
+                                }
+                                itemsIndexed(offlineClients, key = { _, it -> "offline-${it.address}-${it.mac}" }) { index, client ->
+                                    clientItem(client, index, offlineClients.size)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DeviceSectionHeader(title: String, count: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
+        Spacer(Modifier.weight(1f))
+        Text(
+            count,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
