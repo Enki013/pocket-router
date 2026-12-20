@@ -177,6 +177,14 @@ class WebPanelServer(
                     writeJson(out, 200, buildStateJson(forceScan = false))
                 }
 
+                request.method == "GET" && request.path == "/api/conntrack" -> {
+                    handleConntrackList(out, request.query)
+                }
+
+                request.method == "POST" && request.path == "/api/conntrack/kill" -> {
+                    handleConntrackKill(out, request.body)
+                }
+
                 request.method == "GET" && request.path == "/api/usage.csv" -> {
                     handleUsageCsv(out)
                 }
@@ -1207,6 +1215,61 @@ class WebPanelServer(
         writeToolResult(out, res)
     }
 
+    private suspend fun handleConntrackList(out: OutputStream, query: String) {
+        val mac = query.split('&')
+            .firstOrNull { it.startsWith("mac=") }
+            ?.substringAfter("mac=")
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf(String::isNotEmpty)
+        val snap = ConntrackManager.fetch(clientMac = mac)
+        val names = loadSavedDeviceNames(context)
+        val entriesJson = JSONArray().apply {
+            snap.entries.forEach { entry ->
+                val obj = entry.toJson()
+                val label = names[entry.clientMac]
+                if (!label.isNullOrBlank()) obj.put("clientName", label)
+                put(obj)
+            }
+        }
+        writeJson(
+            out,
+            if (snap.ok) 200 else 500,
+            JSONObject()
+                .put("ok", snap.ok)
+                .put("accountingEnabled", snap.accountingEnabled)
+                .put("hotspotInterface", snap.hotspotInterface)
+                .put("totalCount", snap.totalCount)
+                .put("entries", entriesJson)
+                .apply { snap.error?.let { put("error", it) } },
+        )
+    }
+
+    private suspend fun handleConntrackKill(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val proto = json.optString("protocol", "").trim().lowercase()
+        val srcIp = json.optString("srcIp", "").trim()
+        val srcPort = json.optInt("srcPort", -1)
+        val dstIp = json.optString("dstIp", "").trim()
+        val dstPort = json.optInt("dstPort", -1)
+        if (proto !in listOf("tcp", "udp", "icmp") || srcIp.isBlank() || dstIp.isBlank() || srcPort !in 0..65535 || dstPort !in 0..65535) {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz bağlantı bilgisi."))
+            return
+        }
+        val res = ConntrackManager.kill(proto, srcIp, srcPort, dstIp, dstPort)
+        AuditLogManager.record(context, "Web", "Bağlantı kesme", "${proto.uppercase()} $srcIp:$srcPort → $dstIp:$dstPort · ${res.message}", res.success)
+        if (res.success) onStateMutated()
+        writeJson(
+            out,
+            if (res.success) 200 else 400,
+            JSONObject().put("ok", res.success).put("message", res.message),
+        )
+    }
+
     private suspend fun handleUnknownBlock(out: OutputStream, body: String) {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
             writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
@@ -1650,7 +1713,25 @@ label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-siz
 <div class="wrap" id="app"><div class="card">Yükleniyor…</div></div>
 <div class="toast" id="toast"></div>
 <script>
-const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false};
+const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null};
+async function loadConntrack(mac){
+  S.ctBusy=true;
+  if(mac!==undefined)S.ctMac=mac;
+  const q=S.ctMac?'?mac='+encodeURIComponent(S.ctMac):'';
+  try{S.ctData=await api('/api/conntrack'+q);}catch(e){S.ctData={ok:false,entries:[],error:e.message};toast(e.message,true);}finally{S.ctBusy=false;render();}
+}
+async function loadModalConntrack(mac){
+  S.ctModalMac=mac;
+  try{S.ctModalData=await api('/api/conntrack?mac='+encodeURIComponent(mac));}catch(e){S.ctModalData={ok:false,entries:[],error:e.message};toast(e.message,true);}
+  render();
+}
+async function killConntrack(proto,srcIp,srcPort,dstIp,dstPort,modalMac){
+  try{
+    const r=await api('/api/conntrack/kill',{protocol:proto,srcIp,srcPort,dstIp,dstPort});
+    toast(r.message||'Bağlantı sonlandırıldı');
+    if(modalMac)await loadModalConntrack(modalMac);else await loadConntrack();
+  }catch(e){toast(e.message,true);}
+}
 function speedLabel(){return S.speedUnit==='mbs'?'MB/s':'Mbit/s'}
 function fromMbps(m){const n=+m||0;if(n<=0)return'0';if(S.speedUnit==='mbs')return(n/8).toFixed(2).replace(/\.?0+$/,'');return String(Math.round(n))}
 function toMbps(v,minV){const s=String(v??'').trim().replace(',','.');if(!s)return 0;const n=parseFloat(s);if(!isFinite(n)||n<0)return minV||0;if(S.speedUnit==='mbs'){if(n===0)return minV||0;return Math.min(1000,Math.max(minV||1,Math.round(n*8)))}return Math.min(1000,Math.max(minV||0,Math.round(n)))}
@@ -2350,6 +2431,37 @@ function render(){
       ${'$'}{S.toolRes?`<div class="stat"><div class="row between sm"><strong>${'$'}{esc(S.toolRes.title)}</strong><span class="mut">${'$'}{S.toolRes.durationMs||0} ms</span></div><div class="sm" style="color:${'$'}{S.toolRes.ok?'var(--ok-fg)':'var(--err-fg)'}">${'$'}{esc(S.toolRes.message||'')}</div>${'$'}{S.toolRes.output?`<pre style="white-space:pre-wrap;font-size:12px;margin:4px 0 0;overflow-x:auto">${'$'}{esc(S.toolRes.output)}</pre>`:''}</div>`:''}
     </div>
 
+    <div class="card">
+      <div class="row between">
+        <div><h2>Canlı Bağlantılar (Conntrack)</h2><div class="mut">Aktif IPv4 oturumları, bayt sayaçları ve oturum kesme</div></div>
+        <button class="tonal sm-btn" onclick="loadConntrack()" ${'$'}{S.ctBusy?'disabled':''}>${'$'}{S.ctBusy?'Yükleniyor…':'Bağlantıları Yükle'}</button>
+      </div>
+      <div class="row">
+        <input id="ct_q" value="${'$'}{esc(S.ctQuery||'')}" placeholder="IP, port veya cihaz ara" class="grow" oninput="S.ctQuery=this.value">
+        <select id="ct_p" style="width:100px" onchange="S.ctProto=this.value;render()">
+          <option value="all" ${'$'}{S.ctProto==='all'?'selected':''}>Tümü</option>
+          <option value="tcp" ${'$'}{S.ctProto==='tcp'?'selected':''}>TCP</option>
+          <option value="udp" ${'$'}{S.ctProto==='udp'?'selected':''}>UDP</option>
+        </select>
+        <select id="ct_m" class="grow" onchange="loadConntrack(this.value)">
+          <option value="" ${'$'}{!S.ctMac?'selected':''}>Tüm cihazlar</option>
+          ${'$'}{clients.map(c=>`<option value="${'$'}{esc(c.mac)}" ${'$'}{S.ctMac===c.mac?'selected':''}>${'$'}{esc(c.displayName)}</option>`).join('')}
+        </select>
+      </div>
+      ${'$'}{(()=>{
+        if(!S.ctData)return `<div class="mut sm">Güncel akışları görmek için "Bağlantıları Yükle"ye tıkla.</div>`;
+        if(!S.ctData.ok)return `<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(S.ctData.error||'Okunamadı')}</div>`;
+        const q=(S.ctQuery||'').trim().toLowerCase();
+        const rows=(S.ctData.entries||[]).filter(e=>(S.ctProto==='all'||e.protocol===S.ctProto)&&(!q||e.dstIp.includes(q)||e.srcIp.includes(q)||String(e.dstPort).includes(q)||(e.service||'').toLowerCase().includes(q)||(e.clientName||'').toLowerCase().includes(q))).slice(0,50);
+        if(!rows.length)return `<div class="mut sm">Filtreye uyan aktif bağlantı yok (toplam ${'$'}{S.ctData.totalCount||0}).</div>`;
+        return `<div class="mut sm">${'$'}{rows.length} / ${'$'}{S.ctData.totalCount||rows.length} aktif akış</div>`+rows.map(e=>`
+        <div class="row between sm" style="gap:8px">
+          <div class="grow"><strong>${'$'}{esc(e.dstIp)}:${'$'}{e.dstPort}${'$'}{e.service?' · '+esc(e.service):''}</strong><div class="mut sm">${'$'}{esc(e.clientName||e.srcIp)} (${'$'}{esc(e.srcIp)}:${'$'}{e.srcPort}) · ${'$'}{esc(e.protocol.toUpperCase())} ${'$'}{esc(e.state)}${'$'}{(e.txBytes+e.rxBytes)>0?' · ↓ '+fmtB(e.rxBytes)+' ↑ '+fmtB(e.txBytes):' · TTL '+e.ttlSeconds+'s'}</div></div>
+          <button class="danger sm-btn" onclick="killConntrack('${'$'}{esc(e.protocol)}','${'$'}{esc(e.srcIp)}',${'$'}{e.srcPort},'${'$'}{esc(e.dstIp)}',${'$'}{e.dstPort},'')">Kes</button>
+        </div>`).join('');
+      })()}
+    </div>
+
     ${'$'}{ttl&&ttl.capabilities?`
     <div class="card">
       <div class="row between">
@@ -2481,6 +2593,20 @@ function render(){
               <input id="m_name" value="${'$'}{esc(mc.customName||mc.name||'')}" placeholder="Cihaz adı" class="grow">
               <button class="tonal" onclick="act('/api/client/name',{mac:'${'$'}{esc(mc.mac)}',name:g('m_name').value},'Ad kaydedildi')">Adı Kaydet</button>
             </div>
+          </div>
+
+          <div class="modal-sec">
+            <div class="row between">
+              <div class="modal-sec-title">Aktif Bağlantılar</div>
+              <button class="tonal sm-btn" onclick="loadModalConntrack('${'$'}{esc(mc.mac)}')">Yenile</button>
+            </div>
+            ${'$'}{(()=>{
+              if(S.ctModalMac!==mc.mac||!S.ctModalData)return `<div class="mut sm">Bu cihazın akışlarını görmek için "Yenile"ye tıkla.</div>`;
+              if(!S.ctModalData.ok)return `<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(S.ctModalData.error||'Okunamadı')}</div>`;
+              const list=(S.ctModalData.entries||[]).slice(0,12);
+              if(!list.length)return `<div class="mut sm">Aktif IPv4 bağlantısı yok.</div>`;
+              return list.map(e=>`<div class="row between sm"><span><strong>${'$'}{esc(e.dstIp)}:${'$'}{e.dstPort}</strong> · ${'$'}{esc(e.protocol.toUpperCase())} ${'$'}{esc(e.state)}${'$'}{(e.txBytes+e.rxBytes)>0?' · ↓ '+fmtB(e.rxBytes)+' ↑ '+fmtB(e.txBytes):''}</span><button class="danger sm-btn" onclick="killConntrack('${'$'}{esc(e.protocol)}','${'$'}{esc(e.srcIp)}',${'$'}{e.srcPort},'${'$'}{esc(e.dstIp)}',${'$'}{e.dstPort},'${'$'}{esc(mc.mac)}')">Kes</button></div>`).join('');
+            })()}
           </div>
 
           <div class="modal-sec">

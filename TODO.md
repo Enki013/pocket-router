@@ -11,7 +11,7 @@
 - [x] **Hız Sınırı Birim Seçici:** Hız sınırı formlarında `Mbps` ↔ `MB/s` dönüşümü ve görünümü.
 
 ## Faz 2 — Görünürlük ve Yerel DNS / İçerik Kontrolü
-- [ ] **Canlı Bağlantı İzleyici (`conntrack`):** Hangi cihazın hangi hedef IP:porta bağlı olduğunu, protokolünü ve aktarımını canlı listeleme; tek tıkla oturum sonlandırma.
+- [x] **Canlı Bağlantı İzleyici (`conntrack`):** Hangi cihazın hangi hedef IP:porta bağlı olduğunu, protokolünü ve aktarımını canlı listeleme; tek tıkla oturum sonlandırma.
 - [ ] **Yerel DNS Sunucusu & Domain / Reklam Engelleme:** AdGuard/Pi-hole benzeri domain listesi engelleme (reklam, izleyici, ebeveyn/sosyal medya kategorileri), özel yerel DNS kayıtları (`*.lan`), DoH/DoT upstream ve DNS sorgu günlüğü.
 
 ## Faz 3 — Seyahat Router'ı Güvenilirliği ve Toplu Yönetim

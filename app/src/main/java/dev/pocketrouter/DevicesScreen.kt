@@ -75,11 +75,14 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -127,6 +130,8 @@ internal fun DevicesScreen(
     speedUnit: SpeedUnit,
     onChangeSpeedUnit: (SpeedUnit) -> Unit,
     onWakeClient: (HotspotClient) -> Unit,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
     onSaveDeviceName: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -178,6 +183,8 @@ internal fun DevicesScreen(
                 speedUnit = speedUnit,
                 onChangeSpeedUnit = onChangeSpeedUnit,
                 onWakeClient = onWakeClient,
+                onLogAction = onLogAction,
+                onFeedback = onFeedback,
                 onSaveDeviceName = onSaveDeviceName,
                 onBack = onCloseClient,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -487,6 +494,86 @@ private fun DeviceListItem(
 }
 
 @Composable
+private fun ClientLiveConnectionsCard(
+    clientMac: String,
+    clientLabel: String,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var snapshot by remember(clientMac) { mutableStateOf<ConntrackManager.ConntrackSnapshot?>(null) }
+    var isLoading by remember(clientMac) { mutableStateOf(false) }
+
+    suspend fun loadFlows() {
+        isLoading = true
+        snapshot = ConntrackManager.fetch(clientMac = clientMac)
+        isLoading = false
+    }
+
+    LaunchedEffect(clientMac) { loadFlows() }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Aktif bağlantılar", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
+                TextButton(onClick = { scope.launch { loadFlows() } }, enabled = !isLoading) {
+                    Text(if (isLoading) "…" else "Yenile")
+                }
+            }
+            val snap = snapshot
+            when {
+                snap == null -> Text("Yükleniyor…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                !snap.ok -> Text(snap.error ?: "Okunamadı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                snap.entries.isEmpty() -> Text("Bu cihaza ait aktif IPv4 akışı yok.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> snap.entries.take(12).forEach { entry ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${entry.protocol.uppercase()} · ${entry.state}" +
+                                    if (entry.totalBytes > 0L) " · ↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val res = ConntrackManager.kill(entry)
+                                    onFeedback(res.message, !res.success)
+                                    onLogAction(
+                                        "Bağlantı kesme",
+                                        "${entry.protocol.uppercase()} $clientLabel → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
+                                        res.success,
+                                    )
+                                    loadFlows()
+                                }
+                            },
+                        ) {
+                            Text("Kes", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun DeviceSectionHeader(title: String, count: String) {
     Row(
         Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
@@ -531,6 +618,8 @@ private fun ClientSettingsScreen(
     speedUnit: SpeedUnit,
     onChangeSpeedUnit: (SpeedUnit) -> Unit,
     onWakeClient: (HotspotClient) -> Unit,
+    onLogAction: (String, String, Boolean) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
     onSaveDeviceName: (String, String?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -753,6 +842,13 @@ private fun ClientSettingsScreen(
                 ) {
                     Text("Uyandır (Wake-on-LAN)")
                 }
+
+                ClientLiveConnectionsCard(
+                    clientMac = mac,
+                    clientLabel = client.displayName ?: client.address,
+                    onLogAction = onLogAction,
+                    onFeedback = onFeedback,
+                )
 
                 val isManuallyBlocked = clientPolicy?.blocked == true
                 val isTimedBlocked = clientPolicy?.isTimedBlocked == true

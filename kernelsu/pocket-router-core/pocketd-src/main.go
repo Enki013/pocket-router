@@ -27,13 +27,15 @@ func main() {
 	defer stop()
 
 	engine := newEngine(*base, *module)
+	ensureConntrackAccounting()
+	apiToken := readOrCreateAPIToken(*base)
 	listener, err := net.Listen("tcp", "127.0.0.1:47800")
 	if err != nil {
 		logf("listen on 127.0.0.1:47800: %v", err)
 		os.Exit(1)
 	}
 	server := &http.Server{
-		Handler:           newHealthHandler(),
+		Handler:           newAPIHandler(engine, apiToken),
 		ReadHeaderTimeout: 3 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}

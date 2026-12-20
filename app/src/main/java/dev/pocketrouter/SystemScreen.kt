@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
@@ -128,19 +129,19 @@ internal fun SystemScreen(
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
 ) {
-    var selectedDiagnosticsOpen by remember { mutableStateOf(false) }
+    var subScreen by remember { mutableStateOf(SystemSubScreen.MAIN) }
     val motionScheme = MaterialTheme.motionScheme
 
-    BackHandler(enabled = selectedDiagnosticsOpen) { selectedDiagnosticsOpen = false }
+    BackHandler(enabled = subScreen != SystemSubScreen.MAIN) { subScreen = SystemSubScreen.MAIN }
 
     AnimatedContent(
-        targetState = selectedDiagnosticsOpen,
+        targetState = subScreen,
         modifier = modifier.fillMaxSize(),
         contentKey = { it },
         transitionSpec = {
             val spatialSpec = motionScheme.defaultSpatialSpec<IntOffset>()
             val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
-            val isForward = targetState
+            val isForward = targetState != SystemSubScreen.MAIN
             val enterSlide = slideInHorizontally(animationSpec = spatialSpec) { fullWidth ->
                 if (isForward) fullWidth / 2 else -fullWidth / 4
             }
@@ -150,10 +151,10 @@ internal fun SystemScreen(
             (enterSlide + fadeIn(animationSpec = effectsSpec)) togetherWith
                     (exitSlide + fadeOut(animationSpec = effectsSpec)) using null
         },
-        label = "system_diagnostics_transition",
-    ) { isOpen ->
-        if (isOpen) {
-            SystemDiagnosticsScreen(
+        label = "system_subscreen_transition",
+    ) { current ->
+        when (current) {
+            SystemSubScreen.DIAGNOSTICS -> SystemDiagnosticsScreen(
                 result = result,
                 isScanning = isScanning,
                 ttlState = ttlState,
@@ -163,11 +164,18 @@ internal fun SystemScreen(
                 onRefreshLogs = onRefreshLogs,
                 onClearAuditLog = onClearAuditLog,
                 onScan = onScan,
-                onBack = { selectedDiagnosticsOpen = false },
+                onBack = { subScreen = SystemSubScreen.MAIN },
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
-        } else {
-            SystemMainContent(
+            SystemSubScreen.CONNECTIONS -> LiveConnectionsScreen(
+                clients = result?.hotspotClients.orEmpty(),
+                deviceNames = deviceNames,
+                onLogAction = onLogAction,
+                onFeedback = onFeedback,
+                onBack = { subScreen = SystemSubScreen.MAIN },
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            )
+            SystemSubScreen.MAIN -> SystemMainContent(
                 ttlState = ttlState,
                 isApplyingTtl = isApplyingTtl,
                 webPanelStatus = webPanelStatus,
@@ -208,12 +216,15 @@ internal fun SystemScreen(
                 hotspotInterfaceName = result?.hotspotInterfaceName,
                 onLogAction = onLogAction,
                 onFeedback = onFeedback,
-                onOpenDiagnostics = { selectedDiagnosticsOpen = true },
+                onOpenConnections = { subScreen = SystemSubScreen.CONNECTIONS },
+                onOpenDiagnostics = { subScreen = SystemSubScreen.DIAGNOSTICS },
                 scrollState = scrollState,
             )
         }
     }
 }
+
+private enum class SystemSubScreen { MAIN, DIAGNOSTICS, CONNECTIONS }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -226,6 +237,7 @@ private fun SystemMainContent(
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onCopyWebUrl: (String) -> Unit,
     onApplyTtl: (Boolean, Int, Boolean, Int) -> Unit,
+    onOpenConnections: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     hiddenClientsBlocked: Boolean,
     onToggleHiddenClientsBlock: (Boolean) -> Unit,
@@ -707,6 +719,29 @@ private fun SystemMainContent(
             }
         }
         Spacer(Modifier.height(18.dp))
+
+        Card(
+            onClick = onOpenConnections,
+            shape = MaterialTheme.shapes.largeIncreased,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(Icons.Outlined.Hub, null, Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Canlı bağlantılar (Conntrack)", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text("Aktif IPv4 oturumları, bayt sayaçları ve tek tıkla kesme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
 
         Card(
             onClick = onOpenDiagnostics,

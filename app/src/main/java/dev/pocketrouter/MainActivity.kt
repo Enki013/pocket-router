@@ -938,6 +938,8 @@ private fun PocketRouterApp() {
                         logAction("Wake-on-LAN", "${client.displayName ?: client.mac} · ${res.summary}", res.ok)
                     }
                 },
+                onLogAction = ::logAction,
+                onFeedback = ::showFeedback,
                 onSaveDeviceName = { mac, name ->
                     val cleanedName = name?.trim()?.takeIf(String::isNotEmpty)?.take(40)
                     deviceNames = deviceNames.toMutableMap().apply {

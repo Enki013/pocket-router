@@ -1,0 +1,521 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	conntrackProcPath = "/proc/net/nf_conntrack"
+	conntrackAcctPath = "/proc/sys/net/netfilter/nf_conntrack_acct"
+	apiTokenFileName  = "api.token"
+	maxConntrackItems = 250
+
+	// Linux netfilter / ctnetlink constants
+	netlinkNetfilter   = 12
+	nlmsgTypeError     = 0x2
+	nlmsgFlagRequest   = 0x1
+	nlmsgFlagAck       = 0x4
+	nfnlSubsysCT       = 0x1
+	ipctnlMsgCTDelete  = 0x2
+	ctaTupleOrig       = 1
+	ctaTupleIP         = 1
+	ctaTupleProto      = 2
+	ctaIPV4Src         = 1
+	ctaIPV4Dst         = 2
+	ctaProtoNum        = 1
+	ctaProtoSrcPort    = 2
+	ctaProtoDstPort    = 3
+	nlaNestedFlag      = 0x8000
+	nlmsgHeaderLen     = 16
+	nfgenmsgHeaderLen  = 4
+	nlaHeaderLen       = 4
+	afInet             = 2
+	protoICMP          = 1
+	protoTCP           = 6
+	protoUDP           = 17
+)
+
+var errConntrackNotFound = errors.New("connection entry not found")
+
+// ConntrackEntry, hotspot istemcilerine ait tekil bir aktif IPv4 oturum kaydıdır.
+type ConntrackEntry struct {
+	Protocol   string `json:"protocol"`
+	State      string `json:"state"`
+	SrcIP      string `json:"srcIp"`
+	SrcPort    int    `json:"srcPort"`
+	DstIP      string `json:"dstIp"`
+	DstPort    int    `json:"dstPort"`
+	TxBytes    int64  `json:"txBytes"`
+	RxBytes    int64  `json:"rxBytes"`
+	TxPackets  int64  `json:"txPackets"`
+	RxPackets  int64  `json:"rxPackets"`
+	TTLSeconds int    `json:"ttlSeconds"`
+	ClientMAC  string `json:"clientMac,omitempty"`
+	Assured    bool   `json:"assured"`
+}
+
+// ConntrackResponse, /api/conntrack JSON yanıtıdır.
+type ConntrackResponse struct {
+	OK                bool             `json:"ok"`
+	AccountingEnabled bool             `json:"accountingEnabled"`
+	HotspotInterface  string           `json:"hotspotInterface,omitempty"`
+	TotalCount        int              `json:"totalCount"`
+	Entries           []ConntrackEntry `json:"entries"`
+	Error             string           `json:"error,omitempty"`
+}
+
+type killConntrackRequest struct {
+	Protocol string `json:"protocol"`
+	SrcIP    string `json:"srcIp"`
+	SrcPort  int    `json:"srcPort"`
+	DstIP    string `json:"dstIp"`
+	DstPort  int    `json:"dstPort"`
+}
+
+// ensureConntrackAccounting, akış başına bayt/paket sayaçlarını etkinleştirmek
+// için /proc/sys/net/netfilter/nf_conntrack_acct düğümünü "1" yapmayı dener.
+func ensureConntrackAccounting() bool {
+	raw, err := os.ReadFile(conntrackAcctPath)
+	if err == nil && strings.TrimSpace(string(raw)) == "1" {
+		return true
+	}
+	if err := os.WriteFile(conntrackAcctPath, []byte("1\n"), 0644); err != nil {
+		logf("enable nf_conntrack_acct: %v", err)
+		return false
+	}
+	raw, err = os.ReadFile(conntrackAcctPath)
+	return err == nil && strings.TrimSpace(string(raw)) == "1"
+}
+
+func isConntrackAccountingEnabled() bool {
+	raw, err := os.ReadFile(conntrackAcctPath)
+	return err == nil && strings.TrimSpace(string(raw)) == "1"
+}
+
+// readOrCreateAPIToken, yalnızca root'un okuyabildiği yerel API anahtarını yükler
+// veya oluşturup atomic olarak diske yazar (0600).
+func readOrCreateAPIToken(base string) string {
+	path := filepath.Join(base, apiTokenFileName)
+	if raw, err := os.ReadFile(path); err == nil {
+		token := strings.TrimSpace(string(raw))
+		if len(token) >= 32 {
+			_ = os.Chmod(path, 0600)
+			return token
+		}
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		logf("generate api token: %v", err)
+		return ""
+	}
+	token := hex.EncodeToString(buf)
+	if err := atomicWrite(path, token+"\n", 0600); err != nil {
+		logf("write api token: %v", err)
+		return ""
+	}
+	return token
+}
+
+func validAPIToken(expected, got string) bool {
+	if expected == "" || got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
+}
+
+// parseConntrackProc, Android /proc/net/nf_conntrack satırlarını ayrıştırır ve
+// yalnızca hotspot alt ağındaki istemcilerin başlattığı IPv4 akışlarını döndürür.
+func parseConntrackProc(
+	raw string,
+	hotspotNet *net.IPNet,
+	ipToMAC map[string]string,
+	filterMAC string,
+	filterIP string,
+) ([]ConntrackEntry, int) {
+	filterMAC = strings.ToLower(strings.TrimSpace(filterMAC))
+	filterIP = strings.TrimSpace(filterIP)
+
+	var entries []ConntrackEntry
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "ipv4") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
+		}
+		proto := strings.ToLower(fields[2])
+		if proto != "tcp" && proto != "udp" && proto != "icmp" {
+			continue
+		}
+		ttl, _ := strconv.Atoi(fields[4])
+		idx := 5
+		state := ""
+		if proto == "tcp" && !strings.Contains(fields[idx], "=") && !strings.HasPrefix(fields[idx], "[") {
+			state = fields[idx]
+			idx++
+		}
+
+		// İlk (orijinal) ve ikinci (yanıt) tuple alanlarını sırayla oku.
+		seenSrc := 0
+		var origSrc, origDst string
+		var origSport, origDport int
+		var txPackets, txBytes, rxPackets, rxBytes int64
+		assured := false
+		unreplied := false
+
+		for i := idx; i < len(fields); i++ {
+			tok := fields[i]
+			switch tok {
+			case "[ASSURED]":
+				assured = true
+				continue
+			case "[UNREPLIED]":
+				unreplied = true
+				continue
+			}
+			k, v, ok := strings.Cut(tok, "=")
+			if !ok {
+				continue
+			}
+			switch k {
+			case "src":
+				seenSrc++
+				if seenSrc == 1 {
+					origSrc = v
+				}
+			case "dst":
+				if seenSrc == 1 && origDst == "" {
+					origDst = v
+				}
+			case "sport":
+				if seenSrc == 1 && origSport == 0 {
+					origSport, _ = strconv.Atoi(v)
+				}
+			case "dport":
+				if seenSrc == 1 && origDport == 0 {
+					origDport, _ = strconv.Atoi(v)
+				}
+			case "packets":
+				val, _ := strconv.ParseInt(v, 10, 64)
+				if seenSrc == 1 {
+					txPackets = val
+				} else if seenSrc >= 2 {
+					rxPackets = val
+				}
+			case "bytes":
+				val, _ := strconv.ParseInt(v, 10, 64)
+				if seenSrc == 1 {
+					txBytes = val
+				} else if seenSrc >= 2 {
+					rxBytes = val
+				}
+			}
+		}
+
+		if origSrc == "" || origDst == "" {
+			continue
+		}
+		srcIP := net.ParseIP(origSrc)
+		if srcIP == nil || srcIP.To4() == nil || srcIP.IsLoopback() {
+			continue
+		}
+		mac := strings.ToLower(ipToMAC[origSrc])
+		inHotspot := hotspotNet != nil && hotspotNet.Contains(srcIP)
+		if !inHotspot && mac == "" {
+			continue
+		}
+		if filterMAC != "" && mac != filterMAC {
+			continue
+		}
+		if filterIP != "" && origSrc != filterIP {
+			continue
+		}
+		if state == "" {
+			switch {
+			case assured:
+				state = "ASSURED"
+			case unreplied:
+				state = "UNREPLIED"
+			default:
+				state = "ACTIVE"
+			}
+		}
+		entries = append(entries, ConntrackEntry{
+			Protocol:   proto,
+			State:      state,
+			SrcIP:      origSrc,
+			SrcPort:    origSport,
+			DstIP:      origDst,
+			DstPort:    origDport,
+			TxBytes:    txBytes,
+			RxBytes:    rxBytes,
+			TxPackets:  txPackets,
+			RxPackets:  rxPackets,
+			TTLSeconds: ttl,
+			ClientMAC:  mac,
+			Assured:    assured,
+		})
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		aRank := conntrackStateRank(a)
+		bRank := conntrackStateRank(b)
+		if aRank != bRank {
+			return aRank > bRank
+		}
+		aBytes := a.TxBytes + a.RxBytes
+		bBytes := b.TxBytes + b.RxBytes
+		if aBytes != bBytes {
+			return aBytes > bBytes
+		}
+		if a.TTLSeconds != b.TTLSeconds {
+			return a.TTLSeconds > b.TTLSeconds
+		}
+		if a.DstIP != b.DstIP {
+			return a.DstIP < b.DstIP
+		}
+		return a.DstPort < b.DstPort
+	})
+
+	total := len(entries)
+	if len(entries) > maxConntrackItems {
+		entries = entries[:maxConntrackItems]
+	}
+	if entries == nil {
+		entries = []ConntrackEntry{}
+	}
+	return entries, total
+}
+
+func conntrackStateRank(e ConntrackEntry) int {
+	switch {
+	case e.State == "ESTABLISHED":
+		return 3
+	case e.Assured:
+		return 2
+	case e.State == "SYN_SENT" || e.State == "SYN_RECV":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) ConntrackResponse {
+	acct := isConntrackAccountingEnabled()
+	iface := e.discoverHotspotInterface(ctx)
+	var hotspotNet *net.IPNet
+	ipToMAC := map[string]string{}
+
+	if iface != "" {
+		if cidr := e.discoverHotspotCIDR(ctx, iface); cidr != "" {
+			if _, parsedNet, err := net.ParseCIDR(cidr); err == nil {
+				hotspotNet = parsedNet
+			}
+		}
+		for mac, ip := range e.discoverClientIPs(ctx, iface) {
+			if ip != "" && mac != "" {
+				ipToMAC[ip] = strings.ToLower(mac)
+			}
+		}
+	}
+	for _, lease := range e.discoverDHCPLeases(ctx) {
+		if lease.IPv4 != "" && lease.MAC != "" {
+			if _, exists := ipToMAC[lease.IPv4]; !exists {
+				ipToMAC[lease.IPv4] = strings.ToLower(lease.MAC)
+			}
+		}
+	}
+
+	raw, err := os.ReadFile(conntrackProcPath)
+	if err != nil {
+		return ConntrackResponse{
+			OK:                false,
+			AccountingEnabled: acct,
+			HotspotInterface:  iface,
+			Entries:           []ConntrackEntry{},
+			Error:             "conntrack tablosu okunamadı: " + err.Error(),
+		}
+	}
+	entries, total := parseConntrackProc(string(raw), hotspotNet, ipToMAC, filterMAC, filterIP)
+	return ConntrackResponse{
+		OK:                true,
+		AccountingEnabled: acct,
+		HotspotInterface:  iface,
+		TotalCount:        total,
+		Entries:           entries,
+	}
+}
+
+func nlaAlign(n int) int {
+	return (n + 3) &^ 3
+}
+
+func appendNLA(dst []byte, attrType uint16, payload []byte) []byte {
+	nlaLen := nlaHeaderLen + len(payload)
+	padded := nlaAlign(nlaLen)
+	start := len(dst)
+	dst = append(dst, make([]byte, padded)...)
+	binary.LittleEndian.PutUint16(dst[start:start+2], uint16(nlaLen))
+	binary.LittleEndian.PutUint16(dst[start+2:start+4], attrType)
+	copy(dst[start+4:start+nlaLen], payload)
+	return dst
+}
+
+// buildConntrackDeleteMsg, Linux ctnetlink (NFNL_SUBSYS_CTNETLINK / IPCTNL_MSG_CT_DELETE)
+// silme paketini oluşturur.
+func buildConntrackDeleteMsg(proto uint8, srcIP, dstIP net.IP, srcPort, dstPort uint16) ([]byte, error) {
+	v4Src := srcIP.To4()
+	v4Dst := dstIP.To4()
+	if v4Src == nil || v4Dst == nil {
+		return nil, fmt.Errorf("invalid IPv4 address")
+	}
+
+	var ipAttrs []byte
+	ipAttrs = appendNLA(ipAttrs, ctaIPV4Src, v4Src)
+	ipAttrs = appendNLA(ipAttrs, ctaIPV4Dst, v4Dst)
+
+	var protoAttrs []byte
+	protoAttrs = appendNLA(protoAttrs, ctaProtoNum, []byte{proto})
+	if proto == protoTCP || proto == protoUDP {
+		var sp, dp [2]byte
+		binary.BigEndian.PutUint16(sp[:], srcPort)
+		binary.BigEndian.PutUint16(dp[:], dstPort)
+		protoAttrs = appendNLA(protoAttrs, ctaProtoSrcPort, sp[:])
+		protoAttrs = appendNLA(protoAttrs, ctaProtoDstPort, dp[:])
+	}
+
+	var tupleAttrs []byte
+	tupleAttrs = appendNLA(tupleAttrs, ctaTupleIP|nlaNestedFlag, ipAttrs)
+	tupleAttrs = appendNLA(tupleAttrs, ctaTupleProto|nlaNestedFlag, protoAttrs)
+
+	body := make([]byte, nfgenmsgHeaderLen)
+	body[0] = afInet // nfgen_family = AF_INET
+	body[1] = 0      // version = NFNETLINK_V0
+	binary.BigEndian.PutUint16(body[2:4], 0)
+	body = appendNLA(body, ctaTupleOrig|nlaNestedFlag, tupleAttrs)
+
+	msg := make([]byte, nlmsgHeaderLen+len(body))
+	binary.LittleEndian.PutUint32(msg[0:4], uint32(len(msg)))
+	binary.LittleEndian.PutUint16(msg[4:6], (nfnlSubsysCT<<8)|ipctnlMsgCTDelete)
+	binary.LittleEndian.PutUint16(msg[6:8], nlmsgFlagRequest|nlmsgFlagAck)
+	binary.LittleEndian.PutUint32(msg[8:12], 1)
+	binary.LittleEndian.PutUint32(msg[12:16], 0)
+	copy(msg[nlmsgHeaderLen:], body)
+	return msg, nil
+}
+
+func parseProtoNumber(raw string) (uint8, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "tcp":
+		return protoTCP, nil
+	case "udp":
+		return protoUDP, nil
+	case "icmp":
+		return protoICMP, nil
+	default:
+		return 0, fmt.Errorf("unsupported protocol %q", raw)
+	}
+}
+
+func newAPIHandler(engine *Engine, apiToken string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+
+	requireAuth := func(w http.ResponseWriter, r *http.Request) bool {
+		if !validAPIToken(apiToken, r.Header.Get("X-Pocket-Token")) {
+			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return false
+		}
+		return true
+	}
+
+	mux.HandleFunc("/api/conntrack", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		resp := engine.listConntrack(r.Context(), r.URL.Query().Get("mac"), r.URL.Query().Get("ip"))
+		code := http.StatusOK
+		if !resp.OK {
+			code = http.StatusInternalServerError
+		}
+		writeAPIJSON(w, code, resp)
+	})
+
+	mux.HandleFunc("/api/conntrack/kill", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var req killConntrackRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+			return
+		}
+		protoNum, err := parseProtoNumber(req.Protocol)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		srcIP := net.ParseIP(strings.TrimSpace(req.SrcIP))
+		dstIP := net.ParseIP(strings.TrimSpace(req.DstIP))
+		if srcIP == nil || srcIP.To4() == nil || dstIP == nil || dstIP.To4() == nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid IPv4 address"})
+			return
+		}
+		if req.SrcPort < 0 || req.SrcPort > 65535 || req.DstPort < 0 || req.DstPort > 65535 {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid port"})
+			return
+		}
+		if err := killConntrackEntry(protoNum, srcIP, dstIP, uint16(req.SrcPort), uint16(req.DstPort)); err != nil {
+			if errors.Is(err, errConntrackNotFound) {
+				writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "notFound": true, "message": "Bağlantı zaten kapandı."})
+				return
+			}
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Bağlantı sonlandırıldı."})
+	})
+
+	return mux
+}
+
+func writeAPIJSON(w http.ResponseWriter, code int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(payload)
+}
