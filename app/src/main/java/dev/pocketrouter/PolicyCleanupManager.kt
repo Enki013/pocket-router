@@ -93,6 +93,7 @@ object PolicyCleanupManager {
 
         for TOOL in iptables ip6tables; do
           command -v "${'$'}TOOL" >/dev/null 2>&1 || continue
+          cleanup_chain "${'$'}TOOL" nat PR_DHCP PREROUTING
           cleanup_chain "${'$'}TOOL" nat PR_DNS PREROUTING
           cleanup_chain "${'$'}TOOL" filter PR_DNS_GUARD FORWARD
           cleanup_chain "${'$'}TOOL" filter PR_LAN_FWD FORWARD

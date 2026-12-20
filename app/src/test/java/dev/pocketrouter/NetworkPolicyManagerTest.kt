@@ -130,9 +130,31 @@ class NetworkPolicyManagerTest {
                 NetworkPolicyManager.DeviceGroup("kids", "Çocuklar", listOf("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"), 5, 2, ClientSchedule(true, "block", "22:00", "07:00", "1234567", 1), NetworkPolicyManager.DnsClientMode.CUSTOM, "1.1.1.3", NetworkPolicyManager.QosPriority.LOW),
                 NetworkPolicyManager.DeviceGroup("guest", "Misafirler", listOf("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:03"), 10, 5),
             ),
+            dhcp = NetworkPolicyManager.DhcpPolicy(
+                enabled = true,
+                mode = NetworkPolicyManager.DhcpMode.FULL,
+                customSubnet = "192.168.50.1/24",
+                poolStart = "192.168.50.100",
+                poolEnd = "192.168.50.200",
+                leaseSeconds = 7200,
+                dnsServer = "1.1.1.1",
+                reservations = listOf(
+                    NetworkPolicyManager.DhcpReservation("aa:bb:cc:dd:ee:01", "192.168.50.10", "nas"),
+                ),
+            ),
         )
 
+        assertTrue(NetworkPolicyManager.isValidHostIpv4Cidr("192.168.50.1/24"))
+        assertFalse(NetworkPolicyManager.isValidHostIpv4Cidr("192.168.50.0/24"))
+        assertFalse(NetworkPolicyManager.isValidHostIpv4Cidr("192.168.50.255/24"))
+
         val reparsed = NetworkPolicyManager.parseConfig(original.toConfigJson())
+        assertTrue(reparsed.dhcp.enabled)
+        assertEquals(NetworkPolicyManager.DhcpMode.FULL, reparsed.dhcp.mode)
+        assertEquals("192.168.50.1/24", reparsed.dhcp.customSubnet)
+        assertEquals(7200, reparsed.dhcp.leaseSeconds)
+        assertEquals(1, reparsed.dhcp.reservations.size)
+        assertEquals("192.168.50.10", reparsed.dhcp.reservations[0].ipv4)
         assertEquals(NetworkPolicyManager.DnsUpstreamMode.DOH, reparsed.dns.filter.upstreamMode)
         assertEquals(1, reparsed.dns.filter.localRecords.size)
         assertTrue(reparsed.firewall.synFloodProtection)

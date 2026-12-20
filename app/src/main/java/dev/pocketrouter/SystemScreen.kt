@@ -112,6 +112,7 @@ internal fun SystemScreen(
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
+    onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -211,6 +212,7 @@ internal fun SystemScreen(
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
                 onSaveAlertPolicy = onSaveAlertPolicy,
                 onSaveGroups = onSaveGroups,
+                onSaveDhcp = onSaveDhcp,
                 onSavePortForwards = onSavePortForwards,
                 onSaveStaticRoutes = onSaveStaticRoutes,
                 onTestDns = onTestDns,
@@ -271,6 +273,7 @@ private fun SystemMainContent(
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
+    onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
     onSavePortForwards: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
     onSaveStaticRoutes: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
     onTestDns: (String) -> Unit,
@@ -763,6 +766,15 @@ private fun SystemMainContent(
             networkState = networkState,
             isApplying = isApplyingNetwork,
             onSave = onSaveStaticRoutes,
+        )
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("DHCP rezervasyonu ve özel havuz")
+        DhcpPolicySection(
+            networkState = networkState,
+            clients = hotspotClients,
+            deviceNames = deviceNames,
+            isApplying = isApplyingNetwork,
+            onSave = onSaveDhcp,
         )
         Spacer(Modifier.height(18.dp))
         SectionLabel("Aktif DHCP kiraları")

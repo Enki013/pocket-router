@@ -1162,6 +1162,201 @@ internal fun StaticRoutesSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DhcpPolicySection(
+    networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient>,
+    deviceNames: Map<String, String>,
+    isApplying: Boolean,
+    onSave: (NetworkPolicyManager.DhcpPolicy) -> Unit,
+) {
+    val cur = networkState?.dhcp ?: NetworkPolicyManager.DhcpPolicy()
+    val status = networkState?.status
+    var enabled by remember(cur.enabled) { mutableStateOf(cur.enabled) }
+    var mode by remember(cur.mode) { mutableStateOf(cur.mode) }
+    var customSubnet by remember(cur.customSubnet) { mutableStateOf(cur.customSubnet) }
+    var poolStart by remember(cur.poolStart) { mutableStateOf(cur.poolStart) }
+    var poolEnd by remember(cur.poolEnd) { mutableStateOf(cur.poolEnd) }
+    var leaseText by remember(cur.leaseSeconds) { mutableStateOf(cur.leaseSeconds.toString()) }
+    var dnsServer by remember(cur.dnsServer) { mutableStateOf(cur.dnsServer) }
+    var reservations by remember(cur.reservations) { mutableStateOf(cur.reservations) }
+
+    var showAdd by remember { mutableStateOf(false) }
+    var resMac by remember { mutableStateOf("") }
+    var resIp by remember { mutableStateOf("") }
+    var resHost by remember { mutableStateOf("") }
+    val subnetValid = customSubnet.isBlank() || NetworkPolicyManager.isValidHostIpv4Cidr(customSubnet)
+    val startValid = poolStart.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolStart)
+    val endValid = poolEnd.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolEnd)
+    val dnsValid = dnsServer.isBlank() || NetworkPolicyManager.isValidDnsIpv4(dnsServer)
+    val leaseVal = leaseText.toIntOrNull()?.takeIf { it in 300..86400 }
+    val resValid = resMac.trim().matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")) &&
+        NetworkPolicyManager.isValidDnsIpv4(resIp)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("DHCP rezervasyonu & özel havuz", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        "Android network_stack'e dokunmadan PR_DHCP yönlendirmesiyle sabit IP rezervasyonu veya özel alt ağ/havuz sunar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+            }
+            if (status != null) {
+                val summary = buildString {
+                    append(if (status.dhcpServerActive) "DHCPd aktif" else "DHCPd pasif")
+                    status.dhcpGateway?.let { append(" · GW $it") }
+                    status.dhcpSubnet?.let { append(" ($it)") }
+                    if (!status.dhcpPoolRange.isNullOrBlank()) append(" · Havuz ${status.dhcpPoolRange}")
+                    if (status.dhcpReservationsCount > 0) append(" · ${status.dhcpReservationsCount} rez.")
+                }
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.dhcpServerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.DhcpMode.entries,
+                selected = mode,
+                label = { it.label },
+                enabled = { !isApplying },
+                onSelect = { mode = it },
+            )
+            ExpressiveExpandable(visible = mode == NetworkPolicyManager.DhcpMode.FULL, verticalSpacing = 0.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customSubnet,
+                        onValueChange = { customSubnet = it.trim().take(18) },
+                        label = { Text("Özel alt ağ (opsiyonel, ör. 192.168.50.1/24)") },
+                        singleLine = true,
+                        isError = !subnetValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = poolStart,
+                            onValueChange = { poolStart = it.trim().take(15) },
+                            label = { Text("Havuz başlangıç") },
+                            singleLine = true,
+                            isError = !startValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = poolEnd,
+                            onValueChange = { poolEnd = it.trim().take(15) },
+                            label = { Text("Havuz bitiş") },
+                            singleLine = true,
+                            isError = !endValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = leaseText,
+                            onValueChange = { leaseText = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Kira süresi (sn)") },
+                            singleLine = true,
+                            isError = leaseVal == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = dnsServer,
+                            onValueChange = { dnsServer = it.trim().take(15) },
+                            label = { Text("Dağıtılacak DNS") },
+                            singleLine = true,
+                            isError = !dnsValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sabit IP rezervasyonları (${reservations.size})", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showAdd = !showAdd }) { Text(if (showAdd) "Gizle" else "+ Rezervasyon") }
+            }
+            reservations.forEachIndexed { idx, r ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.hostname.ifBlank { r.mac }, style = MaterialTheme.typography.bodyMediumEmphasized)
+                        Text("${r.mac} → ${r.ipv4}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(
+                        onClick = { reservations = reservations.toMutableList().also { it.removeAt(idx) } },
+                        enabled = !isApplying,
+                    ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (clients.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            clients.distinctBy { it.mac.lowercase() }.take(8).forEach { c ->
+                                val m = c.mac.lowercase()
+                                FilterChip(
+                                    selected = resMac.equals(m, ignoreCase = true),
+                                    onClick = {
+                                        resMac = m
+                                        if (resIp.isBlank()) resIp = c.address
+                                        if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
+                                    },
+                                    label = { Text(deviceNames[m] ?: c.address) },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = resMac, onValueChange = { resMac = it.trim().take(17) }, label = { Text("MAC adresi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = resIp, onValueChange = { resIp = it.trim().take(15) }, label = { Text("Sabit IPv4") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = resHost, onValueChange = { resHost = it.trim().take(32) }, label = { Text("Cihaz adı") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val m = resMac.lowercase().trim()
+                            reservations = reservations.filterNot { it.mac.equals(m, true) || it.ipv4 == resIp.trim() } +
+                                NetworkPolicyManager.DhcpReservation(m, resIp.trim(), resHost.trim())
+                            resMac = ""; resIp = ""; resHost = ""; showAdd = false
+                        },
+                        enabled = !isApplying && resValid,
+                        modifier = Modifier.fillMaxWidth(),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Listeye ekle (aşağıdan kaydet)") }
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    onSave(
+                        cur.copy(
+                            enabled = enabled,
+                            mode = mode,
+                            customSubnet = customSubnet.trim(),
+                            poolStart = poolStart.trim(),
+                            poolEnd = poolEnd.trim(),
+                            leaseSeconds = leaseVal ?: 3600,
+                            dnsServer = dnsServer.trim(),
+                            reservations = reservations,
+                        ),
+                    )
+                },
+                enabled = !isApplying && subnetValid && startValid && endValid && dnsValid && leaseVal != null,
+                modifier = Modifier.fillMaxWidth(),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text(if (isApplying) "Kaydediliyor…" else "DHCP ayarlarını kaydet") }
+        }
+    }
+}
+
 @Composable
 internal fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) {
     Card(

@@ -251,6 +251,10 @@ class WebPanelServer(
                     handleGroups(out, request.body)
                 }
 
+                request.method == "POST" && request.path == "/api/network/dhcp" -> {
+                    handleDhcp(out, request.body)
+                }
+
                 request.method == "POST" && request.path == "/api/dns/test" -> {
                     handleDnsTest(out, request.body)
                 }
@@ -649,6 +653,7 @@ class WebPanelServer(
                 .put("staticRoutes", JSONArray().apply { net.staticRoutes.forEach { put(it.toJson()) } })
                 .put("alerts", net.alerts.toJson())
                 .put("groups", JSONArray().apply { net.groups.forEach { put(it.toJson()) } })
+                .put("dhcp", net.dhcp.toJson())
                 .put(
                     "status",
                     JSONObject()
@@ -692,6 +697,13 @@ class WebPanelServer(
                         .put("portForwardsApplied", net.status.portForwardsApplied)
                         .put("staticRoutesApplied", net.status.staticRoutesApplied)
                         .put("dhcpLeases", JSONArray().apply { net.status.dhcpLeases.forEach { put(it.toJson()) } })
+                        .put("dhcpServerActive", net.status.dhcpServerActive)
+                        .put("dhcpMode", net.status.dhcpMode ?: JSONObject.NULL)
+                        .put("dhcpSubnet", net.status.dhcpSubnet ?: JSONObject.NULL)
+                        .put("dhcpGateway", net.status.dhcpGateway ?: JSONObject.NULL)
+                        .put("dhcpPoolRange", net.status.dhcpPoolRange ?: JSONObject.NULL)
+                        .put("dhcpReservationsCount", net.status.dhcpReservationsCount)
+                        .put("dhcpManagedLeasesCount", net.status.dhcpManagedLeasesCount)
                         .put("lastError", net.status.lastError ?: JSONObject.NULL)
                         .put("lastSyncAtMillis", net.status.lastSyncAtMillis),
                 )
@@ -1246,7 +1258,7 @@ class WebPanelServer(
         } else {
             current.alerts
         }
-        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes, alerts, current.groups)
+        val result = NetworkPolicyManager.save(dns, firewall, qos, vpn, wan, current.portForwards, current.staticRoutes, alerts, current.groups, current.dhcp)
         AuditLogManager.record(context, "Web", "Ağ politikası", result.message, result.success)
         if (result.success) onStateMutated()
         writeJson(
@@ -1642,6 +1654,23 @@ class WebPanelServer(
         val groups = NetworkPolicyManager.parseGroups(json.optJSONArray("groups"))
         val result = NetworkPolicyManager.saveGroups(groups)
         AuditLogManager.record(context, "Web", "Cihaz grupları", "${groups.size} grup · ${result.message}", result.success)
+        if (result.success) onStateMutated()
+        writeJson(
+            out,
+            if (result.success) 200 else 400,
+            JSONObject().put("ok", result.success).put("message", result.message),
+        )
+    }
+
+    private suspend fun handleDhcp(out: OutputStream, body: String) {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            writeJson(out, 400, JSONObject().put("ok", false).put("error", "Geçersiz istek."))
+            return
+        }
+        val dhcpObj = json.optJSONObject("dhcp") ?: json
+        val dhcp = NetworkPolicyManager.parseDhcpPolicy(dhcpObj)
+        val result = NetworkPolicyManager.saveDhcp(dhcp)
+        AuditLogManager.record(context, "Web", "DHCP ayarları", "${dhcp.reservations.size} rez. · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -2341,6 +2370,36 @@ function removePortForward(idx){
   const list=[...(S.data?.network?.portForwards||[])].filter((_,i)=>i!==idx);
   act('/api/network/port-forwards',{rules:list},'Kural silindi');
 }
+function saveDhcp(){
+  const cur=S.data?.network?.dhcp||{};
+  act('/api/network/dhcp',{
+    dhcp:{
+      enabled:g('dh_en').checked,
+      mode:g('dh_mode').value,
+      customSubnet:g('dh_sub').value.trim(),
+      poolStart:g('dh_ps').value.trim(),
+      poolEnd:g('dh_pe').value.trim(),
+      leaseSeconds:+g('dh_ls').value||3600,
+      dnsServer:g('dh_dns').value.trim(),
+      reservations:cur.reservations||[]
+    }
+  },'DHCP ayarları kaydedildi');
+}
+function addDhcpRes(){
+  const cur=S.data?.network?.dhcp||{enabled:false,mode:'reservations',reservations:[]};
+  const mac=(g('dh_rmac').value||'').trim().toLowerCase();
+  const ipv4=(g('dh_rip').value||'').trim();
+  const hostname=(g('dh_rhost').value||'').trim();
+  if(!mac||!ipv4){toast('MAC ve sabit IPv4 gerekli',true);return}
+  const list=[...(cur.reservations||[])].filter(r=>r.mac!==mac&&r.ipv4!==ipv4);
+  list.push({mac,ipv4,hostname});
+  act('/api/network/dhcp',{dhcp:{...cur,reservations:list}},'DHCP rezervasyonu eklendi');
+}
+function removeDhcpRes(idx){
+  const cur=S.data?.network?.dhcp||{};
+  const list=[...(cur.reservations||[])].filter((_,i)=>i!==idx);
+  act('/api/network/dhcp',{dhcp:{...cur,reservations:list}},'Rezervasyon silindi');
+}
 function addStaticRoute(){
   const list=[...(S.data?.network?.staticRoutes||[])];
   const destination=g('sr_dest').value.trim();
@@ -2944,7 +3003,42 @@ function render(){
 
     <div class="card">
       <div class="row between">
-        <div><h2>Aktif DHCP Kiraları</h2><div class="mut">Android network_stack tarafından dağıtılan güncel kiralar (salt okunur)</div></div>
+        <div><h2>DHCP Sunucusu &amp; Rezervasyonlar</h2><div class="mut">MAC → Sabit IP rezervasyonu ve özel alt ağ / havuz (PR_DHCP)</div></div>
+        <span class="pill ${'$'}{ns.dhcpServerActive?'ok':''}">${'$'}{ns.dhcpServerActive?'Aktif':'Pasif'}</span>
+      </div>
+      <label class="chk"><input id="dh_en" type="checkbox" ${'$'}{net.dhcp&&net.dhcp.enabled?'checked':''}> Yerel DHCP sunucusunu etkinleştir</label>
+      <div class="row">
+        <select id="dh_mode" class="grow">
+          <option value="reservations" ${'$'}{!net.dhcp||net.dhcp.mode!=='full'?'selected':''}>Yalnızca rezervasyonlar</option>
+          <option value="full" ${'$'}{net.dhcp&&net.dhcp.mode==='full'?'selected':''}>Tam havuz &amp; özel alt ağ</option>
+        </select>
+        <input id="dh_ls" type="number" min="300" max="86400" value="${'$'}{(net.dhcp&&net.dhcp.leaseSeconds)||3600}" placeholder="Kira (sn)" style="width:120px">
+      </div>
+      <div class="grid">
+        <input id="dh_sub" value="${'$'}{esc((net.dhcp&&net.dhcp.customSubnet)||'')}" placeholder="Özel alt ağ (örn: 192.168.50.1/24)">
+        <input id="dh_ps" value="${'$'}{esc((net.dhcp&&net.dhcp.poolStart)||'')}" placeholder="Havuz başlangıç">
+        <input id="dh_pe" value="${'$'}{esc((net.dhcp&&net.dhcp.poolEnd)||'')}" placeholder="Havuz bitiş">
+        <input id="dh_dns" value="${'$'}{esc((net.dhcp&&net.dhcp.dnsServer)||'')}" placeholder="Dağıtılacak DNS IPv4">
+      </div>
+      <div class="row"><button class="tonal" onclick="saveDhcp()">DHCP Ayarlarını Kaydet</button></div>
+      <div class="divider"></div>
+      <div class="mut sm"><strong>Rezervasyonlar (${'$'}{((net.dhcp&&net.dhcp.reservations)||[]).length})</strong></div>
+      ${'$'}{((net.dhcp&&net.dhcp.reservations)||[]).map((r,i)=>`
+      <div class="row between sm">
+        <span><strong>${'$'}{esc(r.hostname||r.mac)}</strong> · ${'$'}{esc(r.mac)} → ${'$'}{esc(r.ipv4)}</span>
+        <button class="danger sm-btn" onclick="removeDhcpRes(${'$'}{i})">Sil</button>
+      </div>`).join('')||`<div class="mut sm">Henüz sabit IP rezervasyonu yok.</div>`}
+      <div class="grid">
+        <input id="dh_rmac" placeholder="MAC (aa:bb:cc:dd:ee:ff)">
+        <input id="dh_rip" placeholder="Sabit IPv4">
+        <input id="dh_rhost" placeholder="Cihaz adı (opsiyonel)">
+      </div>
+      <div class="row"><button class="tonal" onclick="addDhcpRes()">Rezervasyon Ekle</button></div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div><h2>Aktif DHCP Kiraları</h2><div class="mut">Android network_stack ve pocketd tarafından dağıtılan güncel kiralar</div></div>
         <span class="pill">${'$'}{(ns.dhcpLeases||[]).length} kira</span>
       </div>
       ${'$'}{(ns.dhcpLeases||[]).map(l=>`

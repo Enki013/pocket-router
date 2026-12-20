@@ -24,6 +24,7 @@ object NetworkPolicyManager {
     private const val MAX_FIREWALL_RULES = 64
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
+    private const val MAX_DHCP_RESERVATIONS = 64
     const val DEFAULT_SYN_RATE = 25
     const val DEFAULT_SYN_BURST = 50
     private val macPattern = Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
@@ -489,6 +490,55 @@ object NetworkPolicyManager {
             .put("interface", interfaceName.trim())
     }
 
+    enum class DhcpMode(val key: String, val label: String) {
+        RESERVATIONS("reservations", "Yalnızca rezervasyonlar"),
+        FULL("full", "Tam havuz & özel alt ağ");
+
+        companion object {
+            fun fromKey(key: String?): DhcpMode = entries.firstOrNull { it.key == key } ?: RESERVATIONS
+        }
+    }
+
+    @Immutable
+    data class DhcpReservation(
+        val mac: String,
+        val ipv4: String,
+        val hostname: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac.lowercase().trim())
+            .put("ipv4", ipv4.trim())
+            .put("hostname", hostname.trim().take(32))
+    }
+
+    @Immutable
+    data class DhcpPolicy(
+        val enabled: Boolean = false,
+        val mode: DhcpMode = DhcpMode.RESERVATIONS,
+        val customSubnet: String = "",
+        val poolStart: String = "",
+        val poolEnd: String = "",
+        val leaseSeconds: Int = 3600,
+        val dnsServer: String = "",
+        val reservations: List<DhcpReservation> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && mode == DhcpMode.RESERVATIONS && customSubnet.isBlank() &&
+                poolStart.isBlank() && poolEnd.isBlank() && dnsServer.isBlank() && reservations.isEmpty()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("mode", mode.key)
+            .put("customSubnet", customSubnet.trim())
+            .put("poolStart", poolStart.trim())
+            .put("poolEnd", poolEnd.trim())
+            .put("leaseSeconds", leaseSeconds.coerceIn(300, 86400))
+            .put("dnsServer", dnsServer.trim())
+            .put("reservations", JSONArray().apply {
+                reservations.take(MAX_DHCP_RESERVATIONS).forEach { put(it.toJson()) }
+            })
+    }
+
     @Immutable
     data class DhcpLeaseInfo(
         val mac: String,
@@ -543,6 +593,13 @@ object NetworkPolicyManager {
         val portForwardsApplied: Int = 0,
         val staticRoutesApplied: Int = 0,
         val dhcpLeases: List<DhcpLeaseInfo> = emptyList(),
+        val dhcpServerActive: Boolean = false,
+        val dhcpMode: String? = null,
+        val dhcpSubnet: String? = null,
+        val dhcpGateway: String? = null,
+        val dhcpPoolRange: String? = null,
+        val dhcpReservationsCount: Int = 0,
+        val dhcpManagedLeasesCount: Int = 0,
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -558,12 +615,13 @@ object NetworkPolicyManager {
         val staticRoutes: List<StaticRouteRule> = emptyList(),
         val alerts: AlertPolicy = AlertPolicy(),
         val groups: List<DeviceGroup> = emptyList(),
+        val dhcp: DhcpPolicy = DhcpPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
         val isDefault: Boolean
             get() = dns.isDefault && firewall.isDefault && qos.isDefault && vpn.isDefault &&
                 wan.isDefault && portForwards.isEmpty() && staticRoutes.isEmpty() && alerts.isDefault &&
-                groups.isEmpty()
+                groups.isEmpty() && dhcp.isDefault
 
         fun groupForMac(mac: String): DeviceGroup? {
             val normalized = mac.lowercase()
@@ -580,6 +638,7 @@ object NetworkPolicyManager {
             .put("staticRoutes", JSONArray().apply { staticRoutes.forEach { put(it.toJson()) } })
             .put("alerts", alerts.toJson())
             .put("groups", JSONArray().apply { groups.forEach { put(it.toJson()) } })
+            .put("dhcp", dhcp.toJson())
     }
 
     fun isValidIpv4Cidr(raw: String): Boolean {
@@ -588,6 +647,53 @@ object NetworkPolicyManager {
         if (!ipv4Pattern.matches(parts[0])) return false
         val prefix = parts[1].toIntOrNull() ?: return false
         return prefix in 1..32
+    }
+
+    fun isValidHostIpv4Cidr(raw: String): Boolean {
+        val parts = raw.trim().split('/')
+        if (parts.size != 2) return false
+        if (!isValidDnsIpv4(parts[0])) return false
+        val prefix = parts[1].toIntOrNull() ?: return false
+        if (prefix !in 16..30) return false
+        val octets = parts[0].split('.').map(String::toLong)
+        val ipInt = (octets[0] shl 24) or (octets[1] shl 16) or (octets[2] shl 8) or octets[3]
+        val mask = ((0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL)
+        val net = ipInt and mask
+        val bcast = net or (mask.inv() and 0xFFFFFFFFL)
+        return ipInt != net && ipInt != bcast
+    }
+
+    fun parseDhcpPolicy(json: JSONObject?): DhcpPolicy {
+        if (json == null) return DhcpPolicy()
+        val seenMacs = mutableSetOf<String>()
+        val seenIps = mutableSetOf<String>()
+        val reservations = mutableListOf<DhcpReservation>()
+        json.optJSONArray("reservations")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val mac = item.optString("mac", "").lowercase().trim()
+                val ip = item.optString("ipv4", "").trim()
+                if (!macPattern.matches(mac) || !isValidDnsIpv4(ip)) continue
+                if (!seenMacs.add(mac) || !seenIps.add(ip)) continue
+                reservations += DhcpReservation(
+                    mac = mac,
+                    ipv4 = ip,
+                    hostname = item.optString("hostname", "").trim().take(32),
+                )
+                if (reservations.size >= MAX_DHCP_RESERVATIONS) break
+            }
+        }
+        val leaseSec = json.optInt("leaseSeconds", 3600).let { if (it == 0) 3600 else it }.coerceIn(300, 86400)
+        return DhcpPolicy(
+            enabled = json.optBoolean("enabled", false),
+            mode = DhcpMode.fromKey(json.optString("mode", "reservations")),
+            customSubnet = json.optString("customSubnet", "").trim().takeIf(::isValidHostIpv4Cidr).orEmpty(),
+            poolStart = json.optString("poolStart", "").trim().takeIf(::isValidDnsIpv4).orEmpty(),
+            poolEnd = json.optString("poolEnd", "").trim().takeIf(::isValidDnsIpv4).orEmpty(),
+            leaseSeconds = leaseSec,
+            dnsServer = json.optString("dnsServer", "").trim().takeIf(::isValidDnsIpv4).orEmpty(),
+            reservations = reservations.sortedBy { it.mac },
+        )
     }
 
     fun isValidIpv6(raw: String): Boolean {
@@ -911,6 +1017,7 @@ object NetworkPolicyManager {
         val portForwards = parsePortForwards(json.optJSONArray("portForwards"))
         val staticRoutes = parseStaticRoutes(json.optJSONArray("staticRoutes"))
         val groups = parseGroups(json.optJSONArray("groups"))
+        val dhcp = parseDhcpPolicy(json.optJSONObject("dhcp"))
         return NetworkState(
             dns = dns,
             firewall = firewall,
@@ -921,6 +1028,7 @@ object NetworkPolicyManager {
             staticRoutes = staticRoutes,
             alerts = alerts,
             groups = groups,
+            dhcp = dhcp,
         )
     }
 
@@ -1051,6 +1159,13 @@ object NetworkPolicyManager {
             portForwardsApplied = json.optInt("portForwardsApplied", 0),
             staticRoutesApplied = json.optInt("staticRoutesApplied", 0),
             dhcpLeases = leases,
+            dhcpServerActive = json.optBoolean("dhcpServerActive", false),
+            dhcpMode = json.optString("dhcpMode").takeIf(String::isNotBlank),
+            dhcpSubnet = json.optString("dhcpSubnet").takeIf(String::isNotBlank),
+            dhcpGateway = json.optString("dhcpGateway").takeIf(String::isNotBlank),
+            dhcpPoolRange = json.optString("dhcpPoolRange").takeIf(String::isNotBlank),
+            dhcpReservationsCount = json.optInt("dhcpReservationsCount", 0),
+            dhcpManagedLeasesCount = json.optInt("dhcpManagedLeasesCount", 0),
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -1085,6 +1200,7 @@ object NetworkPolicyManager {
         staticRoutes: List<StaticRouteRule> = emptyList(),
         alerts: AlertPolicy = AlertPolicy(),
         groups: List<DeviceGroup> = emptyList(),
+        dhcp: DhcpPolicy = DhcpPolicy(),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
@@ -1229,6 +1345,33 @@ object NetworkPolicyManager {
                 dnsServer = if (group.dnsMode == DnsClientMode.CUSTOM) dnsServer else "",
             )
         }
+        val cleanedDhcpSubnet = dhcp.customSubnet.trim()
+        if (cleanedDhcpSubnet.isNotEmpty() && !isValidHostIpv4Cidr(cleanedDhcpSubnet)) {
+            return@withContext RateLimitResult(false, "Özel alt ağ geçerli bir IPv4 CIDR (/16–/30) olmalı (ör. 192.168.50.1/24).")
+        }
+        val cleanedPoolStart = dhcp.poolStart.trim()
+        val cleanedPoolEnd = dhcp.poolEnd.trim()
+        if (cleanedPoolStart.isNotEmpty() && !isValidDnsIpv4(cleanedPoolStart)) {
+            return@withContext RateLimitResult(false, "Geçersiz DHCP havuz başlangıcı: $cleanedPoolStart")
+        }
+        if (cleanedPoolEnd.isNotEmpty() && !isValidDnsIpv4(cleanedPoolEnd)) {
+            return@withContext RateLimitResult(false, "Geçersiz DHCP havuz bitişi: $cleanedPoolEnd")
+        }
+        val cleanedDhcpDns = dhcp.dnsServer.trim()
+        if (cleanedDhcpDns.isNotEmpty() && !isValidDnsIpv4(cleanedDhcpDns)) {
+            return@withContext RateLimitResult(false, "Geçersiz DHCP DNS sunucusu: $cleanedDhcpDns")
+        }
+        val seenResMacs = mutableSetOf<String>()
+        val seenResIps = mutableSetOf<String>()
+        val cleanedReservations = dhcp.reservations.take(MAX_DHCP_RESERVATIONS).mapNotNull { r ->
+            val m = r.mac.lowercase().trim()
+            val ip = r.ipv4.trim()
+            if (!macPattern.matches(m)) return@withContext RateLimitResult(false, "Geçersiz DHCP rezervasyon MAC: $m")
+            if (!isValidDnsIpv4(ip)) return@withContext RateLimitResult(false, "Geçersiz DHCP rezervasyon IPv4: $ip")
+            if (!seenResMacs.add(m)) return@mapNotNull null
+            if (!seenResIps.add(ip)) return@withContext RateLimitResult(false, "Aynı IPv4 birden fazla cihaza rezerve edilemez: $ip")
+            r.copy(mac = m, ipv4 = ip, hostname = r.hostname.trim().take(32))
+        }.sortedBy { it.mac }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(
@@ -1245,6 +1388,14 @@ object NetworkPolicyManager {
             staticRoutes = cleanedSr,
             alerts = alerts.copy(webhookUrl = cleanedWebhook),
             groups = cleanedGroups,
+            dhcp = dhcp.copy(
+                customSubnet = cleanedDhcpSubnet,
+                poolStart = cleanedPoolStart,
+                poolEnd = cleanedPoolEnd,
+                leaseSeconds = dhcp.leaseSeconds.coerceIn(300, 86400),
+                dnsServer = cleanedDhcpDns,
+                reservations = cleanedReservations,
+            ),
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -1275,7 +1426,7 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
     }
 
@@ -1289,7 +1440,7 @@ object NetworkPolicyManager {
         } else {
             remaining + QosClientOverride(mac, priority)
         }
-        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
@@ -1303,38 +1454,44 @@ object NetworkPolicyManager {
         } else {
             remaining + VpnClientOverride(mac, action)
         }
-        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
+        val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
     }
 
     suspend fun savePortForwards(rules: List<PortForwardRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts, current.groups)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, "Port yönlendirme kuralları kaydedildi.") else res
     }
 
     suspend fun saveStaticRoutes(rules: List<StaticRouteRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts, current.groups)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, "Statik rotalar kaydedildi.") else res
     }
 
     suspend fun saveAlerts(alerts: AlertPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts, current.groups)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, "Bildirim ayarları kaydedildi.") else res
     }
 
     suspend fun saveFirewall(firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups)
+        val res = save(current.dns, firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, "Güvenlik duvarı kuralları kaydedildi.") else res
     }
 
     suspend fun saveGroups(groups: List<DeviceGroup>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, groups)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, groups, current.dhcp)
         if (res.success) RateLimitResult(true, "Cihaz grupları kaydedildi.") else res
+    }
+
+    suspend fun saveDhcp(dhcp: DhcpPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, dhcp)
+        if (res.success) RateLimitResult(true, "DHCP ayarları kaydedildi.") else res
     }
 
     suspend fun setClientGroup(macAddress: String, groupId: String?): RateLimitResult = withContext(Dispatchers.IO) {
@@ -1349,7 +1506,7 @@ object NetworkPolicyManager {
             val without = group.members.filterNot { it.equals(mac, ignoreCase = true) }
             if (group.id == targetId) group.copy(members = (without + mac).distinct().sorted()) else group.copy(members = without)
         }
-        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, updatedGroups)
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, updatedGroups, current.dhcp)
         if (res.success) RateLimitResult(true, "Cihaz grubu güncellendi.") else res
     }
 

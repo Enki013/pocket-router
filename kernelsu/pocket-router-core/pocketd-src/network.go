@@ -65,6 +65,7 @@ type NetworkConfig struct {
 	StaticRoutes []StaticRouteRule `json:"staticRoutes,omitempty"`
 	Alerts       AlertConfig       `json:"alerts"`
 	Groups       []DeviceGroup     `json:"groups,omitempty"`
+	DHCP         DHCPConfig        `json:"dhcp"`
 }
 
 type networkRuntimeStatus struct {
@@ -108,6 +109,13 @@ type networkRuntimeStatus struct {
 	PortForwardsApplied    int                `json:"portForwardsApplied"`
 	StaticRoutesApplied    int                `json:"staticRoutesApplied"`
 	DHCPLeases             []DHCPLeaseInfo    `json:"dhcpLeases,omitempty"`
+	DHCPServerActive       bool               `json:"dhcpServerActive"`
+	DHCPMode               string             `json:"dhcpMode,omitempty"`
+	DHCPSubnet             string             `json:"dhcpSubnet,omitempty"`
+	DHCPGateway            string             `json:"dhcpGateway,omitempty"`
+	DHCPPoolRange          string             `json:"dhcpPoolRange,omitempty"`
+	DHCPReservationsCount  int                `json:"dhcpReservationsCount"`
+	DHCPManagedLeasesCount int                `json:"dhcpManagedLeasesCount"`
 	LastError              string             `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
@@ -124,6 +132,7 @@ func defaultNetworkConfig() NetworkConfig {
 		VPN:    defaultVPNConfig(),
 		WAN:    defaultWANConfig(),
 		Alerts: defaultAlertConfig(),
+		DHCP:   defaultDHCPConfig(),
 	}
 }
 
@@ -248,6 +257,12 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 		return NetworkConfig{}, err
 	}
 	out.Groups = groups
+
+	dhcp, err := normalizeDHCPConfig(cfg.DHCP)
+	if err != nil {
+		return NetworkConfig{}, err
+	}
+	out.DHCP = dhcp
 
 	return out, nil
 }
@@ -455,6 +470,17 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 }
 
 func (e *Engine) clearAllNetworkChains(ctx context.Context) {
+	e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+	if e.dhcpServer != nil {
+		e.dhcpServer.Stop()
+	}
+	if e.appliedDHCPSub != "" {
+		parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
+		if len(parts) == 2 {
+			_, _ = e.run(ctx, "ip", "-4", "addr", "del", parts[0], "dev", parts[1])
+		}
+		e.appliedDHCPSub = ""
+	}
 	e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
 	e.removeChain(ctx, "iptables", "filter", dnsGuardChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
@@ -542,11 +568,35 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.WANDefaultInterface = defaultUpstream
 	status.WANMode = cfg.WAN.Mode
 	leases := e.discoverDHCPLeases(ctx)
+	if e.dhcpServer != nil {
+		managed := e.dhcpServer.ActiveLeases()
+		if len(managed) > 0 {
+			byMAC := map[string]DHCPLeaseInfo{}
+			for _, l := range leases {
+				byMAC[strings.ToLower(l.MAC)] = l
+			}
+			for _, ml := range managed {
+				byMAC[strings.ToLower(ml.MAC)] = ml
+			}
+			merged := make([]DHCPLeaseInfo, 0, len(byMAC))
+			for _, l := range byMAC {
+				merged = append(merged, l)
+			}
+			sort.Slice(merged, func(i, j int) bool { return merged[i].MAC < merged[j].MAC })
+			leases = merged
+		}
+		status.DHCPManagedLeasesCount = len(managed)
+	}
 	status.DHCPLeases = leases
+	status.DHCPMode = cfg.DHCP.Mode
+	status.DHCPReservationsCount = len(cfg.DHCP.Reservations)
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
 		if e.dnsProxy != nil && !cfg.DNS.Filter.Enabled {
 			e.dnsProxy.Stop()
+		}
+		if e.dhcpServer != nil && !cfg.DHCP.Enabled {
+			e.dhcpServer.Stop()
 		}
 		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR {
 			e.clearAllNetworkChains(ctx)
@@ -558,15 +608,15 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 
 	cidr := ""
 	hotspotIP := ""
-	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled {
-		cidr = e.discoverHotspotCIDR(ctx, hotspotInterface)
-	}
-	if cfg.DNS.Filter.Enabled {
+	var hotspotNet *net.IPNet
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
 				if strings.Contains(field, "/") {
-					if ip, _, perr := net.ParseCIDR(field); perr == nil && ip.To4() != nil {
+					if ip, ipNet, perr := net.ParseCIDR(field); perr == nil && ip.To4() != nil {
+						cidr = ipNet.String()
 						hotspotIP = ip.To4().String()
+						hotspotNet = ipNet
 						break
 					}
 				}
@@ -646,6 +696,70 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			}
 			status.DNSFilterRulesCount = rulesCount
 		}
+	}
+
+	// 0.5) Yerel DHCP sunucusu (rezervasyonlar ve özel alt ağ / havuz)
+	wantDHCP := cfg.DHCP.Enabled && (cfg.DHCP.Mode == "full" || len(cfg.DHCP.Reservations) > 0)
+	if e.appliedDHCPSub != "" {
+		wantSubKey := ""
+		if cfg.DHCP.Enabled && cfg.DHCP.Mode == "full" && cfg.DHCP.CustomSubnet != "" {
+			wantSubKey = cfg.DHCP.CustomSubnet + "@" + hotspotInterface
+		}
+		if e.appliedDHCPSub != wantSubKey {
+			parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
+			if len(parts) == 2 {
+				_, _ = e.run(ctx, "ip", "-4", "addr", "del", parts[0], "dev", parts[1])
+			}
+			e.appliedDHCPSub = ""
+		}
+	}
+	if wantDHCP {
+		dhcpGW := net.ParseIP(hotspotIP).To4()
+		dhcpNet := hotspotNet
+		if cfg.DHCP.Mode == "full" && cfg.DHCP.CustomSubnet != "" {
+			if normSub, subGW, subNet, ok := validHostIPv4CIDR(cfg.DHCP.CustomSubnet); ok {
+				if _, aErr := e.run(ctx, "ip", "-4", "addr", "replace", normSub, "dev", hotspotInterface); aErr != nil {
+					errs = append(errs, "DHCP customSubnet: "+aErr.Error())
+				} else {
+					e.appliedDHCPSub = normSub + "@" + hotspotInterface
+					_, _ = e.run(ctx, "ip", "-4", "route", "replace", subNet.String(), "dev", hotspotInterface, "table", hotspotInterface)
+					dhcpGW = subGW
+					dhcpNet = subNet
+				}
+			}
+		}
+		if e.dhcpServer != nil && dhcpGW != nil && dhcpNet != nil {
+			dhcpActive, poolRange, dhcpErr := e.dhcpServer.Sync(cfg.DHCP, hotspotInterface, dhcpGW, dhcpNet)
+			if dhcpErr != nil {
+				errs = append(errs, "DHCPd: "+dhcpErr.Error())
+			} else {
+				status.DHCPServerActive = dhcpActive
+				status.DHCPGateway = dhcpGW.String()
+				status.DHCPSubnet = dhcpNet.String()
+				status.DHCPPoolRange = poolRange
+			}
+		}
+		if status.DHCPServerActive {
+			dp := strconv.Itoa(localDHCPPort)
+			var dhcpRules [][]string
+			if cfg.DHCP.Mode == "full" {
+				dhcpRules = append(dhcpRules, []string{"-p", "udp", "--dport", "67", "-j", "REDIRECT", "--to-ports", dp})
+			} else {
+				for _, r := range cfg.DHCP.Reservations {
+					dhcpRules = append(dhcpRules, []string{"-m", "mac", "--mac-source", r.MAC, "-p", "udp", "--dport", "67", "-j", "REDIRECT", "--to-ports", dp})
+				}
+			}
+			if err := e.ensureChainRules(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING", hotspotInterface, dhcpRules); err != nil {
+				errs = append(errs, "PR_DHCP: "+err.Error())
+			}
+		} else {
+			e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+		}
+	} else {
+		if e.dhcpServer != nil {
+			e.dhcpServer.Stop()
+		}
+		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 	}
 
 	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
@@ -784,6 +898,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				[]string{"-p", "udp", "--dport", dp, "-j", "ACCEPT"},
 				[]string{"-p", "tcp", "--dport", dp, "-j", "ACCEPT"},
 			)
+		}
+		if cfg.DHCP.Enabled {
+			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", strconv.Itoa(localDHCPPort), "-j", "ACCEPT"})
 		}
 		if cfg.Firewall.AllowWebPanel {
 			wp := strconv.Itoa(cfg.Firewall.WebPanelPort)

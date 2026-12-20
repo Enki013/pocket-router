@@ -71,9 +71,11 @@ type Engine struct {
 	module        string
 	netDevPath    string
 	runner        commandRunner
-	dnsProxy      *DNSProxy
-	alerts        *AlertManager
-	wanWatchdog   wanWatchdogState
+	dnsProxy       *DNSProxy
+	dhcpServer     *DHCPServer
+	alerts         *AlertManager
+	appliedDHCPSub string
+	wanWatchdog    wanWatchdogState
 	nowFn         func(context.Context) deviceTime
 	globalRateSig string
 	networkHash   string
@@ -102,6 +104,7 @@ func newEngine(base, module string) *Engine {
 		netDevPath:     "/proc/net/dev",
 		runner:         systemRunner{},
 		dnsProxy:       newDNSProxy(),
+		dhcpServer:     newDHCPServer(base),
 		alerts:         newAlertManager(base),
 		htbShapedMACs:  map[string]bool{},
 		v6PrevCounters: map[string][2]int64{},

@@ -1174,6 +1174,7 @@ private fun PocketRouterApp() {
                             current.staticRoutes,
                             current.alerts,
                             current.groups,
+                            current.dhcp,
                         )
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
@@ -1212,6 +1213,21 @@ private fun PocketRouterApp() {
                         } else {
                             showFeedback(result.message, isError = true)
                             logAction("Cihaz grupları", result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onSaveDhcp = { dhcp ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.saveDhcp(dhcp)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction("DHCP ayarları", if (dhcp.enabled) "${dhcp.mode.label} · ${dhcp.reservations.size} rezervasyon" else "DHCPd kapalı", true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction("DHCP ayarları", result.message, false)
                         }
                         isApplyingNetwork = false
                     }

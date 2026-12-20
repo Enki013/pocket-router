@@ -599,6 +599,22 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Test webhook bildirimi gönderildi."})
 	})
 
+	mux.HandleFunc("/api/dhcp/leases", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.dhcpServer == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "leases": []DHCPManagedLease{}})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "leases": engine.dhcpServer.DetailedLeases()})
+	})
+
 	return mux
 }
 
