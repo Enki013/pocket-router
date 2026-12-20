@@ -63,10 +63,12 @@ for TOOL in iptables ip6tables; do
   cleanup_chain "$TOOL" mangle PR_QOS FORWARD
   cleanup_chain "$TOOL" filter PR_VPN_FWD FORWARD
   cleanup_chain "$TOOL" nat PR_VPN_NAT POSTROUTING
+  cleanup_chain "$TOOL" filter PR_WAN_FWD FORWARD
+  cleanup_chain "$TOOL" nat PR_WAN_NAT POSTROUTING
 done
 
 if command -v ip >/dev/null 2>&1; then
-  for PREF in 20490 20500; do
+  for PREF in 20490 20500 20700; do
     I=0
     while [ "$I" -lt 16 ] && ip -4 rule show 2>/dev/null | grep -q "^${PREF}:"; do
       ip -4 rule del pref "$PREF" 2>/dev/null || break
@@ -74,6 +76,7 @@ if command -v ip >/dev/null 2>&1; then
     done
   done
   ip -4 route flush table 190 2>/dev/null || true
+  ip -4 route flush table 191 2>/dev/null || true
 fi
 
 if command -v tc >/dev/null 2>&1; then
