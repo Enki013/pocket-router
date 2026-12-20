@@ -1,0 +1,343 @@
+package dev.pocketrouter
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
+
+/**
+ * Hotspot DNS yönlendirme, istemci bazlı DNS politikası, LAN izolasyonu ve
+ * temel güvenlik duvarı ayarlarının uygulama tarafındaki okuyucu/yazıcısı.
+ * Kuralları Go daemon'ı (`/data/adb/pocket-router/network.json`) uygular.
+ */
+object NetworkPolicyManager {
+    private const val BASE = "/data/adb/pocket-router"
+    private const val CONFIG_PATH = "$BASE/network.json"
+    private const val STATUS_PATH = "$BASE/network.status.json"
+    private const val MODULE = "/data/adb/modules/pocket_router_core"
+    private const val MAX_BLOCKED_PORTS = 16
+    private val macPattern = Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+    private val ipv4Pattern = Regex("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$")
+
+    enum class DnsClientMode(val key: String, val label: String) {
+        INHERIT("inherit", "Genel ayarı izle"),
+        CUSTOM("custom", "Özel DNS"),
+        BYPASS("bypass", "Muaf");
+
+        companion object {
+            fun fromKey(key: String?): DnsClientMode = entries.firstOrNull { it.key == key } ?: INHERIT
+        }
+    }
+
+    data class DnsClientOverride(
+        val mac: String,
+        val mode: DnsClientMode = DnsClientMode.INHERIT,
+        val server: String = "",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac.lowercase())
+            .put("mode", mode.key)
+            .apply { if (mode == DnsClientMode.CUSTOM && server.isNotBlank()) put("server", server.trim()) }
+    }
+
+    data class DnsPolicy(
+        val enabled: Boolean = false,
+        val server: String = "",
+        val enforce: Boolean = true,
+        val clients: List<DnsClientOverride> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && server.isBlank() && clients.isEmpty()
+
+        fun clientOverride(mac: String): DnsClientOverride {
+            val normalized = mac.lowercase()
+            return clients.firstOrNull { it.mac.equals(normalized, ignoreCase = true) }
+                ?: DnsClientOverride(normalized)
+        }
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("server", server.trim())
+            .put("enforce", enforce)
+            .put("clients", JSONArray().apply {
+                clients.filter { it.mode != DnsClientMode.INHERIT }.forEach { put(it.toJson()) }
+            })
+    }
+
+    data class FirewallPolicy(
+        val clientIsolation: Boolean = false,
+        val blockRouterAccess: Boolean = false,
+        val allowWebPanel: Boolean = true,
+        val webPanelPort: Int = 8080,
+        val blockedPorts: List<Int> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !clientIsolation && !blockRouterAccess && blockedPorts.isEmpty()
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("clientIsolation", clientIsolation)
+            .put("blockRouterAccess", blockRouterAccess)
+            .put("allowWebPanel", allowWebPanel)
+            .put("webPanelPort", webPanelPort.coerceIn(1024, 65535))
+            .put("blockedPorts", JSONArray().apply {
+                blockedPorts.distinct().sorted().take(MAX_BLOCKED_PORTS).forEach { put(it) }
+            })
+    }
+
+    data class NetworkStatus(
+        val interfaceName: String = "",
+        val dnsApplied: Boolean = false,
+        val dnsEnforceApplied: Boolean = false,
+        val isolationApplied: Boolean = false,
+        val routerGuardApplied: Boolean = false,
+        val blockedPortsCount: Int = 0,
+        val lastError: String? = null,
+        val lastSyncAtMillis: Long = 0L,
+    )
+
+    data class NetworkState(
+        val dns: DnsPolicy = DnsPolicy(),
+        val firewall: FirewallPolicy = FirewallPolicy(),
+        val status: NetworkStatus = NetworkStatus(),
+    ) {
+        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault
+
+        fun toConfigJson(): JSONObject = JSONObject()
+            .put("dns", dns.toJson())
+            .put("firewall", firewall.toJson())
+    }
+
+    fun isValidDnsIpv4(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (!ipv4Pattern.matches(trimmed)) return false
+        val octets = trimmed.split('.').map(String::toInt)
+        if (octets[0] == 0 || octets[0] == 127 || octets[0] >= 224) return false
+        return true
+    }
+
+    fun parsePorts(raw: String): List<Int>? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val ports = mutableListOf<Int>()
+        for (token in trimmed.split(Regex("[,;\\s]+"))) {
+            if (token.isEmpty()) continue
+            val port = token.toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            ports += port
+        }
+        val unique = ports.distinct().sorted()
+        return unique.takeIf { it.size <= MAX_BLOCKED_PORTS }
+    }
+
+    fun parseConfig(json: JSONObject?): Pair<DnsPolicy, FirewallPolicy> {
+        if (json == null) return DnsPolicy() to FirewallPolicy()
+        val dnsJson = json.optJSONObject("dns") ?: JSONObject()
+        val clients = mutableListOf<DnsClientOverride>()
+        val clientsArray = dnsJson.optJSONArray("clients")
+        if (clientsArray != null) {
+            for (i in 0 until clientsArray.length()) {
+                val item = clientsArray.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").lowercase()
+                if (!macPattern.matches(mac)) continue
+                val mode = DnsClientMode.fromKey(item.optString("mode"))
+                if (mode == DnsClientMode.INHERIT) continue
+                val server = item.optString("server").trim()
+                if (mode == DnsClientMode.CUSTOM && !isValidDnsIpv4(server)) continue
+                clients += DnsClientOverride(mac, mode, if (mode == DnsClientMode.CUSTOM) server else "")
+            }
+        }
+        val dns = DnsPolicy(
+            enabled = dnsJson.optBoolean("enabled", false),
+            server = dnsJson.optString("server").trim().takeIf(::isValidDnsIpv4).orEmpty(),
+            enforce = dnsJson.optBoolean("enforce", true),
+            clients = clients,
+        )
+
+        val fwJson = json.optJSONObject("firewall") ?: JSONObject()
+        val ports = mutableListOf<Int>()
+        val portsArray = fwJson.optJSONArray("blockedPorts")
+        if (portsArray != null) {
+            for (i in 0 until portsArray.length()) {
+                val port = portsArray.optInt(i, -1)
+                if (port in 1..65535) ports += port
+            }
+        }
+        val firewall = FirewallPolicy(
+            clientIsolation = fwJson.optBoolean("clientIsolation", false),
+            blockRouterAccess = fwJson.optBoolean("blockRouterAccess", false),
+            allowWebPanel = fwJson.optBoolean("allowWebPanel", true),
+            webPanelPort = fwJson.optInt("webPanelPort", 8080).coerceIn(1024, 65535),
+            blockedPorts = ports.distinct().sorted().take(MAX_BLOCKED_PORTS),
+        )
+        return dns to firewall
+    }
+
+    private fun parseStatus(json: JSONObject?): NetworkStatus {
+        if (json == null) return NetworkStatus()
+        return NetworkStatus(
+            interfaceName = json.optString("interface"),
+            dnsApplied = json.optBoolean("dnsApplied", false),
+            dnsEnforceApplied = json.optBoolean("dnsEnforceApplied", false),
+            isolationApplied = json.optBoolean("isolationApplied", false),
+            routerGuardApplied = json.optBoolean("routerGuardApplied", false),
+            blockedPortsCount = json.optInt("blockedPortsCount", 0),
+            lastError = json.optString("lastError").takeIf(String::isNotBlank),
+            lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
+        )
+    }
+
+    suspend fun read(): NetworkState? = withContext(Dispatchers.IO) {
+        val output = runRootOutput(
+            """
+            echo __NET_CFG__
+            [ -r '$CONFIG_PATH' ] && tr -d '\n' < '$CONFIG_PATH' || true
+            echo
+            echo __NET_STATUS__
+            [ -r '$STATUS_PATH' ] && tr -d '\n' < '$STATUS_PATH' || true
+            echo
+            echo __DONE__
+            """.trimIndent(),
+        ) ?: return@withContext null
+        val cfgRaw = block(output, "__NET_CFG__", "__NET_STATUS__").trim()
+        val statusRaw = block(output, "__NET_STATUS__", "__DONE__").trim()
+        val cfgJson = cfgRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val statusJson = statusRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val (dns, firewall) = parseConfig(cfgJson)
+        NetworkState(dns = dns, firewall = firewall, status = parseStatus(statusJson))
+    }
+
+    suspend fun save(dns: DnsPolicy, firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+        if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
+        val cleanedServer = dns.server.trim()
+        if (dns.enabled && !isValidDnsIpv4(cleanedServer)) {
+            return@withContext RateLimitResult(false, "Etkin DNS politikası için geçerli bir IPv4 adresi gir.")
+        }
+        if (cleanedServer.isNotEmpty() && !isValidDnsIpv4(cleanedServer)) {
+            return@withContext RateLimitResult(false, "Geçersiz DNS IPv4 adresi.")
+        }
+        val cleanedClients = dns.clients.mapNotNull { entry ->
+            val mac = entry.mac.lowercase()
+            if (!macPattern.matches(mac) || entry.mode == DnsClientMode.INHERIT) return@mapNotNull null
+            if (entry.mode == DnsClientMode.CUSTOM) {
+                val ip = entry.server.trim()
+                if (!isValidDnsIpv4(ip)) {
+                    return@withContext RateLimitResult(false, "$mac için geçerli bir özel DNS IPv4 adresi gir.")
+                }
+                DnsClientOverride(mac, DnsClientMode.CUSTOM, ip)
+            } else {
+                DnsClientOverride(mac, DnsClientMode.BYPASS)
+            }
+        }
+        if (firewall.webPanelPort !in 1024..65535) {
+            return@withContext RateLimitResult(false, "Web paneli portu 1024–65535 arasında olmalı.")
+        }
+        if (firewall.blockedPorts.any { it !in 1..65535 } || firewall.blockedPorts.distinct().size > MAX_BLOCKED_PORTS) {
+            return@withContext RateLimitResult(false, "En fazla $MAX_BLOCKED_PORTS adet geçerli port (1–65535) engellenebilir.")
+        }
+        val payload = NetworkState(
+            dns = dns.copy(server = cleanedServer, clients = cleanedClients),
+            firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
+        ).toConfigJson().toString()
+        val output = runRootOutput(
+            """
+            set -eu
+            printf '%s\n' ${shellQuote(payload)} > '$CONFIG_PATH.tmp'
+            chmod 600 '$CONFIG_PATH.tmp'
+            mv '$CONFIG_PATH.tmp' '$CONFIG_PATH'
+            echo __NET_SAVED__
+            """.trimIndent(),
+        )
+        if (output?.contains("__NET_SAVED__") == true) {
+            RateLimitResult(true, "Ağ politikası kaydedildi.")
+        } else {
+            RateLimitResult(false, "Ağ politikası kaydedilemedi.")
+        }
+    }
+
+    suspend fun setClientDns(override: DnsClientOverride): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = override.mac.lowercase()
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (override.mode == DnsClientMode.CUSTOM && !isValidDnsIpv4(override.server)) {
+            return@withContext RateLimitResult(false, "Özel DNS için geçerli bir IPv4 adresi gir.")
+        }
+        val current = read() ?: NetworkState()
+        val remaining = current.dns.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
+        val updated = if (override.mode == DnsClientMode.INHERIT) {
+            remaining
+        } else {
+            remaining + override.copy(mac = mac, server = override.server.trim())
+        }
+        val result = save(current.dns.copy(clients = updated), current.firewall)
+        if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
+    }
+
+    /**
+     * Verilen IPv4 DNS sunucusuna minimal UDP `example.com A` sorgusu gönderip
+     * yanıt süresini ölçer.
+     */
+    suspend fun testDnsReachability(serverIp: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val ip = serverIp.trim()
+        if (!isValidDnsIpv4(ip)) return@withContext false to "Geçerli bir IPv4 DNS adresi gir."
+        val query = byteArrayOf(
+            0x50, 0x52, // Transaction ID ("PR")
+            0x01, 0x00, // Standard query, recursion desired
+            0x00, 0x01, // QDCOUNT = 1
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            // example.com
+            7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            0,
+            0x00, 0x01, // QTYPE = A
+            0x00, 0x01, // QCLASS = IN
+        )
+        runCatching {
+            DatagramSocket().use { socket ->
+                socket.soTimeout = 3000
+                val address = InetAddress.getByName(ip)
+                val startNs = System.nanoTime()
+                socket.send(DatagramPacket(query, query.size, address, 53))
+                val buf = ByteArray(512)
+                val response = DatagramPacket(buf, buf.size)
+                socket.receive(response)
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                if (response.length >= 12 && buf[0] == 0x50.toByte() && buf[1] == 0x52.toByte()) {
+                    true to "$ip yanıt verdi (${elapsedMs} ms)"
+                } else {
+                    false to "$ip geçersiz DNS yanıtı döndürdü."
+                }
+            }
+        }.getOrElse { error ->
+            false to "Yanıt alınamadı: ${error.localizedMessage ?: "zaman aşımı"}"
+        }
+    }
+
+    private fun block(text: String, startMarker: String, endMarker: String): String {
+        val start = text.indexOf(startMarker)
+        if (start < 0) return ""
+        val contentStart = text.indexOf('\n', start).let { if (it < 0) text.length else it + 1 }
+        val end = text.indexOf(endMarker, contentStart).let { if (it < 0) text.length else it }
+        return text.substring(contentStart, end)
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun moduleReady(): Boolean =
+        runRootOutput("[ -f '$MODULE/service.sh' ] && echo yes")?.contains("yes") == true
+
+    private fun runRootOutput(script: String): String? = try {
+        val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+        if (!process.waitFor(10, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            null
+        } else {
+            val text = process.inputStream.bufferedReader().use { it.readText() }
+            if (process.exitValue() == 0) text else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}

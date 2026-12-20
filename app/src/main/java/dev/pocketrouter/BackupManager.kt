@@ -52,6 +52,9 @@ object BackupManager {
             echo __TTL_CLIENTS__
             [ -r '$BASE/ttl_clients.conf' ] && cat '$BASE/ttl_clients.conf' || true
             echo
+            echo __NETWORK__
+            [ -r '$BASE/network.json' ] && tr -d '\n' < '$BASE/network.json' || true
+            echo
             echo __DONE__
             """.trimIndent(),
         ) ?: return@withContext Result(false, "Root komutu çalıştırılamadı.")
@@ -97,12 +100,20 @@ object BackupManager {
         }
         val ttl = sectionBlock(listing, "__TTL__", "__TTL_CLIENTS__").trim()
         if (ttl.isNotEmpty() && safeLine.matches(ttl)) doc.put("ttlConfig", ttl)
-        val ttlClients = sectionBlock(listing, "__TTL_CLIENTS__", "__DONE__")
+        val ttlClients = sectionBlock(listing, "__TTL_CLIENTS__", "__NETWORK__")
             .lineSequence().map(String::trim).filter(String::isNotBlank).toList()
         if (ttlClients.isNotEmpty()) {
             val array = JSONArray()
             ttlClients.forEach { array.put(it) }
             doc.put("ttlClients", array)
+        }
+        val networkRaw = sectionBlock(listing, "__NETWORK__", "__DONE__").trim()
+        networkRaw.takeIf(String::isNotEmpty)?.let { raw ->
+            runCatching { JSONObject(raw) }.getOrNull()?.let { obj ->
+                val (dns, fw) = NetworkPolicyManager.parseConfig(obj)
+                val state = NetworkPolicyManager.NetworkState(dns = dns, firewall = fw)
+                if (!state.isDefault) doc.put("networkPolicy", state.toConfigJson())
+            }
         }
         Result(true, "Yedek oluşturuldu.", doc)
     }
@@ -211,12 +222,19 @@ object BackupManager {
             (0 until rows.length()).map { rows.optString(it).trim() }.filter(String::isNotBlank)
         }.orEmpty()
         if (ttlRows.isNotEmpty()) stage("ttl_clients.conf", ttlRows.joinToString("\n"))
+        val networkPolicyJson = document.optJSONObject("networkPolicy")?.let { raw ->
+            val (dns, fw) = NetworkPolicyManager.parseConfig(raw)
+            val state = NetworkPolicyManager.NetworkState(dns = dns, firewall = fw)
+            if (!state.isDefault) state.toConfigJson().toString() else null
+        }
+        if (networkPolicyJson != null) stage("network.json", networkPolicyJson)
         // Hazırlanan dosyaları atomik olarak yerlerine taşı.
         script.append("chmod 600 \"\$tmp\"/* 2>/dev/null || true\n")
         script.append("for f in \"\$tmp\"/*; do [ -e \"\$f\" ] || continue; b=\${f##*/}; ")
-        script.append("case \"\$b\" in global.conf|global.state|ttl.conf|ttl_clients.conf) mv -f \"\$f\" '$BASE'/\"\$b\" ;; *) mv -f \"\$f\" '$CLIENTS'/\"\$b\" ;; esac; done\n")
+        script.append("case \"\$b\" in global.conf|global.state|ttl.conf|ttl_clients.conf|network.json) mv -f \"\$f\" '$BASE'/\"\$b\" ;; *) mv -f \"\$f\" '$CLIENTS'/\"\$b\" ;; esac; done\n")
         if (globalPolicy.isEmpty()) script.append("rm -f '$BASE/global.conf'\n")
         if (ttlRows.isEmpty()) script.append("rm -f '$BASE/ttl_clients.conf'\n")
+        if (networkPolicyJson == null) script.append("rm -f '$BASE/network.json'\n")
         disabledProfiles.forEach { (mac, _) -> script.append("rm -f '$CLIENTS/$mac.rules.json'\n") }
         restored.forEach { (mac, _, entry) ->
             if (entry.optJSONObject("rules") == null) script.append("rm -f '$CLIENTS/$mac.rules.json'\n")

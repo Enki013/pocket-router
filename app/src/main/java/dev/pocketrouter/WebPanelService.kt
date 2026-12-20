@@ -174,11 +174,11 @@ class WebPanelService : Service() {
         private val _mutationRevision = MutableStateFlow(0L)
         val mutationRevision: StateFlow<Long> = _mutationRevision.asStateFlow()
 
-        fun start(context: Context, hotspotInterfaceName: String?) {
+        fun start(context: Context, hotspotInterfaceName: String?): Boolean {
             val intent = Intent(context, WebPanelService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_HOTSPOT_IFACE, hotspotInterfaceName)
-            context.startForegroundService(intent)
+            return runCatching { context.startForegroundService(intent) }.isSuccess
         }
 
         fun stop(context: Context) {
