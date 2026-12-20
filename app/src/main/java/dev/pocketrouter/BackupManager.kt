@@ -110,8 +110,7 @@ object BackupManager {
         val networkRaw = sectionBlock(listing, "__NETWORK__", "__DONE__").trim()
         networkRaw.takeIf(String::isNotEmpty)?.let { raw ->
             runCatching { JSONObject(raw) }.getOrNull()?.let { obj ->
-                val (dns, fw) = NetworkPolicyManager.parseConfig(obj)
-                val state = NetworkPolicyManager.NetworkState(dns = dns, firewall = fw)
+                val state = NetworkPolicyManager.parseConfig(obj)
                 if (!state.isDefault) doc.put("networkPolicy", state.toConfigJson())
             }
         }
@@ -223,8 +222,7 @@ object BackupManager {
         }.orEmpty()
         if (ttlRows.isNotEmpty()) stage("ttl_clients.conf", ttlRows.joinToString("\n"))
         val networkPolicyJson = document.optJSONObject("networkPolicy")?.let { raw ->
-            val (dns, fw) = NetworkPolicyManager.parseConfig(raw)
-            val state = NetworkPolicyManager.NetworkState(dns = dns, firewall = fw)
+            val state = NetworkPolicyManager.parseConfig(raw)
             if (!state.isDefault) state.toConfigJson().toString() else null
         }
         if (networkPolicyJson != null) stage("network.json", networkPolicyJson)

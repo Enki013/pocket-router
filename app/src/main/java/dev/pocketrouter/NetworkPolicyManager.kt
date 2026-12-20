@@ -88,6 +88,59 @@ object NetworkPolicyManager {
             })
     }
 
+    enum class QosProfile(val key: String, val label: String) {
+        BALANCED("balanced", "Dengeli"),
+        GAMING("gaming", "Oyun / Düşük Gecikme"),
+        STREAMING("streaming", "Video / Yayın"),
+        WORK("work", "Görüntülü Görüşme & İş");
+
+        companion object {
+            fun fromKey(key: String?): QosProfile = entries.firstOrNull { it.key == key } ?: BALANCED
+        }
+    }
+
+    enum class QosPriority(val key: String, val label: String) {
+        HIGH("high", "Yüksek"),
+        NORMAL("normal", "Normal"),
+        LOW("low", "Düşük");
+
+        companion object {
+            fun fromKey(key: String?): QosPriority = entries.firstOrNull { it.key == key } ?: NORMAL
+        }
+    }
+
+    data class QosClientOverride(
+        val mac: String,
+        val priority: QosPriority = QosPriority.NORMAL,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac.lowercase())
+            .put("priority", priority.key)
+    }
+
+    data class QosPolicy(
+        val enabled: Boolean = false,
+        val profile: QosProfile = QosProfile.BALANCED,
+        val fairQueue: Boolean = true,
+        val clients: List<QosClientOverride> = emptyList(),
+    ) {
+        val isDefault: Boolean
+            get() = !enabled && clients.isEmpty()
+
+        fun clientPriority(mac: String): QosPriority {
+            val normalized = mac.lowercase()
+            return clients.firstOrNull { it.mac.equals(normalized, ignoreCase = true) }?.priority ?: QosPriority.NORMAL
+        }
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("profile", profile.key)
+            .put("fairQueue", fairQueue)
+            .put("clients", JSONArray().apply {
+                clients.filter { it.priority != QosPriority.NORMAL }.forEach { put(it.toJson()) }
+            })
+    }
+
     data class NetworkStatus(
         val interfaceName: String = "",
         val dnsApplied: Boolean = false,
@@ -95,6 +148,10 @@ object NetworkPolicyManager {
         val isolationApplied: Boolean = false,
         val routerGuardApplied: Boolean = false,
         val blockedPortsCount: Int = 0,
+        val qosApplied: Boolean = false,
+        val qosProfile: String? = null,
+        val qosFairQueueApplied: Boolean = false,
+        val qosClientsCount: Int = 0,
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -102,13 +159,15 @@ object NetworkPolicyManager {
     data class NetworkState(
         val dns: DnsPolicy = DnsPolicy(),
         val firewall: FirewallPolicy = FirewallPolicy(),
+        val qos: QosPolicy = QosPolicy(),
         val status: NetworkStatus = NetworkStatus(),
     ) {
-        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault
+        val isDefault: Boolean get() = dns.isDefault && firewall.isDefault && qos.isDefault
 
         fun toConfigJson(): JSONObject = JSONObject()
             .put("dns", dns.toJson())
             .put("firewall", firewall.toJson())
+            .put("qos", qos.toJson())
     }
 
     fun isValidDnsIpv4(raw: String): Boolean {
@@ -133,8 +192,8 @@ object NetworkPolicyManager {
         return unique.takeIf { it.size <= MAX_BLOCKED_PORTS }
     }
 
-    fun parseConfig(json: JSONObject?): Pair<DnsPolicy, FirewallPolicy> {
-        if (json == null) return DnsPolicy() to FirewallPolicy()
+    fun parseConfig(json: JSONObject?): NetworkState {
+        if (json == null) return NetworkState()
         val dnsJson = json.optJSONObject("dns") ?: JSONObject()
         val clients = mutableListOf<DnsClientOverride>()
         val clientsArray = dnsJson.optJSONArray("clients")
@@ -173,7 +232,27 @@ object NetworkPolicyManager {
             webPanelPort = fwJson.optInt("webPanelPort", 8080).coerceIn(1024, 65535),
             blockedPorts = ports.distinct().sorted().take(MAX_BLOCKED_PORTS),
         )
-        return dns to firewall
+
+        val qosJson = json.optJSONObject("qos") ?: JSONObject()
+        val qosClients = mutableListOf<QosClientOverride>()
+        val qosClientsArray = qosJson.optJSONArray("clients")
+        if (qosClientsArray != null) {
+            for (i in 0 until qosClientsArray.length()) {
+                val item = qosClientsArray.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").lowercase()
+                if (!macPattern.matches(mac)) continue
+                val priority = QosPriority.fromKey(item.optString("priority"))
+                if (priority == QosPriority.NORMAL) continue
+                qosClients += QosClientOverride(mac, priority)
+            }
+        }
+        val qos = QosPolicy(
+            enabled = qosJson.optBoolean("enabled", false),
+            profile = QosProfile.fromKey(qosJson.optString("profile", "balanced")),
+            fairQueue = qosJson.optBoolean("fairQueue", true),
+            clients = qosClients.distinctBy { it.mac }.sortedBy { it.mac },
+        )
+        return NetworkState(dns = dns, firewall = firewall, qos = qos)
     }
 
     private fun parseStatus(json: JSONObject?): NetworkStatus {
@@ -185,6 +264,10 @@ object NetworkPolicyManager {
             isolationApplied = json.optBoolean("isolationApplied", false),
             routerGuardApplied = json.optBoolean("routerGuardApplied", false),
             blockedPortsCount = json.optInt("blockedPortsCount", 0),
+            qosApplied = json.optBoolean("qosApplied", false),
+            qosProfile = json.optString("qosProfile").takeIf(String::isNotBlank),
+            qosFairQueueApplied = json.optBoolean("qosFairQueueApplied", false),
+            qosClientsCount = json.optInt("qosClientsCount", 0),
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             lastSyncAtMillis = json.optLong("lastSyncAtMillis", 0L),
         )
@@ -206,11 +289,14 @@ object NetworkPolicyManager {
         val statusRaw = block(output, "__NET_STATUS__", "__DONE__").trim()
         val cfgJson = cfgRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val statusJson = statusRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val (dns, firewall) = parseConfig(cfgJson)
-        NetworkState(dns = dns, firewall = firewall, status = parseStatus(statusJson))
+        parseConfig(cfgJson).copy(status = parseStatus(statusJson))
     }
 
-    suspend fun save(dns: DnsPolicy, firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
+    suspend fun save(
+        dns: DnsPolicy,
+        firewall: FirewallPolicy,
+        qos: QosPolicy = QosPolicy(),
+    ): RateLimitResult = withContext(Dispatchers.IO) {
         if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
         val cleanedServer = dns.server.trim()
         if (dns.enabled && !isValidDnsIpv4(cleanedServer)) {
@@ -232,6 +318,11 @@ object NetworkPolicyManager {
                 DnsClientOverride(mac, DnsClientMode.BYPASS)
             }
         }
+        val cleanedQosClients = qos.clients.mapNotNull { entry ->
+            val mac = entry.mac.lowercase()
+            if (!macPattern.matches(mac) || entry.priority == QosPriority.NORMAL) return@mapNotNull null
+            QosClientOverride(mac, entry.priority)
+        }.distinctBy { it.mac }.sortedBy { it.mac }
         if (firewall.webPanelPort !in 1024..65535) {
             return@withContext RateLimitResult(false, "Web paneli portu 1024–65535 arasında olmalı.")
         }
@@ -241,6 +332,7 @@ object NetworkPolicyManager {
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
             firewall = firewall.copy(blockedPorts = firewall.blockedPorts.distinct().sorted()),
+            qos = qos.copy(clients = cleanedQosClients),
         ).toConfigJson().toString()
         val output = runRootOutput(
             """
@@ -271,8 +363,22 @@ object NetworkPolicyManager {
         } else {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
-        val result = save(current.dns.copy(clients = updated), current.firewall)
+        val result = save(current.dns.copy(clients = updated), current.firewall, current.qos)
         if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
+    }
+
+    suspend fun setClientQos(macAddress: String, priority: QosPriority): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase()
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        val current = read() ?: NetworkState()
+        val remaining = current.qos.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
+        val updated = if (priority == QosPriority.NORMAL) {
+            remaining
+        } else {
+            remaining + QosClientOverride(mac, priority)
+        }
+        val result = save(current.dns, current.firewall, current.qos.copy(clients = updated))
+        if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
     }
 
     /**
