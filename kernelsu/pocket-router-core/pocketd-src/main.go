@@ -16,7 +16,12 @@ import (
 func main() {
 	base := flag.String("base", "/data/adb/pocket-router", "persistent configuration directory")
 	module := flag.String("module", ".", "KernelSU module directory")
+	ctl := flag.String("ctl", "", "run a control CLI command against pocketd")
 	flag.Parse()
+
+	if *ctl != "" {
+		os.Exit(runCtlCommand(*base, *ctl))
+	}
 
 	if err := os.MkdirAll(filepath.Join(*base, "clients"), 0700); err != nil {
 		logf("create data directory: %v", err)
@@ -47,6 +52,12 @@ func main() {
 	}()
 
 	engine.runOnce(ctx)
+	if engine.webPanel != nil && engine.webPanel.ShouldAutoStart() {
+		hsIf, _ := engine.discoverHotspotState(ctx)
+		if err := engine.webPanel.Start(hsIf); err != nil {
+			logf("webpanel auto-start: %v", err)
+		}
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -54,6 +65,9 @@ func main() {
 		case <-ctx.Done():
 			engine.stopL2Guard()
 			engine.stopOpenVPN()
+			if engine.webPanel != nil {
+				engine.webPanel.Stop()
+			}
 			if engine.portalServer != nil {
 				engine.portalServer.Stop()
 			}

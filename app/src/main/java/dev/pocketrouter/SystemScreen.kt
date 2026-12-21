@@ -102,6 +102,7 @@ internal fun SystemScreen(
     webPasswordConfigured: Boolean,
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
+    onToggleWebAutoStart: (Boolean) -> Unit,
     onCopyWebUrl: (String) -> Unit,
     onToggleWebTls: (Boolean) -> Unit,
     onRegenerateWebCert: () -> Unit,
@@ -234,6 +235,7 @@ internal fun SystemScreen(
                 webPasswordConfigured = webPasswordConfigured,
                 onSaveWebPassword = onSaveWebPassword,
                 onToggleWebPanel = onToggleWebPanel,
+                onToggleWebAutoStart = onToggleWebAutoStart,
                 onCopyWebUrl = onCopyWebUrl,
                 onToggleWebTls = onToggleWebTls,
                 onRegenerateWebCert = onRegenerateWebCert,
@@ -662,6 +664,7 @@ private fun SystemCategoryScreen(
     webPasswordConfigured: Boolean,
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
+    onToggleWebAutoStart: (Boolean) -> Unit,
     onCopyWebUrl: (String) -> Unit,
     onToggleWebTls: (Boolean) -> Unit,
     onRegenerateWebCert: () -> Unit,
@@ -713,12 +716,9 @@ private fun SystemCategoryScreen(
     val context = LocalContext.current
     val categoryScroll = rememberScrollState()
     var showClearAllDialog by remember { mutableStateOf(false) }
-    var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
-    var webTlsEnabled by remember { mutableStateOf(WebPanelAuth.isTlsEnabled(context)) }
+    val webAutoStart = webPanelStatus.autoStart
+    val webTlsEnabled = webPanelStatus.tlsEnabled
     var qrPanelUrl by remember { mutableStateOf<String?>(null) }
-    var certInfo by remember(webPanelStatus.certFingerprint, webTlsEnabled) {
-        mutableStateOf(WebPanelTls.readCertInfo(context))
-    }
     var webPortDraft by remember(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
     val parsedWebPort = webPortDraft.toIntOrNull()?.takeIf { it in 1024..65535 }
     val caps = ttlState?.capabilities
@@ -1161,10 +1161,10 @@ private fun SystemCategoryScreen(
                                         style = MaterialTheme.typography.titleMediumEmphasized,
                                     )
                                     Text(
-                                        if (webPanelStatus.running && webPanelStatus.url != null) {
-                                            "${webPanelStatus.url} · Yalnızca hotspot LAN"
+                                        if (webPanelStatus.running && (webPanelStatus.url ?: webPanelStatus.localUrl) != null) {
+                                            "${webPanelStatus.url ?: webPanelStatus.localUrl} · Yalnızca hotspot LAN / yerel"
                                         } else {
-                                            "Hotspot'a bağlı cihazlardan tarayıcıyla yönetim."
+                                            "Core (pocketd) içinde barındırılan yerel yönetim konsolu."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (webPanelStatus.running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1173,14 +1173,15 @@ private fun SystemCategoryScreen(
                                 Switch(
                                     checked = webPanelStatus.running,
                                     onCheckedChange = { wantRunning ->
-                                        onToggleWebPanel(wantRunning, parsedWebPort ?: WebPanelAuth.DEFAULT_PORT)
+                                        onToggleWebPanel(wantRunning, parsedWebPort ?: CoreWebPanelManager.DEFAULT_PORT)
                                     },
-                                    enabled = webPanelStatus.running || (webPasswordConfigured && parsedWebPort != null),
+                                    enabled = webPanelStatus.running || parsedWebPort != null,
                                 )
                             }
 
-                            ExpressiveExpandable(visible = webPanelStatus.running && webPanelStatus.url != null, verticalSpacing = 0.dp) {
-                                webPanelStatus.url?.let { panelUrl ->
+                            val activePanelUrl = webPanelStatus.url ?: webPanelStatus.localUrl
+                            ExpressiveExpandable(visible = webPanelStatus.running && activePanelUrl != null, verticalSpacing = 0.dp) {
+                                activePanelUrl?.let { panelUrl ->
                                     ExpressiveButtonGroup {
                                         customItem(
                                             buttonGroupContent = {
@@ -1257,19 +1258,14 @@ private fun SystemCategoryScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text("Açılışta otomatik başlat", style = MaterialTheme.typography.titleMediumEmphasized)
                                     Text(
-                                        if (webPasswordConfigured) "Uygulamayı açtığında, hotspot hazır olunca başlar."
-                                        else "Önce yönetici parolası oluştur.",
+                                        "Core servisi (pocketd) başladığında web paneli otomatik açılır.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Switch(
                                     checked = webAutoStart,
-                                    onCheckedChange = {
-                                        webAutoStart = it
-                                        WebPanelAuth.setAutoStartEnabled(context, it)
-                                    },
-                                    enabled = webPasswordConfigured,
+                                    onCheckedChange = onToggleWebAutoStart,
                                 )
                             }
 
@@ -1284,14 +1280,11 @@ private fun SystemCategoryScreen(
                                 }
                                 Switch(
                                     checked = webTlsEnabled,
-                                    onCheckedChange = {
-                                        webTlsEnabled = it
-                                        onToggleWebTls(it)
-                                    },
+                                    onCheckedChange = onToggleWebTls,
                                 )
                             }
 
-                            val activeFingerprint = webPanelStatus.certFingerprint ?: certInfo?.fingerprintSha256
+                            val activeFingerprint = webPanelStatus.certFingerprint
                             ExpressiveExpandable(visible = webTlsEnabled || activeFingerprint != null, verticalSpacing = 6.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
@@ -1324,10 +1317,7 @@ private fun SystemCategoryScreen(
                                             buttonGroupContent = {
                                                 val interactionSource = remember { MutableInteractionSource() }
                                                 TextButton(
-                                                    onClick = {
-                                                        onRegenerateWebCert()
-                                                        certInfo = WebPanelTls.readCertInfo(context)
-                                                    },
+                                                    onClick = { onRegenerateWebCert() },
                                                     shapes = ButtonDefaults.shapes(),
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.animateWidth(interactionSource),
@@ -1339,7 +1329,6 @@ private fun SystemCategoryScreen(
                                                     onClick = {
                                                         state.dismiss()
                                                         onRegenerateWebCert()
-                                                        certInfo = WebPanelTls.readCertInfo(context)
                                                     },
                                                 )
                                             },

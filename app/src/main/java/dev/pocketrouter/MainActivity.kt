@@ -190,9 +190,9 @@ private fun PocketRouterApp() {
     var auditEntries by remember(context) { mutableStateOf(AuditLogManager.read(context)) }
     var daemonEvents by remember { mutableStateOf<List<UnknownClientManager.DaemonUnknownEvent>>(emptyList()) }
     var daemonErrTail by remember { mutableStateOf("") }
-    val webPanelStatus by WebPanelService.status.collectAsStateWithLifecycle()
-    val webMutationRevision by WebPanelService.mutationRevision.collectAsStateWithLifecycle()
-    var webPasswordConfigured by remember(context) { mutableStateOf(WebPanelAuth.hasPassword(context)) }
+    var webPanelStatus by remember { mutableStateOf(WebPanelStatus()) }
+    var lastWebMutationRevision by remember { mutableStateOf(0L) }
+    val webPasswordConfigured = webPanelStatus.passwordConfigured
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -200,6 +200,7 @@ private fun PocketRouterApp() {
     fun logAction(action: String, detail: String, success: Boolean = true) {
         AuditLogManager.record(context, "Uygulama", action, detail, success)
         auditEntries = AuditLogManager.read(context)
+        scope.launch { CoreWebPanelManager.recordAudit("Uygulama", action, detail, success) }
     }
 
     fun showFeedback(message: String, isError: Boolean = false) {
@@ -400,51 +401,41 @@ private fun PocketRouterApp() {
         }
     }
 
-    // Açılışta bir kez: hotspot hazır olunca web panelini başlatır.
-    var autoStartHandled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(lifecycleOwner) {
-        if (autoStartHandled) return@LaunchedEffect
-        if (!WebPanelAuth.isAutoStartEnabled(context) || !WebPanelAuth.hasPassword(context)) {
-            autoStartHandled = true
-            return@LaunchedEffect
+    // Core Web Panel durumu + tek seferlik eski ayar göçü.
+    var coreWebMigrated by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(lifecycleOwner, scanResult?.rootGranted) {
+        if (scanResult?.rootGranted != true) return@LaunchedEffect
+        if (!coreWebMigrated) {
+            CoreWebPanelManager.migrateLegacyPrefsIfNeeded(context)
+            coreWebMigrated = true
         }
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (!autoStartHandled) {
-                val iface = scanResult?.hotspotInterfaceName
-                val endpoint = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    WebPanelServer.findHotspotEndpoint(iface)
-                }
-                if (WebPanelService.status.value.running) {
-                    autoStartHandled = true
-                } else if (endpoint != null) {
-                    if (WebPanelService.start(context, endpoint.interfaceName)) {
-                        autoStartHandled = true
-                    } else {
-                        delay(3000L)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                CoreWebPanelManager.fetchStatus()?.let { st ->
+                    webPanelStatus = st
+                    if (lastWebMutationRevision == 0L) {
+                        lastWebMutationRevision = st.mutationRevision
+                    } else if (st.mutationRevision != lastWebMutationRevision) {
+                        lastWebMutationRevision = st.mutationRevision
+                        CoreWebPanelManager.fetchDeviceNames()?.let { remoteNames ->
+                            deviceNames = remoteNames
+                            saveDeviceNames(context, remoteNames)
+                        }
+                        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
+                        telemetry.policyStates = QuotaManager.readAll()
+                        globalPolicyState = GlobalPolicyManager.read()
+                        networkState = NetworkPolicyManager.read()
+                        unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+                        CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
+                        UsageHistory.read()?.let { usageHistorySnapshot = it }
+                        ttlState = TtlManager.probeAndReadStatus(
+                            scanResult?.hotspotInterfaceName,
+                            context.applicationInfo.nativeLibraryDir,
+                        )
                     }
-                } else {
-                    delay(3000L)
                 }
+                delay(2500L)
             }
-        }
-    }
-
-    LaunchedEffect(webMutationRevision) {
-        if (webMutationRevision == 0L) return@LaunchedEffect
-        deviceNames = loadSavedDeviceNames(context)
-        rateLimits = loadSavedRateLimits(context)
-        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
-        telemetry.policyStates = QuotaManager.readAll()
-        globalPolicyState = GlobalPolicyManager.read()
-        networkState = NetworkPolicyManager.read()
-        unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
-        auditEntries = AuditLogManager.read(context)
-        UsageHistory.read()?.let { usageHistorySnapshot = it }
-        if (scanResult?.rootGranted == true) {
-            ttlState = TtlManager.probeAndReadStatus(
-                scanResult?.hotspotInterfaceName,
-                context.applicationInfo.nativeLibraryDir,
-            )
         }
     }
 
@@ -637,15 +628,14 @@ private fun PocketRouterApp() {
                 isApplyingNetwork = isApplyingNetwork,
                 onNavigateSystem = ::openSystemSection,
                 onToggleWebPanel = { enable ->
-                    if (enable) {
-                        if (!webPasswordConfigured) {
-                            openSystemSection(SystemSubScreen.SYSTEM_TOOLS)
-                            showFeedback("Web panelini açmak için önce parola belirle.")
+                    scope.launch {
+                        val (ok, st) = CoreWebPanelManager.updateConfig(enabled = enable)
+                        webPanelStatus = st
+                        if (!ok) {
+                            showFeedback(st.error ?: "Web paneli güncellenemedi.", isError = true)
                         } else {
-                            WebPanelService.start(context, scanResult?.hotspotInterfaceName)
+                            showFeedback(if (enable) "Web paneli başlatıldı." else "Web paneli durduruldu.")
                         }
-                    } else {
-                        WebPanelService.stop(context)
                     }
                 },
                 onQuickVoucher = {
@@ -1120,6 +1110,7 @@ private fun PocketRouterApp() {
                     }
                     saveDeviceName(context, mac, cleanedName)
                     selectedDeviceClient = selectedDeviceClient?.copy(customName = cleanedName)
+                    scope.launch { CoreWebPanelManager.syncDeviceName(mac, cleanedName) }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1131,25 +1122,44 @@ private fun PocketRouterApp() {
                 webPanelStatus = webPanelStatus,
                 webPasswordConfigured = webPasswordConfigured,
                 onSaveWebPassword = { password ->
-                    val error = WebPanelAuth.setPassword(context, password)
-                    if (error == null) {
-                        webPasswordConfigured = true
-                        WebPanelService.invalidateSessions(context)
-                        showFeedback("Web paneli parolası kaydedildi.")
+                    val ok = password.length in 6..128
+                    if (!ok) {
+                        showFeedback("Parola en az 6 karakter olmalı.", isError = true)
                     } else {
-                        showFeedback(error, isError = true)
+                        scope.launch {
+                            val (saved, st) = CoreWebPanelManager.updateConfig(password = password, invalidateSessions = true)
+                            webPanelStatus = st
+                            if (saved) {
+                                showFeedback("Web paneli parolası kaydedildi.")
+                                logAction("Web paneli parolası", "Güncellendi", true)
+                            } else {
+                                showFeedback(st.error ?: "Parola kaydedilemedi.", isError = true)
+                            }
+                        }
                     }
-                    error == null
+                    ok
                 },
                 onToggleWebPanel = { enabled, port ->
-                    if (enabled) {
-                        if (!WebPanelAuth.setPort(context, port)) {
-                            showFeedback("Port 1024 ile 65535 arasında olmalı.", isError = true)
-                        } else {
-                            WebPanelService.start(context, scanResult?.hotspotInterfaceName)
-                        }
+                    if (enabled && port !in 1024..65535) {
+                        showFeedback("Port 1024 ile 65535 arasında olmalı.", isError = true)
                     } else {
-                        WebPanelService.stop(context)
+                        scope.launch {
+                            val (ok, st) = CoreWebPanelManager.updateConfig(
+                                enabled = enabled,
+                                port = if (enabled) port else null,
+                            )
+                            webPanelStatus = st
+                            if (!ok) {
+                                showFeedback(st.error ?: "Web paneli güncellenemedi.", isError = true)
+                            }
+                        }
+                    }
+                },
+                onToggleWebAutoStart = { enabled ->
+                    scope.launch {
+                        val (ok, st) = CoreWebPanelManager.updateConfig(autoStart = enabled)
+                        webPanelStatus = st
+                        if (!ok) showFeedback(st.error ?: "Otomatik başlatma güncellenemedi.", isError = true)
                     }
                 },
                 onCopyWebUrl = { url ->
@@ -1158,31 +1168,27 @@ private fun PocketRouterApp() {
                     showFeedback("Yönetim adresi kopyalandı: $url")
                 },
                 onToggleWebTls = { enabled ->
-                    WebPanelAuth.setTlsEnabled(context, enabled)
-                    val restarted = WebPanelService.restartIfRunning(context, scanResult?.hotspotInterfaceName)
-                    val msg = if (restarted) {
-                        if (enabled) "Web paneli HTTPS (TLS) ile yeniden başlatılıyor." else "Web paneli HTTP olarak yeniden başlatılıyor."
-                    } else {
-                        if (enabled) "HTTPS (TLS) etkinleştirildi; panel bir sonraki açılışta şifreli başlayacak." else "HTTPS (TLS) kapatıldı."
+                    scope.launch {
+                        val (ok, st) = CoreWebPanelManager.updateConfig(tlsEnabled = enabled)
+                        webPanelStatus = st
+                        val msg = if (!ok) {
+                            st.error ?: "TLS ayarı güncellenemedi."
+                        } else if (st.running) {
+                            if (enabled) "Web paneli HTTPS (TLS) ile yeniden başlatıldı." else "Web paneli HTTP olarak yeniden başlatıldı."
+                        } else {
+                            if (enabled) "HTTPS (TLS) etkinleştirildi." else "HTTPS (TLS) kapatıldı."
+                        }
+                        showFeedback(msg, isError = !ok)
+                        logAction("Web paneli TLS", msg, ok)
                     }
-                    showFeedback(msg)
-                    logAction("Web paneli TLS", msg, true)
                 },
                 onRegenerateWebCert = {
                     scope.launch {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            WebPanelTls.deleteStoredCertificate(context)
-                            if (!webPanelStatus.running) {
-                                val ep = WebPanelServer.findHotspotEndpoint(scanResult?.hotspotInterfaceName)
-                                if (ep != null) {
-                                    runCatching { WebPanelTls.loadOrCreate(context, ep.ipAddress, forceRegenerate = true) }
-                                }
-                            }
-                        }
-                        val restarted = WebPanelService.restartIfRunning(context, scanResult?.hotspotInterfaceName)
-                        val msg = if (restarted) "TLS sertifikası yenilendi ve panel yeniden başlatılıyor." else "TLS sertifikası yenilendi."
-                        showFeedback(msg)
-                        logAction("TLS sertifikası yenilendi", msg, true)
+                        val (ok, st) = CoreWebPanelManager.updateConfig(regenerateCert = true)
+                        webPanelStatus = st
+                        val msg = if (ok) "TLS sertifikası yenilendi." else (st.error ?: "Sertifika yenilenemedi.")
+                        showFeedback(msg, isError = !ok)
+                        logAction("TLS sertifikası yenilendi", msg, ok)
                     }
                 },
                 onCopyCertFingerprint = { fingerprint ->
@@ -1504,7 +1510,7 @@ private fun PocketRouterApp() {
                 daemonErrTail = daemonErrTail,
                 onRefreshLogs = {
                     scope.launch {
-                        auditEntries = AuditLogManager.read(context)
+                        auditEntries = CoreWebPanelManager.fetchAudit() ?: AuditLogManager.read(context)
                         if (scanResult?.rootGranted == true) {
                             daemonEvents = UnknownClientManager.readDaemonEvents().recent
                             daemonErrTail = AuditLogManager.readDaemonErrorTail()
@@ -1514,6 +1520,7 @@ private fun PocketRouterApp() {
                 onClearAuditLog = {
                     AuditLogManager.clear(context)
                     auditEntries = emptyList()
+                    scope.launch { CoreWebPanelManager.clearLogs("audit") }
                     showFeedback("Yerel işlem günlüğü temizlendi.")
                 },
                 speedUnit = speedUnit,

@@ -76,6 +76,7 @@ type Engine struct {
 	portalServer   *PortalServer
 	alerts         *AlertManager
 	l2Guard        *L2Guard
+	webPanel       *WebPanelManager
 	appliedDHCPSub string
 	wgKernelChecked   bool
 	wgKernelSupported bool
@@ -119,6 +120,7 @@ func newEngine(base, module string) *Engine {
 		v6PrevCounters: map[string][2]int64{},
 	}
 	e.l2Guard = newL2Guard(base, e.kickClientL2)
+	e.webPanel = newWebPanelManager(e)
 	return e
 }
 
@@ -144,6 +146,13 @@ func (e *Engine) runOnce(ctx context.Context) {
 	dt := e.now(ctx)
 	if e.l2Guard != nil {
 		e.l2Guard.Reconcile(ctx, hotspotInterface, dt.Unix)
+	}
+	if e.webPanel != nil {
+		e.webPanel.Reconcile(hotspotInterface)
+		if hotspotInterface != "" {
+			e.updateKnownDevices(hotspotInterface, e.discoverActiveClients(ctx, hotspotInterface, tetheringOutput))
+		}
+		e.updateLiveRates(hotspotInterface)
 	}
 	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
 	netCfg, _ := loadNetworkConfig(e.base)

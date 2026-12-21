@@ -346,6 +346,34 @@ async function init() {
     toast(e.message || 'Bağlantı kurulamadı', true);
   }
 }
+async function setupPassword(e) {
+  e.preventDefault();
+  const pw = g('pw_new')?.value || '';
+  const confirmPw = g('pw_confirm')?.value || '';
+  if (pw.length < 6) { toast('Parola en az 6 karakter olmalı.', true); return; }
+  if (pw !== confirmPw) { toast('Parolalar eşleşmiyor.', true); return; }
+  try {
+    const r = await api('/api/setup', { password: pw });
+    S.csrf = r.csrfToken;
+    S.auth.authenticated = true;
+    S.auth.passwordConfigured = true;
+    toast('Yönetici parolası oluşturuldu.');
+    await refresh(false, true);
+    startTimers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+async function changeWebPassword() {
+  const pw = g('wp_new_pw')?.value || '';
+  const cur = g('wp_cur_pw')?.value || '';
+  if (pw.length < 6) { toast('Yeni parola en az 6 karakter olmalı.', true); return; }
+  try {
+    await act('/api/webpanel/password', { currentPassword: cur, newPassword: pw }, 'Web paneli parolası güncellendi.');
+    if (g('wp_new_pw')) g('wp_new_pw').value = '';
+    if (g('wp_cur_pw')) g('wp_cur_pw').value = '';
+  } catch (_) {}
+}
 async function login(e) {
   e.preventDefault();
   const pw = g('pw')?.value || '';
@@ -424,9 +452,20 @@ function renderLogin() {
         ${ip ? `<span class="m3-pill pri tnum">${esc(ip)}</span>` : ''}
       </div>
       ${!pwdConfigured ? `
-        <div class="m3-pill err" style="white-space:normal;border-radius:16px;padding:12px 14px;line-height:1.45">
-          <div><strong>Yönetici parolası belirlenmedi.</strong><br>Önce telefon uygulamasından bir Web Panel parolası oluşturun.</div>
-        </div>
+        <form onsubmit="setupPassword(event)" class="col">
+          <div class="m3-pill pri" style="white-space:normal;border-radius:16px;padding:10px 12px;line-height:1.4">
+            <div>İlk kurulum: Web paneli için yönetici parolası belirleyin (en az 6 karakter).</div>
+          </div>
+          <div class="field">
+            <label for="pw_new">Yeni Yönetici Parolası</label>
+            <input id="pw_new" type="password" placeholder="En az 6 karakter" autocomplete="new-password" minlength="6" required autofocus>
+          </div>
+          <div class="field">
+            <label for="pw_confirm">Parolayı Doğrula</label>
+            <input id="pw_confirm" type="password" placeholder="Parolayı tekrar girin" autocomplete="new-password" minlength="6" required>
+          </div>
+          <button type="submit" class="m3-btn" style="width:100%;padding:12px">${ico('lock', 'ico-sm')} Parola Oluştur ve Gir</button>
+        </form>
       ` : `
         <form onsubmit="login(event)" class="col">
           <div class="field">
@@ -2427,8 +2466,26 @@ async function sendWol(mac) {
 /* ==================== PAGE 8: SYSTEM ==================== */
 function renderSystemPage(d) {
   const cm = d.coreModule;
+  const wp = d.webPanel || null;
   const al = d.network?.alerts || { enabled: false, webhookUrl: '', notifyQuota80: true, notifyQuota100: true, notifyUnknownClient: true, notifyWanFailover: true };
   return `
+  ${wp ? `
+  <section class="m3-card">
+    <div class="m3-card-header">
+      <div><h2 class="m3-title-lg">Web Paneli (Core)</h2><div class="mut sm">Doğrudan pocketd içinde barındırılan yerel konsol</div></div>
+      <div class="row">
+        <span class="m3-pill pri tnum">Port ${wp.port || 8080}</span>
+        <span class="m3-pill ${wp.autoStart ? 'ok' : ''}">${wp.autoStart ? 'Otomatik' : 'Manuel'}</span>
+        <span class="m3-pill ${wp.tlsEnabled ? 'ok' : ''}">${wp.tlsEnabled ? 'HTTPS' : 'HTTP'}</span>
+      </div>
+    </div>
+    ${wp.tlsEnabled ? `<div class="row between sm"><span class="mut">TLS sertifikası${wp.certFingerprint ? ` · ${esc(wp.certFingerprint.slice(0, 23))}…` : ''}</span><a class="m3-btn outlined sm" href="/cert.pem">${ico('download', 'ico-sm')} Sertifika (.pem)</a></div>` : ''}
+    <div class="row">
+      <input id="wp_cur_pw" type="password" placeholder="Mevcut parola" autocomplete="current-password" class="grow">
+      <input id="wp_new_pw" type="password" placeholder="Yeni parola (min. 6)" autocomplete="new-password" class="grow">
+      <button class="m3-btn tonal sm" type="button" onclick="changeWebPassword()">Parolayı Güncelle</button>
+    </div>
+  </section>` : ''}
   ${cm ? `
   <section class="m3-card">
     <div class="m3-card-header">

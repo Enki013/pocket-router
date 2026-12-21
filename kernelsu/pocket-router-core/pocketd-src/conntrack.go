@@ -876,6 +876,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": revoked})
 	})
 
+	registerControlRoutes(mux, engine, requireAuth)
 	return mux
 }
 
