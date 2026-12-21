@@ -351,6 +351,19 @@ private fun PocketRouterApp() {
             globalPolicyState = GlobalPolicyManager.read()
             UsageHistory.read()?.let { usageHistorySnapshot = it }
             handleUnknownClients(scanned)
+            scanned.error?.let { scanError ->
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val res = snackbarHostState.showSnackbar(
+                        message = scanError,
+                        actionLabel = "Tekrar dene",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (res == SnackbarResult.ActionPerformed && !isScanning) {
+                        scanAndRefreshPolicies()
+                    }
+                }
+            }
         } catch (error: Exception) {
             showFeedback(error.localizedMessage ?: "Cihazlar yenilenemedi.", isError = true)
         } finally {
@@ -617,6 +630,8 @@ private fun PocketRouterApp() {
                 webPanelStatus = webPanelStatus,
                 networkState = networkState,
                 globalPolicy = globalPolicyState,
+                hotspotInfo = hotspotInfo,
+                onlineClientCount = onlineClientCount,
                 webPasswordConfigured = webPasswordConfigured,
                 isApplyingNetwork = isApplyingNetwork,
                 onNavigateSystem = ::openSystemSection,

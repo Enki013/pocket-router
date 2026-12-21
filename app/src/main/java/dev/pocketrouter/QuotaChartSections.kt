@@ -345,7 +345,7 @@ internal fun GlobalQuotaSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 UsageHistoryChart(usageHistory)
-                TextButton(onClick = onExportCsv) { Text("CSV olarak dışa aktar") }
+                TextButton(onClick = onExportCsv, shapes = ButtonDefaults.shapes()) { Text("CSV olarak dışa aktar") }
             } else {
                 Text(
                     "Kullanım geçmişi için henüz veri yok. Daemon trafik ölçtükçe burada birikir.",

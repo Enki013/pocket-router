@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -55,12 +56,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
@@ -81,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
@@ -437,7 +442,7 @@ private fun SystemHubScreen(
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
+                        IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
                             Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
                         }
                     }
@@ -703,7 +708,7 @@ private fun SystemCategoryScreen(
         TopAppBar(
             title = { Text(title) },
             navigationIcon = {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri")
                 }
             },
@@ -850,31 +855,74 @@ private fun SystemCategoryScreen(
                             }
 
                             if (v4Supported || v6Supported) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            onApplyTtl(
-                                                ipv4EnabledDraft && v4Supported,
-                                                parsedV4Ttl ?: 65,
-                                                ipv6EnabledDraft && v6Supported,
-                                                parsedV6Hl ?: 65,
+                                ExpressiveButtonGroup {
+                                    customItem(
+                                        buttonGroupContent = {
+                                            val interactionSource = remember { MutableInteractionSource() }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    onApplyTtl(
+                                                        ipv4EnabledDraft && v4Supported,
+                                                        parsedV4Ttl ?: 65,
+                                                        ipv6EnabledDraft && v6Supported,
+                                                        parsedV6Hl ?: 65,
+                                                    )
+                                                },
+                                                enabled = !isApplyingTtl &&
+                                                    (!ipv4EnabledDraft || parsedV4Ttl != null) &&
+                                                    (!ipv6EnabledDraft || parsedV6Hl != null),
+                                                interactionSource = interactionSource,
+                                                modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                                shapes = ButtonDefaults.shapes(),
+                                            ) { Text(if (isApplyingTtl) "Uygulanıyor…" else "Genel TTL uygula", maxLines = 1, softWrap = false) }
+                                        },
+                                        menuContent = { state ->
+                                            DropdownMenuItem(
+                                                text = { Text("Genel TTL uygula") },
+                                                enabled = !isApplyingTtl &&
+                                                    (!ipv4EnabledDraft || parsedV4Ttl != null) &&
+                                                    (!ipv6EnabledDraft || parsedV6Hl != null),
+                                                onClick = {
+                                                    state.dismiss()
+                                                    onApplyTtl(
+                                                        ipv4EnabledDraft && v4Supported,
+                                                        parsedV4Ttl ?: 65,
+                                                        ipv6EnabledDraft && v6Supported,
+                                                        parsedV6Hl ?: 65,
+                                                    )
+                                                },
                                             )
                                         },
-                                        enabled = !isApplyingTtl &&
-                                            (!ipv4EnabledDraft || parsedV4Ttl != null) &&
-                                            (!ipv6EnabledDraft || parsedV6Hl != null),
-                                        modifier = Modifier.weight(1f),
-                                        shapes = ButtonDefaults.shapes(),
-                                    ) { Text(if (isApplyingTtl) "Uygulanıyor…" else "Genel TTL uygula") }
+                                    )
                                     if (ttlState.ipv4Active || ttlState.ipv6Active) {
-                                        TextButton(
-                                            onClick = {
-                                                ipv4EnabledDraft = false
-                                                ipv6EnabledDraft = false
-                                                onApplyTtl(false, parsedV4Ttl ?: 65, false, parsedV6Hl ?: 65)
+                                        customItem(
+                                            buttonGroupContent = {
+                                                val interactionSource = remember { MutableInteractionSource() }
+                                                TextButton(
+                                                    onClick = {
+                                                        ipv4EnabledDraft = false
+                                                        ipv6EnabledDraft = false
+                                                        onApplyTtl(false, parsedV4Ttl ?: 65, false, parsedV6Hl ?: 65)
+                                                    },
+                                                    enabled = !isApplyingTtl,
+                                                    interactionSource = interactionSource,
+                                                    modifier = Modifier.animateWidth(interactionSource),
+                                                    shapes = ButtonDefaults.shapes(),
+                                                ) { Text("Kapat", maxLines = 1, softWrap = false) }
                                             },
-                                            enabled = !isApplyingTtl,
-                                        ) { Text("Kapat") }
+                                            menuContent = { state ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Kapat") },
+                                                    enabled = !isApplyingTtl,
+                                                    onClick = {
+                                                        state.dismiss()
+                                                        ipv4EnabledDraft = false
+                                                        ipv6EnabledDraft = false
+                                                        onApplyTtl(false, parsedV4Ttl ?: 65, false, parsedV6Hl ?: 65)
+                                                    },
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -1111,18 +1159,60 @@ private fun SystemCategoryScreen(
 
                             ExpressiveExpandable(visible = webPanelStatus.running && webPanelStatus.url != null, verticalSpacing = 0.dp) {
                                 webPanelStatus.url?.let { panelUrl ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { qrPanelUrl = panelUrl }) {
-                                            Icon(Icons.Outlined.QrCode2, contentDescription = "Web paneli QR kodu")
-                                        }
-                                        FilledTonalButton(
-                                            onClick = { onCopyWebUrl(panelUrl) },
-                                            shapes = ButtonDefaults.shapes(),
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("Adresi kopyala") }
-                                        TextButton(onClick = { onToggleWebPanel(false, webPanelStatus.port) }) {
-                                            Text("Durdur")
-                                        }
+                                    ExpressiveButtonGroup {
+                                        customItem(
+                                            buttonGroupContent = {
+                                                val interactionSource = remember { MutableInteractionSource() }
+                                                FilledTonalIconButton(
+                                                    onClick = { qrPanelUrl = panelUrl },
+                                                    shapes = IconButtonDefaults.shapes(),
+                                                    interactionSource = interactionSource,
+                                                    modifier = Modifier.animateWidth(interactionSource),
+                                                ) {
+                                                    Icon(Icons.Outlined.QrCode2, contentDescription = "Web paneli QR kodu")
+                                                }
+                                            },
+                                            menuContent = { state ->
+                                                DropdownMenuItem(
+                                                    text = { Text("QR kodu göster") },
+                                                    onClick = { state.dismiss(); qrPanelUrl = panelUrl },
+                                                )
+                                            },
+                                        )
+                                        customItem(
+                                            buttonGroupContent = {
+                                                val interactionSource = remember { MutableInteractionSource() }
+                                                FilledTonalButton(
+                                                    onClick = { onCopyWebUrl(panelUrl) },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = interactionSource,
+                                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                                ) { Text("Adresi kopyala", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                            },
+                                            menuContent = { state ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Adresi kopyala") },
+                                                    onClick = { state.dismiss(); onCopyWebUrl(panelUrl) },
+                                                )
+                                            },
+                                        )
+                                        customItem(
+                                            buttonGroupContent = {
+                                                val interactionSource = remember { MutableInteractionSource() }
+                                                TextButton(
+                                                    onClick = { onToggleWebPanel(false, webPanelStatus.port) },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = interactionSource,
+                                                    modifier = Modifier.animateWidth(interactionSource),
+                                                ) { Text("Durdur", maxLines = 1, softWrap = false) }
+                                            },
+                                            menuContent = { state ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Durdur") },
+                                                    onClick = { state.dismiss(); onToggleWebPanel(false, webPanelStatus.port) },
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -1188,20 +1278,50 @@ private fun SystemCategoryScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ExpressiveButtonGroup {
                                         if (activeFingerprint != null) {
-                                            FilledTonalButton(
-                                                onClick = { onCopyCertFingerprint(activeFingerprint) },
-                                                shapes = ButtonDefaults.shapes(),
-                                                modifier = Modifier.weight(1f),
-                                            ) { Text("Parmak izini kopyala") }
+                                            customItem(
+                                                buttonGroupContent = {
+                                                    val interactionSource = remember { MutableInteractionSource() }
+                                                    FilledTonalButton(
+                                                        onClick = { onCopyCertFingerprint(activeFingerprint) },
+                                                        shapes = ButtonDefaults.shapes(),
+                                                        interactionSource = interactionSource,
+                                                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                                    ) { Text("Parmak izini kopyala", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                                },
+                                                menuContent = { state ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("Parmak izini kopyala") },
+                                                        onClick = { state.dismiss(); onCopyCertFingerprint(activeFingerprint) },
+                                                    )
+                                                },
+                                            )
                                         }
-                                        TextButton(
-                                            onClick = {
-                                                onRegenerateWebCert()
-                                                certInfo = WebPanelTls.readCertInfo(context)
+                                        customItem(
+                                            buttonGroupContent = {
+                                                val interactionSource = remember { MutableInteractionSource() }
+                                                TextButton(
+                                                    onClick = {
+                                                        onRegenerateWebCert()
+                                                        certInfo = WebPanelTls.readCertInfo(context)
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = interactionSource,
+                                                    modifier = Modifier.animateWidth(interactionSource),
+                                                ) { Text("Sertifikayı yenile", maxLines = 1, softWrap = false) }
                                             },
-                                        ) { Text("Sertifikayı yenile") }
+                                            menuContent = { state ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Sertifikayı yenile") },
+                                                    onClick = {
+                                                        state.dismiss()
+                                                        onRegenerateWebCert()
+                                                        certInfo = WebPanelTls.readCertInfo(context)
+                                                    },
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -1310,7 +1430,7 @@ private fun SystemCategoryScreen(
                 ) { Text("Evet, temizle") }
             },
             dismissButton = {
-                TextButton(onClick = { showClearAllDialog = false }) { Text("Vazgeç") }
+                TextButton(onClick = { showClearAllDialog = false }, shapes = ButtonDefaults.shapes()) { Text("Vazgeç") }
             },
         )
     }
@@ -1397,7 +1517,7 @@ private fun WebPasswordSection(
                             )
                         },
                         trailingIcon = {
-                            IconButton(onClick = { visible = !visible }) {
+                            IconButton(onClick = { visible = !visible }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(
                                     if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     contentDescription = if (visible) "Parolayı gizle" else "Parolayı göster",
@@ -1454,7 +1574,7 @@ private fun SystemDiagnosticsScreen(
         TopAppBar(
             title = { Text("Tanılama ve günlükler") },
             navigationIcon = {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri dön")
                 }
             },
@@ -1624,7 +1744,7 @@ private fun SystemDiagnosticsScreen(
                             Text("Yerel işlem günlüğü", style = MaterialTheme.typography.titleMediumEmphasized)
                             Text("Yalnızca bu cihazda saklanır", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = onRefreshLogs) { Text("Yenile") }
+                        TextButton(onClick = onRefreshLogs, shapes = ButtonDefaults.shapes()) { Text("Yenile") }
                     }
                     if (auditEntries.isEmpty()) {
                         Text(
@@ -1681,7 +1801,7 @@ private fun SystemDiagnosticsScreen(
                                 }
                             }
                         }
-                        TextButton(onClick = onClearAuditLog) { Text("Günlüğü temizle") }
+                        TextButton(onClick = onClearAuditLog, shapes = ButtonDefaults.shapes()) { Text("Günlüğü temizle") }
                     }
                 }
             }
@@ -1799,19 +1919,45 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
                 }
                 Switch(checked = includeCounters, onCheckedChange = { includeCounters = it })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onRestore,
-                    enabled = !isBusy,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.weight(1f),
-                ) { Text("Geri yükle") }
-                FilledTonalButton(
-                    onClick = { onExport(includeCounters) },
-                    enabled = !isBusy,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (isBusy) "İşleniyor…" else "Yedek oluştur") }
+            ExpressiveButtonGroup {
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        OutlinedButton(
+                            onClick = onRestore,
+                            enabled = !isBusy,
+                            shapes = ButtonDefaults.shapes(),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        ) { Text("Geri yükle", maxLines = 1, softWrap = false) }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("Geri yükle") },
+                            enabled = !isBusy,
+                            onClick = { state.dismiss(); onRestore() },
+                        )
+                    },
+                )
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = { onExport(includeCounters) },
+                            enabled = !isBusy,
+                            shapes = ButtonDefaults.shapes(),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        ) { Text(if (isBusy) "İşleniyor…" else "Yedek oluştur", maxLines = 1, softWrap = false) }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("Yedek oluştur") },
+                            enabled = !isBusy,
+                            onClick = { state.dismiss(); onExport(includeCounters) },
+                        )
+                    },
+                )
             }
         }
     }

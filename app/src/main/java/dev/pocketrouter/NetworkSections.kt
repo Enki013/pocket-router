@@ -1,14 +1,18 @@
 package dev.pocketrouter
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -16,17 +20,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -150,35 +164,64 @@ internal fun HotspotConfigSection(
                 scrollable = true,
             )
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        if (!isScanning) scope.launch {
-                            isScanning = true
-                            val report = HotspotConfigManager.scanChannels(triggerFreshScan = true)
-                            scanReport = report
-                            if (report == null) onFeedback("Kanal taraması yapılamadı.", true)
-                            else onFeedback("${report.networks.size} ağ tarandı · ${report.channels.size} izinli kanal analiz edildi.", false)
-                            isScanning = false
-                        }
+            val runChannelScan: () -> Unit = {
+                if (!isScanning) scope.launch {
+                    isScanning = true
+                    val report = HotspotConfigManager.scanChannels(triggerFreshScan = true)
+                    scanReport = report
+                    if (report == null) onFeedback("Kanal taraması yapılamadı.", true)
+                    else onFeedback("${report.networks.size} ağ tarandı · ${report.channels.size} izinli kanal analiz edildi.", false)
+                    isScanning = false
+                }
+            }
+            val resetAutoChannel: () -> Unit = {
+                scope.launch {
+                    isApplyingRadio = true
+                    val res = HotspotConfigManager.setForcedChannel(null)
+                    onFeedback(res.message, !res.success)
+                    onLogAction("Hotspot kanal", "Otomatik", res.success)
+                    isApplyingRadio = false
+                }
+            }
+            ExpressiveButtonGroup {
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = runChannelScan,
+                            enabled = !isScanning,
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isScanning) "Taranıyor…" else "Kanalları tara", maxLines = 1, softWrap = false) }
                     },
-                    enabled = !isScanning,
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(if (isScanning) "Taranıyor…" else "Kanalları tara") }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            isApplyingRadio = true
-                            val res = HotspotConfigManager.setForcedChannel(null)
-                            onFeedback(res.message, !res.success)
-                            onLogAction("Hotspot kanal", "Otomatik", res.success)
-                            isApplyingRadio = false
-                        }
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("Kanalları tara") },
+                            enabled = !isScanning,
+                            onClick = { state.dismiss(); runChannelScan() },
+                        )
                     },
-                    enabled = !isApplyingRadio,
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text("Oto kanal") }
+                )
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        OutlinedButton(
+                            onClick = resetAutoChannel,
+                            enabled = !isApplyingRadio,
+                            interactionSource = interactionSource,
+                            modifier = Modifier.animateWidth(interactionSource),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text("Oto kanal", maxLines = 1, softWrap = false) }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("Oto kanal") },
+                            enabled = !isApplyingRadio,
+                            onClick = { state.dismiss(); resetAutoChannel() },
+                        )
+                    },
+                )
             }
 
             scanReport?.let { report ->
@@ -237,7 +280,7 @@ internal fun HotspotConfigSection(
                                     }
                                 },
                                 enabled = !isApplyingRadio,
-                            ) { Text("Uygula") }
+                             shapes = ButtonDefaults.shapes(),) { Text("Uygula") }
                         }
                     }
                 }
@@ -360,21 +403,50 @@ internal fun DnsPolicySection(
                     Switch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onTest(serverText) },
-                    enabled = !isTesting && validServer,
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et") }
-                FilledTonalButton(
-                    onClick = {
-                        onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
+            ExpressiveButtonGroup {
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        OutlinedButton(
+                            onClick = { onTest(serverText) },
+                            enabled = !isTesting && validServer,
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                     },
-                    enabled = !isApplying && (!enabled || validServer),
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet") }
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("Bağlantıyı test et") },
+                            enabled = !isTesting && validServer,
+                            onClick = { state.dismiss(); onTest(serverText) },
+                        )
+                    },
+                )
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = {
+                                onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
+                            },
+                            enabled = !isApplying && (!enabled || validServer),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet", maxLines = 1, softWrap = false) }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text("DNS kaydet") },
+                            enabled = !isApplying && (!enabled || validServer),
+                            onClick = {
+                                state.dismiss()
+                                onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
+                            },
+                        )
+                    },
+                )
             }
         }
     }
@@ -542,7 +614,7 @@ internal fun FirewallPolicySection(
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showAddRule = !showAddRule }) {
+                TextButton(onClick = { showAddRule = !showAddRule }, shapes = ButtonDefaults.shapes()) {
                     Text(if (showAddRule) "Gizle" else "+ Kural ekle")
                 }
             }
@@ -589,7 +661,7 @@ internal fun FirewallPolicySection(
                             },
                             enabled = !isApplying,
                         )
-                        TextButton(onClick = { rules = rules.toMutableList().also { it.removeAt(idx) } }, enabled = !isApplying) {
+                        TextButton(onClick = { rules = rules.toMutableList().also { it.removeAt(idx) } }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) {
                             Text("Sil", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1140,31 +1212,58 @@ internal fun WireGuardSection(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = {
-                            if (!keygenBusy) scope.launch {
-                                keygenBusy = true
-                                val pair = onGenerateKeypair()
-                                if (pair != null) {
-                                    privateKey = pair.first
-                                    publicKeyPreview = pair.second
-                                    onFeedback("Yeni X25519 sunucu anahtar çifti üretildi.", false)
-                                } else {
-                                    onFeedback("Anahtar çifti üretilemedi (pocketd çalışıyor mu?).", true)
-                                }
-                                keygenBusy = false
-                            }
+                val genServerKey: () -> Unit = {
+                    if (!keygenBusy) scope.launch {
+                        keygenBusy = true
+                        val pair = onGenerateKeypair()
+                        if (pair != null) {
+                            privateKey = pair.first
+                            publicKeyPreview = pair.second
+                            onFeedback("Yeni X25519 sunucu anahtar çifti üretildi.", false)
+                        } else {
+                            onFeedback("Anahtar çifti üretilemedi (pocketd çalışıyor mu?).", true)
+                        }
+                        keygenBusy = false
+                    }
+                }
+                ExpressiveButtonGroup {
+                    customItem(
+                        buttonGroupContent = {
+                            val interactionSource = remember { MutableInteractionSource() }
+                            FilledTonalButton(
+                                onClick = genServerKey,
+                                enabled = !isApplying && !keygenBusy,
+                                interactionSource = interactionSource,
+                                modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text(if (keygenBusy) "Üretiliyor…" else "Anahtar çifti üret", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         },
-                        enabled = !isApplying && !keygenBusy,
-                        modifier = Modifier.weight(1f),
-                        shapes = ButtonDefaults.shapes(),
-                    ) { Text(if (keygenBusy) "Üretiliyor…" else "Anahtar çifti üret") }
+                        menuContent = { state ->
+                            DropdownMenuItem(
+                                text = { Text("Anahtar çifti üret") },
+                                enabled = !isApplying && !keygenBusy,
+                                onClick = { state.dismiss(); genServerKey() },
+                            )
+                        },
+                    )
                     if (publicKeyPreview.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = { onCopyText("WG Public Key", publicKeyPreview) },
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text("Açık anahtarı kopyala") }
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                OutlinedButton(
+                                    onClick = { onCopyText("WG Public Key", publicKeyPreview) },
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text("Açık anahtarı kopyala", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                            },
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("Açık anahtarı kopyala") },
+                                    onClick = { state.dismiss(); onCopyText("WG Public Key", publicKeyPreview) },
+                                )
+                            },
+                        )
                     }
                 }
                 if (publicKeyPreview.isNotBlank()) {
@@ -1247,16 +1346,58 @@ internal fun WireGuardSection(
                                 clientConf,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(
-                                    onClick = { onCopyText("WireGuard Client Config", clientConf) },
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text("Kopyala") }
-                                OutlinedButton(
-                                    onClick = { showClientQr = clientConf },
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text("QR Göster") }
-                                TextButton(onClick = { generatedClientConf = null }) { Text("Kapat") }
+                            ExpressiveButtonGroup {
+                                customItem(
+                                    buttonGroupContent = {
+                                        val interactionSource = remember { MutableInteractionSource() }
+                                        FilledTonalButton(
+                                            onClick = { onCopyText("WireGuard Client Config", clientConf) },
+                                            interactionSource = interactionSource,
+                                            modifier = Modifier.animateWidth(interactionSource),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) { Text("Kopyala", maxLines = 1, softWrap = false) }
+                                    },
+                                    menuContent = { state ->
+                                        DropdownMenuItem(
+                                            text = { Text("Kopyala") },
+                                            onClick = { state.dismiss(); onCopyText("WireGuard Client Config", clientConf) },
+                                        )
+                                    },
+                                )
+                                customItem(
+                                    buttonGroupContent = {
+                                        val interactionSource = remember { MutableInteractionSource() }
+                                        OutlinedButton(
+                                            onClick = { showClientQr = clientConf },
+                                            interactionSource = interactionSource,
+                                            modifier = Modifier.animateWidth(interactionSource),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) { Text("QR Göster", maxLines = 1, softWrap = false) }
+                                    },
+                                    menuContent = { state ->
+                                        DropdownMenuItem(
+                                            text = { Text("QR Göster") },
+                                            onClick = { state.dismiss(); showClientQr = clientConf },
+                                        )
+                                    },
+                                )
+                                customItem(
+                                    buttonGroupContent = {
+                                        val interactionSource = remember { MutableInteractionSource() }
+                                        TextButton(
+                                            onClick = { generatedClientConf = null },
+                                            interactionSource = interactionSource,
+                                            modifier = Modifier.animateWidth(interactionSource),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) { Text("Kapat", maxLines = 1, softWrap = false) }
+                                    },
+                                    menuContent = { state ->
+                                        DropdownMenuItem(
+                                            text = { Text("Kapat") },
+                                            onClick = { state.dismiss(); generatedClientConf = null },
+                                        )
+                                    },
+                                )
                             }
                         }
                     }
@@ -1294,7 +1435,7 @@ internal fun WireGuardSection(
                         TextButton(
                             onClick = { peers = peers.filterNot { it.publicKey == peer.publicKey } },
                             enabled = !isApplying,
-                        ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                         shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -1322,7 +1463,7 @@ internal fun WireGuardSection(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("OpenVPN (.ovpn) profil içe aktarma", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = { ovpnExpanded = !ovpnExpanded }) {
+                TextButton(onClick = { ovpnExpanded = !ovpnExpanded }, shapes = ButtonDefaults.shapes()) {
                     Text(if (ovpnExpanded) "Gizle" else "Aç")
                 }
             }
@@ -1575,12 +1716,12 @@ internal fun CaptivePortalSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { qrVoucher = v }) { Text("QR") }
-                    TextButton(onClick = { onCopyText("Voucher", v.code) }) { Text("Kopyala") }
+                    TextButton(onClick = { qrVoucher = v }, shapes = ButtonDefaults.shapes()) { Text("QR") }
+                    TextButton(onClick = { onCopyText("Voucher", v.code) }, shapes = ButtonDefaults.shapes()) { Text("Kopyala") }
                     TextButton(
                         onClick = { vouchers = vouchers.filterNot { it.code == v.code } },
                         enabled = !isApplying,
-                    ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                     shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
                 }
             }
 
@@ -1599,7 +1740,7 @@ internal fun CaptivePortalSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onRevokeSession(s.mac) }, enabled = !isApplying) {
+                        TextButton(onClick = { onRevokeSession(s.mac) }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) {
                             Text("Kes", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1862,7 +2003,7 @@ internal fun PortForwardSection(
                         TextButton(
                             onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
                             enabled = !isApplying,
-                        ) { Text("Sil") }
+                         shapes = ButtonDefaults.shapes(),) { Text("Sil") }
                     }
                 }
             }
@@ -1965,7 +2106,7 @@ internal fun StaticRoutesSection(
                         TextButton(
                             onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
                             enabled = !isApplying,
-                        ) { Text("Sil") }
+                         shapes = ButtonDefaults.shapes(),) { Text("Sil") }
                     }
                 }
             }
@@ -2111,7 +2252,7 @@ internal fun DhcpPolicySection(
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Sabit IP rezervasyonları (${reservations.size})", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showAdd = !showAdd }) { Text(if (showAdd) "Gizle" else "+ Rezervasyon") }
+                TextButton(onClick = { showAdd = !showAdd }, shapes = ButtonDefaults.shapes()) { Text(if (showAdd) "Gizle" else "+ Rezervasyon") }
             }
             reservations.forEachIndexed { idx, r ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2122,7 +2263,7 @@ internal fun DhcpPolicySection(
                     TextButton(
                         onClick = { reservations = reservations.toMutableList().also { it.removeAt(idx) } },
                         enabled = !isApplying,
-                    ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                     shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
                 }
             }
             ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
@@ -2254,50 +2395,24 @@ internal fun NetworkToolsSection(
                 isError = hostInput.isNotBlank() && !validHost,
                 modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            isRunning = true
-                            activeTool = "Ping"
-                            val res = NetworkToolsManager.ping(hostInput)
-                            toolResult = res
-                            isRunning = false
-                            activeTool = null
+            ExpressiveActionButtonGroup(
+                options = listOf("ping" to "Ping", "traceroute" to "Traceroute", "dns" to "DNS Sorgula"),
+                label = { it.second },
+                enabled = !isRunning && validHost,
+                onClick = { (toolKey, toolTitle) ->
+                    scope.launch {
+                        isRunning = true
+                        activeTool = toolTitle
+                        toolResult = when (toolKey) {
+                            "ping" -> NetworkToolsManager.ping(hostInput)
+                            "traceroute" -> NetworkToolsManager.traceroute(hostInput)
+                            else -> NetworkToolsManager.dnsLookup(hostInput)
                         }
-                    },
-                    enabled = !isRunning && validHost,
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text("Ping") }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            isRunning = true
-                            activeTool = "Traceroute"
-                            val res = NetworkToolsManager.traceroute(hostInput)
-                            toolResult = res
-                            isRunning = false
-                            activeTool = null
-                        }
-                    },
-                    enabled = !isRunning && validHost,
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text("Traceroute") }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            isRunning = true
-                            activeTool = "DNS"
-                            val res = NetworkToolsManager.dnsLookup(hostInput)
-                            toolResult = res
-                            isRunning = false
-                            activeTool = null
-                        }
-                    },
-                    enabled = !isRunning && validHost,
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text("DNS Sorgula") }
-            }
+                        isRunning = false
+                        activeTool = null
+                    }
+                },
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("Wake-on-LAN (Cihaz uyandır)", style = MaterialTheme.typography.titleMediumEmphasized)
@@ -2436,19 +2551,29 @@ internal fun LiveConnectionsScreen(
         TopAppBar(
             title = { Text("Canlı bağlantılar") },
             navigationIcon = {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri")
                 }
             },
             actions = {
-                ExpressiveFilterChip(
-                    selected = autoRefresh,
-                    onClick = { autoRefresh = !autoRefresh },
-                    label = if (autoRefresh) "3 sn" else "Durdu",
-                )
+                FilledTonalToggleButton(
+                    checked = autoRefresh,
+                    onCheckedChange = { autoRefresh = it },
+                    shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        if (autoRefresh) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (autoRefresh) "3 sn" else "Durdu", maxLines = 1, softWrap = false)
+                }
                 IconButton(
                     onClick = { scope.launch { refreshOnce() } },
                     enabled = !isLoading,
+                    shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Yenile")
                 }
@@ -2462,22 +2587,32 @@ internal fun LiveConnectionsScreen(
         ) {
             item(key = "conntrack_filters") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    snapshot?.let { snap ->
-                        val summary = if (snap.ok) {
-                            "${snap.totalCount} aktif akış" +
-                                if (snap.hotspotInterface.isNotBlank()) " · ${snap.hotspotInterface}" else ""
-                        } else snap.error ?: "Bağlantı listesi alınamadı."
+                    snapshot?.takeIf { it.ok }?.let { snap ->
+                        val summary = "${snap.totalCount} aktif akış" +
+                            if (snap.hotspotInterface.isNotBlank()) " · ${snap.hotspotInterface}" else ""
                         Text(
                             summary,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (snap.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it.take(64) },
-                        label = { Text("IP, port, servis veya cihaz ara") },
+                        placeholder = { Text("IP, port, servis veya cihaz ara") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (query.isNotBlank()) {
+                                IconButton(
+                                    onClick = { query = "" },
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val protoOptions = listOf("all" to "Tümü", "tcp" to "TCP", "udp" to "UDP")
@@ -2505,19 +2640,42 @@ internal fun LiveConnectionsScreen(
                             }
                         }
                     }
-                    if (isLoading && snapshot == null) {
+                }
+            }
+
+            if (isLoading && snapshot == null) {
+                item(key = "conntrack_loading") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         LoadingIndicator()
+                        Text(
+                            "Canlı bağlantılar yükleniyor…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                }
+            }
+
+            if (snapshot?.ok == false) {
+                item(key = "conntrack_error") {
+                    EmptyState(
+                        icon = Icons.Outlined.Hub,
+                        title = "Bağlantı listesi alınamadı",
+                        body = snapshot?.error ?: "Root erişimi veya pocketd servisi gerekli.",
+                    )
                 }
             }
 
             if (snapshot?.ok == true && filtered.isEmpty()) {
                 item(key = "conntrack_empty") {
-                    Text(
-                        "Filtreye uyan aktif bağlantı yok.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
+                    EmptyState(
+                        icon = Icons.Outlined.Hub,
+                        title = "Aktif bağlantı yok",
+                        body = "Filtreye uyan aktif IPv4 akışı bulunamadı.",
                     )
                 }
             }
@@ -2569,7 +2727,7 @@ internal fun LiveConnectionsScreen(
                                     }
                                 },
                                 enabled = killingKey == null,
-                            ) {
+                             shapes = ButtonDefaults.shapes(),) {
                                 Text(if (killingKey == flowKey) "…" else "Kes", color = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -2750,7 +2908,7 @@ internal fun DnsFilterSection(
                 localRecords.forEachIndexed { idx, rec ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("${rec.domain} → ${rec.ipv4}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { localRecords = localRecords.filterIndexed { i, _ -> i != idx } }) { Text("Sil") }
+                        TextButton(onClick = { localRecords = localRecords.filterIndexed { i, _ -> i != idx } }, shapes = ButtonDefaults.shapes()) { Text("Sil") }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2780,7 +2938,7 @@ internal fun DnsFilterSection(
                                 onFeedback("Geçerli alan adı ve IPv4 gir.", true)
                             }
                         },
-                    ) { Text("Ekle") }
+                     shapes = ButtonDefaults.shapes(),) { Text("Ekle") }
                 }
             }
 
@@ -2818,7 +2976,7 @@ internal fun DnsFilterSection(
                             }
                         },
                         enabled = !isLoadingLog,
-                    ) { Text(if (isLoadingLog) "…" else "Yenile") }
+                     shapes = ButtonDefaults.shapes(),) { Text(if (isLoadingLog) "…" else "Yenile") }
                     if (showLog) {
                         TextButton(
                             onClick = {
@@ -2828,7 +2986,7 @@ internal fun DnsFilterSection(
                                     querySnapshot = DnsQueryManager.fetch()
                                 }
                             },
-                        ) { Text("Temizle") }
+                         shapes = ButtonDefaults.shapes(),) { Text("Temizle") }
                     }
                 }
             }
@@ -2987,7 +3145,7 @@ internal fun AlertPolicySection(
                             showFeed = true
                             scope.launch { alertsSnap = AlertManager.fetch() }
                         },
-                    ) { Text("Yenile") }
+                     shapes = ButtonDefaults.shapes(),) { Text("Yenile") }
                     if (showFeed) {
                         TextButton(
                             onClick = {
@@ -2997,7 +3155,7 @@ internal fun AlertPolicySection(
                                     alertsSnap = AlertManager.fetch()
                                 }
                             },
-                        ) { Text("Temizle") }
+                         shapes = ButtonDefaults.shapes(),) { Text("Temizle") }
                     }
                 }
             }
@@ -3212,11 +3370,11 @@ internal fun DeviceGroupsSection(
                                     Text("${group.name} (${group.members.size} cihaz)", style = MaterialTheme.typography.titleSmallEmphasized)
                                     Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { openEditor(group) }, enabled = !isApplying) { Text("Düzenle") }
+                                TextButton(onClick = { openEditor(group) }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) { Text("Düzenle") }
                                 TextButton(
                                     onClick = { onSave(savedGroups.filterNot { it.id == group.id }) },
                                     enabled = !isApplying,
-                                ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                                 shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
                             }
                             if (group.members.isNotEmpty()) {
                                 Text(
@@ -3356,40 +3514,70 @@ internal fun DeviceGroupsSection(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { showForm = false }, modifier = Modifier.weight(1f)) { Text("İptal") }
-                        FilledTonalButton(
-                            onClick = {
-                                val id = editingGroupId ?: slugifyGroupId(nameText)
-                                val newGroup = NetworkPolicyManager.DeviceGroup(
-                                    id = id,
-                                    name = nameText.trim().ifBlank { id },
-                                    members = selectedMembers.sorted(),
-                                    downMbps = downVal ?: 0L,
-                                    upMbps = upVal ?: 0L,
-                                    schedule = ClientSchedule(
-                                        enabled = schedEnabled,
-                                        mode = schedMode,
-                                        startTime = schedStart.trim(),
-                                        endTime = schedEnd.trim(),
-                                        days = schedDays,
-                                        throttleMbps = throttleVal ?: 1,
-                                    ),
-                                    dnsMode = dnsMode,
-                                    dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
-                                    qosPriority = qosPrio,
-                                )
-                                val updated = savedGroups.mapNotNull { existing ->
-                                    if (existing.id == id) null
-                                    else existing.copy(members = existing.members.filterNot { it.lowercase() in selectedMembers })
-                                } + newGroup
-                                onSave(updated)
-                                showForm = false
+                    val saveGroupAction: () -> Unit = {
+                        val id = editingGroupId ?: slugifyGroupId(nameText)
+                        val newGroup = NetworkPolicyManager.DeviceGroup(
+                            id = id,
+                            name = nameText.trim().ifBlank { id },
+                            members = selectedMembers.sorted(),
+                            downMbps = downVal ?: 0L,
+                            upMbps = upVal ?: 0L,
+                            schedule = ClientSchedule(
+                                enabled = schedEnabled,
+                                mode = schedMode,
+                                startTime = schedStart.trim(),
+                                endTime = schedEnd.trim(),
+                                days = schedDays,
+                                throttleMbps = throttleVal ?: 1,
+                            ),
+                            dnsMode = dnsMode,
+                            dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
+                            qosPriority = qosPrio,
+                        )
+                        val updated = savedGroups.mapNotNull { existing ->
+                            if (existing.id == id) null
+                            else existing.copy(members = existing.members.filterNot { it.lowercase() in selectedMembers })
+                        } + newGroup
+                        onSave(updated)
+                        showForm = false
+                    }
+                    ExpressiveButtonGroup {
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                TextButton(
+                                    onClick = { showForm = false },
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text("İptal", maxLines = 1, softWrap = false) }
                             },
-                            enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
-                            modifier = Modifier.weight(1.5f),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text("Grubu kaydet") }
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("İptal") },
+                                    onClick = { state.dismiss(); showForm = false },
+                                )
+                            },
+                        )
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = saveGroupAction,
+                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.weight(1.5f).animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text("Grubu kaydet", maxLines = 1, softWrap = false) }
+                            },
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("Grubu kaydet") },
+                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
+                                    onClick = { state.dismiss(); saveGroupAction() },
+                                )
+                            },
+                        )
                     }
                 }
             }

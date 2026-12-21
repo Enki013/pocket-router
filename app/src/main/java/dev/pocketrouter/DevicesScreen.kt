@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -301,7 +303,7 @@ internal fun DevicesScreen(
                         )
                     },
                     actions = {
-                        IconButton(onClick = onRefreshDevices, enabled = !isRefreshing) {
+                        IconButton(onClick = onRefreshDevices, enabled = !isRefreshing, shapes = IconButtonDefaults.shapes()) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Cihaz listesini yenile")
                         }
                     },
@@ -350,7 +352,7 @@ internal fun DevicesScreen(
                                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                                         trailingIcon = {
                                             if (searchQuery.isNotBlank()) {
-                                                IconButton(onClick = { searchQuery = "" }) {
+                                                IconButton(onClick = { searchQuery = "" }, shapes = IconButtonDefaults.shapes()) {
                                                     Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
                                                 }
                                             }
@@ -399,7 +401,7 @@ internal fun DevicesScreen(
                                                     searchQuery = ""
                                                     activeFilter = DeviceFilter.ALL
                                                 },
-                                            ) {
+                                             shapes = ButtonDefaults.shapes(),) {
                                                 Text("Filtreyi temizle")
                                             }
                                         }
@@ -707,7 +709,7 @@ private fun ClientLiveConnectionsCard(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Aktif bağlantılar", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
-                TextButton(onClick = { scope.launch { loadFlows() } }, enabled = !isLoading) {
+                TextButton(onClick = { scope.launch { loadFlows() } }, enabled = !isLoading, shapes = ButtonDefaults.shapes()) {
                     Text(if (isLoading) "…" else "Yenile")
                 }
             }
@@ -747,7 +749,7 @@ private fun ClientLiveConnectionsCard(
                                     loadFlows()
                                 }
                             },
-                        ) {
+                         shapes = ButtonDefaults.shapes(),) {
                             Text("Kes", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -901,12 +903,12 @@ private fun ClientSettingsScreen(
         TopAppBar(
             title = { Text("Cihaz ayarları") },
             navigationIcon = {
-                IconButton(onClick = onBack, enabled = !isApplyingRateLimit) {
+                IconButton(onClick = onBack, enabled = !isApplyingRateLimit, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cihaz listesine dön")
                 }
             },
             actions = {
-                IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage) {
+                IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Kullanımı yenile")
                 }
             },
@@ -982,7 +984,7 @@ private fun ClientSettingsScreen(
                                 deviceNameDraft = client.customName ?: client.name.orEmpty()
                                 isEditingDeviceName = true
                             },
-                        ) {
+                         shapes = IconButtonDefaults.shapes(),) {
                             Icon(
                                 Icons.Outlined.Edit,
                                 contentDescription = "Cihaz adını düzenle",
@@ -1222,33 +1224,86 @@ private fun ClientSettingsScreen(
                         )
                     }
                     Text("Bir yönde 0 girerek yalnızca diğer yönü sınırla.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = {
-                                val downVal = parsedDownloadMbps
-                                val upVal = parsedUploadMbps
-                                if (hotspotInterfaceName != null && downVal != null && upVal != null) {
-                                    onApplyRateLimit(
-                                        RateLimitConfig(
-                                            interfaceName = hotspotInterfaceName,
-                                            address = client.address,
-                                            downloadMbps = downVal,
-                                            uploadMbps = upVal,
-                                            macAddress = client.mac,
-                                            tcPreference = clientPreference,
-                                        ),
-                                    )
-                                }
+                    ExpressiveButtonGroup {
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        val downVal = parsedDownloadMbps
+                                        val upVal = parsedUploadMbps
+                                        if (hotspotInterfaceName != null && downVal != null && upVal != null) {
+                                            onApplyRateLimit(
+                                                RateLimitConfig(
+                                                    interfaceName = hotspotInterfaceName,
+                                                    address = client.address,
+                                                    downloadMbps = downVal,
+                                                    uploadMbps = upVal,
+                                                    macAddress = client.mac,
+                                                    tcPreference = clientPreference,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
+                                            parsedDownloadMbps != null &&
+                                            parsedUploadMbps != null &&
+                                            (parsedDownloadMbps + parsedUploadMbps) > 0,
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula", maxLines = 1, softWrap = false) }
                             },
-                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
-                                    parsedDownloadMbps != null &&
-                                    parsedUploadMbps != null &&
-                                    (parsedDownloadMbps + parsedUploadMbps) > 0,
-                            modifier = Modifier.weight(1f),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(if (isApplyingRateLimit) "Uygulanıyor…" else "Hızı uygula") }
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("Hızı uygula") },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null &&
+                                            parsedDownloadMbps != null &&
+                                            parsedUploadMbps != null &&
+                                            (parsedDownloadMbps + parsedUploadMbps) > 0,
+                                    onClick = {
+                                        state.dismiss()
+                                        val downVal = parsedDownloadMbps
+                                        val upVal = parsedUploadMbps
+                                        if (hotspotInterfaceName != null && downVal != null && upVal != null) {
+                                            onApplyRateLimit(
+                                                RateLimitConfig(
+                                                    interfaceName = hotspotInterfaceName,
+                                                    address = client.address,
+                                                    downloadMbps = downVal,
+                                                    uploadMbps = upVal,
+                                                    macAddress = client.mac,
+                                                    tcPreference = clientPreference,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                            },
+                        )
                         if (clientLimit != null) {
-                            TextButton(onClick = { onRemoveRateLimit(clientLimit) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    TextButton(
+                                        onClick = { onRemoveRateLimit(clientLimit) },
+                                        enabled = !isApplyingRateLimit,
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.animateWidth(interactionSource),
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) { Text("Kaldır", maxLines = 1, softWrap = false) }
+                                },
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Kaldır") },
+                                        enabled = !isApplyingRateLimit,
+                                        onClick = {
+                                            state.dismiss()
+                                            onRemoveRateLimit(clientLimit)
+                                        },
+                                    )
+                                },
+                            )
                         }
                     }
                     if (clientTraffic != null && clientLimit != null) {
@@ -1360,17 +1415,41 @@ private fun ClientSettingsScreen(
                         )
                     }
                     ExpressiveExpandable(visible = selectedPeriod == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = { selectingCustomStartDate = true },
-                                shapes = ButtonDefaults.shapes(),
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Başlangıç\n$customStartDate") }
-                            FilledTonalButton(
-                                onClick = { selectingCustomEndDate = true },
-                                shapes = ButtonDefaults.shapes(),
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Bitiş\n$customEndDate") }
+                        ExpressiveButtonGroup {
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    FilledTonalButton(
+                                        onClick = { selectingCustomStartDate = true },
+                                        shapes = ButtonDefaults.shapes(),
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    ) { Text("Başlangıç: $customStartDate", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                },
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Başlangıç: $customStartDate") },
+                                        onClick = { state.dismiss(); selectingCustomStartDate = true },
+                                    )
+                                },
+                            )
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    FilledTonalButton(
+                                        onClick = { selectingCustomEndDate = true },
+                                        shapes = ButtonDefaults.shapes(),
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    ) { Text("Bitiş: $customEndDate", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                },
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Bitiş: $customEndDate") },
+                                        onClick = { state.dismiss(); selectingCustomEndDate = true },
+                                    )
+                                },
+                            )
                         }
                         if (!customDateRangeValid) {
                             Text("Bitiş tarihi başlangıç tarihinden önce olamaz.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -1441,37 +1520,104 @@ private fun ClientSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = {
-                                requestedQuotaBytes?.let { bytes ->
-                                    hotspotInterfaceName?.let { iface ->
-                                        onSetQuota(
-                                            iface,
-                                            client.address,
-                                            client.mac,
-                                            bytes,
-                                            clientPreference,
-                                            selectedPeriod,
-                                            selectedAction,
-                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
-                                            if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
-                                            parsedQuotaThrottleMbps ?: 1,
-                                        )
-                                    }
-                                }
+                    ExpressiveButtonGroup {
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        requestedQuotaBytes?.let { bytes ->
+                                            hotspotInterfaceName?.let { iface ->
+                                                onSetQuota(
+                                                    iface,
+                                                    client.address,
+                                                    client.mac,
+                                                    bytes,
+                                                    clientPreference,
+                                                    selectedPeriod,
+                                                    selectedAction,
+                                                    if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
+                                                    if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
+                                                    parsedQuotaThrottleMbps ?: 1,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
+                                        (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
+                                        (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet", maxLines = 1, softWrap = false) }
                             },
-                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
-                                    (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
-                                    (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
-                            modifier = Modifier.weight(1f),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(if (isApplyingRateLimit) "Kaydediliyor…" else "Kotayı kaydet") }
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("Kotayı kaydet") },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null && requestedQuotaBytes != null &&
+                                        (selectedPeriod != QuotaPeriod.CUSTOM || customDateRangeValid) &&
+                                        (selectedAction != QuotaAction.THROTTLE || parsedQuotaThrottleMbps != null),
+                                    onClick = {
+                                        state.dismiss()
+                                        requestedQuotaBytes?.let { bytes ->
+                                            hotspotInterfaceName?.let { iface ->
+                                                onSetQuota(
+                                                    iface,
+                                                    client.address,
+                                                    client.mac,
+                                                    bytes,
+                                                    clientPreference,
+                                                    selectedPeriod,
+                                                    selectedAction,
+                                                    if (selectedPeriod == QuotaPeriod.CUSTOM) customStartDate else null,
+                                                    if (selectedPeriod == QuotaPeriod.CUSTOM) customEndDate else null,
+                                                    parsedQuotaThrottleMbps ?: 1,
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                        )
                         if (clientQuota != null) {
-                            TextButton(onClick = { isConfirmingPeriodReset = true }, enabled = !isApplyingRateLimit && hotspotInterfaceName != null) {
-                                Text("Sıfırla")
-                            }
-                            TextButton(onClick = { onRemoveQuota(client.mac, client.address, clientPreference) }, enabled = !isApplyingRateLimit) { Text("Kaldır") }
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    TextButton(
+                                        onClick = { isConfirmingPeriodReset = true },
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.animateWidth(interactionSource),
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) { Text("Sıfırla", maxLines = 1, softWrap = false) }
+                                },
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Sıfırla") },
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        onClick = { state.dismiss(); isConfirmingPeriodReset = true },
+                                    )
+                                },
+                            )
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    TextButton(
+                                        onClick = { onRemoveQuota(client.mac, client.address, clientPreference) },
+                                        enabled = !isApplyingRateLimit,
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.animateWidth(interactionSource),
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) { Text("Kaldır", maxLines = 1, softWrap = false) }
+                                },
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Kaldır") },
+                                        enabled = !isApplyingRateLimit,
+                                        onClick = { state.dismiss(); onRemoveQuota(client.mac, client.address, clientPreference) },
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -1616,34 +1762,80 @@ private fun ClientSettingsScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = {
-                                onSaveClientTtl(
-                                    ClientTtlOverride(
-                                        macAddress = mac,
-                                        ipv4Mode = v4TtlMode,
-                                        ipv4Ttl = parsedClientV4Ttl ?: currentTtlOverride.ipv4Ttl,
-                                        ipv6Mode = v6HlMode,
-                                        ipv6HopLimit = parsedClientV6Hl ?: currentTtlOverride.ipv6HopLimit,
-                                    ),
+                    ExpressiveButtonGroup {
+                        customItem(
+                            buttonGroupContent = {
+                                val interactionSource = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        onSaveClientTtl(
+                                            ClientTtlOverride(
+                                                macAddress = mac,
+                                                ipv4Mode = v4TtlMode,
+                                                ipv4Ttl = parsedClientV4Ttl ?: currentTtlOverride.ipv4Ttl,
+                                                ipv6Mode = v6HlMode,
+                                                ipv6HopLimit = parsedClientV6Hl ?: currentTtlOverride.ipv6HopLimit,
+                                            ),
+                                        )
+                                    },
+                                    enabled = !isApplyingTtl && hotspotInterfaceName != null &&
+                                            (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
+                                            (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text(if (isApplyingTtl) "Kaydediliyor…" else "Cihaz TTL'ini kaydet", maxLines = 1, softWrap = false) }
+                            },
+                            menuContent = { state ->
+                                DropdownMenuItem(
+                                    text = { Text("Cihaz TTL'ini kaydet") },
+                                    enabled = !isApplyingTtl && hotspotInterfaceName != null &&
+                                            (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
+                                            (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
+                                    onClick = {
+                                        state.dismiss()
+                                        onSaveClientTtl(
+                                            ClientTtlOverride(
+                                                macAddress = mac,
+                                                ipv4Mode = v4TtlMode,
+                                                ipv4Ttl = parsedClientV4Ttl ?: currentTtlOverride.ipv4Ttl,
+                                                ipv6Mode = v6HlMode,
+                                                ipv6HopLimit = parsedClientV6Hl ?: currentTtlOverride.ipv6HopLimit,
+                                            ),
+                                        )
+                                    },
                                 )
                             },
-                            enabled = !isApplyingTtl && hotspotInterfaceName != null &&
-                                    (v4TtlMode != ClientTtlMode.CUSTOM || parsedClientV4Ttl != null) &&
-                                    (v6HlMode != ClientTtlMode.CUSTOM || parsedClientV6Hl != null),
-                            modifier = Modifier.weight(1f),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(if (isApplyingTtl) "Kaydediliyor…" else "Cihaz TTL'ini kaydet") }
+                        )
                         if (!currentTtlOverride.isDefault) {
-                            TextButton(
-                                onClick = {
-                                    v4TtlMode = ClientTtlMode.INHERIT
-                                    v6HlMode = ClientTtlMode.INHERIT
-                                    onSaveClientTtl(ClientTtlOverride(mac))
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    TextButton(
+                                        onClick = {
+                                            v4TtlMode = ClientTtlMode.INHERIT
+                                            v6HlMode = ClientTtlMode.INHERIT
+                                            onSaveClientTtl(ClientTtlOverride(mac))
+                                        },
+                                        enabled = !isApplyingTtl,
+                                        interactionSource = interactionSource,
+                                        modifier = Modifier.animateWidth(interactionSource),
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) { Text("Genel'e dön", maxLines = 1, softWrap = false) }
                                 },
-                                enabled = !isApplyingTtl,
-                            ) { Text("Genel'e dön") }
+                                menuContent = { state ->
+                                    DropdownMenuItem(
+                                        text = { Text("Genel'e dön") },
+                                        enabled = !isApplyingTtl,
+                                        onClick = {
+                                            state.dismiss()
+                                            v4TtlMode = ClientTtlMode.INHERIT
+                                            v6HlMode = ClientTtlMode.INHERIT
+                                            onSaveClientTtl(ClientTtlOverride(mac))
+                                        },
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -1730,7 +1922,7 @@ private fun ClientSettingsScreen(
                 ) { Text("Sıfırla") }
             },
             dismissButton = {
-                TextButton(onClick = { isConfirmingPeriodReset = false }) { Text("İptal") }
+                TextButton(onClick = { isConfirmingPeriodReset = false }, shapes = ButtonDefaults.shapes()) { Text("İptal") }
             },
         )
     }
@@ -1743,10 +1935,10 @@ private fun ClientSettingsScreen(
                         customStartDatePicker.selectedDateMillis?.let { customStartDate = it.toIsoDateString() }
                         selectingCustomStartDate = false
                     },
-                ) { Text("Seç") }
+                 shapes = ButtonDefaults.shapes(),) { Text("Seç") }
             },
             dismissButton = {
-                TextButton(onClick = { selectingCustomStartDate = false }) { Text("İptal") }
+                TextButton(onClick = { selectingCustomStartDate = false }, shapes = ButtonDefaults.shapes()) { Text("İptal") }
             },
         ) { DatePicker(state = customStartDatePicker) }
     }
@@ -1759,10 +1951,10 @@ private fun ClientSettingsScreen(
                         customEndDatePicker.selectedDateMillis?.let { customEndDate = it.toIsoDateString() }
                         selectingCustomEndDate = false
                     },
-                ) { Text("Seç") }
+                 shapes = ButtonDefaults.shapes(),) { Text("Seç") }
             },
             dismissButton = {
-                TextButton(onClick = { selectingCustomEndDate = false }) { Text("İptal") }
+                TextButton(onClick = { selectingCustomEndDate = false }, shapes = ButtonDefaults.shapes()) { Text("İptal") }
             },
         ) { DatePicker(state = customEndDatePicker) }
     }
@@ -1788,7 +1980,7 @@ private fun ClientSettingsScreen(
                                 deviceNameDraft = client.name.orEmpty()
                                 isEditingDeviceName = false
                             },
-                        ) { Text("Otomatik ada dön") }
+                         shapes = ButtonDefaults.shapes(),) { Text("Otomatik ada dön") }
                     }
                 }
             },
@@ -1799,10 +1991,10 @@ private fun ClientSettingsScreen(
                         isEditingDeviceName = false
                     },
                     enabled = deviceNameDraft.trim().isNotEmpty(),
-                ) { Text("Kaydet") }
+                 shapes = ButtonDefaults.shapes(),) { Text("Kaydet") }
             },
             dismissButton = {
-                TextButton(onClick = { isEditingDeviceName = false }) { Text("İptal") }
+                TextButton(onClick = { isEditingDeviceName = false }, shapes = ButtonDefaults.shapes()) { Text("İptal") }
             },
         )
     }
@@ -1908,11 +2100,14 @@ private fun ClientScheduleSection(
                     )
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { days = "1234567" }) { Text("Her gün") }
-                TextButton(onClick = { days = "12345" }) { Text("Hafta içi") }
-                TextButton(onClick = { days = "67" }) { Text("Hafta sonu") }
-            }
+            val dayPresets = listOf("1234567" to "Her gün", "12345" to "Hafta içi", "67" to "Hafta sonu")
+            ConnectedChoiceButtonGroup(
+                options = dayPresets,
+                selected = dayPresets.firstOrNull { (code, _) -> days == code },
+                label = { it.second },
+                onSelect = { (code, _) -> days = code },
+                enabled = { enabled && !isApplying },
+            )
             if (!timeValid) {
                 Text("Geçerli ve birbirinden farklı SS:DD saatleri gir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             } else if (days.isEmpty()) {
@@ -2174,10 +2369,10 @@ private fun ClientFirewallSection(
                 TextButton(
                     onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
                     enabled = !isApplying,
-                ) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+                 shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
             }
         }
-        TextButton(onClick = { showAdd = !showAdd }, enabled = !isApplying) {
+        TextButton(onClick = { showAdd = !showAdd }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) {
             Text(if (showAdd) "Kural formunu gizle" else "+ Bu cihaza kural ekle")
         }
         ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {

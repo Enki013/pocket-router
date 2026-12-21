@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,8 +36,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ButtonGroupScope
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalToggleButton
@@ -57,6 +60,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -246,7 +252,8 @@ internal fun <T> ConnectedChoiceButtonGroup(
                 onCheckedChange = { if (it) onSelect(option) },
                 enabled = enabled(option),
                 shapes = shapes,
-                modifier = if (scrollable) Modifier.widthIn(min = 72.dp) else Modifier.weight(1f),
+                modifier = (if (scrollable) Modifier.widthIn(min = 72.dp) else Modifier.weight(1f))
+                    .semantics { role = Role.RadioButton },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
@@ -255,7 +262,24 @@ internal fun <T> ConnectedChoiceButtonGroup(
     }
 }
 
-/** M3 Expressive standard ButtonGroup for 2–4 discrete action buttons with sibling width morphing. */
+/** M3 Expressive ButtonGroup wrapper with standard overflow indicator and horizontal spacing. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveButtonGroup(
+    modifier: Modifier = Modifier,
+    content: ButtonGroupScope.() -> Unit,
+) {
+    ButtonGroup(
+        overflowIndicator = { menuState ->
+            ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+        },
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
+        content = content,
+    )
+}
+
+/** M3 Expressive standard ButtonGroup for 2–4 discrete action buttons with sibling width morphing and overflow. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun <T> ExpressiveActionButtonGroup(
@@ -265,23 +289,38 @@ internal fun <T> ExpressiveActionButtonGroup(
     onClick: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ButtonGroup(
-        overflowIndicator = {},
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
-    ) {
+    ExpressiveButtonGroup(modifier = modifier) {
         options.forEach { option ->
-            clickableItem(
-                onClick = { onClick(option) },
-                label = label(option),
-                weight = 1f,
-                enabled = enabled,
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = { onClick(option) },
+                        enabled = enabled,
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text(label(option)) },
+                        enabled = enabled,
+                        onClick = {
+                            state.dismiss()
+                            onClick(option)
+                        },
+                    )
+                },
             )
         }
     }
 }
 
-/** Horizontally scrollable M3 Expressive standard action button row for non-toggleable options. */
+/** M3 Expressive standard ButtonGroup with overflow menu for non-toggleable action options. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun <T> ScrollableConnectedActionButtonGroup(
@@ -291,19 +330,33 @@ internal fun <T> ScrollableConnectedActionButtonGroup(
     onClick: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
-    ) {
+    ExpressiveButtonGroup(modifier = modifier) {
         options.forEach { option ->
-            FilledTonalButton(
-                onClick = { onClick(option) },
-                enabled = enabled,
-                shapes = ButtonDefaults.shapes(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            }
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = { onClick(option) },
+                        enabled = enabled,
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.animateWidth(interactionSource),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text(label(option)) },
+                        enabled = enabled,
+                        onClick = {
+                            state.dismiss()
+                            onClick(option)
+                        },
+                    )
+                },
+            )
         }
     }
 }
@@ -442,12 +495,12 @@ internal fun QrCodeDialog(
                     Text("Kopyala")
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text("Kapat") }
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Kapat") }
             }
         },
         dismissButton = {
             if (onCopy != null) {
-                TextButton(onClick = onDismiss) { Text("Kapat") }
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Kapat") }
             }
         },
     )

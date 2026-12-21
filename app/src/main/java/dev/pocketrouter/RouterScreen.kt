@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiTethering
@@ -40,17 +43,23 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,6 +82,8 @@ internal fun RouterScreen(
     webPanelStatus: WebPanelStatus,
     networkState: NetworkPolicyManager.NetworkState?,
     globalPolicy: GlobalPolicyManager.State?,
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    onlineClientCount: Int,
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
     onNavigateSystem: (SystemSubScreen) -> Unit,
@@ -85,10 +96,24 @@ internal fun RouterScreen(
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var qrUrl by remember { mutableStateOf<String?>(null) }
+    val isRouterReady = result?.rootGranted == true && result.hotspotInterfaceName != null
     Column(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text("Pocket Router") },
             subtitle = { Text("Telefonunu yönetilebilir router’a dönüştür") },
+            actions = {
+                IconButton(
+                    onClick = onScan,
+                    enabled = !isScanning,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    if (isScanning) {
+                        LoadingIndicator(modifier = Modifier.size(22.dp))
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Yeniden tara")
+                    }
+                }
+            },
             scrollBehavior = scrollBehavior,
         )
         Column(
@@ -98,36 +123,45 @@ internal fun RouterScreen(
                 .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(12.dp))
-            HeroCard(result = result, isScanning = isScanning, onScan = onScan)
-            Spacer(Modifier.height(18.dp))
+            if (isRouterReady) {
+                CompactRouterStatusCard(
+                    result = result,
+                    hotspotInfo = hotspotInfo,
+                    onlineClientCount = onlineClientCount,
+                    onClick = { onNavigateSystem(SystemSubScreen.WIFI_GUEST) },
+                )
+            } else {
+                HeroCard(result = result, isScanning = isScanning, onScan = onScan)
+                Spacer(Modifier.height(18.dp))
 
-            Text("İlk kontroller", style = MaterialTheme.typography.titleLargeEmphasized)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatusTile(
-                    title = "Root erişimi",
-                    value = when {
-                        isScanning -> "Kontrol ediliyor"
-                        result == null -> "Bekliyor"
-                        result.rootGranted -> "Açık"
-                        else -> "Yok"
-                    },
-                    icon = Icons.Outlined.Security,
-                    positive = result?.rootGranted == true,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusTile(
-                    title = "Hotspot arayüzü",
-                    value = when {
-                        isScanning -> "Taranıyor"
-                        result == null -> "Bekliyor"
-                        result.hotspotInterfaceName == null -> "Bulunamadı"
-                        else -> result.hotspotInterfaceName
-                    },
-                    icon = Icons.Outlined.WifiTethering,
-                    positive = result?.hotspotInterfaceName != null,
-                    modifier = Modifier.weight(1f),
-                )
+                Text("İlk kontroller", style = MaterialTheme.typography.titleLargeEmphasized)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatusTile(
+                        title = "Root erişimi",
+                        value = when {
+                            isScanning -> "Kontrol ediliyor"
+                            result == null -> "Bekliyor"
+                            result.rootGranted -> "Açık"
+                            else -> "Yok"
+                        },
+                        icon = Icons.Outlined.Security,
+                        positive = result?.rootGranted == true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusTile(
+                        title = "Hotspot arayüzü",
+                        value = when {
+                            isScanning -> "Taranıyor"
+                            result == null -> "Bekliyor"
+                            result.hotspotInterfaceName == null -> "Bulunamadı"
+                            else -> result.hotspotInterfaceName
+                        },
+                        icon = Icons.Outlined.WifiTethering,
+                        positive = result?.hotspotInterfaceName != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             if (result?.rootGranted == true) {
@@ -182,11 +216,13 @@ internal fun RouterScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
                                 )
                             }
-                            IconButton(onClick = { qrUrl = panelUrl }) {
+                            FilledTonalIconButton(
+                                onClick = { qrUrl = panelUrl },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
                                 Icon(
                                     Icons.Outlined.QrCode2,
                                     contentDescription = "Web paneli QR kodu",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }
                             FilledTonalButton(
@@ -200,15 +236,6 @@ internal fun RouterScreen(
                     Spacer(Modifier.height(14.dp))
                 }
             }
-            if (result?.error != null) {
-                Spacer(Modifier.height(14.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    shape = MaterialTheme.shapes.largeIncreased,
-                ) {
-                    Text(result.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer)
-                }
-            }
             Spacer(Modifier.height(28.dp))
         }
     }
@@ -220,6 +247,69 @@ internal fun RouterScreen(
             onCopy = { onCopyWebUrl(url) },
             onDismiss = { qrUrl = null },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CompactRouterStatusCard(
+    result: RootScanResult,
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    onlineClientCount: Int,
+    onClick: () -> Unit,
+) {
+    val iface = result.hotspotInterfaceName ?: "LAN"
+    val title = hotspotInfo?.ssid?.takeIf(String::isNotBlank) ?: "Hotspot ($iface)"
+    val radioPart = when {
+        hotspotInfo != null && hotspotInfo.activeFreqMhz > 0 ->
+            "K${hotspotInfo.activeChannel} · ${hotspotInfo.activeBandwidthLabel.ifBlank { hotspotInfo.bandLabel }}"
+        hotspotInfo != null -> hotspotInfo.bandLabel
+        else -> null
+    }
+    val metaLine = listOfNotNull(
+        radioPart,
+        "$onlineClientCount bağlı cihaz",
+        "Tarama ${result.scannedAt}",
+    ).joinToString(" · ")
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLargeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    "Hotspot aktif · $iface · Root ✓",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    metaLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                Icons.Outlined.WifiTethering,
+                contentDescription = null,
+                modifier = Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -449,10 +539,10 @@ private fun ActiveFeaturesSection(
         }
     }
     val hasActive = activePills.isNotEmpty()
-    val pillsToShow = if (hasActive) {
-        activePills
-    } else {
-        listOf(
+    val pillsToShow = when {
+        activePills.size == 1 -> activePills + FeaturePill("Tüm ayarlar", Icons.Outlined.Tune, SystemSubScreen.MAIN)
+        hasActive -> activePills
+        else -> listOf(
             FeaturePill("AdBlock", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY),
             FeaturePill("WireGuard VPN", Icons.Outlined.VpnKey, SystemSubScreen.VPN),
             FeaturePill("Misafir Portalı", Icons.Outlined.Wifi, SystemSubScreen.WIFI_GUEST),
@@ -508,55 +598,114 @@ private fun QuickActionsSection(
 ) {
     Text("Hızlı işlemler", style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
+    val webPanelLabel = if (!webPasswordConfigured && !webPanelRunning) "Panel Kur" else "Web Paneli"
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            FilledTonalButton(
-                onClick = { onToggleWebPanel(!webPanelRunning) },
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    when {
-                        webPanelRunning -> "Web Paneli Kapat"
-                        !webPasswordConfigured -> "Web Paneli Kur"
-                        else -> "Web Paneli Aç"
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            FilledTonalButton(
-                onClick = { onNavigateSystem(SystemSubScreen.CONNECTIONS) },
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Canlı Bağlantılar", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        ExpressiveButtonGroup {
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalToggleButton(
+                        checked = webPanelRunning,
+                        onCheckedChange = { onToggleWebPanel(!webPanelRunning) },
+                        shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(
+                            if (webPanelRunning) Icons.Filled.Language else Icons.Outlined.Language,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text(if (webPanelRunning) "Web Paneli Kapat" else webPanelLabel) },
+                        onClick = {
+                            state.dismiss()
+                            onToggleWebPanel(!webPanelRunning)
+                        },
+                    )
+                },
+            )
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = { onNavigateSystem(SystemSubScreen.CONNECTIONS) },
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bağlantılar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text("Canlı Bağlantılar") },
+                        onClick = {
+                            state.dismiss()
+                            onNavigateSystem(SystemSubScreen.CONNECTIONS)
+                        },
+                    )
+                },
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            FilledTonalButton(
-                onClick = { onNavigateSystem(SystemSubScreen.DIAGNOSTICS) },
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Tanılama", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            FilledTonalButton(
-                onClick = onQuickVoucher,
-                enabled = !isApplyingNetwork,
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("+ Misafir Kodu", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        ExpressiveButtonGroup {
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = { onNavigateSystem(SystemSubScreen.DIAGNOSTICS) },
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tanılama", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text("Tanılama") },
+                        onClick = {
+                            state.dismiss()
+                            onNavigateSystem(SystemSubScreen.DIAGNOSTICS)
+                        },
+                    )
+                },
+            )
+            customItem(
+                buttonGroupContent = {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = onQuickVoucher,
+                        enabled = !isApplyingNetwork,
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Misafir Kodu", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text("Misafir Kodu Üret") },
+                        enabled = !isApplyingNetwork,
+                        onClick = {
+                            state.dismiss()
+                            onQuickVoucher()
+                        },
+                    )
+                },
+            )
         }
     }
 }
