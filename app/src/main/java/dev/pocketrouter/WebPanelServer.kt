@@ -2227,7 +2227,7 @@ label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-siz
 <div class="wrap" id="app"><div class="card">Yükleniyor…</div></div>
 <div class="toast" id="toast"></div>
 <script>
-const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null,dnsLog:null,dnsLogBusy:false,alertsData:null,alertsBusy:false};
+const S={auth:null,csrf:null,data:null,timer:null,manageMac:null,tab:'overview',chartMode:'hourly',chartIdx:null,speedUnit:localStorage.getItem('pr_speed_unit')==='mbs'?'mbs':'mbps',clientQuery:'',clientFilter:'all',netCat:'all',toolRes:null,toolHost:'1.1.1.1',toolMac:'',toolBusy:false,ctData:null,ctProto:'all',ctMac:'',ctQuery:'',ctBusy:false,ctModalMac:null,ctModalData:null,dnsLog:null,dnsLogBusy:false,alertsData:null,alertsBusy:false};
 async function loadAlerts(){
   S.alertsBusy=true;render();
   try{S.alertsData=await api('/api/alerts');}catch(e){S.alertsData={ok:false,entries:[],error:e.message};toast(e.message,true);}finally{S.alertsBusy=false;render();}
@@ -2331,6 +2331,68 @@ function fmtB(b){const n=b||0;if(n<1024)return n+' B';if(n<1048576)return(n/1024
 function fmtS(b){if(!b||b<=0)return'0 B/s';if(b<1024)return b+' B/s';if(b<1048576)return(b/1024).toFixed(1)+' KB/s';return(b/1048576).toFixed(2)+' MB/s'}
 function toast(msg,isErr){const t=document.getElementById('toast');t.textContent=msg;t.className='toast '+(isErr?'err':'ok');t.style.display='block';clearTimeout(t._id);t._id=setTimeout(()=>t.style.display='none',3500)}
 function setTab(t){S.tab=t;render()}
+function setNetCat(cat){S.netCat=cat;render()}
+function setClientFilter(f){S.clientFilter=f;render()}
+function setClientQuery(q){
+  S.clientQuery=q;
+  const wrap=g('client_list_wrap');
+  if(wrap&&S.data){wrap.innerHTML=renderClientCards(S.data.clients||[]);}
+}
+function clientMatchesFilter(c){
+  const q=(S.clientQuery||'').trim().toLowerCase();
+  const isBlocked=!!c.blocked||!!c.isTimedBlocked||c.activeReason==='schedule_block'||c.activeReason==='group_schedule_block'||(c.quota&&c.quota.exhausted&&c.quota.action==='block');
+  const isLimited=!!c.rateLimit||!!c.quota||!!(c.rules&&c.rules.schedule&&c.rules.schedule.enabled);
+  const fOk=S.clientFilter==='all'||(S.clientFilter==='online'&&c.presenceKnown!==false&&c.isOnline)||(S.clientFilter==='blocked'&&isBlocked)||(S.clientFilter==='limited'&&isLimited);
+  if(!fOk)return false;
+  if(!q)return true;
+  return (c.displayName||'').toLowerCase().includes(q)||(c.address||'').toLowerCase().includes(q)||(c.mac||'').toLowerCase().includes(q);
+}
+function renderClientCards(clients){
+  const policyLabels={applied:'Kurallar uygulandı',syncing:'Kurallar uygulanıyor',waiting:'Hotspot arayüzü bekleniyor',failed:'Kurallar uygulanamadı',disabled:'Politika kapalı',unknown:'Uygulama durumu henüz raporlanmadı'};
+  const filtered=clients.filter(clientMatchesFilter);
+  if(!filtered.length){
+    return `<div class="mut" style="padding:16px;text-align:center">Arama veya filtreye uyan cihaz bulunamadı.</div>`;
+  }
+  return filtered.map(c=>{
+    const q=c.quota;const rl=c.rateLimit;const st=clientStatusInfo(c);
+    const pct=q?Math.min(100,Math.round((q.periodUsedBytes/q.quotaBytes)*100)):0;
+    const customPhase=q&&q.period==='custom'?({pending:'henüz başlamadı',active:'aktif',expired:'süresi doldu'}[q.periodKey.split(':').pop()]||'durum bilinmiyor'):'';
+    const periodText=q&&q.period==='custom'?`${'$'}{q.periodStartDate} - ${'$'}{q.periodEndDate} · ${'$'}{customPhase}`:(q?.periodKey||'');
+    const effSpeed=(c.effectiveDownMbps>0||c.effectiveUpMbps>0)?`Etkin: ↓ ${'$'}{c.effectiveDownMbps||'∞'} · ↑ ${'$'}{c.effectiveUpMbps||'∞'} Mbit/s`:'';
+    const timedUntil=c.isTimedBlocked&&c.rules?.blockUntilEpoch?new Date(c.rules.blockUntilEpoch*1000).toLocaleTimeString():'';
+    return `<div class="client-item">
+      <div class="row between">
+        <div class="grow">
+          <h3>${'$'}{esc(c.displayName)}</h3>
+          <div class="mut sm">${'$'}{esc(c.address)} · ${'$'}{esc(c.mac)}</div>
+          ${'$'}{c.presenceKnown!==false&&!c.isOnline&&c.lastSeenAtMillis?`<div class="mut sm">Son görülme: ${'$'}{esc(new Date(c.lastSeenAtMillis).toLocaleString())}</div>`:''}
+          ${'$'}{c.wifiStation&&c.wifiStation.summary?`<div class="mut sm">Wi-Fi: ${'$'}{esc(c.wifiStation.summary)}</div>`:''}
+        </div>
+        <div class="row">
+          <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
+          ${'$'}{c.qosPriority==='high'?`<span class="pill ok">Yüksek öncelik</span>`:(c.qosPriority==='low'?`<span class="pill warn">Düşük öncelik</span>`:'')}
+          ${'$'}{c.groupName?`<span class="pill">${'$'}{esc(c.groupName)}</span>`:''}
+          ${'$'}{c.inAllowlist?`<span class="pill warn">Allowlist</span>`:''}
+          ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
+          <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
+          <button class="danger sm-btn" onclick="act('/api/clients/kick',{mac:'${'$'}{esc(c.mac)}'},'Wi-Fi bağlantısı kesildi')">Wi-Fi At (L2)</button>
+          <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="stat"><div class="mut">Anlık Hız</div><strong>↓ ${'$'}{fmtS(c.downloadSpeedBps)} · ↑ ${'$'}{fmtS(c.uploadSpeedBps)}</strong></div>
+        <div class="stat"><div class="mut">Toplam Kullanım</div><strong>${'$'}{fmtB(c.lifetimeUsedBytes)}</strong><div class="mut sm">↓ ${'$'}{fmtB(c.downloadBytes)} · ↑ ${'$'}{fmtB(c.uploadBytes)}</div></div>
+        ${'$'}{rl||effSpeed?`<div class="stat"><div class="mut">Hız Sınırı</div><strong>${'$'}{rl?`↓ ${'$'}{rl.downloadMbps} · ↑ ${'$'}{rl.uploadMbps} Mbit/s`:'Sınırsız'}</strong>${'$'}{effSpeed?`<div class="mut sm">${'$'}{esc(effSpeed)}</div>`:''}</div>`:''}
+      </div>
+      <div class="mut sm">${'$'}{esc(policyLabels[c.policyApplyStatus]||policyLabels.unknown)}${'$'}{c.policyLastSyncAtMillis?' · Son kontrol '+esc(new Date(c.policyLastSyncAtMillis).toLocaleTimeString()):''}${'$'}{c.dnsOverride&&c.dnsOverride.mode!=='inherit'?' · DNS: '+esc(c.dnsOverride.mode==='bypass'?'Muaf':c.dnsOverride.server):''}${'$'}{c.rules?.schedule?.enabled?' · Planlı: '+esc(c.rules.schedule.startTime+'-'+c.rules.schedule.endTime):''}</div>
+      ${'$'}{c.policyLastError?`<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(c.policyLastError)}</div>`:''}
+      ${'$'}{q?`<div>
+        <div class="row between sm"><strong>${'$'}{esc(q.periodLabel)} Kota (${'$'}{esc(periodText)})</strong><span class="mut">${'$'}{fmtB(q.periodUsedBytes)} / ${'$'}{fmtB(q.quotaBytes)}</span></div>
+        <div class="bar ${'$'}{q.exhausted?'over':''}"><i style="width:${'$'}{pct}%"></i></div>
+      </div>`:''}
+    </div>`;
+  }).join('');
+}
 function setChartMode(m){S.chartMode=m;S.chartIdx=null;render()}
 function selectChartIdx(i){S.chartIdx=i;render()}
 function openManage(mac){S.manageMac=mac;render()}
@@ -2936,50 +2998,24 @@ function render(){
   }
 
   if(S.tab==='clients'){
-    const policyLabels={applied:'Kurallar uygulandı',syncing:'Kurallar uygulanıyor',waiting:'Hotspot arayüzü bekleniyor',failed:'Kurallar uygulanamadı',disabled:'Politika kapalı',unknown:'Uygulama durumu henüz raporlanmadı'};
-    const listHtml=clients.map(c=>{
-      const q=c.quota;const rl=c.rateLimit;const st=clientStatusInfo(c);
-      const pct=q?Math.min(100,Math.round((q.periodUsedBytes/q.quotaBytes)*100)):0;
-      const customPhase=q&&q.period==='custom'?({pending:'henüz başlamadı',active:'aktif',expired:'süresi doldu'}[q.periodKey.split(':').pop()]||'durum bilinmiyor'):'';
-      const periodText=q&&q.period==='custom'?`${'$'}{q.periodStartDate} - ${'$'}{q.periodEndDate} · ${'$'}{customPhase}`:(q?.periodKey||'');
-      const effSpeed=(c.effectiveDownMbps>0||c.effectiveUpMbps>0)?`Etkin: ↓ ${'$'}{c.effectiveDownMbps||'∞'} · ↑ ${'$'}{c.effectiveUpMbps||'∞'} Mbit/s`:'';
-      const timedUntil=c.isTimedBlocked&&c.rules?.blockUntilEpoch?new Date(c.rules.blockUntilEpoch*1000).toLocaleTimeString():'';
-      return `<div class="client-item">
-        <div class="row between">
-          <div class="grow">
-            <h3>${'$'}{esc(c.displayName)}</h3>
-            <div class="mut sm">${'$'}{esc(c.address)} · ${'$'}{esc(c.mac)}</div>
-            ${'$'}{c.presenceKnown!==false&&!c.isOnline&&c.lastSeenAtMillis?`<div class="mut sm">Son görülme: ${'$'}{esc(new Date(c.lastSeenAtMillis).toLocaleString())}</div>`:''}
-            ${'$'}{c.wifiStation&&c.wifiStation.summary?`<div class="mut sm">Wi-Fi: ${'$'}{esc(c.wifiStation.summary)}</div>`:''}
-          </div>
-          <div class="row">
-            <span class="pill ${'$'}{st.cls}">${'$'}{st.label}${'$'}{timedUntil?' ('+esc(timedUntil)+')':''}</span>
-            ${'$'}{c.qosPriority==='high'?`<span class="pill ok">Yüksek öncelik</span>`:(c.qosPriority==='low'?`<span class="pill warn">Düşük öncelik</span>`:'')}
-            ${'$'}{c.groupName?`<span class="pill">${'$'}{esc(c.groupName)}</span>`:''}
-            ${'$'}{c.inAllowlist?`<span class="pill warn">Allowlist</span>`:''}
-            ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
-            <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
-            <button class="danger sm-btn" onclick="act('/api/clients/kick',{mac:'${'$'}{esc(c.mac)}'},'Wi-Fi bağlantısı kesildi')">Wi-Fi At (L2)</button>
-            <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
-          </div>
-        </div>
-        <div class="grid">
-          <div class="stat"><div class="mut">Anlık Hız</div><strong>↓ ${'$'}{fmtS(c.downloadSpeedBps)} · ↑ ${'$'}{fmtS(c.uploadSpeedBps)}</strong></div>
-          <div class="stat"><div class="mut">Toplam Kullanım</div><strong>${'$'}{fmtB(c.lifetimeUsedBytes)}</strong><div class="mut sm">↓ ${'$'}{fmtB(c.downloadBytes)} · ↑ ${'$'}{fmtB(c.uploadBytes)}</div></div>
-          ${'$'}{rl||effSpeed?`<div class="stat"><div class="mut">Hız Sınırı</div><strong>${'$'}{rl?`↓ ${'$'}{rl.downloadMbps} · ↑ ${'$'}{rl.uploadMbps} Mbit/s`:'Sınırsız'}</strong>${'$'}{effSpeed?`<div class="mut sm">${'$'}{esc(effSpeed)}</div>`:''}</div>`:''}
-        </div>
-        <div class="mut sm">${'$'}{esc(policyLabels[c.policyApplyStatus]||policyLabels.unknown)}${'$'}{c.policyLastSyncAtMillis?' · Son kontrol '+esc(new Date(c.policyLastSyncAtMillis).toLocaleTimeString()):''}${'$'}{c.dnsOverride&&c.dnsOverride.mode!=='inherit'?' · DNS: '+esc(c.dnsOverride.mode==='bypass'?'Muaf':c.dnsOverride.server):''}${'$'}{c.rules?.schedule?.enabled?' · Planlı: '+esc(c.rules.schedule.startTime+'-'+c.rules.schedule.endTime):''}</div>
-        ${'$'}{c.policyLastError?`<div class="mut sm" style="color:var(--err-fg)">${'$'}{esc(c.policyLastError)}</div>`:''}
-        ${'$'}{q?`<div>
-          <div class="row between sm"><strong>${'$'}{esc(q.periodLabel)} Kota (${'$'}{esc(periodText)})</strong><span class="mut">${'$'}{fmtB(q.periodUsedBytes)} / ${'$'}{fmtB(q.quotaBytes)}</span></div>
-          <div class="bar ${'$'}{q.exhausted?'over':''}"><i style="width:${'$'}{pct}%"></i></div>
-        </div>`:''}
-      </div>`;
-    }).join('')||`<div class="mut" style="padding:16px;text-align:center">Bağlı hotspot istemcisi bulunamadı.</div>`;
+    const cntAll=clients.length;
+    const cntOnline=clients.filter(c=>c.presenceKnown!==false&&c.isOnline).length;
+    const cntBlocked=clients.filter(c=>!!c.blocked||!!c.isTimedBlocked||c.activeReason==='schedule_block'||c.activeReason==='group_schedule_block'||(c.quota&&c.quota.exhausted&&c.quota.action==='block')).length;
+    const cntLimited=clients.filter(c=>!!c.rateLimit||!!c.quota||!!(c.rules&&c.rules.schedule&&c.rules.schedule.enabled)).length;
+    const listHtml=renderClientCards(clients);
     bodyHtml=`
     <div class="card">
       <div class="row between"><h2>İstemciler (${'$'}{onlineCount} bağlı · ${'$'}{offlineCount} çevrimdışı)</h2><button class="tonal sm-btn" onclick="refresh(true)">Yenile</button></div>
-      <div style="display:flex;flex-direction:column;gap:12px">${'$'}{listHtml}</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input id="client_search" value="${'$'}{esc(S.clientQuery||'')}" placeholder="Cihaz, IP veya MAC ara…" oninput="setClientQuery(this.value)" class="grow">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="chip ${'$'}{S.clientFilter==='all'?'active':''}" onclick="setClientFilter('all')">Tümü (${'$'}{cntAll})</button>
+          <button class="chip ${'$'}{S.clientFilter==='online'?'active':''}" onclick="setClientFilter('online')">Bağlı (${'$'}{cntOnline})</button>
+          <button class="chip ${'$'}{S.clientFilter==='blocked'?'active':''}" onclick="setClientFilter('blocked')">Engelli (${'$'}{cntBlocked})</button>
+          <button class="chip ${'$'}{S.clientFilter==='limited'?'active':''}" onclick="setClientFilter('limited')">Limitli (${'$'}{cntLimited})</button>
+        </div>
+      </div>
+      <div id="client_list_wrap" style="display:flex;flex-direction:column;gap:12px">${'$'}{listHtml}</div>
     </div>`;
   }
 
@@ -2996,7 +3032,19 @@ function render(){
     const wanAvail=ns.wanAvailable||[];
     const wanKindLabel={cellular:'Mobil',wifi:'Wi-Fi',usb:'USB/Eth',other:'Diğer'};
     const ttl=d.ttl;
+    const showCat=k=>S.netCat==='all'||S.netCat===k;
     bodyHtml=`
+    <div class="card">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="chip ${'$'}{S.netCat==='all'?'active':''}" onclick="setNetCat('all')">Tümü (16)</button>
+        <button class="chip ${'$'}{S.netCat==='quota'?'active':''}" onclick="setNetCat('quota')">Kota, QoS &amp; Gruplar</button>
+        <button class="chip ${'$'}{S.netCat==='security'?'active':''}" onclick="setNetCat('security')">DNS &amp; Güvenlik</button>
+        <button class="chip ${'$'}{S.netCat==='vpn'?'active':''}" onclick="setNetCat('vpn')">VPN &amp; Portal</button>
+        <button class="chip ${'$'}{S.netCat==='routing'?'active':''}" onclick="setNetCat('routing')">WAN, DHCP &amp; Rota</button>
+        <button class="chip ${'$'}{S.netCat==='tools'?'active':''}" onclick="setNetCat('tools')">Araçlar &amp; TTL</button>
+      </div>
+    </div>
+    ${'$'}{showCat('quota')?`
     <div class="card">
       <div class="row between">
         <div><h2>Ortak Hız Sınırı &amp; Kota</h2><div class="mut">Hız sınırı kotadan bağımsız çalışır</div></div>
@@ -3038,8 +3086,9 @@ function render(){
         <span class="mut sm">Kota sonrası hız (${'$'}{speedLabel()}):</span>
         <input id="gp_thr" type="number" step="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" min="${'$'}{S.speedUnit==='mbs'?'0.1':'1'}" max="${'$'}{S.speedUnit==='mbs'?'125':'1000'}" value="${'$'}{fromMbps(gp.throttleMbps||1)}" style="width:110px">
       </div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('routing')?`
     <div class="card">
       <div class="row between">
         <div><h2>WAN İnternet Kaynağı</h2><div class="mut">Hotspot çıkış arayüzü (Mobil veri, Wi-Fi veya USB tethering)</div></div>
@@ -3074,8 +3123,9 @@ function render(){
       </div>
       ${'$'}{ns.wanFailoverActive||ns.wanLatencyMs>0||ns.wanFailCount>0?`<div class="mut sm" style="color:${'$'}{ns.wanFailoverActive?'var(--err-fg)':'var(--ok-fg)'}">${'$'}{ns.wanFailoverActive?'Failover aktif (yedek kullanılıyor)':'Birincil WAN sağlıklı'}${'$'}{ns.wanLatencyMs>0?' · '+ns.wanLatencyMs+' ms':''}${'$'}{ns.wanFailCount>0?' · '+ns.wanFailCount+' hata':''}</div>`:''}
       <div class="row"><button class="tonal" onclick="saveNetwork()">WAN ve Ağ Politikalarını Kaydet</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('security')?`
     <div class="card">
       <div class="row between">
         <div><h2>DNS Politikası</h2><div class="mut">IPv4 DNS yönlendirme + DoT/IPv6 DNS koruması</div></div>
@@ -3145,8 +3195,9 @@ function render(){
           return hdr+rows;
         })()}
       </div>`;
-    })()}
+    })()}`:''}
 
+    ${'$'}{showCat('quota')?`
     <div class="card">
       <div class="row between">
         <div><h2>QoS &amp; Öncelik Profilleri</h2><div class="mut">DSCP önceliklendirme ve fq_codel adil kuyruklama</div></div>
@@ -3183,8 +3234,9 @@ function render(){
       </div>
       <label class="chk"><input id="qos_fq" type="checkbox" ${'$'}{qos.fairQueue!==false?'checked':''}> fq_codel adil kuyruk (gecikme azaltma / anti-bufferbloat)</label>
       <div class="row"><button class="tonal" onclick="saveNetwork()">QoS ve Ağ Politikalarını Kaydet</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('vpn')?`
     <div class="card">
       <div class="row between">
         <div><h2>VPN Tünel Yönlendirme</h2><div class="mut">Hotspot trafiğini aktif VPN tünelinden geçir (split-tunnel ve kill-switch)</div></div>
@@ -3203,8 +3255,9 @@ function render(){
       </div>
       <label class="chk"><input id="vpn_ks" type="checkbox" ${'$'}{vpn.killSwitch?'checked':''}> Kill-Switch (VPN koparsa sızıntıyı önlemek için trafiği kes)</label>
       <div class="row"><button class="tonal" onclick="saveNetwork()">VPN ve Ağ Politikalarını Kaydet</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('quota')?`
     <div class="card">
       <div class="row between">
         <div><h2>Cihaz Grupları / Profilleri</h2><div class="mut">Ortak hız sınırı, zaman planı, DNS ve QoS önceliğini toplu atayın</div></div>
@@ -3240,8 +3293,9 @@ function render(){
       </div>
       ${'$'}{clients.length?`<div class="row" style="flex-wrap:wrap">${'$'}{clients.map(c=>`<label class="chk sm"><input class="grp_m" type="checkbox" value="${'$'}{esc(c.mac)}">${'$'}{esc(c.displayName)}</label>`).join('')}</div>`:''}
       <div class="row"><button class="tonal" onclick="addCustomGroup()">Grup Ekle / Güncelle</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('security')?`
     <div class="card">
       <div class="row between">
         <div><h2>LAN İzolasyonu &amp; Güvenlik Duvarı</h2><div class="mut">İstemci-istemci, SYN flood, allowlist ve özel IP/CIDR/port kuralları</div></div>
@@ -3287,8 +3341,9 @@ function render(){
         <input id="fwr_port" placeholder="Port / 8000:8080">
       </div>
       <div class="row"><button class="tonal" onclick="addFwRule()">Özel Kural Ekle</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('routing')?`
     <div class="card">
       <div class="row between">
         <div><h2>Port Yönlendirme (DNAT)</h2><div class="mut">Dış portları MAC veya IPv4 hedefli LAN cihazına yönlendirir. Not: Mobil operatör CGNAT arkasında çalışmayabilir.</div></div>
@@ -3336,8 +3391,9 @@ function render(){
         <input id="sr_if" placeholder="Arayüz (örn: tun0 / wlan0)">
       </div>
       <div class="row"><button class="tonal" onclick="addStaticRoute()">Rota Ekle</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('vpn')?`
     <div class="card">
       <div class="row between">
         <div><h2>Dahili WireGuard / OpenVPN</h2><div class="mut">Çekirdek WireGuard (istemci/sunucu) ve .ovpn profil içe aktarma</div></div>
@@ -3379,8 +3435,9 @@ function render(){
       <input id="ovpn_name" value="${'$'}{esc((net.openvpn&&net.openvpn.profileName)||'profile.ovpn')}" placeholder="Profil adı" style="width:100%">
       <textarea id="ovpn_txt" rows="3" placeholder=".ovpn içeriğini yapıştır" style="width:100%;font-family:monospace"></textarea>
       <div class="row"><button class="tonal" onclick="saveOvpn()">.ovpn Kaydet</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('routing')?`
     <div class="card">
       <div class="row between">
         <div><h2>DHCP Sunucusu &amp; Rezervasyonlar</h2><div class="mut">MAC → Sabit IP rezervasyonu ve özel alt ağ / havuz (PR_DHCP)</div></div>
@@ -3414,8 +3471,9 @@ function render(){
         <input id="dh_rhost" placeholder="Cihaz adı (opsiyonel)">
       </div>
       <div class="row"><button class="tonal" onclick="addDhcpRes()">Rezervasyon Ekle</button></div>
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('vpn')?`
     <div class="card">
       <div class="row between">
         <div><h2>Captive Portal / Misafir Erişim Kodu</h2><div class="mut">Karşılama/onay sayfası ve süreli voucher kodları (:8088)</div></div>
@@ -3453,8 +3511,9 @@ function render(){
         <span>${'$'}{esc(s.mac)} (${'$'}{esc(s.ip||'')})${'$'}{s.voucherCode?' · '+esc(s.voucherCode):''}</span>
         <button class="danger sm-btn" onclick="act('/api/portal/session/revoke',{mac:'${'$'}{esc(s.mac)}'},'Oturum kesildi')">Kes</button>
       </div>`).join(''):''}
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('routing')?`
     <div class="card">
       <div class="row between">
         <div><h2>Aktif DHCP Kiraları</h2><div class="mut">Android network_stack ve pocketd tarafından dağıtılan güncel kiralar</div></div>
@@ -3465,8 +3524,9 @@ function render(){
         <span><strong>${'$'}{esc(l.hostname||l.mac)}</strong> · ${'$'}{esc(l.mac)}</span>
         <span class="pill ok">${'$'}{esc(l.ipv4)}</span>
       </div>`).join('')||`<div class="mut sm">Aktif DHCP kirası kaydı bulunamadı.</div>`}
-    </div>
+    </div>`:''}
 
+    ${'$'}{showCat('tools')?`
     <div class="card">
       <div><h2>Ağ Araçları</h2><div class="mut">Ping, traceroute, DNS sorgusu ve Wake-on-LAN</div></div>
       <div class="row">
@@ -3533,7 +3593,7 @@ function render(){
           <input id="g_v6_val" type="number" min="1" max="255" value="${'$'}{ttl.ipv6HopLimit}" ${'$'}{ttl.capabilities.ipv6Supported?'':'disabled'}>
         </div>
       </div>
-    </div>`:''}`;
+    </div>`:''}`:''}`;
   }
 
   if(S.tab==='system'){

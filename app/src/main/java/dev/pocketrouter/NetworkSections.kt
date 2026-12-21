@@ -24,7 +24,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,7 +45,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -73,46 +75,36 @@ internal fun HotspotConfigSection(
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (hotspotInfo != null) {
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Ağ adı (SSID)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(hotspotInfo.ssid ?: "—", style = MaterialTheme.typography.bodyMediumEmphasized)
-                }
+                HotspotInfoRow(
+                    label = "Ağ adı (SSID)",
+                    value = hotspotInfo.ssid ?: "—",
+                    valueStyle = MaterialTheme.typography.bodyMediumEmphasized,
+                )
                 if (hotspotInfo.activeFreqMhz > 0) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Text("Canlı radyo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(
-                            buildList {
-                                add("Kanal ${hotspotInfo.activeChannel} (${hotspotInfo.activeFreqMhz} MHz)")
-                                if (hotspotInfo.activeBandwidthLabel.isNotBlank()) add(hotspotInfo.activeBandwidthLabel)
-                                if (hotspotInfo.wifiStandardLabel.isNotBlank()) add(hotspotInfo.wifiStandardLabel)
-                                if (hotspotInfo.countryCode.isNotBlank()) add(hotspotInfo.countryCode)
-                            }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMediumEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Bant / Kanal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(
-                        "${hotspotInfo.bandLabel} · ${if (hotspotInfo.channel > 0) "Kanal ${hotspotInfo.channel}" else "Otomatik"}",
-                        style = MaterialTheme.typography.bodyMedium,
+                    HotspotInfoRow(
+                        label = "Canlı radyo",
+                        value = buildList {
+                            add("Kanal ${hotspotInfo.activeChannel} (${hotspotInfo.activeFreqMhz} MHz)")
+                            if (hotspotInfo.activeBandwidthLabel.isNotBlank()) add(hotspotInfo.activeBandwidthLabel)
+                            if (hotspotInfo.wifiStandardLabel.isNotBlank()) add(hotspotInfo.wifiStandardLabel)
+                            if (hotspotInfo.countryCode.isNotBlank()) add(hotspotInfo.countryCode)
+                        }.joinToString(" · "),
+                        valueStyle = MaterialTheme.typography.bodyMediumEmphasized,
+                        valueColor = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Güvenlik", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(
-                        hotspotInfo.securityLabel + if (hotspotInfo.hiddenSsid) " · Gizli" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    Text("SoftAP istemci izolasyonu (L2)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(
-                        if (hotspotInfo.apClientIsolation) "Açık" else "Kapalı",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                HotspotInfoRow(
+                    label = "Bant / Kanal",
+                    value = "${hotspotInfo.bandLabel} · ${if (hotspotInfo.channel > 0) "Kanal ${hotspotInfo.channel}" else "Otomatik"}",
+                )
+                HotspotInfoRow(
+                    label = "Güvenlik",
+                    value = hotspotInfo.securityLabel + if (hotspotInfo.hiddenSsid) " · Gizli" else "",
+                )
+                HotspotInfoRow(
+                    label = "SoftAP istemci izolasyonu (L2)",
+                    value = if (hotspotInfo.apClientIsolation) "Açık" else "Kapalı",
+                )
                 if (hotspotInfo.supportedFeatures.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         hotspotInfo.supportedFeatures.forEach { feature ->
@@ -132,36 +124,31 @@ internal fun HotspotConfigSection(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("Bant zorlama", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(null to "Otomatik", 2 to "2.4 GHz", 5 to "5 GHz").forEach { (bandVal, label) ->
-                    FilterChip(
-                        selected = false,
-                        enabled = !isApplyingRadio,
-                        onClick = {
-                            scope.launch {
-                                isApplyingRadio = true
-                                val res = HotspotConfigManager.setForcedBand(bandVal)
-                                onFeedback(res.message, !res.success)
-                                onLogAction("Hotspot bant", label, res.success)
-                                isApplyingRadio = false
-                            }
-                        },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            ExpressiveActionButtonGroup(
+                options = listOf(null to "Otomatik", 2 to "2.4 GHz", 5 to "5 GHz"),
+                label = { it.second },
+                enabled = !isApplyingRadio,
+                onClick = { (bandVal, label) ->
+                    scope.launch {
+                        isApplyingRadio = true
+                        val res = HotspotConfigManager.setForcedBand(bandVal)
+                        onFeedback(res.message, !res.success)
+                        onLogAction("Hotspot bant", label, res.success)
+                        isApplyingRadio = false
+                    }
+                },
+            )
 
             Text("Kanal genişliği (zorlama için)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(0 to "Oto", 20 to "20 MHz", 40 to "40 MHz", 80 to "80 MHz").forEach { (bw, label) ->
-                    FilterChip(
-                        selected = selectedBw == bw,
-                        enabled = !isApplyingRadio,
-                        onClick = { selectedBw = bw },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            val bwOptions = listOf(0 to "Oto", 20 to "20 MHz", 40 to "40 MHz", 80 to "80 MHz")
+            ConnectedChoiceButtonGroup(
+                options = bwOptions,
+                selected = bwOptions.firstOrNull { (bw, _) -> selectedBw == bw },
+                label = { it.second },
+                onSelect = { (bw, _) -> selectedBw = bw },
+                enabled = { !isApplyingRadio },
+                scrollable = true,
+            )
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
@@ -198,7 +185,7 @@ internal fun HotspotConfigSection(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (report.best24FreqMhz > 0) {
                         val (ch, _) = HotspotConfigManager.freqToChannel(report.best24FreqMhz)
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = false,
                             enabled = !isApplyingRadio,
                             onClick = {
@@ -210,12 +197,12 @@ internal fun HotspotConfigSection(
                                     isApplyingRadio = false
                                 }
                             },
-                            label = { Text("Önerilen 2.4G: K$ch (${report.best24FreqMhz})") },
+                            label = "Önerilen 2.4G: K$ch (${report.best24FreqMhz})",
                         )
                     }
                     if (report.best5FreqMhz > 0) {
                         val (ch, _) = HotspotConfigManager.freqToChannel(report.best5FreqMhz)
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = false,
                             enabled = !isApplyingRadio,
                             onClick = {
@@ -227,7 +214,7 @@ internal fun HotspotConfigSection(
                                     isApplyingRadio = false
                                 }
                             },
-                            label = { Text("Önerilen 5G: K$ch (${report.best5FreqMhz})") },
+                            label = "Önerilen 5G: K$ch (${report.best5FreqMhz})",
                         )
                     }
                 }
@@ -265,6 +252,33 @@ internal fun HotspotConfigSection(
                 Text("Android hotspot ayarlarını aç")
             }
         }
+    }
+}
+
+@Composable
+private fun HotspotInfoRow(
+    label: String,
+    value: String,
+    valueStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = valueStyle,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -327,10 +341,10 @@ internal fun DnsPolicySection(
                         "9.9.9.9" to "Quad9",
                         "94.140.14.14" to "AdGuard",
                     ).forEach { (ip, label) ->
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = serverText.trim() == ip,
                             onClick = { serverText = ip },
-                            label = { Text("$label ($ip)") },
+                            label = "$label ($ip)",
                         )
                     }
                 }
@@ -511,13 +525,13 @@ internal fun FirewallPolicySection(
                 listOf(22 to "SSH (22)", 23 to "Telnet (23)", 445 to "SMB (445)").forEach { (port, label) ->
                     val current = parsedPorts.orEmpty()
                     val selected = port in current
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = selected,
                         onClick = {
                             val next = if (selected) current - port else (current + port).distinct().sorted()
                             portsText = next.joinToString(", ")
                         },
-                        label = { Text(label) },
+                        label = label,
                     )
                 }
             }
@@ -599,33 +613,31 @@ internal fun FirewallPolicySection(
                         onSelect = { ruleAction = it },
                     )
                     Text("Protokol", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        NetworkPolicyManager.FirewallProtocol.entries.forEach { proto ->
-                            FilterChip(
-                                selected = ruleProto == proto,
-                                onClick = {
-                                    ruleProto = proto
-                                    if (proto == NetworkPolicyManager.FirewallProtocol.ANY || proto == NetworkPolicyManager.FirewallProtocol.ICMP) {
-                                        rulePort = ""
-                                    }
-                                },
-                                label = { Text(proto.label) },
-                            )
-                        }
-                    }
+                    ConnectedChoiceButtonGroup(
+                        options = NetworkPolicyManager.FirewallProtocol.entries,
+                        selected = ruleProto,
+                        label = { it.label },
+                        onSelect = { proto ->
+                            ruleProto = proto
+                            if (proto == NetworkPolicyManager.FirewallProtocol.ANY || proto == NetworkPolicyManager.FirewallProtocol.ICMP) {
+                                rulePort = ""
+                            }
+                        },
+                        scrollable = true,
+                    )
                     Text("Cihaz seçimi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = ruleMac.isBlank(),
                             onClick = { ruleMac = "" },
-                            label = { Text("Tüm cihazlar") },
+                            label = "Tüm cihazlar",
                         )
                         clients.distinctBy { it.mac.lowercase() }.take(8).forEach { client ->
                             val m = client.mac.lowercase()
-                            FilterChip(
+                            ExpressiveFilterChip(
                                 selected = ruleMac == m,
                                 onClick = { ruleMac = m },
-                                label = { Text(deviceNames[m] ?: client.address) },
+                                label = deviceNames[m] ?: client.address,
                             )
                         }
                     }
@@ -750,27 +762,23 @@ internal fun QosPolicySection(
                 }
                 Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NetworkPolicyManager.QosProfile.entries.forEach { option ->
-                    FilterChip(
-                        selected = profile == option,
-                        onClick = { profile = option },
-                        enabled = !isApplying,
-                        label = { Text(option.label) },
-                    )
-                }
-            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.QosProfile.entries,
+                selected = profile,
+                label = { it.label },
+                onSelect = { profile = it },
+                enabled = { !isApplying },
+                scrollable = true,
+            )
             Text("Trafik şekillendirme motoru (HTB / CAKE)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NetworkPolicyManager.ShaperMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = shaperMode == mode,
-                        onClick = { shaperMode = mode },
-                        enabled = !isApplying,
-                        label = { Text(mode.label) },
-                    )
-                }
-            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.ShaperMode.entries,
+                selected = shaperMode,
+                label = { it.label },
+                onSelect = { shaperMode = it },
+                enabled = { !isApplying },
+                scrollable = true,
+            )
             if (status != null) {
                 Text(
                     "Çekirdek desteği: HTB ${if (status.shaperHtbSupported) "✓" else "—"} · CAKE ${if (status.shaperCakeSupported) "✓" else "—"}",
@@ -890,31 +898,28 @@ internal fun VpnPolicySection(
             }
             Text("VPN arayüzü", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = iface.isBlank(),
                     onClick = { iface = "" },
                     enabled = !isApplying,
-                    label = { Text(if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik") },
+                    label = if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik",
                 )
                 (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().forEach { name ->
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = iface == name,
                         onClick = { iface = name },
                         enabled = !isApplying,
-                        label = { Text(name) },
+                        label = name,
                     )
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NetworkPolicyManager.VpnMode.entries.forEach { option ->
-                    FilterChip(
-                        selected = mode == option,
-                        onClick = { mode = option },
-                        enabled = !isApplying,
-                        label = { Text(option.label) },
-                    )
-                }
-            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.VpnMode.entries,
+                selected = mode,
+                label = { it.label },
+                onSelect = { mode = it },
+                enabled = { !isApplying },
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Kill-Switch", style = MaterialTheme.typography.bodyMediumEmphasized)
@@ -992,6 +997,7 @@ internal fun WireGuardSection(
     var newPeerName by remember { mutableStateOf("") }
     var newPeerIp by remember { mutableStateOf("10.66.0.2/32") }
     var generatedClientConf by remember { mutableStateOf<String?>(null) }
+    var showClientQr by remember { mutableStateOf<String?>(null) }
     var keygenBusy by remember { mutableStateOf(false) }
 
     var ovpnExpanded by remember { mutableStateOf(false) }
@@ -1002,6 +1008,13 @@ internal fun WireGuardSection(
     val addrValid = address.split(',').map(String::trim).filter(String::isNotEmpty)
         .let { it.isNotEmpty() && it.all(NetworkPolicyManager::isValidIpCidr) }
     val hasPrivKey = NetworkPolicyManager.isValidWgKey32(privateKey)
+    val hasUnsavedChanges = enabled != wg.enabled ||
+        role != wg.role ||
+        address.trim() != wg.address ||
+        parsedPort != wg.listenPort ||
+        privateKey.trim() != wg.privateKey ||
+        autoRoute != wg.autoRouteHotspot ||
+        peers != wg.peers
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -1239,6 +1252,10 @@ internal fun WireGuardSection(
                                     onClick = { onCopyText("WireGuard Client Config", clientConf) },
                                     shapes = ButtonDefaults.shapes(),
                                 ) { Text("Kopyala") }
+                                OutlinedButton(
+                                    onClick = { showClientQr = clientConf },
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text("QR Göster") }
                                 TextButton(onClick = { generatedClientConf = null }) { Text("Kapat") }
                             }
                         }
@@ -1282,6 +1299,7 @@ internal fun WireGuardSection(
                 }
             }
 
+            UnsavedChangesBanner(visible = hasUnsavedChanges)
             Button(
                 onClick = {
                     onSaveWireGuard(
@@ -1349,6 +1367,15 @@ internal fun WireGuardSection(
             }
         }
     }
+    showClientQr?.let { conf ->
+        QrCodeDialog(
+            title = "WireGuard İstemci QR",
+            payload = conf,
+            subtitle = "WireGuard uygulamasından QR ile tara.",
+            onCopy = { onCopyText("WireGuard Client Config", conf) },
+            onDismiss = { showClientQr = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
@@ -1377,8 +1404,16 @@ internal fun CaptivePortalSection(
     var newLabel by remember { mutableStateOf("") }
     var newDurText by remember { mutableStateOf("60") }
     var newMaxText by remember { mutableStateOf("1") }
+    var qrVoucher by remember { mutableStateOf<NetworkPolicyManager.PortalVoucher?>(null) }
 
     val parsedSessionMin = sessionMinText.toIntOrNull()?.coerceIn(5, 43200) ?: 60
+    val hasUnsavedChanges = enabled != portal.enabled ||
+        mode != portal.mode ||
+        title.trim() != portal.title ||
+        message.trim() != portal.message ||
+        parsedSessionMin != portal.sessionMinutes ||
+        bypassMacs != portal.bypassMacs ||
+        vouchers != portal.vouchers
     val knownMacs = remember(clients, deviceNames, bypassMacs) {
         val map = linkedMapOf<String, String>()
         clients.forEach { map[it.mac.lowercase()] = deviceNames[it.mac.lowercase()] ?: it.displayName ?: it.mac }
@@ -1457,16 +1492,27 @@ internal fun CaptivePortalSection(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
+            val sessionPresets = listOf(30 to "30 dk", 60 to "1 saat", 180 to "3 saat", 1440 to "24 saat")
+            ConnectedChoiceButtonGroup(
+                options = sessionPresets,
+                selected = sessionPresets.firstOrNull { (mins, _) -> parsedSessionMin == mins },
+                label = { it.second },
+                onSelect = { (mins, _) ->
+                    sessionMinText = mins.toString()
+                    newDurText = mins.toString()
+                },
+                scrollable = true,
+            )
 
             if (knownMacs.isNotEmpty()) {
                 Text("Muaf cihazlar (portal sormaz)", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     knownMacs.forEach { (mac, label) ->
                         val sel = mac in bypassMacs
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = sel,
                             onClick = { bypassMacs = if (sel) bypassMacs - mac else (bypassMacs + mac).distinct().sorted() },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }
@@ -1529,6 +1575,7 @@ internal fun CaptivePortalSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    TextButton(onClick = { qrVoucher = v }) { Text("QR") }
                     TextButton(onClick = { onCopyText("Voucher", v.code) }) { Text("Kopyala") }
                     TextButton(
                         onClick = { vouchers = vouchers.filterNot { it.code == v.code } },
@@ -1559,6 +1606,7 @@ internal fun CaptivePortalSection(
                 }
             }
 
+            UnsavedChangesBanner(visible = hasUnsavedChanges)
             Button(
                 onClick = {
                     onSave(
@@ -1578,6 +1626,15 @@ internal fun CaptivePortalSection(
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) "Kaydediliyor…" else if (enabled) "Captive Portal kaydet" else "Portal kapat / kaydet") }
         }
+    }
+    qrVoucher?.let { v ->
+        QrCodeDialog(
+            title = "Misafir Erişim Kodu",
+            payload = v.code,
+            subtitle = "${v.code} · ${v.label.ifBlank { "Misafir" }} (${v.durationMinutes} dk)",
+            onCopy = { onCopyText("Voucher", v.code) },
+            onDismiss = { qrVoucher = null },
+        )
     }
 }
 
@@ -1611,31 +1668,29 @@ internal fun WanPolicySection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NetworkPolicyManager.WanMode.entries.forEach { option ->
-                    FilterChip(
-                        selected = mode == option,
-                        onClick = { mode = option },
-                        enabled = !isApplying,
-                        label = { Text(option.label) },
-                    )
-                }
-            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.WanMode.entries,
+                selected = mode,
+                label = { it.label },
+                onSelect = { mode = it },
+                enabled = { !isApplying },
+                scrollable = true,
+            )
             ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
                 Text("Aday arayüzler", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = iface.isBlank(),
                         onClick = { iface = "" },
                         enabled = !isApplying,
-                        label = { Text("Otomatik seç") },
+                        label = "Otomatik seç",
                     )
                     available.forEach { info ->
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = iface == info.name,
                             onClick = { iface = info.name },
                             enabled = !isApplying,
-                            label = { Text("${info.name} (${info.kindLabel()})") },
+                            label = "${info.name} (${info.kindLabel()})",
                         )
                     }
                 }
@@ -1665,21 +1720,19 @@ internal fun WanPolicySection(
             }
             ExpressiveExpandable(visible = failoverEnabled, verticalSpacing = 8.dp) {
                 Text("Yedek WAN kaynağı", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(
+                ConnectedChoiceButtonGroup(
+                    options = listOf(
                         NetworkPolicyManager.WanMode.CELLULAR,
                         NetworkPolicyManager.WanMode.WIFI,
                         NetworkPolicyManager.WanMode.USB,
                         NetworkPolicyManager.WanMode.AUTO,
-                    ).forEach { opt ->
-                        FilterChip(
-                            selected = backupMode == opt,
-                            onClick = { backupMode = opt },
-                            enabled = !isApplying,
-                            label = { Text(opt.label) },
-                        )
-                    }
-                }
+                    ),
+                    selected = backupMode,
+                    label = { it.label },
+                    onSelect = { backupMode = it },
+                    enabled = { !isApplying },
+                    scrollable = true,
+                )
                 OutlinedTextField(
                     value = watchdogHost,
                     onValueChange = { watchdogHost = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
@@ -1815,11 +1868,12 @@ internal fun PortForwardSection(
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Kural adı (opsiyonel)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NetworkPolicyManager.PortForwardProtocol.entries.forEach { option ->
-                    FilterChip(selected = proto == option, onClick = { proto = option }, label = { Text(option.label) })
-                }
-            }
+            ConnectedChoiceButtonGroup(
+                options = NetworkPolicyManager.PortForwardProtocol.entries,
+                selected = proto,
+                label = { it.label },
+                onSelect = { proto = it },
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(value = extPortText, onValueChange = { extPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Dış port") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Hedef port") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1827,7 +1881,11 @@ internal fun PortForwardSection(
             if (knownMacs.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     knownMacs.entries.take(6).forEach { (mac, label) ->
-                        FilterChip(selected = targetMac == mac, onClick = { targetMac = if (targetMac == mac) "" else mac }, label = { Text(label.take(18)) })
+                        ExpressiveFilterChip(
+                            selected = targetMac == mac,
+                            onClick = { targetMac = if (targetMac == mac) "" else mac },
+                            label = label.take(18),
+                        )
                     }
                 }
             }
@@ -2073,14 +2131,14 @@ internal fun DhcpPolicySection(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             clients.distinctBy { it.mac.lowercase() }.take(8).forEach { c ->
                                 val m = c.mac.lowercase()
-                                FilterChip(
+                                ExpressiveFilterChip(
                                     selected = resMac.equals(m, ignoreCase = true),
                                     onClick = {
                                         resMac = m
                                         if (resIp.isBlank()) resIp = c.address
                                         if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
                                     },
-                                    label = { Text(deviceNames[m] ?: c.address) },
+                                    label = deviceNames[m] ?: c.address,
                                 )
                             }
                         }
@@ -2255,10 +2313,10 @@ internal fun NetworkToolsSection(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     clients.take(6).forEach { client ->
                         val label = deviceNames[client.mac.lowercase()] ?: client.displayName ?: client.address
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = macInput.equals(client.mac, ignoreCase = true),
                             onClick = { macInput = client.mac.lowercase() },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }
@@ -2383,10 +2441,10 @@ internal fun LiveConnectionsScreen(
                 }
             },
             actions = {
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = autoRefresh,
                     onClick = { autoRefresh = !autoRefresh },
-                    label = { Text(if (autoRefresh) "3 sn" else "Durdu") },
+                    label = if (autoRefresh) "3 sn" else "Durdu",
                 )
                 IconButton(
                     onClick = { scope.launch { refreshOnce() } },
@@ -2422,25 +2480,27 @@ internal fun LiveConnectionsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("all" to "Tümü", "tcp" to "TCP", "udp" to "UDP").forEach { (key, label) ->
-                            FilterChip(selected = protoFilter == key, onClick = { protoFilter = key }, label = { Text(label) })
-                        }
-                    }
+                    val protoOptions = listOf("all" to "Tümü", "tcp" to "TCP", "udp" to "UDP")
+                    ConnectedChoiceButtonGroup(
+                        options = protoOptions,
+                        selected = protoOptions.firstOrNull { (key, _) -> protoFilter == key },
+                        label = { it.second },
+                        onSelect = { (key, _) -> protoFilter = key },
+                    )
                     if (clients.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilterChip(
+                            ExpressiveFilterChip(
                                 selected = macFilter.isEmpty(),
                                 onClick = { macFilter = "" },
-                                label = { Text("Tüm cihazlar") },
+                                label = "Tüm cihazlar",
                             )
                             clients.take(8).forEach { client ->
                                 val mac = client.mac.lowercase()
                                 val label = deviceNames[mac] ?: client.displayName ?: client.address
-                                FilterChip(
+                                ExpressiveFilterChip(
                                     selected = macFilter == mac,
                                     onClick = { macFilter = mac },
-                                    label = { Text(label) },
+                                    label = label,
                                 )
                             }
                         }
@@ -2602,22 +2662,20 @@ internal fun DnsFilterSection(
 
             ExpressiveExpandable(visible = enabled, verticalSpacing = 12.dp) {
                 Text("Üst DNS protokolü", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    NetworkPolicyManager.DnsUpstreamMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = upstreamMode == mode,
-                            onClick = {
-                                upstreamMode = mode
-                                upstreamUrl = when (mode) {
-                                    NetworkPolicyManager.DnsUpstreamMode.DOH -> "https://cloudflare-dns.com/dns-query"
-                                    NetworkPolicyManager.DnsUpstreamMode.DOT -> "1.1.1.1:853"
-                                    NetworkPolicyManager.DnsUpstreamMode.UDP -> "1.1.1.1"
-                                }
-                            },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
+                ConnectedChoiceButtonGroup(
+                    options = NetworkPolicyManager.DnsUpstreamMode.entries,
+                    selected = upstreamMode,
+                    label = { it.label },
+                    onSelect = { mode ->
+                        upstreamMode = mode
+                        upstreamUrl = when (mode) {
+                            NetworkPolicyManager.DnsUpstreamMode.DOH -> "https://cloudflare-dns.com/dns-query"
+                            NetworkPolicyManager.DnsUpstreamMode.DOT -> "1.1.1.1:853"
+                            NetworkPolicyManager.DnsUpstreamMode.UDP -> "1.1.1.1"
+                        }
+                    },
+                    scrollable = true,
+                )
                 OutlinedTextField(
                     value = upstreamUrl,
                     onValueChange = { upstreamUrl = it.trim().take(128) },
@@ -2641,7 +2699,7 @@ internal fun DnsFilterSection(
                             "Quad9" to "https://dns.quad9.net/dns-query",
                             "AdGuard" to "https://dns.adguard-dns.com/dns-query",
                         ).forEach { (label, url) ->
-                            FilterChip(selected = upstreamUrl == url, onClick = { upstreamUrl = url }, label = { Text(label) })
+                            ExpressiveFilterChip(selected = upstreamUrl == url, onClick = { upstreamUrl = url }, label = label)
                         }
                     }
                 }
@@ -2651,10 +2709,10 @@ internal fun DnsFilterSection(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     categoryOptions.forEach { (key, label) ->
                         val selected = key in categories
-                        FilterChip(
+                        ExpressiveFilterChip(
                             selected = selected,
                             onClick = { categories = if (selected) categories - key else categories + key },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }
@@ -3064,7 +3122,7 @@ internal fun DeviceGroupsSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = savedGroups.any { it.id == "cocuklar" },
                     onClick = {
                         addTemplate(
@@ -3079,9 +3137,9 @@ internal fun DeviceGroupsSection(
                         )
                     },
                     enabled = !isApplying,
-                    label = { Text("+ Çocuklar") },
+                    label = "+ Çocuklar",
                 )
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = savedGroups.any { it.id == "misafirler" },
                     onClick = {
                         addTemplate(
@@ -3096,9 +3154,9 @@ internal fun DeviceGroupsSection(
                         )
                     },
                     enabled = !isApplying,
-                    label = { Text("+ Misafirler") },
+                    label = "+ Misafirler",
                 )
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = savedGroups.any { it.id == "is" },
                     onClick = {
                         addTemplate(
@@ -3113,13 +3171,13 @@ internal fun DeviceGroupsSection(
                         )
                     },
                     enabled = !isApplying,
-                    label = { Text("+ İş") },
+                    label = "+ İş",
                 )
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = showForm && editingGroupId == null,
                     onClick = { if (showForm && editingGroupId == null) showForm = false else openEditor(null) },
                     enabled = !isApplying,
-                    label = { Text("+ Özel grup") },
+                    label = "+ Özel grup",
                 )
             }
             if (status != null && status.groupsCount > 0) {
@@ -3249,12 +3307,12 @@ internal fun DeviceGroupsSection(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (d, lbl) ->
                                 val sel = d in schedDays
-                                FilterChip(
+                                ExpressiveFilterChip(
                                     selected = sel,
                                     onClick = {
                                         schedDays = if (sel) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
                                     },
-                                    label = { Text(lbl) },
+                                    label = lbl,
                                 )
                             }
                         }
@@ -3290,10 +3348,10 @@ internal fun DeviceGroupsSection(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             knownMacs.forEach { (mac, label) ->
                                 val sel = mac in selectedMembers
-                                FilterChip(
+                                ExpressiveFilterChip(
                                     selected = sel,
                                     onClick = { selectedMembers = if (sel) selectedMembers - mac else selectedMembers + mac },
-                                    label = { Text(label) },
+                                    label = label,
                                 )
                             }
                         }

@@ -8,8 +8,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,23 +28,35 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,7 +223,7 @@ internal fun ExpressiveExpandable(
 @Composable
 internal fun <T> ConnectedChoiceButtonGroup(
     options: List<T>,
-    selected: T,
+    selected: T?,
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
@@ -235,12 +249,39 @@ internal fun <T> ConnectedChoiceButtonGroup(
                 modifier = if (scrollable) Modifier.widthIn(min = 72.dp) else Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
+/** M3 Expressive standard ButtonGroup for 2–4 discrete action buttons with sibling width morphing. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun <T> ExpressiveActionButtonGroup(
+    options: List<T>,
+    label: (T) -> String,
+    enabled: Boolean,
+    onClick: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ButtonGroup(
+        overflowIndicator = {},
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
+    ) {
+        options.forEach { option ->
+            clickableItem(
+                onClick = { onClick(option) },
+                label = label(option),
+                weight = 1f,
+                enabled = enabled,
+            )
+        }
+    }
+}
+
+/** Horizontally scrollable M3 Expressive standard action button row for non-toggleable options. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun <T> ScrollableConnectedActionButtonGroup(
@@ -252,27 +293,51 @@ internal fun <T> ScrollableConnectedActionButtonGroup(
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
     ) {
-        options.forEachIndexed { index, option ->
-            val shapes = when {
-                options.size <= 1 -> ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size)
-                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-            }
-            FilledTonalToggleButton(
-                checked = false,
-                onCheckedChange = { if (it) onClick(option) },
+        options.forEach { option ->
+            FilledTonalButton(
+                onClick = { onClick(option) },
                 enabled = enabled,
-                shapes = shapes,
-                modifier = Modifier.widthIn(min = 72.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+/** M3 Expressive FilterChip with soft outlineVariant border, leading check icon, and single-line label. */
+@Composable
+internal fun ExpressiveFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            }
+        } else null,
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    )
 }
 
 internal fun formatGigabytes(bytes: Long): String {
@@ -298,3 +363,130 @@ internal fun String.toDatePickerMillis(): Long? = runCatching {
 
 internal fun Long.toIsoDateString(): String =
     java.time.Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate().toString()
+
+/** Displays a crisp ISO/IEC 18004 QR code inside a Material 3 dialog with optional copy action. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun QrCodeDialog(
+    title: String,
+    payload: String,
+    subtitle: String? = null,
+    onCopy: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val matrix = remember(payload) { QrCodeGenerator.encode(payload) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (matrix != null) {
+                    Surface(
+                        color = Color.White,
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Box(modifier = Modifier.padding(12.dp)) {
+                            Canvas(modifier = Modifier.size(224.dp)) {
+                                val quietZone = 2
+                                val totalCells = matrix.size + quietZone * 2
+                                val cellPx = size.minDimension / totalCells
+                                for (y in 0 until matrix.size) {
+                                    for (x in 0 until matrix.size) {
+                                        if (matrix[x, y]) {
+                                            val left = (x + quietZone) * cellPx
+                                            val top = (y + quietZone) * cellPx
+                                            drawRect(
+                                                color = Color.Black,
+                                                topLeft = Offset(left, top),
+                                                size = Size(cellPx + 0.5f, cellPx + 0.5f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Veri QR kodu kapasitesini aşıyor; metni kopyalayarak paylaş.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+                subtitle?.let { sub ->
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (onCopy != null) {
+                FilledTonalButton(
+                    onClick = onCopy,
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text("Kopyala")
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Kapat") }
+            }
+        },
+        dismissButton = {
+            if (onCopy != null) {
+                TextButton(onClick = onDismiss) { Text("Kapat") }
+            }
+        },
+    )
+}
+
+/** Compact animated banner warning the user about unsaved form changes. */
+@Composable
+internal fun UnsavedChangesBanner(
+    visible: Boolean,
+    text: String = "Kaydedilmemiş değişiklikler var — uygulamayı unutma.",
+    modifier: Modifier = Modifier,
+) {
+    ExpressiveExpandable(
+        visible = visible,
+        modifier = modifier,
+        verticalSpacing = 0.dp,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                Text(
+                    text,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+        }
+    }
+}

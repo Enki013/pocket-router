@@ -56,7 +56,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -368,10 +367,10 @@ internal fun DevicesScreen(
                                     ) {
                                         DeviceFilter.entries.forEach { filter ->
                                             val count = filterCounts[filter] ?: 0
-                                            FilterChip(
+                                            ExpressiveFilterChip(
                                                 selected = activeFilter == filter,
                                                 onClick = { activeFilter = filter },
-                                                label = { Text("${filter.label} ($count)") },
+                                                label = "${filter.label} ($count)",
                                             )
                                         }
                                     }
@@ -1157,24 +1156,38 @@ private fun ClientSettingsScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Birim:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SpeedUnit.entries.forEach { unit ->
-                            FilterChip(
-                                selected = speedUnit == unit,
-                                onClick = {
-                                    if (speedUnit != unit) {
-                                        val curDown = parseSpeedLimitToMbps(downloadLimit, speedUnit, 0, 1000)
-                                        val curUp = parseSpeedLimitToMbps(uploadLimit, speedUnit, 0, 1000)
-                                        if (curDown != null) downloadLimit = formatSpeedLimitInput(curDown, unit)
-                                        if (curUp != null) uploadLimit = formatSpeedLimitInput(curUp, unit)
-                                        onChangeSpeedUnit(unit)
-                                    }
-                                },
-                                label = { Text(unit.label) },
-                            )
-                        }
+                        ConnectedChoiceButtonGroup(
+                            options = SpeedUnit.entries,
+                            selected = speedUnit,
+                            label = { it.label },
+                            onSelect = { unit ->
+                                if (speedUnit != unit) {
+                                    val curDown = parseSpeedLimitToMbps(downloadLimit, speedUnit, 0, 1000)
+                                    val curUp = parseSpeedLimitToMbps(uploadLimit, speedUnit, 0, 1000)
+                                    if (curDown != null) downloadLimit = formatSpeedLimitInput(curDown, unit)
+                                    if (curUp != null) uploadLimit = formatSpeedLimitInput(curUp, unit)
+                                    onChangeSpeedUnit(unit)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
+                    val clientSpeedPresets = listOf(2 to 1, 5 to 2, 10 to 5, 25 to 10, 50 to 20)
+                    ConnectedChoiceButtonGroup(
+                        options = clientSpeedPresets,
+                        selected = clientSpeedPresets.firstOrNull { (d, u) -> parsedDownloadMbps == d && parsedUploadMbps == u },
+                        label = { (d, u) ->
+                            if (speedUnit == SpeedUnit.MBPS) "↓$d/↑$u"
+                            else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
+                        },
+                        onSelect = { (d, u) ->
+                            downloadLimit = formatSpeedLimitInput(d, speedUnit)
+                            uploadLimit = formatSpeedLimitInput(u, speedUnit)
+                        },
+                        scrollable = true,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = downloadLimit,
@@ -1373,24 +1386,22 @@ private fun ClientSettingsScreen(
                             scrollable = true,
                         )
                         ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
-                                    value = quotaThrottleText,
-                                    onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
-                                    label = { Text("Kota sonrası hız") },
-                                    suffix = { Text("Mbit/s") },
-                                    singleLine = true,
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                listOf(1, 2, 5).forEach { preset ->
-                                    FilterChip(
-                                        selected = parsedQuotaThrottleMbps == preset,
-                                        onClick = { quotaThrottleText = preset.toString() },
-                                        label = { Text("$preset") },
-                                    )
-                                }
-                            }
+                            OutlinedTextField(
+                                value = quotaThrottleText,
+                                onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
+                                label = { Text("Kota sonrası hız") },
+                                suffix = { Text("Mbit/s") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val quotaThrottlePresets = listOf(1, 2, 5)
+                            ConnectedChoiceButtonGroup(
+                                options = quotaThrottlePresets,
+                                selected = quotaThrottlePresets.firstOrNull { parsedQuotaThrottleMbps == it },
+                                label = { "$it Mbit/s" },
+                                onSelect = { quotaThrottleText = it.toString() },
+                            )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1414,6 +1425,17 @@ private fun ClientSettingsScreen(
                             }
                         }
                     }
+                    val clientQuotaPresets = listOf("500" to "MB", "1" to "GB", "2" to "GB", "5" to "GB", "10" to "GB", "20" to "GB")
+                    ConnectedChoiceButtonGroup(
+                        options = clientQuotaPresets,
+                        selected = clientQuotaPresets.firstOrNull { (amt, unit) -> quotaAmount == amt && quotaUnit == unit },
+                        label = { (amt, unit) -> "$amt $unit" },
+                        onSelect = { (amt, unit) ->
+                            quotaAmount = amt
+                            quotaUnit = unit
+                        },
+                        scrollable = true,
+                    )
                     Text(
                         "Kota yalnızca IPv4 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1551,15 +1573,13 @@ private fun ClientSettingsScreen(
                         onSelect = { v4TtlMode = it },
                     )
                     ExpressiveExpandable(visible = v4TtlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
-                                FilterChip(
-                                    selected = parsedClientV4Ttl == preset,
-                                    onClick = { v4TtlText = preset.toString() },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
+                        val v4Presets = listOf(64 to "64", 65 to "65 (+1)", 128 to "128")
+                        ConnectedChoiceButtonGroup(
+                            options = v4Presets,
+                            selected = v4Presets.firstOrNull { (preset, _) -> parsedClientV4Ttl == preset },
+                            label = { it.second },
+                            onSelect = { (preset, _) -> v4TtlText = preset.toString() },
+                        )
                         OutlinedTextField(
                             value = v4TtlText,
                             onValueChange = { v4TtlText = it.filter(Char::isDigit).take(3) },
@@ -1579,15 +1599,13 @@ private fun ClientSettingsScreen(
                         onSelect = { v6HlMode = it },
                     )
                     ExpressiveExpandable(visible = v6HlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(64 to "64", 65 to "65 (+1)", 128 to "128").forEach { (preset, label) ->
-                                FilterChip(
-                                    selected = parsedClientV6Hl == preset,
-                                    onClick = { v6HlText = preset.toString() },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
+                        val v6Presets = listOf(64 to "64", 65 to "65 (+1)", 128 to "128")
+                        ConnectedChoiceButtonGroup(
+                            options = v6Presets,
+                            selected = v6Presets.firstOrNull { (preset, _) -> parsedClientV6Hl == preset },
+                            label = { it.second },
+                            onSelect = { (preset, _) -> v6HlText = preset.toString() },
+                        )
                         OutlinedTextField(
                             value = v6HlText,
                             onValueChange = { v6HlText = it.filter(Char::isDigit).take(3) },
@@ -1831,20 +1849,22 @@ private fun ClientScheduleSection(
                 enabled = { enabled && !isApplying },
             )
             ExpressiveExpandable(visible = mode == "throttle", verticalSpacing = 8.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = throttleText,
-                        onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Planlı hız") },
-                        suffix = { Text("Mbit/s") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    listOf(1, 2, 5).forEach { preset ->
-                        FilterChip(selected = parsedThrottle == preset, onClick = { throttleText = preset.toString() }, label = { Text("$preset") })
-                    }
-                }
+                OutlinedTextField(
+                    value = throttleText,
+                    onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Planlı hız") },
+                    suffix = { Text("Mbit/s") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val schedThrottlePresets = listOf(1, 2, 5)
+                ConnectedChoiceButtonGroup(
+                    options = schedThrottlePresets,
+                    selected = schedThrottlePresets.firstOrNull { parsedThrottle == it },
+                    label = { "$it Mbit/s" },
+                    onSelect = { throttleText = it.toString() },
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1862,27 +1882,29 @@ private fun ClientScheduleSection(
                     modifier = Modifier.weight(1f),
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = startText == "23:00" && endText == "07:00",
-                    onClick = { startText = "23:00"; endText = "07:00" },
-                    label = { Text("Gece 23:00–07:00") },
-                )
-                FilterChip(
-                    selected = startText == "09:00" && endText == "17:00",
-                    onClick = { startText = "09:00"; endText = "17:00" },
-                    label = { Text("Gündüz 09:00–17:00") },
-                )
-            }
+            val timePresets = listOf(
+                Triple("23:00", "07:00", "Gece 23:00–07:00"),
+                Triple("09:00", "17:00", "Gündüz 09:00–17:00"),
+            )
+            ConnectedChoiceButtonGroup(
+                options = timePresets,
+                selected = timePresets.firstOrNull { (s, e, _) -> startText == s && endText == e },
+                label = { it.third },
+                onSelect = { (s, e, _) ->
+                    startText = s
+                    endText = e
+                },
+                scrollable = true,
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (code, label) ->
                     val active = code in days
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = active,
                         onClick = {
                             days = if (active) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
                         },
-                        label = { Text(label) },
+                        label = label,
                     )
                 }
             }
@@ -1974,10 +1996,10 @@ private fun ClientDnsSection(
                     "94.140.14.14" to "AdGuard",
                     "1.1.1.1" to "Cloudflare",
                 ).forEach { (ip, label) ->
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = serverText.trim() == ip,
                         onClick = { serverText = ip },
-                        label = { Text("$label ($ip)") },
+                        label = "$label ($ip)",
                     )
                 }
             }
@@ -2083,18 +2105,18 @@ private fun ClientGroupSection(
             )
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
+                ExpressiveFilterChip(
                     selected = currentGroupId == null,
                     onClick = { onSave(mac, null) },
                     enabled = !isApplying,
-                    label = { Text("Grup yok") },
+                    label = "Grup yok",
                 )
                 groups.forEach { group ->
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = currentGroupId == group.id,
                         onClick = { onSave(mac, group.id) },
                         enabled = !isApplying,
-                        label = { Text(group.name) },
+                        label = group.name,
                     )
                 }
             }
@@ -2167,23 +2189,21 @@ private fun ClientFirewallSection(
                     enabled = { !isApplying },
                     onSelect = { action = it },
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
+                ConnectedChoiceButtonGroup(
+                    options = listOf(
                         NetworkPolicyManager.FirewallProtocol.TCP,
                         NetworkPolicyManager.FirewallProtocol.UDP,
                         NetworkPolicyManager.FirewallProtocol.BOTH,
                         NetworkPolicyManager.FirewallProtocol.ANY,
-                    ).forEach { p ->
-                        FilterChip(
-                            selected = proto == p,
-                            onClick = {
-                                proto = p
-                                if (p == NetworkPolicyManager.FirewallProtocol.ANY) port = ""
-                            },
-                            label = { Text(p.label) },
-                        )
-                    }
-                }
+                    ),
+                    selected = proto,
+                    label = { it.label },
+                    onSelect = { p ->
+                        proto = p
+                        if (p == NetworkPolicyManager.FirewallProtocol.ANY) port = ""
+                    },
+                    scrollable = true,
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dest,

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
@@ -43,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
@@ -52,6 +54,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +84,7 @@ internal fun RouterScreen(
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var qrUrl by remember { mutableStateOf<String?>(null) }
     Column(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text("Pocket Router") },
@@ -176,6 +182,13 @@ internal fun RouterScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
                                 )
                             }
+                            IconButton(onClick = { qrUrl = panelUrl }) {
+                                Icon(
+                                    Icons.Outlined.QrCode2,
+                                    contentDescription = "Web paneli QR kodu",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
                             FilledTonalButton(
                                 onClick = { onCopyWebUrl(panelUrl) },
                                 shapes = ButtonDefaults.shapes(),
@@ -198,6 +211,15 @@ internal fun RouterScreen(
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+    qrUrl?.let { url ->
+        QrCodeDialog(
+            title = "Web Paneli QR",
+            payload = url,
+            subtitle = url,
+            onCopy = { onCopyWebUrl(url) },
+            onDismiss = { qrUrl = null },
+        )
     }
 }
 
@@ -448,7 +470,7 @@ private fun ActiveFeaturesSection(
         pillsToShow.forEach { pill ->
             AssistChip(
                 onClick = { onNavigateSystem(pill.destination) },
-                label = { Text(pill.label) },
+                label = { Text(pill.label, maxLines = 1, softWrap = false) },
                 leadingIcon = {
                     Icon(
                         pill.icon,
@@ -456,6 +478,10 @@ private fun ActiveFeaturesSection(
                         modifier = Modifier.size(AssistChipDefaults.IconSize),
                     )
                 },
+                border = if (hasActive) null else AssistChipDefaults.assistChipBorder(
+                    enabled = true,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
                 colors = if (hasActive) {
                     AssistChipDefaults.assistChipColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Search
@@ -57,7 +58,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -667,6 +667,7 @@ private fun SystemCategoryScreen(
     var showClearAllDialog by remember { mutableStateOf(false) }
     var webAutoStart by remember { mutableStateOf(WebPanelAuth.isAutoStartEnabled(context)) }
     var webTlsEnabled by remember { mutableStateOf(WebPanelAuth.isTlsEnabled(context)) }
+    var qrPanelUrl by remember { mutableStateOf<String?>(null) }
     var certInfo by remember(webPanelStatus.certFingerprint, webTlsEnabled) {
         mutableStateOf(WebPanelTls.readCertInfo(context))
     }
@@ -773,15 +774,15 @@ private fun SystemCategoryScreen(
                                 )
                             }
                             ExpressiveExpandable(visible = v4Supported && ipv4EnabledDraft, verticalSpacing = 8.dp) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
-                                        FilterChip(
-                                            selected = parsedV4Ttl == preset,
-                                            onClick = { ipv4TtlText = preset.toString() },
-                                            label = { Text(label) },
-                                        )
-                                    }
-                                }
+                                val ttlPresets = listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128")
+                                ConnectedChoiceButtonGroup(
+                                    options = ttlPresets,
+                                    selected = ttlPresets.firstOrNull { (preset, _) -> parsedV4Ttl == preset },
+                                    label = { it.second },
+                                    onSelect = { (preset, _) -> ipv4TtlText = preset.toString() },
+                                    enabled = { !isApplyingTtl },
+                                    scrollable = true,
+                                )
                                 OutlinedTextField(
                                     value = ipv4TtlText,
                                     onValueChange = { ipv4TtlText = it.filter(Char::isDigit).take(3) },
@@ -816,15 +817,15 @@ private fun SystemCategoryScreen(
                                 )
                             }
                             ExpressiveExpandable(visible = v6Supported && ipv6EnabledDraft, verticalSpacing = 8.dp) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128").forEach { (preset, label) ->
-                                        FilterChip(
-                                            selected = parsedV6Hl == preset,
-                                            onClick = { ipv6HlText = preset.toString() },
-                                            label = { Text(label) },
-                                        )
-                                    }
-                                }
+                                val hlPresets = listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128")
+                                ConnectedChoiceButtonGroup(
+                                    options = hlPresets,
+                                    selected = hlPresets.firstOrNull { (preset, _) -> parsedV6Hl == preset },
+                                    label = { it.second },
+                                    onSelect = { (preset, _) -> ipv6HlText = preset.toString() },
+                                    enabled = { !isApplyingTtl },
+                                    scrollable = true,
+                                )
                                 OutlinedTextField(
                                     value = ipv6HlText,
                                     onValueChange = { ipv6HlText = it.filter(Char::isDigit).take(3) },
@@ -1111,6 +1112,9 @@ private fun SystemCategoryScreen(
                             ExpressiveExpandable(visible = webPanelStatus.running && webPanelStatus.url != null, verticalSpacing = 0.dp) {
                                 webPanelStatus.url?.let { panelUrl ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { qrPanelUrl = panelUrl }) {
+                                            Icon(Icons.Outlined.QrCode2, contentDescription = "Web paneli QR kodu")
+                                        }
                                         FilledTonalButton(
                                             onClick = { onCopyWebUrl(panelUrl) },
                                             shapes = ButtonDefaults.shapes(),
@@ -1273,6 +1277,15 @@ private fun SystemCategoryScreen(
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+    qrPanelUrl?.let { url ->
+        QrCodeDialog(
+            title = "Web Paneli QR",
+            payload = url,
+            subtitle = url,
+            onCopy = { onCopyWebUrl(url) },
+            onDismiss = { qrPanelUrl = null },
+        )
     }
     if (showClearAllDialog) {
         AlertDialog(

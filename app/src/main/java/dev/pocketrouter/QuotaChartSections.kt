@@ -26,7 +26,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +94,16 @@ internal fun GlobalQuotaSection(
     val used = globalPolicy?.usedBytes ?: 0L
     val limit = globalPolicy?.quotaBytes ?: 0L
     val progress = if (limit > 0L) (used.toDouble() / limit).coerceIn(0.0, 1.0).toFloat() else 0f
+    val hasUnsavedChanges = globalPolicy != null && (
+        enabled != globalPolicy.enabled ||
+            period != globalPolicy.period ||
+            action != globalPolicy.action ||
+            parsedDownMbps != globalPolicy.downMbps ||
+            parsedUpMbps != globalPolicy.upMbps ||
+            (action == QuotaAction.THROTTLE && parsedThrottleMbps != globalPolicy.throttleMbps) ||
+            (enabled && quotaBytes != globalPolicy.quotaBytes) ||
+            (enabled && period == QuotaPeriod.CUSTOM && (startText != globalPolicy.startDate.orEmpty() || endText != globalPolicy.endDate.orEmpty()))
+        )
 
     Card(
         shape = MaterialTheme.shapes.extraLarge,
@@ -102,33 +111,32 @@ internal fun GlobalQuotaSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SpeedUnit.entries.forEach { unit ->
-                        FilterChip(
-                            selected = speedUnit == unit,
-                            onClick = {
-                                if (speedUnit != unit) {
-                                    val curDown = parseSpeedLimitToMbps(downSpeedText, speedUnit, 0, 1000) ?: 0
-                                    val curUp = parseSpeedLimitToMbps(upSpeedText, speedUnit, 0, 1000) ?: 0
-                                    val curThrottle = parseSpeedLimitToMbps(throttleText, speedUnit, 1, 1000) ?: 1
-                                    downSpeedText = formatSpeedLimitInput(curDown, unit)
-                                    upSpeedText = formatSpeedLimitInput(curUp, unit)
-                                    throttleText = formatSpeedLimitInput(curThrottle, unit)
-                                    onChangeSpeedUnit(unit)
-                                }
-                            },
-                            label = { Text(unit.label) },
-                        )
-                    }
-                }
-            }
+            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
             Text(
                 "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Birim:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ConnectedChoiceButtonGroup(
+                    options = SpeedUnit.entries,
+                    selected = speedUnit,
+                    label = { it.label },
+                    onSelect = { unit ->
+                        if (speedUnit != unit) {
+                            val curDown = parseSpeedLimitToMbps(downSpeedText, speedUnit, 0, 1000) ?: 0
+                            val curUp = parseSpeedLimitToMbps(upSpeedText, speedUnit, 0, 1000) ?: 0
+                            val curThrottle = parseSpeedLimitToMbps(throttleText, speedUnit, 1, 1000) ?: 1
+                            downSpeedText = formatSpeedLimitInput(curDown, unit)
+                            upSpeedText = formatSpeedLimitInput(curUp, unit)
+                            throttleText = formatSpeedLimitInput(curThrottle, unit)
+                            onChangeSpeedUnit(unit)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = downSpeedText,
@@ -155,6 +163,27 @@ internal fun GlobalQuotaSection(
                     modifier = Modifier.weight(1f),
                 )
             }
+            val globalSpeedPresets = listOf(
+                Triple(0, 0, "Sınırsız"),
+                Triple(10, 5, "10/5"),
+                Triple(25, 10, "25/10"),
+                Triple(50, 20, "50/20"),
+                Triple(100, 50, "100/50"),
+            )
+            ConnectedChoiceButtonGroup(
+                options = globalSpeedPresets,
+                selected = globalSpeedPresets.firstOrNull { (d, u, _) -> parsedDownMbps == d && parsedUpMbps == u },
+                label = { (d, u, label) ->
+                    if (d == 0 && u == 0) label
+                    else if (speedUnit == SpeedUnit.MBPS) label
+                    else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
+                },
+                onSelect = { (d, u, _) ->
+                    downSpeedText = formatSpeedLimitInput(d, speedUnit)
+                    upSpeedText = formatSpeedLimitInput(u, speedUnit)
+                },
+                scrollable = true,
+            )
             if ((parsedDownMbps ?: 0) > 0 || (parsedUpMbps ?: 0) > 0) {
                 Text(
                     "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
@@ -214,24 +243,20 @@ internal fun GlobalQuotaSection(
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5L, 20L, 50L, 100L).forEach { preset ->
-                        FilterChip(
-                            selected = quotaBytes == preset * 1_073_741_824L,
-                            onClick = { quotaText = preset.toString() },
-                            label = { Text("$preset GB") },
-                        )
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuotaPeriod.entries.forEach { option ->
-                        FilterChip(
-                            selected = period == option,
-                            onClick = { period = option },
-                            label = { Text(option.label) },
-                        )
-                    }
-                }
+                val quotaPresetsGb = listOf(5L, 20L, 50L, 100L)
+                ConnectedChoiceButtonGroup(
+                    options = quotaPresetsGb,
+                    selected = quotaPresetsGb.firstOrNull { quotaBytes == it * 1_073_741_824L },
+                    label = { "$it GB" },
+                    onSelect = { quotaText = it.toString() },
+                )
+                ConnectedChoiceButtonGroup(
+                    options = QuotaPeriod.entries,
+                    selected = period,
+                    label = { it.label },
+                    onSelect = { period = it },
+                    scrollable = true,
+                )
                 ExpressiveExpandable(visible = period == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -250,37 +275,33 @@ internal fun GlobalQuotaSection(
                         )
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    QuotaAction.entries.forEach { option ->
-                        FilterChip(
-                            selected = action == option,
-                            onClick = { action = option },
-                            label = { Text(option.label) },
-                        )
-                    }
-                }
+                ConnectedChoiceButtonGroup(
+                    options = QuotaAction.entries,
+                    selected = action,
+                    label = { it.label },
+                    onSelect = { action = it },
+                    scrollable = true,
+                )
                 ExpressiveExpandable(visible = action == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = throttleText,
-                            onValueChange = { value ->
-                                throttleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
-                                else value.filter(Char::isDigit).take(4)
-                            },
-                            label = { Text("Kota sonrası hız") },
-                            suffix = { Text(speedUnit.label) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
-                            modifier = Modifier.weight(1f),
-                        )
-                        listOf(1, 2, 5).forEach { preset ->
-                            FilterChip(
-                                selected = parsedThrottleMbps == preset,
-                                onClick = { throttleText = formatSpeedLimitInput(preset, speedUnit) },
-                                label = { Text(formatSpeedLimitInput(preset, speedUnit)) },
-                            )
-                        }
-                    }
+                    OutlinedTextField(
+                        value = throttleText,
+                        onValueChange = { value ->
+                            throttleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                            else value.filter(Char::isDigit).take(4)
+                        },
+                        label = { Text("Kota sonrası hız") },
+                        suffix = { Text(speedUnit.label) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val throttlePresets = listOf(1, 2, 5)
+                    ConnectedChoiceButtonGroup(
+                        options = throttlePresets,
+                        selected = throttlePresets.firstOrNull { parsedThrottleMbps == it },
+                        label = { "${formatSpeedLimitInput(it, speedUnit)} ${speedUnit.label}" },
+                        onSelect = { throttleText = formatSpeedLimitInput(it, speedUnit) },
+                    )
                     parsedThrottleMbps?.let { th ->
                         Text(
                             "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
@@ -290,6 +311,7 @@ internal fun GlobalQuotaSection(
                     }
                 }
             }
+            UnsavedChangesBanner(visible = hasUnsavedChanges)
             FilledTonalButton(
                 onClick = {
                     onSave(
