@@ -52,7 +52,7 @@ const (
 
 var errConntrackNotFound = errors.New("connection entry not found")
 
-// ConntrackEntry, hotspot istemcilerine ait tekil bir aktif IPv4 oturum kaydıdır.
+// ConntrackEntry represents a single active IPv4 session owned by a hotspot client.
 type ConntrackEntry struct {
 	Protocol   string `json:"protocol"`
 	State      string `json:"state"`
@@ -69,7 +69,7 @@ type ConntrackEntry struct {
 	Assured    bool   `json:"assured"`
 }
 
-// ConntrackResponse, /api/conntrack JSON yanıtıdır.
+// ConntrackResponse is the JSON payload returned by /api/conntrack.
 type ConntrackResponse struct {
 	OK                bool             `json:"ok"`
 	AccountingEnabled bool             `json:"accountingEnabled"`
@@ -87,8 +87,8 @@ type killConntrackRequest struct {
 	DstPort  int    `json:"dstPort"`
 }
 
-// ensureConntrackAccounting, akış başına bayt/paket sayaçlarını etkinleştirmek
-// için /proc/sys/net/netfilter/nf_conntrack_acct düğümünü "1" yapmayı dener.
+// ensureConntrackAccounting attempts to write "1" to
+// /proc/sys/net/netfilter/nf_conntrack_acct to enable per-flow byte/packet counters.
 func ensureConntrackAccounting() bool {
 	raw, err := os.ReadFile(conntrackAcctPath)
 	if err == nil && strings.TrimSpace(string(raw)) == "1" {
@@ -107,8 +107,8 @@ func isConntrackAccountingEnabled() bool {
 	return err == nil && strings.TrimSpace(string(raw)) == "1"
 }
 
-// readOrCreateAPIToken, yalnızca root'un okuyabildiği yerel API anahtarını yükler
-// veya oluşturup atomic olarak diske yazar (0600).
+// readOrCreateAPIToken loads the root-only local API token or creates and
+// atomically writes a new one to disk (0600).
 func readOrCreateAPIToken(base string) string {
 	path := filepath.Join(base, apiTokenFileName)
 	if raw, err := os.ReadFile(path); err == nil {
@@ -138,8 +138,8 @@ func validAPIToken(expected, got string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
 }
 
-// parseConntrackProc, Android /proc/net/nf_conntrack satırlarını ayrıştırır ve
-// yalnızca hotspot alt ağındaki istemcilerin başlattığı IPv4 akışlarını döndürür.
+// parseConntrackProc parses Android /proc/net/nf_conntrack lines and returns
+// only IPv4 flows initiated by clients within the hotspot subnet.
 func parseConntrackProc(
 	raw string,
 	hotspotNet *net.IPNet,
@@ -172,7 +172,7 @@ func parseConntrackProc(
 			idx++
 		}
 
-		// İlk (orijinal) ve ikinci (yanıt) tuple alanlarını sırayla oku.
+		// Read the original (first) and reply (second) tuple fields in order.
 		seenSrc := 0
 		var origSrc, origDst string
 		var origSport, origDport int
@@ -351,7 +351,7 @@ func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) 
 			AccountingEnabled: acct,
 			HotspotInterface:  iface,
 			Entries:           []ConntrackEntry{},
-			Error:             "conntrack tablosu okunamadı: " + err.Error(),
+			Error:             "failed to read conntrack table: " + err.Error(),
 		}
 	}
 	entries, total := parseConntrackProc(string(raw), hotspotNet, ipToMAC, filterMAC, filterIP)
@@ -379,8 +379,8 @@ func appendNLA(dst []byte, attrType uint16, payload []byte) []byte {
 	return dst
 }
 
-// buildConntrackDeleteMsg, Linux ctnetlink (NFNL_SUBSYS_CTNETLINK / IPCTNL_MSG_CT_DELETE)
-// silme paketini oluşturur.
+// buildConntrackDeleteMsg constructs a Linux ctnetlink
+// (NFNL_SUBSYS_CTNETLINK / IPCTNL_MSG_CT_DELETE) deletion packet.
 func buildConntrackDeleteMsg(proto uint8, srcIP, dstIP net.IP, srcPort, dstPort uint16) ([]byte, error) {
 	v4Src := srcIP.To4()
 	v4Dst := dstIP.To4()
@@ -503,13 +503,13 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		}
 		if err := killConntrackEntry(protoNum, srcIP, dstIP, uint16(req.SrcPort), uint16(req.DstPort)); err != nil {
 			if errors.Is(err, errConntrackNotFound) {
-				writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "notFound": true, "message": "Bağlantı zaten kapandı."})
+				writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "notFound": true, "message": trMsg(reqLang(r), "Connection already closed.", "Bağlantı zaten kapandı.")})
 				return
 			}
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Bağlantı sonlandırıldı."})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Connection terminated.", "Bağlantı sonlandırıldı.")})
 	})
 
 	mux.HandleFunc("/api/dns/queries", func(w http.ResponseWriter, r *http.Request) {
@@ -540,7 +540,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if engine.dnsProxy != nil {
 			engine.dnsProxy.ClearQueries()
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "DNS sorgu günlüğü temizlendi."})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.")})
 	})
 
 	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
@@ -573,7 +573,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if engine.alerts != nil {
 			engine.alerts.Clear()
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Bildirim geçmişi temizlendi."})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Alert history cleared.", "Bildirim geçmişi temizlendi.")})
 	})
 
 	mux.HandleFunc("/api/alerts/test", func(w http.ResponseWriter, r *http.Request) {
@@ -593,11 +593,12 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "alerts unavailable"})
 			return
 		}
-		if err := engine.alerts.TestWebhook(r.Context(), body.WebhookURL); err != nil {
+		lang := reqLang(r)
+		if err := engine.alerts.TestWebhook(r.Context(), body.WebhookURL, lang); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Test webhook bildirimi gönderildi."})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Test webhook alert sent.", "Test webhook bildirimi gönderildi.")})
 	})
 
 	mux.HandleFunc("/api/dhcp/leases", func(w http.ResponseWriter, r *http.Request) {
@@ -728,9 +729,10 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			if engine.l2Guard != nil {
 				cancelled = engine.l2Guard.Cancel(mac)
 			}
-			msg := "Aktif L2 uzaklaştırma kaydı bulunamadı."
+			lang := reqLang(r)
+			msg := trMsg(lang, "No active L2 kick entry found.", "Aktif L2 uzaklaştırma kaydı bulunamadı.")
 			if cancelled {
-				msg = "İstemcinin L2 uzaklaştırma koruması kaldırıldı."
+				msg = trMsg(lang, "L2 deauth guard lifted for client.", "İstemcinin L2 uzaklaştırma koruması kaldırıldı.")
 			}
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled, "message": msg})
 			return
@@ -744,7 +746,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
-			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": mac, "message": "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth)."})
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": mac, "message": trMsg(reqLang(r), "Client disconnected from Wi-Fi (L2 Deauth).", "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth).")})
 			return
 		}
 		entry, err := engine.l2Guard.Kick(r.Context(), iface, mac, body.DurationSeconds)
@@ -758,7 +760,10 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			"untilEpoch":       entry.UntilEpoch,
 			"remainingSeconds": entry.RemainingSeconds,
 			"deauthCount":      entry.DeauthCount,
-			"message":          fmt.Sprintf("İstemci %d sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).", entry.RemainingSeconds),
+			"message": trMsg(reqLang(r),
+				fmt.Sprintf("Client kept off Wi-Fi for %ds (L2 Deauth Guard).", entry.RemainingSeconds),
+				fmt.Sprintf("İstemci %d sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).", entry.RemainingSeconds),
+			),
 		})
 	})
 

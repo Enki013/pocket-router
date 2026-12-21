@@ -129,3 +129,65 @@ func TestPortalServerVoucherFlowAndExpiry(t *testing.T) {
 		t.Fatalf("expected expired session cleared, got %+v", auth)
 	}
 }
+
+func TestPortalLocalizationToggleAndFormLang(t *testing.T) {
+	ps := newPortalServer(t.TempDir())
+	ps.ipToMAC = map[string]string{"10.65.176.50": "aa:bb:cc:dd:ee:50"}
+	ps.arpLookupFn = func(string) string { return "" }
+	ps.cfg = PortalConfig{
+		Enabled:        true,
+		Mode:           "both",
+		Title:          defaultPortalTitleTR, // old persisted Turkish default should still localize
+		Message:        defaultPortalMessageTR,
+		SessionMinutes: 60,
+	}
+	h := ps.Handler()
+
+	// English default renders EN title, button, and lang toggle
+	req := httptest.NewRequest(http.MethodGet, "http://10.65.176.16:8088/portal", nil)
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	bodyEN := rr.Body.String()
+	if !strings.Contains(bodyEN, `<html lang="en">`) ||
+		!strings.Contains(bodyEN, "Guest Wi-Fi Access") ||
+		!strings.Contains(bodyEN, "Connect with code") ||
+		!strings.Contains(bodyEN, `?lang=tr`) {
+		t.Fatalf("unexpected EN portal HTML: %s", bodyEN)
+	}
+
+	// Turkish query param renders TR title, button, and lang toggle
+	req = httptest.NewRequest(http.MethodGet, "http://10.65.176.16:8088/portal?lang=tr", nil)
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	bodyTR := rr.Body.String()
+	if !strings.Contains(bodyTR, `<html lang="tr">`) ||
+		!strings.Contains(bodyTR, "Misafir Wi-Fi Erişimi") ||
+		!strings.Contains(bodyTR, "Kod ile bağlan") ||
+		!strings.Contains(bodyTR, `?lang=en`) {
+		t.Fatalf("unexpected TR portal HTML: %s", bodyTR)
+	}
+
+	// Form submission preserves lang=tr in error response
+	form := url.Values{"lang": {"tr"}, "code": {"BAD"}}
+	req = httptest.NewRequest(http.MethodPost, "http://10.65.176.16:8088/portal/auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "Geçersiz erişim kodu.") {
+		t.Fatalf("expected TR error message, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Form submission preserves lang=en in error response
+	form = url.Values{"lang": {"en"}, "code": {"BAD"}}
+	req = httptest.NewRequest(http.MethodPost, "http://10.65.176.16:8088/portal/auth", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "10.65.176.50:12345"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "Invalid access code.") {
+		t.Fatalf("expected EN error message, got %d %s", rr.Code, rr.Body.String())
+	}
+}

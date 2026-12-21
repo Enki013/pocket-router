@@ -20,7 +20,7 @@ const (
 
 var pingLatencyPattern = regexp.MustCompile(`time=([0-9]+(?:\.[0-9]+)?)\s*ms`)
 
-// WANConfig, hotspot trafiğinin çıkacağı internet kaynağı (upstream) seçimidir.
+// WANConfig selects the upstream internet source for hotspot traffic.
 type WANConfig struct {
 	Mode             string `json:"mode,omitempty"`      // "auto" | "cellular" | "wifi" | "usb" | "custom"
 	Interface        string `json:"interface,omitempty"` // opsiyonel; mode == "custom" iken zorunlu
@@ -42,7 +42,7 @@ type wanWatchdogState struct {
 	lastCheckError       string
 }
 
-// WANInterfaceInfo, sistemde tespit edilen aday WAN arayüzü özetidir.
+// WANInterfaceInfo summarizes a candidate WAN interface detected on the system.
 type WANInterfaceInfo struct {
 	Name            string `json:"name"`
 	Kind            string `json:"kind"` // "cellular" | "wifi" | "usb" | "other"
@@ -369,8 +369,8 @@ func (e *Engine) evaluateWANFailover(
 			e.alerts.Emit(
 				"wan_failover",
 				"warn",
-				"WAN Yedek Bağlantıya Geçti",
-				fmt.Sprintf("Birincil WAN (%s) bulunamadı; yedek: %s", cfg.Mode, backup),
+				"WAN Switched to Backup",
+				fmt.Sprintf("Primary WAN (%s) unavailable; backup: %s", cfg.Mode, backup),
 				backup,
 				"",
 			)
@@ -398,8 +398,8 @@ func (e *Engine) evaluateWANFailover(
 					e.alerts.Emit(
 						"wan_recovered",
 						"info",
-						"Birincil WAN Geri Döndü",
-						fmt.Sprintf("%s tekrar erişilebilir (%d ms)", primary, ms),
+						"Primary WAN Restored",
+						fmt.Sprintf("%s is reachable again (%d ms)", primary, ms),
 						primary,
 						"",
 					)
@@ -424,8 +424,8 @@ func (e *Engine) evaluateWANFailover(
 					e.alerts.Emit(
 						"wan_failover",
 						"warn",
-						"WAN Yedek Bağlantıya Geçti",
-						fmt.Sprintf("%s yanıt vermedi (%d hata); yedek: %s", primary, ws.consecutiveFails, backup),
+						"WAN Switched to Backup",
+						fmt.Sprintf("%s did not respond (%d failures); backup: %s", primary, ws.consecutiveFails, backup),
 						primary,
 						"",
 					)

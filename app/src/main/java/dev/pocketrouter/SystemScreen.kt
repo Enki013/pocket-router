@@ -315,32 +315,163 @@ private data class SystemCategoryItem(
     val target: SystemSubScreen,
 )
 
-private val systemSearchEntries = listOf(
-    SystemSearchEntry("Hotspot ağ ayarları & kanal tarayıcı", "SSID, bant zorlama, 2.4/5 GHz kanal analizi", "hotspot softap ssid kanal bant 2.4 5 ghz frekans radyo tarama", SystemSubScreen.WIFI_GUEST),
-    SystemSearchEntry("Captive Portal / Misafir Erişim", "Karşılama sayfası, onay veya voucher kodları", "captive portal misafir voucher kod onay giris", SystemSubScreen.WIFI_GUEST),
-    SystemSearchEntry("Genel Hotspot TTL ve Hop-Limit", "IPv4 TTL ve IPv6 Hop-Limit ayarları", "ttl hop limit ipv4 ipv6", SystemSubScreen.WIFI_GUEST),
-    SystemSearchEntry("WAN internet kaynağı", "Mobil, Wi-Fi, USB tethering ve otomatik failover", "wan internet failover watchdog yedek usb wifi mobil", SystemSubScreen.INTERNET_ROUTING),
-    SystemSearchEntry("DHCP rezervasyonu ve özel havuz", "MAC → sabit IP ve özel alt ağ", "dhcp rezervasyon sabit ip havuz alt ag subnet", SystemSubScreen.INTERNET_ROUTING),
-    SystemSearchEntry("Aktif DHCP kiraları", "Dağıtılan IP adresleri ve cihaz adları", "dhcp kira lease ip listesi", SystemSubScreen.INTERNET_ROUTING),
-    SystemSearchEntry("Port yönlendirme (DNAT)", "Dış portları yerel cihazlara yönlendir", "port dnat forward yonlendirme nat", SystemSubScreen.INTERNET_ROUTING),
-    SystemSearchEntry("Statik rotalar", "Özel IPv4/IPv6 CIDR yönlendirme tablosu", "statik rota route cidr gateway", SystemSubScreen.INTERNET_ROUTING),
-    SystemSearchEntry("DNS politikası", "Hotspot DNS yönlendirme ve DoT/IPv6 koruma", "dns sunucu cloudflare google dot 853", SystemSubScreen.DNS_SECURITY),
-    SystemSearchEntry("Yerel DNS ve reklam engelleme", "AdBlock kategorileri, DoH/DoT, *.lan kayıtları", "adblock reklam engel domain filtre doh yerel lan", SystemSubScreen.DNS_SECURITY),
-    SystemSearchEntry("LAN izolasyonu ve güvenlik duvarı", "İstemci izolasyonu, allowlist, SYN flood, port engeli", "firewall guvenlik duvar izolasyon allowlist syn flood port engel", SystemSubScreen.DNS_SECURITY),
-    SystemSearchEntry("Bilinmeyen cihazlar", "Ağa yeni katılan cihazları otomatik engelle", "bilinmeyen yeni cihaz otomatik engel mac", SystemSubScreen.DNS_SECURITY),
-    SystemSearchEntry("Dahili WireGuard / OpenVPN", ".conf/.ovpn içe aktarma, sunucu modu ve eşler", "wireguard wg openvpn ovpn vpn conf sunucu istemci", SystemSubScreen.VPN),
-    SystemSearchEntry("VPN tünel yönlendirme", "tun0/wg0 üzerinden hotspot trafiği ve kill-switch", "vpn tunel kill switch tun0 wg0 bypass", SystemSubScreen.VPN),
-    SystemSearchEntry("Ortak hotspot kotası ve kullanım", "Toplam hız sınırı, ortak kota, grafikler, CSV", "kota ortak hiz siniri grafik csv kullanim", SystemSubScreen.QUOTA_QOS),
-    SystemSearchEntry("QoS ve öncelik profilleri", "HTB/CAKE trafik şekillendirme ve oyun/yayın profili", "qos htb cake fq_codel oncelik oyun yayin", SystemSubScreen.QUOTA_QOS),
-    SystemSearchEntry("Cihaz grupları ve profilleri", "Çocuklar, Misafirler, İş grupları", "grup profil cocuk misafir is toplu", SystemSubScreen.QUOTA_QOS),
-    SystemSearchEntry("Yerel Web Yönetim Paneli", "HTTP/HTTPS, port, otomatik başlatma, parola", "web panel https tls sertifika parola port", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Olay bildirimleri ve Webhook", "Kota %80/%100, bilinmeyen cihaz, WAN kesintisi", "bildirim webhook alert uyari", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Ağ tanılama ve Wake-on-LAN", "Ping, traceroute, DNS testi ve WoL", "ping traceroute wol wake lan tanilama", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Ayar yedekleme", "Yedek dışa aktar ve geri yükle", "yedek backup export restore", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Core modül ve servis", "pocketd durumu ve yeniden başlatma", "core modul pocketd ksu magisk apatch servis", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Acil kurtarma ve temizlik", "Tüm kuralları güvenli şekilde kaldır", "temizle sifirla kurtarma kaldir", SystemSubScreen.SYSTEM_TOOLS),
-    SystemSearchEntry("Canlı bağlantılar (Conntrack)", "Aktif IPv4 akışları ve tek tıkla oturum kesme", "conntrack baglanti akis canli oturum", SystemSubScreen.CONNECTIONS),
-    SystemSearchEntry("Sistem tanılama ve günlükler", "Arayüzler, komşu tablosu ve işlem günlüğü", "log gunluk arayuz komsu arp tanilama", SystemSubScreen.DIAGNOSTICS),
+private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
+    SystemSearchEntry(
+        loc("Hotspot network settings & channel scanner", "Hotspot ağ ayarları & kanal tarayıcı"),
+        loc("SSID, band lock, 2.4/5 GHz channel analysis", "SSID, bant zorlama, 2.4/5 GHz kanal analizi"),
+        "hotspot softap ssid channel band 2.4 5 ghz frequency radio scan kanal bant frekans radyo tarama",
+        SystemSubScreen.WIFI_GUEST,
+    ),
+    SystemSearchEntry(
+        loc("Captive Portal / Guest Access", "Captive Portal / Misafir Erişim"),
+        loc("Welcome page, approval or voucher codes", "Karşılama sayfası, onay veya voucher kodları"),
+        "captive portal guest voucher code approval login misafir kod onay giris",
+        SystemSubScreen.WIFI_GUEST,
+    ),
+    SystemSearchEntry(
+        loc("Global Hotspot TTL & Hop-Limit", "Genel Hotspot TTL ve Hop-Limit"),
+        loc("IPv4 TTL and IPv6 Hop-Limit settings", "IPv4 TTL ve IPv6 Hop-Limit ayarları"),
+        "ttl hop limit ipv4 ipv6",
+        SystemSubScreen.WIFI_GUEST,
+    ),
+    SystemSearchEntry(
+        loc("WAN internet source", "WAN internet kaynağı"),
+        loc("Cellular, Wi-Fi, USB tethering & automatic failover", "Mobil, Wi-Fi, USB tethering ve otomatik failover"),
+        "wan internet failover watchdog backup usb wifi cellular mobile yedek mobil",
+        SystemSubScreen.INTERNET_ROUTING,
+    ),
+    SystemSearchEntry(
+        loc("DHCP reservations & custom pool", "DHCP rezervasyonu ve özel havuz"),
+        loc("MAC → static IP and custom subnet", "MAC → sabit IP ve özel alt ağ"),
+        "dhcp reservation static ip pool subnet rezervasyon sabit havuz alt ag",
+        SystemSubScreen.INTERNET_ROUTING,
+    ),
+    SystemSearchEntry(
+        loc("Active DHCP leases", "Aktif DHCP kiraları"),
+        loc("Assigned IP addresses and device names", "Dağıtılan IP adresleri ve cihaz adları"),
+        "dhcp lease ip list kira listesi",
+        SystemSubScreen.INTERNET_ROUTING,
+    ),
+    SystemSearchEntry(
+        loc("Port forwarding (DNAT)", "Port yönlendirme (DNAT)"),
+        loc("Forward external ports to local devices", "Dış portları yerel cihazlara yönlendir"),
+        "port dnat forward forwarding nat yonlendirme",
+        SystemSubScreen.INTERNET_ROUTING,
+    ),
+    SystemSearchEntry(
+        loc("Static routes", "Statik rotalar"),
+        loc("Custom IPv4/IPv6 CIDR routing table", "Özel IPv4/IPv6 CIDR yönlendirme tablosu"),
+        "static route cidr gateway statik rota",
+        SystemSubScreen.INTERNET_ROUTING,
+    ),
+    SystemSearchEntry(
+        loc("DNS policy", "DNS politikası"),
+        loc("Hotspot DNS redirect and DoT/IPv6 protection", "Hotspot DNS yönlendirme ve DoT/IPv6 koruma"),
+        "dns server cloudflare google dot 853 sunucu",
+        SystemSubScreen.DNS_SECURITY,
+    ),
+    SystemSearchEntry(
+        loc("Local DNS & AdBlock", "Yerel DNS ve reklam engelleme"),
+        loc("AdBlock categories, DoH/DoT, *.lan records", "AdBlock kategorileri, DoH/DoT, *.lan kayıtları"),
+        "adblock ad block domain filter doh local lan reklam engel filtre yerel",
+        SystemSubScreen.DNS_SECURITY,
+    ),
+    SystemSearchEntry(
+        loc("LAN isolation & firewall", "LAN izolasyonu ve güvenlik duvarı"),
+        loc("Client isolation, allowlist, SYN flood, blocked ports", "İstemci izolasyonu, allowlist, SYN flood, port engeli"),
+        "firewall isolation allowlist syn flood port block guvenlik duvar izolasyon engel",
+        SystemSubScreen.DNS_SECURITY,
+    ),
+    SystemSearchEntry(
+        loc("Unknown devices", "Bilinmeyen cihazlar"),
+        loc("Auto-block new devices joining the network", "Ağa yeni katılan cihazları otomatik engelle"),
+        "unknown new device auto block mac bilinmeyen yeni cihaz otomatik engel",
+        SystemSubScreen.DNS_SECURITY,
+    ),
+    SystemSearchEntry(
+        loc("Built-in WireGuard / OpenVPN", "Dahili WireGuard / OpenVPN"),
+        loc(".conf/.ovpn import, server mode & peers", ".conf/.ovpn içe aktarma, sunucu modu ve eşler"),
+        "wireguard wg openvpn ovpn vpn conf server client sunucu istemci",
+        SystemSubScreen.VPN,
+    ),
+    SystemSearchEntry(
+        loc("VPN tunnel routing", "VPN tünel yönlendirme"),
+        loc("Route hotspot traffic via tun0/wg0 with kill-switch", "tun0/wg0 üzerinden hotspot trafiği ve kill-switch"),
+        "vpn tunnel kill switch tun0 wg0 bypass tunel",
+        SystemSubScreen.VPN,
+    ),
+    SystemSearchEntry(
+        loc("Shared hotspot quota & usage", "Ortak hotspot kotası ve kullanım"),
+        loc("Total speed limit, shared quota, charts, CSV", "Toplam hız sınırı, ortak kota, grafikler, CSV"),
+        "quota shared speed limit chart csv usage kota ortak hiz siniri grafik kullanim",
+        SystemSubScreen.QUOTA_QOS,
+    ),
+    SystemSearchEntry(
+        loc("QoS & priority profiles", "QoS ve öncelik profilleri"),
+        loc("HTB/CAKE traffic shaping and gaming/streaming profiles", "HTB/CAKE trafik şekillendirme ve oyun/yayın profili"),
+        "qos htb cake fq_codel priority gaming stream oncelik oyun yayin",
+        SystemSubScreen.QUOTA_QOS,
+    ),
+    SystemSearchEntry(
+        loc("Device groups & profiles", "Cihaz grupları ve profilleri"),
+        loc("Kids, Guests, Work groups", "Çocuklar, Misafirler, İş grupları"),
+        "group profile kids guest work batch grup profil cocuk misafir is toplu",
+        SystemSubScreen.QUOTA_QOS,
+    ),
+    SystemSearchEntry(
+        loc("Language", "Dil"),
+        loc("App display language (System, English, Türkçe)", "Uygulama dili (Sistem, English, Türkçe)"),
+        "language locale english turkish system dil ingilizce turkce sistem",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli"),
+        loc("HTTP/HTTPS, port, auto-start, password", "HTTP/HTTPS, port, otomatik başlatma, parola"),
+        "web panel https tls certificate password port sertifika parola",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Event alerts & Webhook", "Olay bildirimleri ve Webhook"),
+        loc("Quota 80%/100%, unknown device, WAN outage", "Kota %80/%100, bilinmeyen cihaz, WAN kesintisi"),
+        "alert notification webhook warning bildirim uyari",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Network diagnostics & Wake-on-LAN", "Ağ tanılama ve Wake-on-LAN"),
+        loc("Ping, traceroute, DNS lookup & WoL", "Ping, traceroute, DNS testi ve WoL"),
+        "ping traceroute wol wake lan diagnostics tanilama",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Settings backup", "Ayar yedekleme"),
+        loc("Export and restore backup", "Yedek dışa aktar ve geri yükle"),
+        "backup export restore yedek",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Core module & service", "Core modül ve servis"),
+        loc("pocketd status and restart", "pocketd durumu ve yeniden başlatma"),
+        "core module pocketd ksu magisk apatch service modul servis",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Emergency recovery & reset", "Acil kurtarma ve temizlik"),
+        loc("Safely remove all active rules", "Tüm kuralları güvenli şekilde kaldır"),
+        "clear reset recover remove temizle sifirla kurtarma kaldir",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
+        loc("Live connections (Conntrack)", "Canlı bağlantılar (Conntrack)"),
+        loc("Active IPv4 flows and one-tap disconnect", "Aktif IPv4 akışları ve tek tıkla oturum kesme"),
+        "conntrack connection flow live session baglanti akis canli oturum",
+        SystemSubScreen.CONNECTIONS,
+    ),
+    SystemSearchEntry(
+        loc("System diagnostics & logs", "Sistem tanılama ve günlükler"),
+        loc("Interfaces, neighbor table & action log", "Arayüzler, komşu tablosu ve işlem günlüğü"),
+        "log interface neighbor arp diagnostics gunluk arayuz komsu tanilama",
+        SystemSubScreen.DIAGNOSTICS,
+    ),
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -357,13 +488,15 @@ private fun SystemHubScreen(
     scrollState: ScrollState,
 ) {
     var query by remember { mutableStateOf("") }
-    val trimmedQuery = query.trim().lowercase()
-    val matches = remember(trimmedQuery) {
+    val currentLanguage = AppLocale.currentLanguage
+    val currentLocale = AppLocale.locale()
+    val trimmedQuery = query.trim().lowercase(currentLocale)
+    val matches = remember(trimmedQuery, currentLanguage) {
         if (trimmedQuery.isEmpty()) emptyList()
-        else systemSearchEntries.filter { entry ->
-            entry.title.lowercase().contains(trimmedQuery) ||
-                entry.subtitle.lowercase().contains(trimmedQuery) ||
-                entry.keywords.contains(trimmedQuery)
+        else systemSearchEntries().filter { entry ->
+            entry.title.lowercase(currentLocale).contains(trimmedQuery) ||
+                entry.subtitle.lowercase(currentLocale).contains(trimmedQuery) ||
+                entry.keywords.lowercase(currentLocale).contains(trimmedQuery)
         }
     }
 
@@ -379,66 +512,66 @@ private fun SystemHubScreen(
 
     val wifiSummary = buildList {
         hotspotInfo?.ssid?.takeIf(String::isNotBlank)?.let { add(it) }
-        if ((hotspotInfo?.activeChannel ?: 0) > 0) add("K${hotspotInfo!!.activeChannel}")
-        if (netStatus?.portalActive == true) add("Portal: ${netStatus.portalSessionsCount} oturum")
-        else if (netPortal?.enabled == true) add("Portal açık")
-        if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) add("TTL aktif")
-    }.joinToString(" · ").ifBlank { "Hotspot, Captive Portal ve TTL" }
+        hotspotInfo?.activeChannel?.takeIf { it > 0 }?.let { ch -> add(loc("CH$ch", "K$ch")) }
+        if (netStatus?.portalActive == true) add(loc("Portal: ${netStatus.portalSessionsCount} sessions", "Portal: ${netStatus.portalSessionsCount} oturum"))
+        else if (netPortal?.enabled == true) add(loc("Portal on", "Portal açık"))
+        if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) add(loc("TTL active", "TTL aktif"))
+    }.joinToString(" · ").ifBlank { loc("Hotspot, Captive Portal & TTL", "Hotspot, Captive Portal ve TTL") }
 
     val internetSummary = buildList {
         when (netWan?.mode) {
-            NetworkPolicyManager.WanMode.CELLULAR -> add("WAN: Mobil")
+            NetworkPolicyManager.WanMode.CELLULAR -> add(loc("WAN: Cellular", "WAN: Mobil"))
             NetworkPolicyManager.WanMode.WIFI -> add("WAN: Wi-Fi")
             NetworkPolicyManager.WanMode.USB -> add("WAN: USB")
-            NetworkPolicyManager.WanMode.CUSTOM -> add("WAN: ${netWan.interfaceName.ifBlank { "Özel" }}")
-            else -> add("WAN: Otomatik")
+            NetworkPolicyManager.WanMode.CUSTOM -> add("WAN: ${netWan.interfaceName.ifBlank { loc("Custom", "Özel") }}")
+            else -> add(loc("WAN: Auto", "WAN: Otomatik"))
         }
-        if (netStatus?.wanFailoverActive == true) add("Failover aktif")
-        if (netStatus?.dhcpServerActive == true) add("DHCP: ${netDhcp?.reservations?.size ?: 0} rez.")
+        if (netStatus?.wanFailoverActive == true) add(loc("Failover active", "Failover aktif"))
+        if (netStatus?.dhcpServerActive == true) add(loc("DHCP: ${netDhcp?.reservations?.size ?: 0} res.", "DHCP: ${netDhcp?.reservations?.size ?: 0} rez."))
         val pfCount = networkState?.portForwards?.count { it.enabled } ?: 0
         val srCount = networkState?.staticRoutes?.count { it.enabled } ?: 0
-        if (pfCount > 0) add("$pfCount port")
-        if (srCount > 0) add("$srCount rota")
+        if (pfCount > 0) add(loc("$pfCount ports", "$pfCount port"))
+        if (srCount > 0) add(loc("$srCount routes", "$srCount rota"))
     }.joinToString(" · ")
 
     val dnsSecSummary = buildList {
-        if (netStatus?.dnsFilterActive == true) add("AdBlock: ${netStatus.dnsFilterRulesCount} kural")
+        if (netStatus?.dnsFilterActive == true) add(loc("AdBlock: ${netStatus.dnsFilterRulesCount} rules", "AdBlock: ${netStatus.dnsFilterRulesCount} kural"))
         else if (netDns?.enabled == true) add("DNS: ${netDns.server}")
-        else add("DNS: Varsayılan")
-        if (netFw?.clientIsolation == true) add("İzolasyon")
+        else add(loc("DNS: Default", "DNS: Varsayılan"))
+        if (netFw?.clientIsolation == true) add(loc("Isolation", "İzolasyon"))
         if (netFw?.allowlistMode == true) add("Allowlist")
-        if (netFw?.synFloodProtection == true) add("SYN koruma")
-        if (hiddenClientsBlocked) add("Yeni cihaz engeli")
+        if (netFw?.synFloodProtection == true) add(loc("SYN guard", "SYN koruma"))
+        if (hiddenClientsBlocked) add(loc("Block new devices", "Yeni cihaz engeli"))
     }.joinToString(" · ")
 
     val vpnSummary = buildList {
-        if (netStatus?.wgActive == true) add("WG: ${netStatus.wgInterface ?: "wgpr0"} (${if (netStatus.wgRole == "server") "Sunucu" else "İstemci"})")
-        else if (netWg?.enabled == true) add("WG: Bekliyor")
-        else if (netStatus?.wgKernelSupported == true) add("Çekirdek WG ✓")
-        if (netStatus?.vpnApplied == true) add("Tünel: ${netStatus.vpnInterface ?: "?"}")
-        else if (netVpn?.enabled == true) add("Tünel bekliyor")
-    }.joinToString(" · ").ifBlank { "WireGuard, OpenVPN ve tünel yönlendirme" }
+        if (netStatus?.wgActive == true) add("WG: ${netStatus.wgInterface ?: "wgpr0"} (${if (netStatus.wgRole == "server") loc("Server", "Sunucu") else loc("Client", "İstemci")})")
+        else if (netWg?.enabled == true) add(loc("WG: Pending", "WG: Bekliyor"))
+        else if (netStatus?.wgKernelSupported == true) add(loc("Kernel WG ✓", "Çekirdek WG ✓"))
+        if (netStatus?.vpnApplied == true) add(loc("Tunnel: ${netStatus.vpnInterface ?: "?"}", "Tünel: ${netStatus.vpnInterface ?: "?"}"))
+        else if (netVpn?.enabled == true) add(loc("Tunnel pending", "Tünel bekliyor"))
+    }.joinToString(" · ").ifBlank { loc("WireGuard, OpenVPN & tunnel routing", "WireGuard, OpenVPN ve tünel yönlendirme") }
 
     val quotaSummary = buildList {
-        if (globalPolicy?.enabled == true) add("Ortak kota açık")
-        if (globalPolicy != null && (globalPolicy.downMbps > 0L || globalPolicy.upMbps > 0L)) add("Ortak hız sınırı")
+        if (globalPolicy?.enabled == true) add(loc("Shared quota on", "Ortak kota açık"))
+        if (globalPolicy != null && (globalPolicy.downMbps > 0L || globalPolicy.upMbps > 0L)) add(loc("Shared speed limit", "Ortak hız sınırı"))
         if (netStatus?.qosApplied == true || netQos?.enabled == true) {
             add("QoS" + (netStatus?.shaperBackend?.let { " ($it)" } ?: ""))
         }
         val groupCount = networkState?.groups?.size ?: 0
-        if (groupCount > 0) add("$groupCount grup")
-    }.joinToString(" · ").ifBlank { "Ortak kota, HTB/CAKE ve cihaz grupları" }
+        if (groupCount > 0) add(loc("$groupCount groups", "$groupCount grup"))
+    }.joinToString(" · ").ifBlank { loc("Shared quota, HTB/CAKE & device groups", "Ortak kota, HTB/CAKE ve cihaz grupları") }
 
     val toolsSummary = buildList {
-        add(if (webPanelStatus.running) "Web Panel açık" else "Web Panel kapalı")
-        if (coreModule?.pocketdRunning == true) add("Core çalışıyor")
-        if (networkState?.alerts?.enabled == true) add("Bildirim açık")
+        add(if (webPanelStatus.running) loc("Web Panel on", "Web Panel açık") else loc("Web Panel off", "Web Panel kapalı"))
+        if (coreModule?.pocketdRunning == true) add(loc("Core running", "Core çalışıyor"))
+        if (networkState?.alerts?.enabled == true) add(loc("Alerts on", "Bildirim açık"))
     }.joinToString(" · ")
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Column(modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
-            title = { Text("Sistem ayarları") },
+            title = { Text(loc("System settings", "Sistem ayarları")) },
             scrollBehavior = scrollBehavior,
         )
         Column(
@@ -449,15 +582,15 @@ private fun SystemHubScreen(
             ExpressiveSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Ayar ara (WireGuard, AdBlock, DHCP, Portal…)",
+                placeholder = loc("Search settings (WireGuard, AdBlock, DHCP, Portal…)", "Ayar ara (WireGuard, AdBlock, DHCP, Portal…)"),
             )
 
             if (trimmedQuery.isNotEmpty()) {
                 if (matches.isEmpty()) {
                     EmptyState(
                         icon = Icons.Outlined.Search,
-                        title = "Eşleşen ayar yok",
-                        body = "“$query” için eşleşen ayar bulunamadı.",
+                        title = loc("No matching settings", "Eşleşen ayar yok"),
+                        body = loc("No settings matched “$query”.", "“$query” için eşleşen ayar bulunamadı."),
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -500,21 +633,21 @@ private fun SystemHubScreen(
                 val categories = listOf(
                     SystemCategoryItem(
                         icon = Icons.Outlined.Wifi,
-                        title = "Wi-Fi & Misafir",
+                        title = loc("Wi-Fi & Guest", "Wi-Fi & Misafir"),
                         summary = wifiSummary,
                         active = netStatus?.portalActive == true,
                         target = SystemSubScreen.WIFI_GUEST,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Public,
-                        title = "İnternet & Yönlendirme",
+                        title = loc("Internet & Routing", "İnternet & Yönlendirme"),
                         summary = internetSummary,
                         active = netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
                         target = SystemSubScreen.INTERNET_ROUTING,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Shield,
-                        title = "DNS & Güvenlik",
+                        title = loc("DNS & Security", "DNS & Güvenlik"),
                         summary = dnsSecSummary,
                         active = netStatus?.dnsFilterActive == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
                         target = SystemSubScreen.DNS_SECURITY,
@@ -528,14 +661,14 @@ private fun SystemHubScreen(
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Tune,
-                        title = "Kota, QoS & Gruplar",
+                        title = loc("Quota, QoS & Groups", "Kota, QoS & Gruplar"),
                         summary = quotaSummary,
                         active = globalPolicy?.enabled == true || netStatus?.qosApplied == true,
                         target = SystemSubScreen.QUOTA_QOS,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Build,
-                        title = "Sistem & Araçlar",
+                        title = loc("System & Tools", "Sistem & Araçlar"),
                         summary = toolsSummary,
                         active = webPanelStatus.running,
                         target = SystemSubScreen.SYSTEM_TOOLS,
@@ -545,15 +678,15 @@ private fun SystemHubScreen(
                 val tools = listOf(
                     SystemCategoryItem(
                         icon = Icons.Outlined.Hub,
-                        title = "Canlı bağlantılar",
-                        summary = "Aktif Conntrack IPv4 akışları",
+                        title = loc("Live connections", "Canlı bağlantılar"),
+                        summary = loc("Active Conntrack IPv4 flows", "Aktif Conntrack IPv4 akışları"),
                         active = false,
                         target = SystemSubScreen.CONNECTIONS,
                     ),
                     SystemCategoryItem(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
-                        title = "Tanılama",
-                        summary = "Arayüzler, komşular ve sistem günlüğü",
+                        title = loc("Diagnostics", "Tanılama"),
+                        summary = loc("Interfaces, neighbors & system log", "Arayüzler, komşular ve sistem günlüğü"),
                         active = false,
                         target = SystemSubScreen.DIAGNOSTICS,
                     ),
@@ -575,7 +708,7 @@ private fun SystemHubScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Araçlar",
+                        loc("Tools", "Araçlar"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
@@ -738,13 +871,13 @@ private fun SystemCategoryScreen(
     val parsedV6Hl = ipv6HlText.toIntOrNull()?.takeIf { it in 1..255 }
 
     val title = when (category) {
-        SystemSubScreen.WIFI_GUEST -> "Wi-Fi & Misafir"
-        SystemSubScreen.INTERNET_ROUTING -> "İnternet & Yönlendirme"
-        SystemSubScreen.DNS_SECURITY -> "DNS & Güvenlik"
+        SystemSubScreen.WIFI_GUEST -> loc("Wi-Fi & Guest", "Wi-Fi & Misafir")
+        SystemSubScreen.INTERNET_ROUTING -> loc("Internet & Routing", "İnternet & Yönlendirme")
+        SystemSubScreen.DNS_SECURITY -> loc("DNS & Security", "DNS & Güvenlik")
         SystemSubScreen.VPN -> "VPN"
-        SystemSubScreen.QUOTA_QOS -> "Kota, QoS & Gruplar"
-        SystemSubScreen.SYSTEM_TOOLS -> "Sistem & Araçlar"
-        else -> "Sistem ayarları"
+        SystemSubScreen.QUOTA_QOS -> loc("Quota, QoS & Groups", "Kota, QoS & Gruplar")
+        SystemSubScreen.SYSTEM_TOOLS -> loc("System & Tools", "Sistem & Araçlar")
+        else -> loc("System settings", "Sistem ayarları")
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -752,7 +885,7 @@ private fun SystemCategoryScreen(
             title = { Text(title) },
             navigationIcon = {
                 IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri")
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = loc("Back", "Geri"))
                 }
             },
         )
@@ -763,7 +896,7 @@ private fun SystemCategoryScreen(
 
             when (category) {
                 SystemSubScreen.WIFI_GUEST -> {
-                    SectionLabel("Hotspot ağ ayarları & kanal tarayıcı")
+                    SectionLabel(loc("Hotspot network settings & channel scanner", "Hotspot ağ ayarları & kanal tarayıcı"))
                     HotspotConfigSection(
                         hotspotInfo = hotspotInfo,
                         onOpenSettings = onOpenHotspotSettings,
@@ -771,7 +904,7 @@ private fun SystemCategoryScreen(
                         onLogAction = onLogAction,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Captive Portal / Misafir Erişim")
+                    SectionLabel(loc("Captive Portal / Guest Access", "Captive Portal / Misafir Erişim"))
                     CaptivePortalSection(
                         networkState = networkState,
                         clients = hotspotClients,
@@ -782,12 +915,12 @@ private fun SystemCategoryScreen(
                         onCopyText = { label, text ->
                             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-                            onFeedback("$label panoya kopyalandı.", false)
+                            onFeedback(loc("$label copied to clipboard.", "$label panoya kopyalandı."), false)
                         },
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Genel Hotspot TTL ve Hop-Limit")
+                    SectionLabel(loc("Global Hotspot TTL & Hop-Limit", "Genel Hotspot TTL ve Hop-Limit"))
                     Card(
                         shape = MaterialTheme.shapes.largeIncreased,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -795,7 +928,10 @@ private fun SystemCategoryScreen(
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                "Tüm hotspot istemcilerine uygulanır. Cihaz bazında ayarı Cihazlar ekranından yapabilirsin.",
+                                loc(
+                                    "Applies to all hotspot clients. You can configure per-device overrides from the Devices screen.",
+                                    "Tüm hotspot istemcilerine uygulanır. Cihaz bazında ayarı Cihazlar ekranından yapabilirsin.",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -803,13 +939,13 @@ private fun SystemCategoryScreen(
                             val v4Supported = caps?.ipv4Supported == true
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("IPv4 TTL değiştirme", style = MaterialTheme.typography.titleMediumEmphasized)
+                                    Text(loc("IPv4 TTL override", "IPv4 TTL değiştirme"), style = MaterialTheme.typography.titleMediumEmphasized)
                                     Text(
                                         when {
-                                            caps == null -> "Root taraması bekleniyor"
+                                            caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor")
                                             !v4Supported -> caps.ipv4Reason
-                                            ttlState.ipv4Active -> "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})"
-                                            else -> "${caps.ipv4Reason} · Kapalı"
+                                            ttlState.ipv4Active -> loc("Active via ${caps.ipv4Backend.label} (TTL = ${ttlState.ipv4Ttl})", "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})")
+                                            else -> loc("${caps.ipv4Reason} · Off", "${caps.ipv4Reason} · Kapalı")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (v4Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
@@ -822,7 +958,7 @@ private fun SystemCategoryScreen(
                                 )
                             }
                             ExpressiveExpandable(visible = v4Supported && ipv4EnabledDraft, verticalSpacing = 8.dp) {
-                                val ttlPresets = listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128")
+                                val ttlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)"), 65 to "65 (+1 Hop)", 128 to "128")
                                 ConnectedChoiceButtonGroup(
                                     options = ttlPresets,
                                     selected = ttlPresets.firstOrNull { (preset, _) -> parsedV4Ttl == preset },
@@ -834,7 +970,7 @@ private fun SystemCategoryScreen(
                                 OutlinedTextField(
                                     value = ipv4TtlText,
                                     onValueChange = { ipv4TtlText = it.filter(Char::isDigit).take(3) },
-                                    label = { Text("IPv4 TTL değeri (1–255)") },
+                                    label = { Text(loc("IPv4 TTL value (1–255)", "IPv4 TTL değeri (1–255)")) },
                                     singleLine = true,
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
@@ -846,13 +982,13 @@ private fun SystemCategoryScreen(
                             val v6Supported = caps?.ipv6Supported == true
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("IPv6 Hop-Limit değiştirme", style = MaterialTheme.typography.titleMediumEmphasized)
+                                    Text(loc("IPv6 Hop-Limit override", "IPv6 Hop-Limit değiştirme"), style = MaterialTheme.typography.titleMediumEmphasized)
                                     Text(
                                         when {
-                                            caps == null -> "Root taraması bekleniyor"
+                                            caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor")
                                             !v6Supported -> caps.ipv6Reason
-                                            ttlState.ipv6Active -> "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})"
-                                            else -> "${caps.ipv6Reason} · Kapalı"
+                                            ttlState.ipv6Active -> loc("Active via ${caps.ipv6Backend.label} (Hop-Limit = ${ttlState.ipv6HopLimit})", "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})")
+                                            else -> loc("${caps.ipv6Reason} · Off", "${caps.ipv6Reason} · Kapalı")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (v6Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
@@ -865,7 +1001,7 @@ private fun SystemCategoryScreen(
                                 )
                             }
                             ExpressiveExpandable(visible = v6Supported && ipv6EnabledDraft, verticalSpacing = 8.dp) {
-                                val hlPresets = listOf(64 to "64 (Varsayılan)", 65 to "65 (+1 Hop)", 128 to "128")
+                                val hlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)"), 65 to "65 (+1 Hop)", 128 to "128")
                                 ConnectedChoiceButtonGroup(
                                     options = hlPresets,
                                     selected = hlPresets.firstOrNull { (preset, _) -> parsedV6Hl == preset },
@@ -877,7 +1013,7 @@ private fun SystemCategoryScreen(
                                 OutlinedTextField(
                                     value = ipv6HlText,
                                     onValueChange = { ipv6HlText = it.filter(Char::isDigit).take(3) },
-                                    label = { Text("IPv6 Hop-Limit değeri (1–255)") },
+                                    label = { Text(loc("IPv6 Hop-Limit value (1–255)", "IPv6 Hop-Limit değeri (1–255)")) },
                                     singleLine = true,
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
@@ -887,7 +1023,10 @@ private fun SystemCategoryScreen(
                             val overrideCount = ttlState?.clientOverrides?.size ?: 0
                             if (overrideCount > 0) {
                                 Text(
-                                    "$overrideCount cihaz için özel TTL/Hop-Limit kuralı tanımlı (Cihazlar sekmesinden düzenlenebilir).",
+                                    loc(
+                                        "$overrideCount device(s) have custom TTL/Hop-Limit rules (editable from the Devices tab).",
+                                        "$overrideCount cihaz için özel TTL/Hop-Limit kuralı tanımlı (Cihazlar sekmesinden düzenlenebilir).",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary,
                                 )
@@ -917,11 +1056,11 @@ private fun SystemCategoryScreen(
                                                 interactionSource = interactionSource,
                                                 modifier = Modifier.weight(1f).animateWidth(interactionSource),
                                                 shapes = ButtonDefaults.shapes(),
-                                            ) { Text(if (isApplyingTtl) "Uygulanıyor…" else "Genel TTL uygula", maxLines = 1, softWrap = false) }
+                                            ) { Text(if (isApplyingTtl) loc("Applying…", "Uygulanıyor…") else loc("Apply global TTL", "Genel TTL uygula"), maxLines = 1, softWrap = false) }
                                         },
                                         menuContent = { state ->
                                             DropdownMenuItem(
-                                                text = { Text("Genel TTL uygula") },
+                                                text = { Text(loc("Apply global TTL", "Genel TTL uygula")) },
                                                 enabled = !isApplyingTtl &&
                                                     (!ipv4EnabledDraft || parsedV4Ttl != null) &&
                                                     (!ipv6EnabledDraft || parsedV6Hl != null),
@@ -951,11 +1090,11 @@ private fun SystemCategoryScreen(
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.animateWidth(interactionSource),
                                                     shapes = ButtonDefaults.shapes(),
-                                                ) { Text("Kapat", maxLines = 1, softWrap = false) }
+                                                ) { Text(loc("Disable", "Kapat"), maxLines = 1, softWrap = false) }
                                             },
                                             menuContent = { state ->
                                                 DropdownMenuItem(
-                                                    text = { Text("Kapat") },
+                                                    text = { Text(loc("Disable", "Kapat")) },
                                                     enabled = !isApplyingTtl,
                                                     onClick = {
                                                         state.dismiss()
@@ -974,7 +1113,7 @@ private fun SystemCategoryScreen(
                 }
 
                 SystemSubScreen.INTERNET_ROUTING -> {
-                    SectionLabel("WAN internet kaynağı")
+                    SectionLabel(loc("WAN internet source", "WAN internet kaynağı"))
                     WanPolicySection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -989,7 +1128,7 @@ private fun SystemCategoryScreen(
                         },
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("DHCP rezervasyonu ve özel havuz")
+                    SectionLabel(loc("DHCP reservations & custom pool", "DHCP rezervasyonu ve özel havuz"))
                     DhcpPolicySection(
                         networkState = networkState,
                         clients = hotspotClients,
@@ -998,10 +1137,10 @@ private fun SystemCategoryScreen(
                         onSave = onSaveDhcp,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Aktif DHCP kiraları")
+                    SectionLabel(loc("Active DHCP leases", "Aktif DHCP kiraları"))
                     DhcpLeasesSection(leases = networkState?.status?.dhcpLeases.orEmpty())
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Port yönlendirme (DNAT)")
+                    SectionLabel(loc("Port forwarding (DNAT)", "Port yönlendirme (DNAT)"))
                     PortForwardSectionHost(
                         networkState = networkState,
                         deviceNames = deviceNames,
@@ -1010,7 +1149,7 @@ private fun SystemCategoryScreen(
                         onSave = onSavePortForwards,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Statik rotalar")
+                    SectionLabel(loc("Static routes", "Statik rotalar"))
                     StaticRoutesSection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -1038,7 +1177,7 @@ private fun SystemCategoryScreen(
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("LAN izolasyonu ve güvenlik duvarı")
+                    SectionLabel(loc("LAN isolation & firewall", "LAN izolasyonu ve güvenlik duvarı"))
                     FirewallPolicySection(
                         networkState = networkState,
                         clients = hotspotClients,
@@ -1055,7 +1194,7 @@ private fun SystemCategoryScreen(
                         },
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Bilinmeyen cihazlar")
+                    SectionLabel(loc("Unknown devices", "Bilinmeyen cihazlar"))
                     Card(
                         shape = MaterialTheme.shapes.largeIncreased,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -1063,9 +1202,12 @@ private fun SystemCategoryScreen(
                     ) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Yeni cihazları otomatik engelle", style = MaterialTheme.typography.titleMediumEmphasized)
+                                Text(loc("Auto-block new devices", "Yeni cihazları otomatik engelle"), style = MaterialTheme.typography.titleMediumEmphasized)
                                 Text(
-                                    "Ağa ilk kez bağlanan cihazlar pocketd tarafından arka planda (uygulama kapalıyken de) algılanır. Bu anahtar açıksa yeni MAC otomatik engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
+                                    loc(
+                                        "Devices joining the network for the first time are detected by pocketd in the background (even when the app is closed). When enabled, new MACs are blocked automatically; you can unblock them from the Devices tab.",
+                                        "Ağa ilk kez bağlanan cihazlar pocketd tarafından arka planda (uygulama kapalıyken de) algılanır. Bu anahtar açıksa yeni MAC otomatik engellenir; engeli Cihazlar sekmesinden kaldırabilirsin.",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1076,7 +1218,7 @@ private fun SystemCategoryScreen(
                 }
 
                 SystemSubScreen.VPN -> {
-                    SectionLabel("Dahili WireGuard / OpenVPN")
+                    SectionLabel(loc("Built-in WireGuard / OpenVPN", "Dahili WireGuard / OpenVPN"))
                     WireGuardSection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -1086,12 +1228,12 @@ private fun SystemCategoryScreen(
                         onCopyText = { label, text ->
                             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-                            onFeedback("$label panoya kopyalandı.", false)
+                            onFeedback(loc("$label copied to clipboard.", "$label panoya kopyalandı."), false)
                         },
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Hotspot VPN tünel yönlendirme")
+                    SectionLabel(loc("Hotspot VPN tunnel routing", "Hotspot VPN tünel yönlendirme"))
                     VpnPolicySection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -1108,7 +1250,7 @@ private fun SystemCategoryScreen(
                 }
 
                 SystemSubScreen.QUOTA_QOS -> {
-                    SectionLabel("Ortak hotspot kotası ve kullanım")
+                    SectionLabel(loc("Shared hotspot quota & usage", "Ortak hotspot kotası ve kullanım"))
                     GlobalQuotaSection(
                         globalPolicy = globalPolicy,
                         isApplying = isApplyingGlobalPolicy,
@@ -1121,7 +1263,7 @@ private fun SystemCategoryScreen(
                         onExportCsv = onExportUsageCsv,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("QoS ve öncelik profilleri")
+                    SectionLabel(loc("QoS & priority profiles", "QoS ve öncelik profilleri"))
                     QosPolicySection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -1136,7 +1278,7 @@ private fun SystemCategoryScreen(
                         },
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Cihaz grupları ve profilleri")
+                    SectionLabel(loc("Device groups & profiles", "Cihaz grupları ve profilleri"))
                     DeviceGroupsSection(
                         networkState = networkState,
                         clients = hotspotClients,
@@ -1147,7 +1289,43 @@ private fun SystemCategoryScreen(
                 }
 
                 SystemSubScreen.SYSTEM_TOOLS -> {
-                    SectionLabel("Yerel Web Yönetim Paneli")
+                    SectionLabel(loc("Language", "Dil"))
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    loc("App language", "Uygulama dili"),
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                )
+                                Text(
+                                    loc(
+                                        "Applies immediately across the entire app.",
+                                        "Tüm uygulamada anında uygulanır.",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            ConnectedChoiceButtonGroup(
+                                options = AppLanguage.entries,
+                                selected = AppLocale.currentLanguage,
+                                label = { lang ->
+                                    when (lang) {
+                                        AppLanguage.SYSTEM -> loc("System", "Sistem")
+                                        AppLanguage.ENGLISH -> "English"
+                                        AppLanguage.TURKISH -> "Türkçe"
+                                    }
+                                },
+                                onSelect = { lang -> AppLocale.setLanguage(context, lang) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    SectionLabel(loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli"))
                     Card(
                         shape = MaterialTheme.shapes.extraLarge,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -1157,14 +1335,20 @@ private fun SystemCategoryScreen(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        if (webPanelStatus.running) "Web paneli çalışıyor" else "Web paneli kapalı",
+                                        if (webPanelStatus.running) loc("Web panel running", "Web paneli çalışıyor") else loc("Web panel stopped", "Web paneli kapalı"),
                                         style = MaterialTheme.typography.titleMediumEmphasized,
                                     )
                                     Text(
                                         if (webPanelStatus.running && (webPanelStatus.url ?: webPanelStatus.localUrl) != null) {
-                                            "${webPanelStatus.url ?: webPanelStatus.localUrl} · Yalnızca hotspot LAN / yerel"
+                                            loc(
+                                                "${webPanelStatus.url ?: webPanelStatus.localUrl} · Hotspot LAN / local only",
+                                                "${webPanelStatus.url ?: webPanelStatus.localUrl} · Yalnızca hotspot LAN / yerel",
+                                            )
                                         } else {
-                                            "Core (pocketd) içinde barındırılan yerel yönetim konsolu."
+                                            loc(
+                                                "Local management console hosted inside Core (pocketd).",
+                                                "Core (pocketd) içinde barındırılan yerel yönetim konsolu.",
+                                            )
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (webPanelStatus.running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1192,12 +1376,12 @@ private fun SystemCategoryScreen(
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.animateWidth(interactionSource),
                                                 ) {
-                                                    Icon(Icons.Outlined.QrCode2, contentDescription = "Web paneli QR kodu")
+                                                    Icon(Icons.Outlined.QrCode2, contentDescription = loc("Web panel QR code", "Web paneli QR kodu"))
                                                 }
                                             },
                                             menuContent = { state ->
                                                 DropdownMenuItem(
-                                                    text = { Text("QR kodu göster") },
+                                                    text = { Text(loc("Show QR code", "QR kodu göster")) },
                                                     onClick = { state.dismiss(); qrPanelUrl = panelUrl },
                                                 )
                                             },
@@ -1210,11 +1394,11 @@ private fun SystemCategoryScreen(
                                                     shapes = ButtonDefaults.shapes(),
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                                                ) { Text("Adresi kopyala", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                                ) { Text(loc("Copy URL", "Adresi kopyala"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                             },
                                             menuContent = { state ->
                                                 DropdownMenuItem(
-                                                    text = { Text("Adresi kopyala") },
+                                                    text = { Text(loc("Copy URL", "Adresi kopyala")) },
                                                     onClick = { state.dismiss(); onCopyWebUrl(panelUrl) },
                                                 )
                                             },
@@ -1227,11 +1411,11 @@ private fun SystemCategoryScreen(
                                                     shapes = ButtonDefaults.shapes(),
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.animateWidth(interactionSource),
-                                                ) { Text("Durdur", maxLines = 1, softWrap = false) }
+                                                ) { Text(loc("Stop", "Durdur"), maxLines = 1, softWrap = false) }
                                             },
                                             menuContent = { state ->
                                                 DropdownMenuItem(
-                                                    text = { Text("Durdur") },
+                                                    text = { Text(loc("Stop", "Durdur")) },
                                                     onClick = { state.dismiss(); onToggleWebPanel(false, webPanelStatus.port) },
                                                 )
                                             },
@@ -1256,9 +1440,12 @@ private fun SystemCategoryScreen(
 
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Açılışta otomatik başlat", style = MaterialTheme.typography.titleMediumEmphasized)
+                                    Text(loc("Auto-start on boot", "Açılışta otomatik başlat"), style = MaterialTheme.typography.titleMediumEmphasized)
                                     Text(
-                                        "Core servisi (pocketd) başladığında web paneli otomatik açılır.",
+                                        loc(
+                                            "Automatically starts the web panel when the Core service (pocketd) launches.",
+                                            "Core servisi (pocketd) başladığında web paneli otomatik açılır.",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1271,9 +1458,12 @@ private fun SystemCategoryScreen(
 
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("HTTPS (Yerel TLS)", style = MaterialTheme.typography.titleMediumEmphasized)
+                                    Text(loc("HTTPS (Local TLS)", "HTTPS (Yerel TLS)"), style = MaterialTheme.typography.titleMediumEmphasized)
                                     Text(
-                                        "Hotspot LAN erişimini kendinden imzalı TLS sertifikası ile şifreler. Tarayıcı ilk bağlantıda güvenlik uyarısı gösterebilir.",
+                                        loc(
+                                            "Encrypts hotspot LAN access with a self-signed TLS certificate. Browsers may show a security warning on first visit.",
+                                            "Hotspot LAN erişimini kendinden imzalı TLS sertifikası ile şifreler. Tarayıcı ilk bağlantıda güvenlik uyarısı gösterebilir.",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1289,7 +1479,10 @@ private fun SystemCategoryScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         if (activeFingerprint != null) "SHA-256: $activeFingerprint"
-                                        else "Sertifika, panel HTTPS ile ilk başlatıldığında otomatik oluşturulur.",
+                                        else loc(
+                                            "Certificate is generated automatically when the panel first starts with HTTPS.",
+                                            "Sertifika, panel HTTPS ile ilk başlatıldığında otomatik oluşturulur.",
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1303,11 +1496,11 @@ private fun SystemCategoryScreen(
                                                         shapes = ButtonDefaults.shapes(),
                                                         interactionSource = interactionSource,
                                                         modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                                                    ) { Text("Parmak izini kopyala", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                                    ) { Text(loc("Copy fingerprint", "Parmak izini kopyala"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                                 },
                                                 menuContent = { state ->
                                                     DropdownMenuItem(
-                                                        text = { Text("Parmak izini kopyala") },
+                                                        text = { Text(loc("Copy fingerprint", "Parmak izini kopyala")) },
                                                         onClick = { state.dismiss(); onCopyCertFingerprint(activeFingerprint) },
                                                     )
                                                 },
@@ -1321,11 +1514,11 @@ private fun SystemCategoryScreen(
                                                     shapes = ButtonDefaults.shapes(),
                                                     interactionSource = interactionSource,
                                                     modifier = Modifier.animateWidth(interactionSource),
-                                                ) { Text("Sertifikayı yenile", maxLines = 1, softWrap = false) }
+                                                ) { Text(loc("Regenerate cert", "Sertifikayı yenile"), maxLines = 1, softWrap = false) }
                                             },
                                             menuContent = { state ->
                                                 DropdownMenuItem(
-                                                    text = { Text("Sertifikayı yenile") },
+                                                    text = { Text(loc("Regenerate cert", "Sertifikayı yenile")) },
                                                     onClick = {
                                                         state.dismiss()
                                                         onRegenerateWebCert()
@@ -1344,7 +1537,7 @@ private fun SystemCategoryScreen(
                         }
                     }
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Olay bildirimleri ve Webhook")
+                    SectionLabel(loc("Event alerts & Webhook", "Olay bildirimleri ve Webhook"))
                     AlertPolicySection(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
@@ -1352,7 +1545,7 @@ private fun SystemCategoryScreen(
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Ağ tanılama ve Wake-on-LAN")
+                    SectionLabel(loc("Network diagnostics & Wake-on-LAN", "Ağ tanılama ve Wake-on-LAN"))
                     NetworkToolsSection(
                         clients = hotspotClients,
                         deviceNames = deviceNames,
@@ -1361,17 +1554,17 @@ private fun SystemCategoryScreen(
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Ayar yedekleme")
+                    SectionLabel(loc("Settings backup", "Ayar yedekleme"))
                     BackupSection(isBusy = isBackupBusy, onExport = onBackupExport, onRestore = onBackupRestore)
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Core modül ve servis")
+                    SectionLabel(loc("Core module & service", "Core modül ve servis"))
                     CoreModuleSection(
                         coreModule = coreModule,
                         isRestarting = isRestartingCore,
                         onRestart = onRestartCore,
                     )
                     Spacer(Modifier.height(18.dp))
-                    SectionLabel("Acil kurtarma ve temizlik")
+                    SectionLabel(loc("Emergency recovery & reset", "Acil kurtarma ve temizlik"))
                     Card(
                         shape = MaterialTheme.shapes.largeIncreased,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -1379,12 +1572,15 @@ private fun SystemCategoryScreen(
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                "Tüm kuralları kaldır",
+                                loc("Remove all rules", "Tüm kuralları kaldır"),
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                "Tüm cihaz hız/kota/engel kurallarını, ortak politikayı, TTL, DNS, güvenlik duvarı, QoS, VPN, WAN, port yönlendirme ve statik rotaları temizleyip hotspot'u varsayılan davranışa döndürür. Cihaz adları, web parolası ve kullanım geçmişi korunur.",
+                                loc(
+                                    "Clears all device speed/quota/block rules, global policy, TTL, DNS, firewall, QoS, VPN, WAN, port forwards, and static routes, restoring default hotspot behavior. Device names, web password, and usage history are preserved.",
+                                    "Tüm cihaz hız/kota/engel kurallarını, ortak politikayı, TTL, DNS, güvenlik duvarı, QoS, VPN, WAN, port yönlendirme ve statik rotaları temizleyip hotspot'u varsayılan davranışa döndürür. Cihaz adları, web parolası ve kullanım geçmişi korunur.",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = .9f),
                             )
@@ -1398,7 +1594,7 @@ private fun SystemCategoryScreen(
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(if (isClearingAllPolicies) "Kurallar temizleniyor…" else "Tüm kuralları kaldır")
+                                Text(if (isClearingAllPolicies) loc("Clearing rules…", "Kurallar temizleniyor…") else loc("Remove all rules", "Tüm kuralları kaldır"))
                             }
                         }
                     }
@@ -1411,7 +1607,7 @@ private fun SystemCategoryScreen(
     }
     qrPanelUrl?.let { url ->
         QrCodeDialog(
-            title = "Web Paneli QR",
+            title = loc("Web Panel QR", "Web Paneli QR"),
             payload = url,
             subtitle = url,
             onCopy = { onCopyWebUrl(url) },
@@ -1421,10 +1617,13 @@ private fun SystemCategoryScreen(
     if (showClearAllDialog) {
         AlertDialog(
             onDismissRequest = { showClearAllDialog = false },
-            title = { Text("Tüm kurallar kaldırılsın mı?") },
+            title = { Text(loc("Remove all rules?", "Tüm kurallar kaldırılsın mı?")) },
             text = {
                 Text(
-                    "Bu işlem tüm cihaz hız/kota/engel profillerini ve Pocket Router ağ kurallarını temizler. Cihaz adları, web parolası ve kullanım geçmişi silinmez.",
+                    loc(
+                        "This removes all device speed/quota/block profiles and Pocket Router network rules. Device names, web password, and usage history will not be deleted.",
+                        "Bu işlem tüm cihaz hız/kota/engel profillerini ve Pocket Router ağ kurallarını temizler. Cihaz adları, web parolası ve kullanım geçmişi silinmez.",
+                    ),
                 )
             },
             confirmButton = {
@@ -1438,10 +1637,10 @@ private fun SystemCategoryScreen(
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text("Evet, temizle") }
+                ) { Text(loc("Yes, clear", "Evet, temizle")) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearAllDialog = false }, shapes = ButtonDefaults.shapes()) { Text("Vazgeç") }
+                TextButton(onClick = { showClearAllDialog = false }, shapes = ButtonDefaults.shapes()) { Text(loc("Cancel", "Vazgeç")) }
             },
         )
     }
@@ -1489,16 +1688,16 @@ private fun WebPasswordSection(
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Yönetici parolası", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(loc("Admin password", "Yönetici parolası"), style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
-                        if (configured) "Ayarlandı" else "Web paneli için gerekli",
+                        if (configured) loc("Configured", "Ayarlandı") else loc("Required for web panel", "Web paneli için gerekli"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (configured) {
                     FilledTonalButton(onClick = { if (editing) reset() else editing = true }, shapes = ButtonDefaults.shapes()) {
-                        Text(if (editing) "Vazgeç" else "Değiştir")
+                        Text(if (editing) loc("Cancel", "Vazgeç") else loc("Change", "Değiştir"))
                     }
                 }
             }
@@ -1520,18 +1719,18 @@ private fun WebPasswordSection(
                         },
                         textObfuscationMode = if (visible) androidx.compose.foundation.text.input.TextObfuscationMode.Visible
                         else androidx.compose.foundation.text.input.TextObfuscationMode.Hidden,
-                        label = { Text(if (configured) "Yeni parola" else "Parola") },
+                        label = { Text(if (configured) loc("New password", "Yeni parola") else loc("Password", "Parola")) },
                         supportingText = {
                             Text(
-                                if (configured) "En az 6 karakter. Açık web oturumları kapatılır."
-                                else "En az 6 karakter",
+                                if (configured) loc("At least 6 characters. Active web sessions will be signed out.", "En az 6 karakter. Açık web oturumları kapatılır.")
+                                else loc("At least 6 characters", "En az 6 karakter"),
                             )
                         },
                         trailingIcon = {
                             IconButton(onClick = { visible = !visible }, shapes = IconButtonDefaults.shapes()) {
                                 Icon(
                                     if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = if (visible) "Parolayı gizle" else "Parolayı göster",
+                                    contentDescription = if (visible) loc("Hide password", "Parolayı gizle") else loc("Show password", "Parolayı göster"),
                                 )
                             }
                         },
@@ -1552,7 +1751,7 @@ private fun WebPasswordSection(
                         Icon(Icons.Outlined.Check, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (configured) "Parolayı güncelle" else "Parolayı kaydet",
+                            if (configured) loc("Update password", "Parolayı güncelle") else loc("Save password", "Parolayı kaydet"),
                             style = MaterialTheme.typography.titleMedium,
                         )
                     }
@@ -1579,14 +1778,17 @@ private fun SystemDiagnosticsScreen(
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM) }
+    val currentLanguage = AppLocale.currentLanguage
+    val dateTimeFormatter = remember(currentLanguage) {
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM, AppLocale.locale())
+    }
     LaunchedEffect(Unit) { onRefreshLogs() }
     Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         TopAppBar(
-            title = { Text("Tanılama ve günlükler") },
+            title = { Text(loc("Diagnostics & logs", "Tanılama ve günlükler")) },
             navigationIcon = {
                 IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Geri dön")
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = loc("Go back", "Geri dön"))
                 }
             },
             scrollBehavior = scrollBehavior,
@@ -1598,24 +1800,24 @@ private fun SystemDiagnosticsScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Cihazda bulunan root ve ağ yetenekleri", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(loc("Root and networking capabilities detected on this device", "Cihazda bulunan root ve ağ yetenekleri"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onScan, enabled = !isScanning, shapes = ButtonDefaults.shapes()) {
                 Icon(Icons.Outlined.Refresh, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (isScanning) "Taranıyor…" else "Taramayı çalıştır")
+                Text(if (isScanning) loc("Scanning…", "Taranıyor…") else loc("Run scan", "Taramayı çalıştır"))
             }
 
             if (result == null) {
-                EmptyState(Icons.AutoMirrored.Outlined.FactCheck, "Henüz tanılama yok", "Tarama henüz yapılmadı.")
+                EmptyState(Icons.AutoMirrored.Outlined.FactCheck, loc("No diagnostics yet", "Henüz tanılama yok"), loc("Scan has not been run yet.", "Tarama henüz yapılmadı."))
             } else {
                 Card(
                     shape = MaterialTheme.shapes.largeIncreased,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Ağ araçları")
+                        SectionLabel(loc("Network tools", "Ağ araçları"))
                         listOf("ip", "tc", "nft", "iptables", "ip6tables").forEach { name ->
-                            val status = result.tools[name] ?: "Bilinmiyor"
+                            val status = result.tools[name] ?: loc("Unknown", "Bilinmiyor")
                             ToolRow(name, status)
                         }
                     }
@@ -1626,12 +1828,12 @@ private fun SystemDiagnosticsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Ağ arayüzleri")
+                        SectionLabel(loc("Network interfaces", "Ağ arayüzleri"))
                         if (result.interfaces.isEmpty()) {
-                            Text("Arayüz bilgisi alınamadı.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(loc("Could not retrieve interface info.", "Arayüz bilgisi alınamadı."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             result.interfaces.forEach { info ->
-                                ToolRow(info.name, info.addresses.joinToString().ifBlank { "IP adresi yok" })
+                                ToolRow(info.name, info.addresses.joinToString().ifBlank { loc("No IP address", "IP adresi yok") })
                             }
                         }
                     }
@@ -1642,14 +1844,17 @@ private fun SystemDiagnosticsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Komşu tablosu")
+                        SectionLabel(loc("Neighbor table", "Komşu tablosu"))
                         Text(
-                            "${result.neighbors.size} IPv4 kaydı. Hepsi hotspot istemcisi olmayabilir.",
+                            loc(
+                                "${result.neighbors.size} IPv4 entries. Not all may be hotspot clients.",
+                                "${result.neighbors.size} IPv4 kaydı. Hepsi hotspot istemcisi olmayabilir.",
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         result.neighbors.forEach { neighbor ->
-                            ToolRow(neighbor.address, "${neighbor.mac ?: "MAC yok"} · ${neighbor.interfaceName ?: "?"} · ${neighbor.state}")
+                            ToolRow(neighbor.address, "${neighbor.mac ?: loc("No MAC", "MAC yok")} · ${neighbor.interfaceName ?: "?"} · ${neighbor.state}")
                         }
                     }
                 }
@@ -1659,16 +1864,28 @@ private fun SystemDiagnosticsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Hotspot istemcileri")
+                        SectionLabel(loc("Hotspot clients", "Hotspot istemcileri"))
                         val onlineCount = result.hotspotClients.count { it.isPresenceKnown && it.isOnline }
                         val offlineCount = result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }
                         val unknownCount = result.hotspotClients.count { !it.isPresenceKnown }
                         Text(
                             when {
-                                onlineCount > 0 -> "$onlineCount bağlı istemci doğrulandı; $offlineCount bilinen cihaz çevrimdışı."
-                                offlineCount > 0 -> "Şu an bağlı cihaz yok; $offlineCount bilinen cihaz çevrimdışı."
-                                unknownCount > 0 -> "Bağlantı durumu alınamadı; $unknownCount cihazın son kaydı gösteriliyor."
-                                else -> "Android tethering servisinden istemci bilgisi alınamadı."
+                                onlineCount > 0 -> loc(
+                                    "$onlineCount connected client(s) verified; $offlineCount known device(s) offline.",
+                                    "$onlineCount bağlı istemci doğrulandı; $offlineCount bilinen cihaz çevrimdışı.",
+                                )
+                                offlineCount > 0 -> loc(
+                                    "No connected devices right now; $offlineCount known device(s) offline.",
+                                    "Şu an bağlı cihaz yok; $offlineCount bilinen cihaz çevrimdışı.",
+                                )
+                                unknownCount > 0 -> loc(
+                                    "Connection state unavailable; showing last record for $unknownCount device(s).",
+                                    "Bağlantı durumu alınamadı; $unknownCount cihazın son kaydı gösteriliyor.",
+                                )
+                                else -> loc(
+                                    "Could not read client list from Android tethering service.",
+                                    "Android tethering servisinden istemci bilgisi alınamadı.",
+                                )
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1683,7 +1900,7 @@ private fun SystemDiagnosticsScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Tanı özetini kopyala")
+                    Text(loc("Copy diagnostic summary", "Tanı özetini kopyala"))
                 }
             }
 
@@ -1694,7 +1911,7 @@ private fun SystemDiagnosticsScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "pocketd.err hata günlüğü",
+                            loc("pocketd.err error log", "pocketd.err hata günlüğü"),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -1713,7 +1930,7 @@ private fun SystemDiagnosticsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Bilinmeyen cihaz olayları")
+                        SectionLabel(loc("Unknown device events", "Bilinmeyen cihaz olayları"))
                         daemonEvents.takeLast(10).reversed().forEach { ev ->
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -1733,7 +1950,7 @@ private fun SystemDiagnosticsScreen(
                                     color = if (ev.blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
                                 ) {
                                     Text(
-                                        if (ev.blocked) "Engellendi" else "Algılandı",
+                                        if (ev.blocked) loc("Blocked", "Engellendi") else loc("Detected", "Algılandı"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (ev.blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1752,14 +1969,14 @@ private fun SystemDiagnosticsScreen(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Yerel işlem günlüğü", style = MaterialTheme.typography.titleMediumEmphasized)
-                            Text("Yalnızca bu cihazda saklanır", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(loc("Local action log", "Yerel işlem günlüğü"), style = MaterialTheme.typography.titleMediumEmphasized)
+                            Text(loc("Stored only on this device", "Yalnızca bu cihazda saklanır"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = onRefreshLogs, shapes = ButtonDefaults.shapes()) { Text("Yenile") }
+                        TextButton(onClick = onRefreshLogs, shapes = ButtonDefaults.shapes()) { Text(loc("Refresh", "Yenile")) }
                     }
                     if (auditEntries.isEmpty()) {
                         Text(
-                            "Henüz kaydedilmiş bir politika veya kurtarma işlemi yok.",
+                            loc("No policy or recovery actions recorded yet.", "Henüz kaydedilmiş bir politika veya kurtarma işlemi yok."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1812,7 +2029,7 @@ private fun SystemDiagnosticsScreen(
                                 }
                             }
                         }
-                        TextButton(onClick = onClearAuditLog, shapes = ButtonDefaults.shapes()) { Text("Günlüğü temizle") }
+                        TextButton(onClick = onClearAuditLog, shapes = ButtonDefaults.shapes()) { Text(loc("Clear log", "Günlüğü temizle")) }
                     }
                 }
             }
@@ -1836,7 +2053,10 @@ private fun CoreModuleSection(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (coreModule == null) {
                 Text(
-                    "Root taraması tamamlandığında KernelSU / Magisk / APatch ve Core servis durumu burada görünür.",
+                    loc(
+                        "KernelSU / Magisk / APatch and Core service status will appear here after root scan completes.",
+                        "Root taraması tamamlandığında KernelSU / Magisk / APatch ve Core servis durumu burada görünür.",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1845,8 +2065,8 @@ private fun CoreModuleSection(
                     Column(Modifier.weight(1f)) {
                         Text(coreModule.rootManager, style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
-                            if (coreModule.installed) "Pocket Router Core v${coreModule.version ?: "?"} (kod ${coreModule.versionCode})"
-                            else "Pocket Router Core modülü kurulu değil",
+                            if (coreModule.installed) loc("Pocket Router Core v${coreModule.version ?: "?"} (code ${coreModule.versionCode})", "Pocket Router Core v${coreModule.version ?: "?"} (kod ${coreModule.versionCode})")
+                            else loc("Pocket Router Core module is not installed", "Pocket Router Core modülü kurulu değil"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1854,8 +2074,8 @@ private fun CoreModuleSection(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
-                        (if (coreModule.pocketdRunning) "pocketd: PID ${coreModule.pocketdPid}" else "pocketd: kapalı") to coreModule.pocketdRunning,
-                        (if (coreModule.pocketTtlRunning) "pocket_ttl: aktif" else "pocket_ttl: pasif") to coreModule.pocketTtlRunning,
+                        (if (coreModule.pocketdRunning) "pocketd: PID ${coreModule.pocketdPid}" else loc("pocketd: stopped", "pocketd: kapalı")) to coreModule.pocketdRunning,
+                        (if (coreModule.pocketTtlRunning) loc("pocket_ttl: active", "pocket_ttl: aktif") else loc("pocket_ttl: idle", "pocket_ttl: pasif")) to coreModule.pocketTtlRunning,
                     ).forEach { (label, active) ->
                         Surface(
                             shape = CircleShape,
@@ -1872,21 +2092,21 @@ private fun CoreModuleSection(
                 }
                 if (coreModule.disabled) {
                     Text(
-                        "Modül devre dışı. KernelSU / Magisk / APatch yöneticisinden etkinleştirin.",
+                        loc("Module is disabled. Enable it in KernelSU / Magisk / APatch manager.", "Modül devre dışı. KernelSU / Magisk / APatch yöneticisinden etkinleştirin."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
                 if (coreModule.updatePending) {
                     Text(
-                        "Modül güncellemesi bekliyor; etkinleşmesi için telefonu yeniden başlatın.",
+                        loc("Module update pending; reboot your phone to apply.", "Modül güncellemesi bekliyor; etkinleşmesi için telefonu yeniden başlatın."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
                 if (coreModule.errBytes > 0L) {
                     Text(
-                        "Uyarı: pocketd.err dosyası boş değil (${coreModule.errBytes} bayt).",
+                        loc("Warning: pocketd.err is not empty (${coreModule.errBytes} bytes).", "Uyarı: pocketd.err dosyası boş değil (${coreModule.errBytes} bayt)."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -1897,7 +2117,7 @@ private fun CoreModuleSection(
                     modifier = Modifier.fillMaxWidth(),
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Text(if (isRestarting) "Yeniden başlatılıyor…" else "Servisi yeniden başlat")
+                    Text(if (isRestarting) loc("Restarting…", "Yeniden başlatılıyor…") else loc("Restart service", "Servisi yeniden başlat"))
                 }
             }
         }
@@ -1915,15 +2135,21 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                "Cihaz adları, profiller, ortak kota, TTL ve bilinmeyen cihaz politikası tek bir JSON dosyasına yedeklenir.",
+                loc(
+                    "Device names, profiles, shared quota, TTL, and unknown device policy are backed up to a single JSON file.",
+                    "Cihaz adları, profiller, ortak kota, TTL ve bilinmeyen cihaz politikası tek bir JSON dosyasına yedeklenir.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Sayaçları da yedekle", style = MaterialTheme.typography.bodyMedium)
+                    Text(loc("Include usage counters", "Sayaçları da yedekle"), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Kapalıysa geri yüklemede bu telefondaki mevcut sayaçlar korunur.",
+                        loc(
+                            "If disabled, existing counters on this phone are preserved on restore.",
+                            "Kapalıysa geri yüklemede bu telefondaki mevcut sayaçlar korunur.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1940,11 +2166,11 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
                             shapes = ButtonDefaults.shapes(),
                             interactionSource = interactionSource,
                             modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                        ) { Text("Geri yükle", maxLines = 1, softWrap = false) }
+                        ) { Text(loc("Restore", "Geri yükle"), maxLines = 1, softWrap = false) }
                     },
                     menuContent = { state ->
                         DropdownMenuItem(
-                            text = { Text("Geri yükle") },
+                            text = { Text(loc("Restore", "Geri yükle")) },
                             enabled = !isBusy,
                             onClick = { state.dismiss(); onRestore() },
                         )
@@ -1959,11 +2185,11 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
                             shapes = ButtonDefaults.shapes(),
                             interactionSource = interactionSource,
                             modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                        ) { Text(if (isBusy) "İşleniyor…" else "Yedek oluştur", maxLines = 1, softWrap = false) }
+                        ) { Text(if (isBusy) loc("Working…", "İşleniyor…") else loc("Export backup", "Yedek oluştur"), maxLines = 1, softWrap = false) }
                     },
                     menuContent = { state ->
                         DropdownMenuItem(
-                            text = { Text("Yedek oluştur") },
+                            text = { Text(loc("Export backup", "Yedek oluştur")) },
                             enabled = !isBusy,
                             onClick = { state.dismiss(); onExport(includeCounters) },
                         )

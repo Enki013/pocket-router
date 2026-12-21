@@ -196,7 +196,7 @@ func TestSyncNetworkPolicyInstallsAndCleansChains(t *testing.T) {
 		t.Fatalf("unexpected network status: %+v", st)
 	}
 
-	// network.json silinince tüm PR_* zincirleri ve atlamaları temizlenmeli.
+	// Deleting network.json must remove all PR_* chains and jumps.
 	_ = os.Remove(filepath.Join(base, "network.json"))
 	engine.syncNetworkPolicy(context.Background(), "ap0")
 	for _, table := range []string{"iptables:nat", "iptables:filter", "ip6tables:filter"} {

@@ -6,16 +6,30 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-enum class TtlBackend(val key: String, val label: String) {
-    NATIVE("native", "Çekirdek TTL/HL"),
-    NFQUEUE("nfqueue", "NFQUEUE"),
-    UNSUPPORTED("unsupported", "Desteklenmiyor");
+enum class TtlBackend(val key: String) {
+    NATIVE("native"),
+    NFQUEUE("nfqueue"),
+    UNSUPPORTED("unsupported");
+
+    val label: String
+        get() = when (this) {
+            NATIVE -> loc("Kernel TTL/HL", "Çekirdek TTL/HL")
+            NFQUEUE -> "NFQUEUE"
+            UNSUPPORTED -> loc("Unsupported", "Desteklenmiyor")
+        }
 }
 
-enum class ClientTtlMode(val key: String, val label: String) {
-    INHERIT("inherit", "Genel ayar"),
-    CUSTOM("custom", "Özel değer"),
-    BYPASS("bypass", "Hariç tut");
+enum class ClientTtlMode(val key: String) {
+    INHERIT("inherit"),
+    CUSTOM("custom"),
+    BYPASS("bypass");
+
+    val label: String
+        get() = when (this) {
+            INHERIT -> loc("Global setting", "Genel ayar")
+            CUSTOM -> loc("Custom value", "Özel değer")
+            BYPASS -> loc("Bypass", "Hariç tut")
+        }
 
     companion object {
         fun fromKey(key: String?): ClientTtlMode = entries.firstOrNull { it.key == key } ?: INHERIT
@@ -237,15 +251,15 @@ object TtlManager {
         val capabilities = TtlCapabilities(
             ipv4Backend = v4Backend,
             ipv4Reason = when (v4Backend) {
-                TtlBackend.NATIVE -> "Çekirdek iptables TTL hedefi destekleniyor"
-                TtlBackend.NFQUEUE -> "NFQUEUE ile destekleniyor"
-                TtlBackend.UNSUPPORTED -> if (!helperReady && v4Nfq) "NFQUEUE hazır, pocket_ttl ikilisi bulunamadı" else "Çekirdek desteklemiyor"
+                TtlBackend.NATIVE -> loc("Kernel iptables TTL target is supported", "Çekirdek iptables TTL hedefi destekleniyor")
+                TtlBackend.NFQUEUE -> loc("Supported via NFQUEUE", "NFQUEUE ile destekleniyor")
+                TtlBackend.UNSUPPORTED -> if (!helperReady && v4Nfq) loc("NFQUEUE ready, pocket_ttl binary not found", "NFQUEUE hazır, pocket_ttl ikilisi bulunamadı") else loc("Not supported by kernel", "Çekirdek desteklemiyor")
             },
             ipv6Backend = v6Backend,
             ipv6Reason = when (v6Backend) {
-                TtlBackend.NATIVE -> "Çekirdek ip6tables HL hedefi destekleniyor"
-                TtlBackend.NFQUEUE -> "NFQUEUE ile destekleniyor"
-                TtlBackend.UNSUPPORTED -> if (!helperReady && v6Nfq) "NFQUEUE hazır, pocket_ttl ikilisi bulunamadı" else "Çekirdek desteklemiyor"
+                TtlBackend.NATIVE -> loc("Kernel ip6tables HL target is supported", "Çekirdek ip6tables HL hedefi destekleniyor")
+                TtlBackend.NFQUEUE -> loc("Supported via NFQUEUE", "NFQUEUE ile destekleniyor")
+                TtlBackend.UNSUPPORTED -> if (!helperReady && v6Nfq) loc("NFQUEUE ready, pocket_ttl binary not found", "NFQUEUE hazır, pocket_ttl ikilisi bulunamadı") else loc("Not supported by kernel", "Çekirdek desteklemiyor")
             },
             ipv4MatchSupported = v4Match,
             ipv6MatchSupported = v6Match,
@@ -262,11 +276,11 @@ object TtlManager {
 
         val savedIface = confParts.getOrNull(4).orEmpty().ifBlank { validIface }
         val error = when {
-            anyV4Configured && v4Backend == TtlBackend.UNSUPPORTED -> "IPv4 TTL yapılandırılmış ancak desteklenmiyor (${capabilities.ipv4Reason})."
-            anyV6Configured && v6Backend == TtlBackend.UNSUPPORTED -> "IPv6 Hop-Limit yapılandırılmış ancak desteklenmiyor (${capabilities.ipv6Reason})."
-            needsNfq && !helperRunning && savedIface.isNotBlank() -> "NFQUEUE TTL servisi şu an çalışmıyor."
-            ipv4Enabled && !ipv4Active && savedIface.isNotBlank() -> "IPv4 TTL kuralı çekirdekte etkin değil."
- ipv6Enabled && !ipv6Active && savedIface.isNotBlank() -> "IPv6 Hop-Limit kuralı çekirdekte etkin değil."
+            anyV4Configured && v4Backend == TtlBackend.UNSUPPORTED -> loc("IPv4 TTL is configured but unsupported (${capabilities.ipv4Reason}).", "IPv4 TTL yapılandırılmış ancak desteklenmiyor (${capabilities.ipv4Reason}).")
+            anyV6Configured && v6Backend == TtlBackend.UNSUPPORTED -> loc("IPv6 Hop-Limit is configured but unsupported (${capabilities.ipv6Reason}).", "IPv6 Hop-Limit yapılandırılmış ancak desteklenmiyor (${capabilities.ipv6Reason}).")
+            needsNfq && !helperRunning && savedIface.isNotBlank() -> loc("NFQUEUE TTL helper service is not running.", "NFQUEUE TTL servisi şu an çalışmıyor.")
+            ipv4Enabled && !ipv4Active && savedIface.isNotBlank() -> loc("IPv4 TTL rule is not active in the kernel.", "IPv4 TTL kuralı çekirdekte etkin değil.")
+            ipv6Enabled && !ipv6Active && savedIface.isNotBlank() -> loc("IPv6 Hop-Limit rule is not active in the kernel.", "IPv6 Hop-Limit kuralı çekirdekte etkin değil.")
             else -> null
         }
 
@@ -293,10 +307,10 @@ object TtlManager {
         nativeLibraryDir: String?,
     ): Pair<RateLimitResult, TtlState?> = withContext(Dispatchers.IO) {
         if (ipv4Ttl !in 1..255 || ipv6HopLimit !in 1..255) {
-            return@withContext RateLimitResult(false, "TTL ve Hop-Limit değerleri 1 ile 255 arasında olmalı.") to null
+            return@withContext RateLimitResult(false, loc("TTL and Hop-Limit values must be between 1 and 255.", "TTL ve Hop-Limit değerleri 1 ile 255 arasında olmalı.")) to null
         }
         val current = probeAndReadStatus(hotspotInterfaceName, nativeLibraryDir)
-            ?: return@withContext RateLimitResult(false, "Root izni veya TTL yetenek kontrolü alınamadı.") to null
+            ?: return@withContext RateLimitResult(false, loc("Could not obtain root permission or TTL capability check.", "Root izni veya TTL yetenek kontrolü alınamadı.")) to null
         applyCombined(
             ipv4Enabled = ipv4Enabled,
             ipv4Ttl = ipv4Ttl,
@@ -307,10 +321,10 @@ object TtlManager {
             nativeLibraryDir = nativeLibraryDir,
             current = current,
             successMessage = when {
-                ipv4Enabled && ipv6Enabled -> "Genel IPv4 TTL ($ipv4Ttl) ve IPv6 Hop-Limit ($ipv6HopLimit) uygulandı."
-                ipv4Enabled -> "Genel IPv4 TTL ($ipv4Ttl) uygulandı."
-                ipv6Enabled -> "Genel IPv6 Hop-Limit ($ipv6HopLimit) uygulandı."
-                else -> "Genel TTL / Hop-Limit kapatıldı."
+                ipv4Enabled && ipv6Enabled -> loc("Global IPv4 TTL ($ipv4Ttl) and IPv6 Hop-Limit ($ipv6HopLimit) applied.", "Genel IPv4 TTL ($ipv4Ttl) ve IPv6 Hop-Limit ($ipv6HopLimit) uygulandı.")
+                ipv4Enabled -> loc("Global IPv4 TTL ($ipv4Ttl) applied.", "Genel IPv4 TTL ($ipv4Ttl) uygulandı.")
+                ipv6Enabled -> loc("Global IPv6 Hop-Limit ($ipv6HopLimit) applied.", "Genel IPv6 Hop-Limit ($ipv6HopLimit) uygulandı.")
+                else -> loc("Global TTL / Hop-Limit disabled.", "Genel TTL / Hop-Limit kapatıldı.")
             },
         )
     }
@@ -322,13 +336,13 @@ object TtlManager {
     ): Pair<RateLimitResult, TtlState?> = withContext(Dispatchers.IO) {
         val mac = override.macAddress.lowercase()
         if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}"))) {
-            return@withContext RateLimitResult(false, "Cihaz MAC adresi geçersiz.") to null
+            return@withContext RateLimitResult(false, loc("Invalid device MAC address.", "Cihaz MAC adresi geçersiz.")) to null
         }
         if (override.ipv4Ttl !in 1..255 || override.ipv6HopLimit !in 1..255) {
-            return@withContext RateLimitResult(false, "TTL ve Hop-Limit değerleri 1 ile 255 arasında olmalı.") to null
+            return@withContext RateLimitResult(false, loc("TTL and Hop-Limit values must be between 1 and 255.", "TTL ve Hop-Limit değerleri 1 ile 255 arasında olmalı.")) to null
         }
         val current = probeAndReadStatus(hotspotInterfaceName, nativeLibraryDir)
-            ?: return@withContext RateLimitResult(false, "Root izni veya TTL yetenek kontrolü alınamadı.") to null
+            ?: return@withContext RateLimitResult(false, loc("Could not obtain root permission or TTL capability check.", "Root izni veya TTL yetenek kontrolü alınamadı.")) to null
         val updated = current.clientOverrides.toMutableMap()
         if (override.isDefault) {
             updated.remove(mac)
@@ -344,7 +358,7 @@ object TtlManager {
             hotspotInterfaceName = hotspotInterfaceName,
             nativeLibraryDir = nativeLibraryDir,
             current = current,
-            successMessage = if (override.isDefault) "Cihaz TTL ayarı genel kurala döndürüldü." else "Cihaz TTL ayarı kaydedildi.",
+            successMessage = if (override.isDefault) loc("Device TTL setting reset to global rule.", "Cihaz TTL ayarı genel kurala döndürüldü.") else loc("Device TTL setting saved.", "Cihaz TTL ayarı kaydedildi."),
         )
     }
 
@@ -360,7 +374,7 @@ object TtlManager {
         successMessage: String,
     ): Pair<RateLimitResult, TtlState?> {
         val caps = current.capabilities
-            ?: return RateLimitResult(false, "TTL yetenekleri okunamadı.") to current
+            ?: return RateLimitResult(false, loc("Could not read TTL capabilities.", "TTL yetenekleri okunamadı.")) to current
 
         val anyV4 = ipv4Enabled || overrides.values.any { it.ipv4Mode != ClientTtlMode.INHERIT }
         val anyV6 = ipv6Enabled || overrides.values.any { it.ipv6Mode != ClientTtlMode.INHERIT }
@@ -369,18 +383,18 @@ object TtlManager {
         }
 
         if (anyV4 && !caps.ipv4Supported) {
-            return RateLimitResult(false, "IPv4 TTL değiştirme desteklenmiyor (${caps.ipv4Reason}).") to current
+            return RateLimitResult(false, loc("IPv4 TTL modification is unsupported (${caps.ipv4Reason}).", "IPv4 TTL değiştirme desteklenmiyor (${caps.ipv4Reason}).")) to current
         }
         if (anyV6 && !caps.ipv6Supported) {
-            return RateLimitResult(false, "IPv6 Hop-Limit değiştirme desteklenmiyor (${caps.ipv6Reason}).") to current
+            return RateLimitResult(false, loc("IPv6 Hop-Limit modification is unsupported (${caps.ipv6Reason}).", "IPv6 Hop-Limit değiştirme desteklenmiyor (${caps.ipv6Reason}).")) to current
         }
         if (overrides.isNotEmpty() && !caps.macMatchSupported) {
-            return RateLimitResult(false, "Cihaz bazlı TTL için çekirdekte MAC eşleme (xt_mac) bulunamadı.") to current
+            return RateLimitResult(false, loc("Kernel MAC matching (xt_mac) is missing for per-device TTL.", "Cihaz bazlı TTL için çekirdekte MAC eşleme (xt_mac) bulunamadı.")) to current
         }
 
         val iface = hotspotInterfaceName?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) }
         if (anyCustom && iface == null) {
-            return RateLimitResult(false, "Hotspot arayüzü bulunamadı. Önce hotspot'u açıp tarama yap.") to current
+            return RateLimitResult(false, loc("Hotspot interface not found. Enable the hotspot and scan first.", "Hotspot arayüzü bulunamadı. Önce hotspot'u açıp tarama yap.")) to current
         }
 
         val safeIface = iface.orEmpty()
@@ -417,7 +431,7 @@ object TtlManager {
             echo '__TTL_SAVED__'
         """.trimIndent()
 
-        val result = runRoot(script, "TTL ayarı uygulanamadı.", "__TTL_SAVED__")
+        val result = runRoot(script, loc("Could not apply TTL setting.", "TTL ayarı uygulanamadı."), "__TTL_SAVED__")
         val refreshed = probeAndReadStatus(iface, nativeLibraryDir)
         val finalResult = if (result.success) RateLimitResult(true, successMessage) else result
         return finalResult to refreshed
@@ -465,11 +479,11 @@ object TtlManager {
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
         if (!process.waitFor(10, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            return RateLimitResult(false, "Root komutu zaman aşımına uğradı.")
+            return RateLimitResult(false, loc("Root command timed out.", "Root komutu zaman aşımına uğradı."))
         }
         val output = process.inputStream.bufferedReader().use { it.readText() }
         if (marker in output && process.exitValue() == 0) {
-            RateLimitResult(true, "TTL ayarı güncellendi.")
+            RateLimitResult(true, loc("TTL setting updated.", "TTL ayarı güncellendi."))
         } else {
             RateLimitResult(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: fallback)
         }

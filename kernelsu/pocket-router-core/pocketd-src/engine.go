@@ -18,14 +18,13 @@ import (
 
 var tetheredInterfacePattern = regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_.-]{1,15})\s+-\s+TetheredState\b`)
 
-// staleProfileLockAge, bir profil kilidinin bayat sayılması için geçmesi gereken
-// süredir. Tek bir profil senkronizasyonu saniyelerle ölçülür; bu süreden uzun
-// yaşayan kilit, sahibi ölmüş bir süreçten kalmıştır.
+// staleProfileLockAge is the threshold after which a profile lock is considered stale.
+// A single profile sync takes seconds; any lock older than this belongs to a dead process.
 const staleProfileLockAge = 90 * time.Second
 
-// staleLockRemovable, kilit dizininin sahibi ölmüş bir süreçten kaldığını bildirir.
-// pocketd SIGKILL ile öldürülür veya cihaz sert kapanırsa dizin geride kalır ve
-// aksi halde o profil sonsuza kadar senkronize edilmez.
+// staleLockRemovable reports whether a lock directory was left behind by a dead process.
+// If pocketd is killed with SIGKILL or the device loses power, the directory remains and
+// would otherwise prevent that profile from ever syncing again.
 func staleLockRemovable(lock string) bool {
 	info, err := os.Stat(lock)
 	if err != nil || !info.IsDir() {
@@ -97,8 +96,8 @@ type Engine struct {
 	htbShapedMACs  map[string]bool
 	v6PrevCounters map[string][2]int64
 	ipv6BlockSig   string
-	// Yardımcı sürümü dosya değişmedikçe sabittir; her tick'te yeniden
-	// yürütmemek için yol/boyut/mtime ile birlikte önbelleklenir.
+	// Helper version is constant unless the binary changes; cache with path/size/mtime
+	// to avoid spawning a subprocess on every tick.
 	helperVersionCached bool
 	helperVersionValue  int
 	helperVersionPath   string
@@ -387,8 +386,8 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	egress, _ := e.run(ctx, "tc", "filter", "show", "dev", profile.Interface, "egress", "pref", strconv.Itoa(profile.Preference), "protocol", "ip")
 
 	if signatureChanged {
-		// Hız değişimi (ör. normal -> hız düşürme) sırasında mevcut bayt
-		// sayaçlarını kaybetmemek için eski filtre silinmeden önce okunur.
+		// Read existing byte counters before removing the old filter during rate changes
+		// (e.g. normal -> throttle) so traffic accounting is not lost.
 		if filterOwned(ingress) && filterOwned(egress) && !strings.Contains(ingress, "drop/drop") && !strings.Contains(egress, "drop/drop") {
 			if inNow, inOK := filterCounter(ctx, e, profile, "ingress", up1); inOK {
 				state.Uploaded = saturatingAdd(state.Uploaded, counterDelta(inNow, state.PreviousUp))
@@ -431,7 +430,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	htbShaped := e.htbShapedMACs != nil && e.htbShapedMACs[profile.MAC]
 	egressRate := effDown
 	if htbShaped {
-		egressRate = 0 // İndirme yönü HTB ile şekillendirilir; tc police çift kesinti yapmaz, yalnızca sayar.
+		egressRate = 0 // Download is shaped by HTB; tc police only counts without double-policing.
 	}
 	if strings.Contains(ingress, "drop/drop") || strings.Contains(egress, "drop/drop") {
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", strconv.Itoa(profile.Preference))
@@ -482,8 +481,8 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			e.alerts.Emit(
 				"quota_100",
 				"error",
-				"Cihaz Kotası Doldu",
-				fmt.Sprintf("%s cihazının %s kotası doldu (%d%%).", profile.MAC, profile.Period, pct),
+				"Device Quota Exhausted",
+				fmt.Sprintf("Device %s exhausted its %s quota (%d%%).", profile.MAC, profile.Period, pct),
 				profile.MAC,
 				fmt.Sprintf("quota_100:%s:%s", profile.MAC, nowKey),
 			)
@@ -491,8 +490,8 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 			e.alerts.Emit(
 				"quota_80",
 				"warn",
-				"Cihaz Kotası %80 Eşiğini Aştı",
-				fmt.Sprintf("%s cihazı %s kotasının %%%d kadarını kullandı.", profile.MAC, profile.Period, pct),
+				"Device Quota Reached 80%",
+				fmt.Sprintf("Device %s used %d%% of its %s quota.", profile.MAC, pct, profile.Period),
 				profile.MAC,
 				fmt.Sprintf("quota_80:%s:%s", profile.MAC, nowKey),
 			)
@@ -537,8 +536,8 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	}
 
 	if newDown != effDown || newUp != effUp {
-		// Kota yeni doldu ve hız düşürme devreye girdi: sayaç zaten yukarıda
-		// toplandı, yeni filtreler 0'dan başlayacağı için prev değerlerini sıfırla.
+		// Quota just exhausted and throttling kicked in: counters were already summed
+		// above; reset prev values because the new filters start from 0.
 		state.PreviousUp = 0
 		state.PreviousDown = 0
 		if stateErr := atomicWrite(statePath, state.line()+"\n", 0600); stateErr != nil {

@@ -1,22 +1,29 @@
 <!doctype html>
-<html lang="tr" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>Pocket Router — Yerel Yönetim</title>
+<title>Pocket Router — Local Console</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div id="app" class="boot-screen">
   <div class="m3-card boot-card">
     <div class="boot-spinner" aria-hidden="true"></div>
-    <div class="m3-title-md">Pocket Router yükleniyor…</div>
+    <div class="m3-title-md" id="boot-label">Loading Pocket Router…</div>
   </div>
 </div>
 <div id="sheet-root"></div>
 <div id="dialog-root"></div>
 <div id="toast" class="m3-snackbar" role="status" aria-live="polite"></div>
+<script src="/i18n.js"></script>
+<script>
+if (typeof L === 'function') {
+  var bl = document.getElementById('boot-label');
+  if (bl) bl.textContent = L('Loading Pocket Router…', 'Pocket Router yükleniyor…');
+}
+</script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// deviceTime, Android cihazının yerel saat dilimine göre okunmuş anlık zaman
-// bilgisidir. Go'nun statik TZ varsayılanları Android saat dilimini her zaman
-// izleyemediği için mümkün olduğunda `date` komutu kullanılır.
+// deviceTime represents the current timestamp in the Android device's local timezone.
+// Because Go's static TZ defaults do not always track Android timezone changes,
+// the `date` command is used when available.
 type deviceTime struct {
 	Unix      int64
 	Date      string // YYYY-MM-DD
@@ -81,21 +81,21 @@ func (e *Engine) now(ctx context.Context) deviceTime {
 	return readDeviceTime(ctx)
 }
 
-// ClientSchedule, bir cihaz için günlük/haftalık zaman aralığı kuralıdır.
+// ClientSchedule defines a daily/weekly time window rule for a device.
 type ClientSchedule struct {
 	Enabled      bool   `json:"enabled"`
 	Mode         string `json:"mode,omitempty"`         // "block" | "throttle"
 	StartTime    string `json:"startTime,omitempty"`    // "HH:MM"
 	EndTime      string `json:"endTime,omitempty"`      // "HH:MM"
-	Days         string `json:"days,omitempty"`         // "1234567" altkümesi (1=Pzt..7=Paz)
+	Days         string `json:"days,omitempty"`         // subset of "1234567" (1=Mon..7=Sun)
 	ThrottleMbps int64  `json:"throttleMbps,omitempty"` // 1..1000
 }
 
-// ClientRules, clients/<mac>.conf yanında opsiyonel clients/<mac>.rules.json
-// dosyasında tutulan ek politika kurallarıdır.
+// ClientRules holds optional extra policy rules stored in clients/<mac>.rules.json
+// alongside clients/<mac>.conf.
 type ClientRules struct {
-	ThrottleMbps    int64          `json:"throttleMbps,omitempty"`    // kota dolunca hız (1..1000, varsayılan 1)
-	BlockUntilEpoch int64          `json:"blockUntilEpoch,omitempty"` // UNIX saniye; 0 = yok
+	ThrottleMbps    int64          `json:"throttleMbps,omitempty"`    // speed when quota exhausted (1..1000, default 1)
+	BlockUntilEpoch int64          `json:"blockUntilEpoch,omitempty"` // UNIX seconds; 0 = none
 	Schedule        ClientSchedule `json:"schedule,omitempty"`
 }
 
@@ -167,8 +167,8 @@ func weekdaySelected(days string, wd int) bool {
 	return strings.ContainsRune(days, rune('0'+wd))
 }
 
-// scheduleActive, zaman planının verilen yerel saatte aktif olup olmadığını
-// döndürür. Gece yarısını aşan aralıklar (ör. 23:00–07:00) desteklenir.
+// scheduleActive reports whether the schedule is active at the given local time.
+// Overnight windows (e.g. 23:00–07:00) are supported.
 func scheduleActive(s ClientSchedule, dt deviceTime) bool {
 	if !s.Enabled || s.Days == "" {
 		return false
@@ -181,7 +181,7 @@ func scheduleActive(s ClientSchedule, dt deviceTime) bool {
 	if startMin < endMin {
 		return weekdaySelected(s.Days, dt.Weekday) && dt.Minute >= startMin && dt.Minute < endMin
 	}
-	// Gece yarısını aşan aralık: akşam kısmı bugüne, sabah kısmı dünkü güne bağlıdır.
+	// Overnight window: evening portion matches today, morning portion matches yesterday.
 	if dt.Minute >= startMin {
 		return weekdaySelected(s.Days, dt.Weekday)
 	}
@@ -201,15 +201,14 @@ func capSpeed(current, capMbps int64) int64 {
 	return current
 }
 
-// effectivePolicy, profil, kota durumu, süreli engel ve zaman planını
-// birleştirerek o anda uygulanacak gerçek engelleme ve hız limitini üretir.
+// effectivePolicy combines profile, quota state, timed block, and schedule
+// to compute the active block flag and speed limits.
 func effectivePolicy(profile Profile, rules ClientRules, exhausted bool, dt deviceTime) (blocked bool, downMbps, upMbps int64, activeReason string) {
 	return effectivePolicyWithGroup(profile, rules, nil, exhausted, dt)
 }
 
-// effectivePolicyWithGroup, bireysel politika ile isteğe bağlı cihaz grubu
-// varsayılanlarını birleştirir. Bireysel engel/zaman planı/hız limiti her zaman
-// grup ayarlarına göre önceliklidir.
+// effectivePolicyWithGroup merges per-device policy with optional device group
+// defaults. Per-device block/schedule/speed rules always take precedence over group settings.
 func effectivePolicyWithGroup(profile Profile, rules ClientRules, group *DeviceGroup, exhausted bool, dt deviceTime) (blocked bool, downMbps, upMbps int64, activeReason string) {
 	rules = normalizeClientRules(rules)
 	timedBlock := rules.BlockUntilEpoch > 0 && dt.Unix < rules.BlockUntilEpoch

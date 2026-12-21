@@ -135,7 +135,7 @@ func TestSyncNetworkPolicyDNSFilterRedirectAndInputGuard(t *testing.T) {
 	runner := newStatefulNetRunner("50: ap0    inet 10.65.176.16/24 brd 10.65.176.255 scope global ap0")
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.dnsProxy = nil // port açma denemesi yapmadan yalnızca iptables kurallarını doğrula
+	engine.dnsProxy = nil // verify only iptables rules without attempting to bind a port
 	engine.syncNetworkPolicy(context.Background(), "ap0")
 
 	dnsRules := strings.Join(runner.tables["iptables:nat"][dnsNATChain], "\n")

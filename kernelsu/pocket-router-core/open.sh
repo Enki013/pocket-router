@@ -1,10 +1,23 @@
 #!/system/bin/sh
-# Kullanım: open.sh status | app | web-on | web-off | web-open | web | logs | logs-clear [err|audit|all]
+# Usage: open.sh status | app | web-on | web-off | web-open | web | logs | logs-clear [err|audit|all]
 MODDIR=${0%/*}
 BASE=/data/adb/pocket-router
 BIN="$MODDIR/bin/pocketd"
 PKG=dev.pocketrouter
 RELEASE_URL="https://github.com/Enki013/pocket-router/releases"
+
+is_tr() {
+  LOC=$(getprop persist.sys.locale 2>/dev/null || true)
+  [ -z "$LOC" ] && LOC=$(getprop ro.product.locale 2>/dev/null || true)
+  case "$LOC" in
+    tr*|TR*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+msg() {
+  if is_tr; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi
+}
 
 ensure_pocketd() {
   if [ -n "$(pidof pocketd 2>/dev/null || true)" ]; then
@@ -50,8 +63,13 @@ cmd_status() {
         "$PREFIX" "$APP_OK" "$APP_VER" "$RELEASE_URL" "$MOD_VER" "$POCKETD_RUN" "$POCKETD_PID"
       ;;
     *)
-      printf '{"ok":false,"running":false,"appInstalled":%s,"appVersion":"%s","releaseUrl":"%s","coreVersion":"%s","pocketdRunning":%s,"pocketdPid":"%s","error":"pocketd durumu okunamadı"}\n' \
-        "$APP_OK" "$APP_VER" "$RELEASE_URL" "$MOD_VER" "$POCKETD_RUN" "$POCKETD_PID"
+      if is_tr; then
+        ERR_MSG="pocketd durumu okunamadı"
+      else
+        ERR_MSG="Could not read pocketd status"
+      fi
+      printf '{"ok":false,"running":false,"appInstalled":%s,"appVersion":"%s","releaseUrl":"%s","coreVersion":"%s","pocketdRunning":%s,"pocketdPid":"%s","error":"%s"}\n' \
+        "$APP_OK" "$APP_VER" "$RELEASE_URL" "$MOD_VER" "$POCKETD_RUN" "$POCKETD_PID" "$ERR_MSG"
       ;;
   esac
 }
@@ -59,20 +77,25 @@ cmd_status() {
 cmd_app() {
   if app_installed; then
     if am start -n "$PKG/.MainActivity" 2>&1 | grep -q '^Error'; then
-      echo "Pocket Router uygulaması açılamadı."; return 1
+      msg "Failed to launch the Pocket Router app." "Pocket Router uygulaması açılamadı."; return 1
     fi
-    echo "Uygulama açılıyor…"
+    msg "Opening app…" "Uygulama açılıyor…"
   else
     am start -a android.intent.action.VIEW -d "$RELEASE_URL" >/dev/null 2>&1 || {
-      echo "Tarayıcı açılamadı: $RELEASE_URL"; return 1
+      msg "Could not open browser: $RELEASE_URL" "Tarayıcı açılamadı: $RELEASE_URL"; return 1
     }
-    echo "Uygulama kurulu değil. İndirme sayfası (Releases) açılıyor…"
+    msg "App is not installed. Opening the Releases page…" "Uygulama kurulu değil. İndirme sayfası (Releases) açılıyor…"
   fi
 }
 
 cmd_web_on() {
   if ! ensure_pocketd; then
-    echo '{"ok":false,"error":"pocketd başlatılamadı (modül devre dışı olabilir)."}'; return 1
+    if is_tr; then
+      echo '{"ok":false,"error":"pocketd başlatılamadı (modül devre dışı olabilir)."}'
+    else
+      echo '{"ok":false,"error":"Could not start pocketd (module may be disabled)."}'
+    fi
+    return 1
   fi
   "$BIN" -base "$BASE" -module "$MODDIR" -ctl web-on
 }
@@ -83,7 +106,7 @@ cmd_web_off() {
 
 cmd_web_open() {
   if ! ensure_pocketd; then
-    echo "pocketd başlatılamadı. Modül etkin mi?"; return 1
+    msg "Could not start pocketd. Is the module enabled?" "pocketd başlatılamadı. Modül etkin mi?"; return 1
   fi
   URL=$("$BIN" -base "$BASE" -module "$MODDIR" -ctl web-url 2>/dev/null || true)
   if [ -z "$URL" ]; then
@@ -92,12 +115,12 @@ cmd_web_open() {
     URL=$("$BIN" -base "$BASE" -module "$MODDIR" -ctl web-url 2>/dev/null || true)
   fi
   if [ -z "$URL" ]; then
-    echo "Web paneli adresi alınamadı."; return 1
+    msg "Could not get web panel URL." "Web paneli adresi alınamadı."; return 1
   fi
   am start -a android.intent.action.VIEW -d "$URL" >/dev/null 2>&1 || {
-    echo "Tarayıcı açılamadı: $URL"; return 1
+    msg "Could not open browser: $URL" "Tarayıcı açılamadı: $URL"; return 1
   }
-  echo "$URL açılıyor…"
+  msg "Opening $URL…" "$URL açılıyor…"
 }
 
 cmd_logs() {
@@ -120,5 +143,5 @@ case "${1:-status}" in
   web-open|web) cmd_web_open ;;
   logs) cmd_logs ;;
   logs-clear) cmd_logs_clear "${2:-all}" ;;
-  *) echo "Kullanım: $0 status|app|web-on|web-off|web-open|logs|logs-clear [err|audit|all]"; exit 2 ;;
+  *) msg "Usage: $0 status|app|web-on|web-off|web-open|logs|logs-clear [err|audit|all]" "Kullanım: $0 status|app|web-on|web-off|web-open|logs|logs-clear [err|audit|all]"; exit 2 ;;
 esac

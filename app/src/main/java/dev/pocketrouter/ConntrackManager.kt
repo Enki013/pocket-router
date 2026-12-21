@@ -11,8 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 /**
- * `pocketd` yerel loopback (`127.0.0.1:47800`) conntrack API istemcisi.
- * Oturumları listeler ve Linux `NETLINK_NETFILTER` üzerinden tek tıkla keser.
+ * Client for the `pocketd` local loopback (`127.0.0.1:47800`) conntrack API.
+ * Lists active sessions and terminates them in one tap via Linux `NETLINK_NETFILTER`.
  */
 object ConntrackManager {
     private const val BASE_URL = "http://127.0.0.1:47800"
@@ -107,7 +107,10 @@ object ConntrackManager {
             val token = readToken(forceRefresh = !retryAuth)
                 ?: return@withContext ConntrackSnapshot(
                     ok = false,
-                    error = "pocketd API anahtarı okunamadı. Core servisi güncel mi kontrol et.",
+                    error = loc(
+                        "Could not read pocketd API token. Check that the Core service is up to date.",
+                        "pocketd API anahtarı okunamadı. Core servisi güncel mi kontrol et.",
+                    ),
                 )
             val query = clientMac?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
                 "?mac=${URLEncoder.encode(it, StandardCharsets.UTF_8.name())}"
@@ -132,7 +135,7 @@ object ConntrackManager {
                     return@withContext ConntrackSnapshot(
                         ok = false,
                         error = json?.optString("error")?.takeIf(String::isNotBlank)
-                            ?: "Bağlantı listesi alınamadı (HTTP $code).",
+                            ?: loc("Failed to load connection list (HTTP $code).", "Bağlantı listesi alınamadı (HTTP $code)."),
                     )
                 }
                 val list = mutableListOf<LiveConnection>()
@@ -167,7 +170,10 @@ object ConntrackManager {
             } catch (err: Exception) {
                 ConntrackSnapshot(
                     ok = false,
-                    error = "pocketd erişilemedi: ${err.localizedMessage ?: "servis kapalı olabilir"}",
+                    error = loc(
+                        "Could not reach pocketd: ${err.localizedMessage ?: "service may be stopped"}",
+                        "pocketd erişilemedi: ${err.localizedMessage ?: "servis kapalı olabilir"}",
+                    ),
                 )
             } finally {
                 conn?.disconnect()
@@ -183,7 +189,7 @@ object ConntrackManager {
         retryAuth: Boolean = true,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         val token = readToken(forceRefresh = !retryAuth)
-            ?: return@withContext RateLimitResult(false, "pocketd API anahtarı okunamadı.")
+            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
         val payload = JSONObject()
             .put("protocol", protocol.lowercase())
             .put("srcIp", srcIp.trim())
@@ -214,10 +220,10 @@ object ConntrackManager {
             val ok = code in 200..299 && (json?.optBoolean("ok", false) == true)
             val msg = json?.optString("message")?.takeIf(String::isNotBlank)
                 ?: json?.optString("error")?.takeIf(String::isNotBlank)
-                ?: if (ok) "Bağlantı sonlandırıldı." else "Bağlantı sonlandırılamadı (HTTP $code)."
+                ?: if (ok) loc("Connection terminated.", "Bağlantı sonlandırıldı.") else loc("Could not terminate connection (HTTP $code).", "Bağlantı sonlandırılamadı (HTTP $code).")
             RateLimitResult(ok, msg)
         } catch (err: Exception) {
-            RateLimitResult(false, "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}")
+            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"))
         } finally {
             conn?.disconnect()
         }

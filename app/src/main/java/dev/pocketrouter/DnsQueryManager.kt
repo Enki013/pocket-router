@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * `pocketd` yerel DNS proxy (`127.0.0.1:47800/api/dns/queries`) sorgu günlüğü istemcisi.
+ * Client for the `pocketd` local DNS proxy (`127.0.0.1:47800/api/dns/queries`) query log.
  */
 object DnsQueryManager {
     private const val BASE_URL = "http://127.0.0.1:47800"
@@ -56,7 +56,7 @@ object DnsQueryManager {
         val token = ConntrackManager.readToken(forceRefresh = !retryAuth)
             ?: return@withContext DnsQueriesSnapshot(
                 ok = false,
-                error = "pocketd API anahtarı okunamadı.",
+                error = loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."),
             )
         var conn: HttpURLConnection? = null
         try {
@@ -76,7 +76,7 @@ object DnsQueryManager {
             if (code !in 200..299 || json == null) {
                 return@withContext DnsQueriesSnapshot(
                     ok = false,
-                    error = "DNS sorgu günlüğü alınamadı (HTTP $code).",
+                    error = loc("Could not fetch DNS query log (HTTP $code).", "DNS sorgu günlüğü alınamadı (HTTP $code)."),
                 )
             }
             val list = mutableListOf<DnsQueryEntry>()
@@ -111,7 +111,7 @@ object DnsQueryManager {
         } catch (err: Exception) {
             DnsQueriesSnapshot(
                 ok = false,
-                error = "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}",
+                error = loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"),
             )
         } finally {
             conn?.disconnect()
@@ -120,7 +120,7 @@ object DnsQueryManager {
 
     suspend fun clear(retryAuth: Boolean = true): RateLimitResult = withContext(Dispatchers.IO) {
         val token = ConntrackManager.readToken(forceRefresh = !retryAuth)
-            ?: return@withContext RateLimitResult(false, "pocketd API anahtarı okunamadı.")
+            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
         var conn: HttpURLConnection? = null
         try {
             conn = (URL("$BASE_URL/api/dns/queries/clear").openConnection() as HttpURLConnection).apply {
@@ -135,10 +135,10 @@ object DnsQueryManager {
             if (code == 401 && retryAuth) {
                 return@withContext clear(retryAuth = false)
             }
-            if (code in 200..299) RateLimitResult(true, "DNS sorgu günlüğü temizlendi.")
-            else RateLimitResult(false, "Günlük temizlenemedi (HTTP $code).")
+            if (code in 200..299) RateLimitResult(true, loc("DNS query log cleared.", "DNS sorgu günlüğü temizlendi."))
+            else RateLimitResult(false, loc("Could not clear query log (HTTP $code).", "Günlük temizlenemedi (HTTP $code)."))
         } catch (err: Exception) {
-            RateLimitResult(false, "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}")
+            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"))
         } finally {
             conn?.disconnect()
         }

@@ -12,9 +12,9 @@ import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
 
 /**
- * Ping, traceroute, DNS sorgusu ve Wake-on-LAN gibi gerçek router tanılama ve
- * ağ yardımcı araçları. Kabuk yorumlayıcısı kullanılmaz; girdiler sıkı biçimde
- * doğrulanır.
+ * Real router diagnostic and network utility tools such as ping, traceroute,
+ * DNS lookup, and Wake-on-LAN. No shell interpreter is used; inputs are
+ * strictly validated.
  */
 object NetworkToolsManager {
     private val VALID_HOST = Regex("^[a-zA-Z0-9._:-]{1,128}$")
@@ -46,7 +46,7 @@ object NetworkToolsManager {
             return@withContext ToolResult(
                 ok = false,
                 title = "Wake-on-LAN",
-                summary = "Geçersiz MAC adresi formatı (ör. aa:bb:cc:dd:ee:ff).",
+                summary = loc("Invalid MAC address format (e.g. aa:bb:cc:dd:ee:ff).", "Geçersiz MAC adresi formatı (ör. aa:bb:cc:dd:ee:ff)."),
                 output = "",
                 durationMs = System.currentTimeMillis() - startMs,
             )
@@ -79,7 +79,7 @@ object NetworkToolsManager {
                             socket.send(DatagramPacket(packet, packet.size, addr, port))
                             sent += "${addr.hostAddress}:$port"
                         }.onFailure { err ->
-                            errors += "${addr.hostAddress}:$port (${err.localizedMessage ?: "hata"})"
+                            errors += "${addr.hostAddress}:$port (${err.localizedMessage ?: loc("error", "hata")})"
                         }
                     }
                 }
@@ -88,7 +88,7 @@ object NetworkToolsManager {
             return@withContext ToolResult(
                 ok = false,
                 title = "Wake-on-LAN",
-                summary = "Soket açılamadı: ${err.localizedMessage ?: "bilinmeyen hata"}",
+                summary = loc("Could not open socket: ${err.localizedMessage ?: "unknown error"}", "Soket açılamadı: ${err.localizedMessage ?: "bilinmeyen hata"}"),
                 output = errors.joinToString("\n"),
                 durationMs = System.currentTimeMillis() - startMs,
             )
@@ -99,20 +99,20 @@ object NetworkToolsManager {
             ToolResult(
                 ok = false,
                 title = "Wake-on-LAN",
-                summary = "Magic packet gönderilemedi.",
+                summary = loc("Could not send magic packet.", "Magic packet gönderilemedi."),
                 output = errors.joinToString("\n"),
                 durationMs = elapsed,
             )
         } else {
             val detail = buildString {
-                appendLine("Hedef MAC: $normalizedMac (102 bayt)")
-                appendLine("Gönderildi: ${sent.joinToString(", ")}")
-                if (errors.isNotEmpty()) appendLine("Atlanan: ${errors.joinToString(", ")}")
+                appendLine(loc("Target MAC: $normalizedMac (102 bytes)", "Hedef MAC: $normalizedMac (102 bayt)"))
+                appendLine(loc("Sent to: ${sent.joinToString(", ")}", "Gönderildi: ${sent.joinToString(", ")}"))
+                if (errors.isNotEmpty()) appendLine(loc("Skipped: ${errors.joinToString(", ")}", "Atlanan: ${errors.joinToString(", ")}"))
             }.trimEnd()
             ToolResult(
                 ok = true,
                 title = "Wake-on-LAN",
-                summary = "$normalizedMac için Wake-on-LAN paketi gönderildi.",
+                summary = loc("Wake-on-LAN packet sent to $normalizedMac.", "$normalizedMac için Wake-on-LAN paketi gönderildi."),
                 output = detail,
                 durationMs = elapsed,
             )
@@ -126,7 +126,7 @@ object NetworkToolsManager {
             return@withContext ToolResult(
                 ok = false,
                 title = "Ping",
-                summary = "Geçersiz alan adı veya IP adresi.",
+                summary = loc("Invalid hostname or IP address.", "Geçersiz alan adı veya IP adresi."),
                 output = "",
                 durationMs = System.currentTimeMillis() - startMs,
             )
@@ -137,7 +137,7 @@ object NetworkToolsManager {
         val summaryLine = exec.output.lineSequence()
             .lastOrNull { it.contains("packet loss") || it.contains("rtt ") || it.contains("min/avg") }
             ?.trim()
-            ?: if (exec.exitCode == 0) "$target erişilebilir ($elapsed ms)." else "$target yanıt vermedi."
+            ?: if (exec.exitCode == 0) loc("$target is reachable ($elapsed ms).", "$target erişilebilir ($elapsed ms).") else loc("$target did not respond.", "$target yanıt vermedi.")
         ToolResult(
             ok = exec.exitCode == 0,
             title = "Ping ($target)",
@@ -154,7 +154,7 @@ object NetworkToolsManager {
             return@withContext ToolResult(
                 ok = false,
                 title = "Traceroute",
-                summary = "Geçersiz alan adı veya IP adresi.",
+                summary = loc("Invalid hostname or IP address.", "Geçersiz alan adı veya IP adresi."),
                 output = "",
                 durationMs = System.currentTimeMillis() - startMs,
             )
@@ -173,13 +173,13 @@ object NetworkToolsManager {
             return@withContext ToolResult(
                 ok = exec.exitCode == 0 && exec.output.isNotBlank(),
                 title = "Traceroute ($target)",
-                summary = if (exec.exitCode == 0) "Rota izleme tamamlandı ($elapsed ms)." else "Rota izleme hata verdi.",
+                summary = if (exec.exitCode == 0) loc("Traceroute completed ($elapsed ms).", "Rota izleme tamamlandı ($elapsed ms).") else loc("Traceroute failed.", "Rota izleme hata verdi."),
                 output = exec.output.ifBlank { exec.error.orEmpty() },
                 durationMs = elapsed,
             )
         }
 
-        // Fallback: Android'in yerleşik `ping -t <ttl>` komutuyla sıçrama sıçrama keşif.
+        // Fallback: hop-by-hop discovery using Android's built-in `ping -t <ttl>`.
         val lines = mutableListOf<String>()
         var reached = false
         var consecutiveTimeouts = 0
@@ -191,7 +191,7 @@ object NetworkToolsManager {
             if (exec.exitCode == 0) {
                 val rtt = rttPattern.find(out)?.groupValues?.getOrNull(1) ?: ""
                 val src = Regex("from\\s+([0-9a-fA-F.:]+):").find(out)?.groupValues?.getOrNull(1) ?: target
-                lines += String.format(java.util.Locale.ROOT, "%2d  %s  %s (hedef)", ttl, src, rtt).trimEnd()
+                lines += String.format(java.util.Locale.ROOT, "%2d  %s  %s (%s)", ttl, src, rtt, loc("target", "hedef")).trimEnd()
                 reached = true
                 break
             }
@@ -209,7 +209,7 @@ object NetworkToolsManager {
         ToolResult(
             ok = lines.isNotEmpty(),
             title = "Traceroute ($target)",
-            summary = if (reached) "${lines.size} sıçramada hedefe ulaşıldı." else "${lines.size} sıçrama denendi (ping TTL modu).",
+            summary = if (reached) loc("Reached target in ${lines.size} hops.", "${lines.size} sıçramada hedefe ulaşıldı.") else loc("Tried ${lines.size} hops (ping TTL mode).", "${lines.size} sıçrama denendi (ping TTL modu)."),
             output = lines.joinToString("\n"),
             durationMs = elapsed,
         )
@@ -221,8 +221,8 @@ object NetworkToolsManager {
         if (!isValidHost(target)) {
             return@withContext ToolResult(
                 ok = false,
-                title = "DNS Sorgusu",
-                summary = "Geçersiz alan adı.",
+                title = loc("DNS Lookup", "DNS Sorgusu"),
+                summary = loc("Invalid domain name.", "Geçersiz alan adı."),
                 output = "",
                 durationMs = System.currentTimeMillis() - startMs,
             )
@@ -234,16 +234,16 @@ object NetworkToolsManager {
             val v6 = addresses.filter { it !is Inet4Address }.mapNotNull { it.hostAddress }.distinct()
             val canonical = addresses.firstOrNull()?.canonicalHostName
             val output = buildString {
-                appendLine("Sorgu: $target")
-                if (!canonical.isNullOrBlank() && canonical != target) appendLine("Kanonsal ad: $canonical")
+                appendLine(loc("Query: $target", "Sorgu: $target"))
+                if (!canonical.isNullOrBlank() && canonical != target) appendLine(loc("Canonical name: $canonical", "Kanonsal ad: $canonical"))
                 if (v4.isNotEmpty()) appendLine("IPv4 (A): ${v4.joinToString(", ")}")
                 if (v6.isNotEmpty()) appendLine("IPv6 (AAAA): ${v6.joinToString(", ")}")
-                append("Süre: $elapsed ms")
+                append(loc("Duration: $elapsed ms", "Süre: $elapsed ms"))
             }
             ToolResult(
                 ok = addresses.isNotEmpty(),
                 title = "DNS ($target)",
-                summary = "${addresses.size} kayıt bulundu ($elapsed ms).",
+                summary = loc("${addresses.size} record(s) found ($elapsed ms).", "${addresses.size} kayıt bulundu ($elapsed ms)."),
                 output = output,
                 durationMs = elapsed,
             )
@@ -252,7 +252,7 @@ object NetworkToolsManager {
             ToolResult(
                 ok = false,
                 title = "DNS ($target)",
-                summary = "Çözümlenemedi: ${err.localizedMessage ?: "bilinmeyen hata"}",
+                summary = loc("Resolution failed: ${err.localizedMessage ?: "unknown error"}", "Çözümlenemedi: ${err.localizedMessage ?: "bilinmeyen hata"}"),
                 output = err.message.orEmpty(),
                 durationMs = elapsed,
             )
@@ -275,11 +275,11 @@ object NetworkToolsManager {
         val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            ProcessExec(-1, output, "Komut zaman aşımına uğradı.")
+            ProcessExec(-1, output, loc("Command timed out.", "Komut zaman aşımına uğradı."))
         } else {
             ProcessExec(process.exitValue(), output)
         }
     } catch (err: IOException) {
-        ProcessExec(-1, "", "Komut çalıştırılamadı: ${err.localizedMessage ?: command.firstOrNull().orEmpty()}")
+        ProcessExec(-1, "", loc("Could not execute command: ${err.localizedMessage ?: command.firstOrNull().orEmpty()}", "Komut çalıştırılamadı: ${err.localizedMessage ?: command.firstOrNull().orEmpty()}"))
     }
 }

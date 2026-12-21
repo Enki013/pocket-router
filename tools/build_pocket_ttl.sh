@@ -1,12 +1,12 @@
 #!/bin/sh
-# pocket_ttl yardımcısını Android NDK ile her ABI için derler.
+# Builds the pocket_ttl helper for each ABI using Android NDK.
 #
-# Çıktı dosyaları jniLibs altına "libpocket_ttl.so" adıyla yazılır çünkü AGP
-# yalnızca bu dizinden paketleme yapar. Dosyalar paylaşımlı kütüphane değil,
-# PIE yürütülebilir dosyadır; uygulama bunları /data/adb/pocket-router/bin
-# altına kopyalayıp çalıştırır.
+# Output binaries are written as "libpocket_ttl.so" under jniLibs because AGP
+# only packages native binaries from that directory. They are PIE executables,
+# not shared libraries; the app copies and executes them from
+# /data/adb/pocket-router/bin.
 #
-# Kullanım:
+# Usage:
 #   ANDROID_NDK_ROOT=/path/to/ndk ./tools/build_pocket_ttl.sh
 #   ./tools/build_pocket_ttl.sh --ndk /path/to/ndk --abi arm64-v8a
 set -eu
@@ -20,8 +20,8 @@ NDK_ROOT=${ANDROID_NDK_ROOT:-}
 ONLY_ABI=
 
 usage() {
-    echo "Kullanım: $0 [--ndk <yol>] [--abi <abi>]" >&2
-    echo "ABI seçenekleri: arm64-v8a, armeabi-v7a, x86_64 (varsayılan: hepsi)" >&2
+    echo "Usage: $0 [--ndk <path>] [--abi <abi>]" >&2
+    echo "ABI options: arm64-v8a, armeabi-v7a, x86_64 (default: all)" >&2
 }
 
 while [ $# -gt 0 ]; do
@@ -34,11 +34,11 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$NDK_ROOT" ] || [ ! -d "$NDK_ROOT" ]; then
-    echo "Android NDK bulunamadı. ANDROID_NDK_ROOT ayarla veya --ndk ver." >&2
+    echo "Android NDK not found. Set ANDROID_NDK_ROOT or pass --ndk." >&2
     exit 1
 fi
 if [ ! -r "$SOURCE" ]; then
-    echo "Kaynak bulunamadı: $SOURCE" >&2
+    echo "Source not found: $SOURCE" >&2
     exit 1
 fi
 
@@ -47,16 +47,16 @@ case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) HOST_TAG=darwin-x86_64 ;;
     Darwin-*) HOST_TAG=darwin-x86_64 ;;
     Linux-x86_64) HOST_TAG=linux-x86_64 ;;
-    *) echo "Desteklenmeyen derleme ortamı: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+    *) echo "Unsupported build host: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 
 TOOLCHAIN="$NDK_ROOT/toolchains/llvm/prebuilt/$HOST_TAG"
 if [ ! -d "$TOOLCHAIN" ]; then
-    echo "NDK araç zinciri bulunamadı: $TOOLCHAIN" >&2
+    echo "NDK toolchain not found: $TOOLCHAIN" >&2
     exit 1
 fi
 
-# ABI -> clang hedef üçlüsü
+# ABI -> clang target triple
 target_triple() {
     case "$1" in
         arm64-v8a) echo "aarch64-linux-android$MIN_API" ;;
@@ -68,18 +68,18 @@ target_triple() {
 
 build_abi() {
     abi=$1
-    triple=$(target_triple "$abi") || { echo "Bilinmeyen ABI: $abi" >&2; return 1; }
+    triple=$(target_triple "$abi") || { echo "Unknown ABI: $abi" >&2; return 1; }
     compiler="$TOOLCHAIN/bin/${triple}-clang"
     if [ ! -x "$compiler" ]; then
-        echo "Derleyici bulunamadı: $compiler" >&2
+        echo "Compiler not found: $compiler" >&2
         return 1
     fi
     out_dir="$OUTPUT_ROOT/$abi"
     mkdir -p "$out_dir"
     tmp_out="$out_dir/libpocket_ttl.so.tmp"
-    echo "Derleniyor: $abi ($triple)"
-    # _GNU_SOURCE: SO_RCVBUFFORCE sabiti için gerekli.
-    # -pie/-fPIE: dosya kütüphane değil, çalıştırılabilir olarak paketleniyor.
+    echo "Building: $abi ($triple)"
+    # _GNU_SOURCE: required for SO_RCVBUFFORCE constant.
+    # -pie/-fPIE: packaged as an executable, not a shared library.
     "$compiler" \
         -D_GNU_SOURCE \
         -O2 \
@@ -102,5 +102,5 @@ else
     build_abi x86_64
 fi
 
-echo "Tamam. Modülün bin/pocket_ttl kopyasını da güncellemeyi unutma:"
+echo "Done. Remember to update the module copy of bin/pocket_ttl:"
 echo "  cp app/src/main/jniLibs/arm64-v8a/libpocket_ttl.so kernelsu/pocket-router-core/bin/pocket_ttl"

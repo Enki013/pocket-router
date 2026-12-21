@@ -17,8 +17,8 @@ const (
 
 var groupIDPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
-// DeviceGroup, birden fazla istemciye ortak hız sınırı, zaman planı,
-// DNS politikası ve QoS önceliği atayan profildir.
+// DeviceGroup defines a profile that assigns shared speed limits, schedule,
+// DNS policy, and QoS priority to multiple clients.
 type DeviceGroup struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name"`
@@ -161,8 +161,8 @@ func countGroupMembers(groups []DeviceGroup) int {
 	return len(groupByMAC(groups))
 }
 
-// effectiveDNSClients, açık cihaz DNS kurallarını grup DNS varsayılanlarıyla birleştirir.
-// Açık cihaz kuralı her zaman grup ayarından önceliklidir.
+// effectiveDNSClients merges explicit per-device DNS rules with group DNS defaults.
+// Explicit per-device rules always take precedence over group settings.
 func effectiveDNSClients(cfg DNSConfig, groups []DeviceGroup) []DNSClientRule {
 	byMAC := map[string]DNSClientRule{}
 	for _, c := range cfg.Clients {
@@ -192,8 +192,8 @@ func effectiveDNSClients(cfg DNSConfig, groups []DeviceGroup) []DNSClientRule {
 	return out
 }
 
-// effectiveQoSClients, açık cihaz QoS kurallarını grup QoS öncelikleriyle birleştirir.
-// Açık cihaz kuralı her zaman grup ayarından önceliklidir.
+// effectiveQoSClients merges explicit per-device QoS rules with group QoS priorities.
+// Explicit per-device rules always take precedence over group settings.
 func effectiveQoSClients(cfg QoSConfig, groups []DeviceGroup) []QoSClientRule {
 	byMAC := map[string]QoSClientRule{}
 	for _, c := range cfg.Clients {
@@ -223,9 +223,9 @@ func effectiveQoSClients(cfg QoSConfig, groups []DeviceGroup) []QoSClientRule {
 	return out
 }
 
-// ensureGroupMemberProfiles, hız sınırı veya zaman planı içeren gruplardaki
-// aktif bağlı üyeler için henüz clients/<mac>.conf yoksa asgari profil oluşturur;
-// böylece engine.processProfile grup kurallarını o cihaza uygulayabilir.
+// ensureGroupMemberProfiles creates minimal clients/<mac>.conf profiles for active
+// members of groups that specify speed limits or schedules so engine.processProfile
+// can enforce group policies for those clients.
 func (e *Engine) ensureGroupMemberProfiles(ctx context.Context, hotspotInterface, tetheringOutput string, groups []DeviceGroup) {
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) || len(groups) == 0 {
 		return

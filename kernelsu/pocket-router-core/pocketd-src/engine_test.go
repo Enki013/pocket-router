@@ -158,7 +158,7 @@ func TestTTLRuleArguments(t *testing.T) {
 			want:    []string{"-j", "TTL", "--ttl-set", "65"},
 		},
 		{
-			// IPv6 için HL hedefi zorunludur; TTL hedefi ip6tables'ta yoktur.
+			// IPv6 requires the HL target; the TTL target does not exist in ip6tables.
 			name:    "ipv6 native target uses HL",
 			ipv6:    true,
 			backend: "native",
@@ -218,7 +218,7 @@ func TestStaleProfileLockIsRecovered(t *testing.T) {
 	if err := os.Mkdir(lock, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// pocketd SIGKILL ile öldüğünde kalan kilit: sahibi yok, yaşı eşiğin üstünde.
+	// Lock left behind when pocketd is killed with SIGKILL: no owner, older than threshold.
 	old := time.Now().Add(-10 * time.Minute)
 	if err := os.Chtimes(lock, old, old); err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestFreshProfileLockStillBlocksConcurrentSync(t *testing.T) {
 	if err := os.WriteFile(profilePath, []byte(profile), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Yaşayan bir senkronizasyonun kilidi taze olur ve devralınmamalıdır.
+	// An active sync lock is fresh and must not be reclaimed.
 	lock := filepath.Join(clients, "aa-bb-cc-dd-ee-ff.lock")
 	if err := os.Mkdir(lock, 0700); err != nil {
 		t.Fatal(err)

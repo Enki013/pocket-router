@@ -27,8 +27,8 @@ data class WebPanelStatus(
 )
 
 /**
- * `pocketd` içindeki gömülü Web Yönetim Panelini `127.0.0.1:47800`
- * loopback API'si üzerinden yönetir ve ortak cihaz adları / işlem günlüğünü eşitler.
+ * Manages the embedded Web Admin Panel inside `pocketd` via the `127.0.0.1:47800`
+ * loopback API and synchronizes shared device names and the audit log.
  */
 object CoreWebPanelManager {
     private const val BASE_URL = "http://127.0.0.1:47800"
@@ -66,8 +66,8 @@ object CoreWebPanelManager {
             if (invalidateSessions) put("invalidateSessions", true)
         }
         val (code, json) = request("POST", "/api/webpanel/config", payload)
-            ?: return@withContext (false to WebPanelStatus(error = "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol."))
-        val status = json?.let(::parseStatus) ?: WebPanelStatus(error = "Yanıt okunamadı (HTTP $code).")
+            ?: return@withContext (false to WebPanelStatus(error = loc("Could not reach pocketd service. Make sure the Core module is running.", "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol.")))
+        val status = json?.let(::parseStatus) ?: WebPanelStatus(error = loc("Could not read response (HTTP $code).", "Yanıt okunamadı (HTTP $code)."))
         (code in 200..299 && (json?.optBoolean("ok", false) == true)) to status
     }
 

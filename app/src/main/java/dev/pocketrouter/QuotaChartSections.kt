@@ -61,8 +61,8 @@ internal fun GlobalQuotaSection(
     onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     onExportCsv: () -> Unit,
 ) {
-    // Taslaklar yalnızca kayıtlı ayar değişince sıfırlanır; her taramada
-    // gelen kullanım değeri düzenlemeyi bozmaz.
+    // Drafts reset only when the saved policy changes; incoming usage updates
+    // during scans must not interrupt editing.
     val policyKey = globalPolicy?.copy(usedBytes = 0L, periodKey = "", exhausted = false, lastEvaluatedAtMillis = 0L)
     var enabled by remember(policyKey) { mutableStateOf(globalPolicy?.enabled == true) }
     var quotaText by remember(policyKey) {
@@ -111,14 +111,17 @@ internal fun GlobalQuotaSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Ortak toplam hız sınırı", style = MaterialTheme.typography.titleMediumEmphasized)
+            Text(loc("Shared total speed limit", "Ortak toplam hız sınırı"), style = MaterialTheme.typography.titleMediumEmphasized)
             Text(
-                "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
+                loc(
+                    "Total download/upload cap shared by all devices (0 = unlimited). Works even when shared quota is off.",
+                    "Tüm cihazların paylaştığı toplam indirme/yükleme tavanı (0 = sınırsız). Ortak kota kapalıyken de çalışır.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Birim:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(loc("Unit:", "Birim:"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ConnectedChoiceButtonGroup(
                     options = SpeedUnit.entries,
                     selected = speedUnit,
@@ -144,7 +147,7 @@ internal fun GlobalQuotaSection(
                         downSpeedText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
                         else value.filter(Char::isDigit).take(4)
                     },
-                    label = { Text("Toplam indirme") },
+                    label = { Text(loc("Total download", "Toplam indirme")) },
                     suffix = { Text(speedUnit.label) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
@@ -156,7 +159,7 @@ internal fun GlobalQuotaSection(
                         upSpeedText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
                         else value.filter(Char::isDigit).take(4)
                     },
-                    label = { Text("Toplam yükleme") },
+                    label = { Text(loc("Total upload", "Toplam yükleme")) },
                     suffix = { Text(speedUnit.label) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
@@ -164,7 +167,7 @@ internal fun GlobalQuotaSection(
                 )
             }
             val globalSpeedPresets = listOf(
-                Triple(0, 0, "Sınırsız"),
+                Triple(0, 0, loc("Unlimited", "Sınırsız")),
                 Triple(10, 5, "10/5"),
                 Triple(25, 10, "25/10"),
                 Triple(50, 20, "50/20"),
@@ -186,7 +189,10 @@ internal fun GlobalQuotaSection(
             )
             if ((parsedDownMbps ?: 0) > 0 || (parsedUpMbps ?: 0) > 0) {
                 Text(
-                    "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                    loc(
+                        "Equivalent: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                        "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -194,9 +200,12 @@ internal fun GlobalQuotaSection(
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Ortak kota", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(loc("Shared quota", "Ortak kota"), style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
-                        "Hotspot ağındaki tüm cihazların toplam kullanımı. Cihaz başına hız sınırları ayrıca korunur.",
+                        loc(
+                            "Total usage of all devices on the hotspot network. Per-device speed limits are preserved separately.",
+                            "Hotspot ağındaki tüm cihazların toplam kullanımı. Cihaz başına hız sınırları ayrıca korunur.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -220,14 +229,17 @@ internal fun GlobalQuotaSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Dönem: ${globalPolicy.periodKey.takeIf(String::isNotBlank) ?: "—"} · " +
+                    "${loc("Period:", "Dönem:")} ${globalPolicy.periodKey.takeIf(String::isNotBlank) ?: "—"} · " +
                         if (globalPolicy.exhausted) {
                             when (globalPolicy.action) {
-                                QuotaAction.BLOCK -> "Kota doldu"
-                                QuotaAction.THROTTLE -> "Kota doldu · ${globalPolicy.throttleMbps} Mbit/s"
-                                QuotaAction.WARN -> "Kota aşıldı (uyarı)"
+                                QuotaAction.BLOCK -> loc("Quota exhausted", "Kota doldu")
+                                QuotaAction.THROTTLE -> loc(
+                                    "Quota exhausted · ${globalPolicy.throttleMbps} Mbps",
+                                    "Kota doldu · ${globalPolicy.throttleMbps} Mbit/s",
+                                )
+                                QuotaAction.WARN -> loc("Quota exceeded (warning)", "Kota aşıldı (uyarı)")
                             }
-                        } else "Kota açık",
+                        } else loc("Quota active", "Kota açık"),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
@@ -236,7 +248,7 @@ internal fun GlobalQuotaSection(
                 OutlinedTextField(
                     value = quotaText,
                     onValueChange = { quotaText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
-                    label = { Text("Toplam kota (GB)") },
+                    label = { Text(loc("Total quota (GB)", "Toplam kota (GB)")) },
                     singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
@@ -262,14 +274,14 @@ internal fun GlobalQuotaSection(
                         OutlinedTextField(
                             value = startText,
                             onValueChange = { startText = it.take(10) },
-                            label = { Text("Başlangıç (YYYY-AA-GG)") },
+                            label = { Text(loc("Start (YYYY-MM-DD)", "Başlangıç (YYYY-AA-GG)")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = endText,
                             onValueChange = { endText = it.take(10) },
-                            label = { Text("Bitiş") },
+                            label = { Text(loc("End", "Bitiş")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -289,7 +301,7 @@ internal fun GlobalQuotaSection(
                             throttleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
                             else value.filter(Char::isDigit).take(4)
                         },
-                        label = { Text("Kota sonrası hız") },
+                        label = { Text(loc("Post-quota speed", "Kota sonrası hız")) },
                         suffix = { Text(speedUnit.label) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
@@ -304,7 +316,10 @@ internal fun GlobalQuotaSection(
                     )
                     parsedThrottleMbps?.let { th ->
                         Text(
-                            "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
+                            loc(
+                                "Equivalent: ${formatSpeedEquivalent(th, speedUnit)}",
+                                "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -333,22 +348,28 @@ internal fun GlobalQuotaSection(
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) {
-                Text(if (isApplying) "Uygulanıyor…" else "Ortak politikayı kaydet")
+                Text(if (isApplying) loc("Applying…", "Uygulanıyor…") else loc("Save shared policy", "Ortak politikayı kaydet"))
             }
             ClientUsageBreakdown(telemetry = telemetry, deviceNames = deviceNames)
             if (usageHistory.hasData) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Kullanım geçmişi", style = MaterialTheme.typography.titleSmallEmphasized)
+                Text(loc("Usage history", "Kullanım geçmişi"), style = MaterialTheme.typography.titleSmallEmphasized)
                 Text(
-                    "Son 24 saat (saatlik) ve son 30 gün (günlük) trafik dökümü.",
+                    loc(
+                        "Traffic breakdown for the last 24 hours (hourly) and last 30 days (daily).",
+                        "Son 24 saat (saatlik) ve son 30 gün (günlük) trafik dökümü.",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 UsageHistoryChart(usageHistory)
-                TextButton(onClick = onExportCsv, shapes = ButtonDefaults.shapes()) { Text("CSV olarak dışa aktar") }
+                TextButton(onClick = onExportCsv, shapes = ButtonDefaults.shapes()) { Text(loc("Export as CSV", "CSV olarak dışa aktar")) }
             } else {
                 Text(
-                    "Kullanım geçmişi için henüz veri yok. Daemon trafik ölçtükçe burada birikir.",
+                    loc(
+                        "No usage history data yet. It accumulates here as the daemon measures traffic.",
+                        "Kullanım geçmişi için henüz veri yok. Daemon trafik ölçtükçe burada birikir.",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -374,12 +395,13 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
         ConnectedChoiceButtonGroup(
             options = listOf(false, true),
             selected = dailyMode,
-            label = { if (it) "Günlük (30 gün)" else "Saatlik (24 sa)" },
+            label = { if (it) loc("Daily (30 days)", "Günlük (30 gün)") else loc("Hourly (24 hr)", "Saatlik (24 sa)") },
             onSelect = { dailyMode = it },
         )
         if (buckets.isEmpty()) {
             Text(
-                if (dailyMode) "Günlük kullanım verisi henüz oluşmadı." else "Saatlik kullanım verisi henüz oluşmadı.",
+                if (dailyMode) loc("No daily usage data yet.", "Günlük kullanım verisi henüz oluşmadı.")
+                else loc("No hourly usage data yet.", "Saatlik kullanım verisi henüz oluşmadı."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -391,7 +413,7 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("Dönem toplamı", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(loc("Period total", "Dönem toplamı"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 "${formatBytes(totalDownload)} ↓ · ${formatBytes(totalUpload)} ↑",
                                 style = MaterialTheme.typography.bodySmallEmphasized,
@@ -399,7 +421,7 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                         }
                         if (peakBucket != null) {
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("Zirve: ${peakBucket.key}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(loc("Peak: ${peakBucket.key}", "Zirve: ${peakBucket.key}"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
                                     formatBytes(peakBucket.totalBytes),
                                     style = MaterialTheme.typography.bodySmallEmphasized,
@@ -527,11 +549,11 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
-                                Text("İndirme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(loc("Download", "İndirme"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(2.dp)))
-                                Text("Yükleme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(loc("Upload", "Yükleme"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Text(buckets.last().key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -547,7 +569,7 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("Seçili: ${selectedBucket.key}", style = MaterialTheme.typography.bodySmallEmphasized)
+                        Text(loc("Selected: ${selectedBucket.key}", "Seçili: ${selectedBucket.key}"), style = MaterialTheme.typography.bodySmallEmphasized)
                         Text(
                             "${formatBytes(selectedBucket.totalBytes)} (↓ ${formatBytes(selectedBucket.downloadBytes)} · ↑ ${formatBytes(selectedBucket.uploadBytes)})",
                             style = MaterialTheme.typography.bodySmall,
@@ -574,7 +596,7 @@ private fun ClientUsageBreakdown(
     }
     if (knownClients.isEmpty()) return
     androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Text("Cihaz başına kullanım", style = MaterialTheme.typography.titleSmallEmphasized)
+    Text(loc("Usage per device", "Cihaz başına kullanım"), style = MaterialTheme.typography.titleSmallEmphasized)
     knownClients.forEach { state ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(

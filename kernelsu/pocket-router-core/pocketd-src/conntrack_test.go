@@ -26,7 +26,7 @@ func TestParseConntrackProcFiltersAndSorts(t *testing.T) {
 	if total != 3 || len(entries) != 3 {
 		t.Fatalf("expected 3 hotspot IPv4 entries, got total=%d len=%d entries=%+v", total, len(entries), entries)
 	}
-	// ESTABLISHED + en yüksek bayt ilk sırada olmalı.
+	// ESTABLISHED with highest byte count should come first.
 	first := entries[0]
 	if first.DstIP != "151.101.129.140" || first.TxBytes != 1800 || first.RxBytes != 55000 || first.ClientMAC != "e6:37:3f:3f:5b:83" {
 		t.Fatalf("unexpected first entry: %+v", first)

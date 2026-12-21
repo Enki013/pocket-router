@@ -47,12 +47,12 @@ func TestScheduleActiveSameDayAndOvernight(t *testing.T) {
 		Mode:      "throttle",
 		StartTime: "23:00",
 		EndTime:   "07:00",
-		Days:      "7", // Yalnız Pazar gecesi (Pzt sabahı 00:00..06:59 dahil)
+		Days:      "7", // Sunday night only (includes Monday morning 00:00..06:59)
 	}
-	sun2330 := deviceTimeFromTime(time.Date(2026, 12, 20, 23, 30, 0, 0, time.UTC)) // Paz
-	mon0600 := deviceTimeFromTime(time.Date(2026, 12, 21, 6, 0, 0, 0, time.UTC))   // Pzt sabahı
+	sun2330 := deviceTimeFromTime(time.Date(2026, 12, 20, 23, 30, 0, 0, time.UTC)) // Sun
+	mon0600 := deviceTimeFromTime(time.Date(2026, 12, 21, 6, 0, 0, 0, time.UTC))   // Mon morning
 	mon0700 := deviceTimeFromTime(time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC))
-	sun0600 := deviceTimeFromTime(time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)) // Cmt gecesinden taşma
+	sun0600 := deviceTimeFromTime(time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)) // Spillover from Sat night
 	if !scheduleActive(overnight, sun2330) {
 		t.Fatal("Sunday 23:30 should be active")
 	}
@@ -82,19 +82,19 @@ func TestEffectivePolicyPrecedence(t *testing.T) {
 		},
 	}
 
-	// Kota + zaman planı hız düşürme: en düşük hız (2 Mbit/s) seçilir.
+	// Quota + schedule throttling: lowest speed (2 Mbit/s) wins.
 	blocked, down, up, reason := effectivePolicy(baseProfile, rules, true, dt)
 	if blocked || down != 2 || up != 2 || reason != "quota_throttle" {
 		t.Fatalf("got blocked=%v down=%d up=%d reason=%q", blocked, down, up, reason)
 	}
 
-	// Kota dolmadıysa yalnızca zaman planı hızı uygulanır (4 Mbit/s).
+	// When quota is not exhausted, only schedule speed applies (4 Mbit/s).
 	blocked, down, up, reason = effectivePolicy(baseProfile, rules, false, dt)
 	if blocked || down != 4 || up != 4 || reason != "schedule_throttle" {
 		t.Fatalf("got blocked=%v down=%d up=%d reason=%q", blocked, down, up, reason)
 	}
 
-	// Süreli engel hız düşürmeyi ezer.
+	// Timed block overrides throttling.
 	rules.BlockUntilEpoch = dt.Unix + 60
 	blocked, _, _, reason = effectivePolicy(baseProfile, rules, true, dt)
 	if !blocked || reason != "timed_block" {
@@ -128,7 +128,7 @@ func TestProcessProfileQuotaThrottleAndTimedBlockExpiry(t *testing.T) {
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
 
-	// fakeRunner 500 + 200 bayt döndürdüğü için kota (500) bu turda dolar -> hız 2 Mbit/s düşmeli.
+	// fakeRunner returns 500 + 200 bytes, exhausting the 500-byte quota -> throttle to 2 Mbit/s.
 	engine.processProfile(context.Background(), profilePath, "ap0", dt)
 	sawThrottle := false
 	for _, call := range runner.calls {
@@ -151,7 +151,7 @@ func TestProcessProfileQuotaThrottleAndTimedBlockExpiry(t *testing.T) {
 		t.Fatalf("unexpected status after throttle: %+v", st)
 	}
 
-	// Süresi dolmuş süreli engel otomatik olarak temizlenmeli.
+	// Expired timed block should be cleared automatically.
 	if err := writeClientRules(rulesPath, ClientRules{ThrottleMbps: 2, BlockUntilEpoch: dt.Unix - 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestSyncGlobalRateLimitAndThrottle(t *testing.T) {
 	engine.runner = runner
 	dt := deviceTimeFromTime(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
 
-	// Ortak kota kapalıyken bile ortak toplam hız sınırı uygulanmalı.
+	// Shared aggregate speed limit must still apply when shared quota is disabled.
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: false, Period: "monthly", Action: "block", DownMbps: 40, UpMbps: 15, ThrottleMbps: 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestSyncGlobalRateLimitAndThrottle(t *testing.T) {
 		t.Fatalf("expected global pref 500 filters (40/15), got calls: %v", runner.calls)
 	}
 
-	// Ortak kota throttle modunda dolunca hız 2 Mbit/s değerine düşmeli.
+	// When shared quota exhausts in throttle mode, speed should drop to 2 Mbit/s.
 	profile := writeTestClient(t, base, "aa:bb:cc:dd:ee:ff", "5000 0 0 0 active 0 total")
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: true, Quota: 1000, Period: "total", Action: "throttle", DownMbps: 40, UpMbps: 15, ThrottleMbps: 2}); err != nil {
 		t.Fatal(err)

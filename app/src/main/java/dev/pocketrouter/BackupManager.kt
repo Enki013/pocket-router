@@ -8,10 +8,10 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Uygulama ayarlarının tam yedeği: cihaz adları, cihaz profilleri (kota/hız/
- * engel), ortak kota politikası, TTL yapılandırması ve isteğe bağlı sayaç
- * durumu. Go daemon'ı politika dosyalarını okur; bu sınıf yalnızca dosyaları
- * yazar ve uygulama tarafındaki cihaz adlarını SharedPreferences'tan taşır.
+ * Full backup of app settings: device names, client profiles (quota/speed/
+ * block), shared quota policy, TTL configuration, and optional counter state.
+ * The Go daemon reads policy files; this object only writes files and carries
+ * app-side device names from SharedPreferences.
  */
 object BackupManager {
     private const val BASE = "/data/adb/pocket-router"
@@ -19,17 +19,17 @@ object BackupManager {
     private const val MODULE = "/data/adb/modules/pocket_router_core"
     private const val VERSION = 1
     private val macPattern = Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
-    // Daemon dosyalarına yazılacak satırlar yalnızca bu karakterleri içerebilir.
+    // Lines written to daemon files may only contain these characters.
     private val safeLine = Regex("[A-Za-z0-9_.:| -]*")
 
     data class Result(val success: Boolean, val message: String, val document: JSONObject? = null)
 
     /**
-     * Yedeği üretir. `includeCounters` false ise sayaçlar (`.state`) ve ortak
-     * kota kullanımı yedeğe girmez; geri yüklemede sıfırdan başlar.
+     * Generates a backup document. When `includeCounters` is false, counters
+     * (`.state`) and shared quota usage are omitted and restart from zero on restore.
      */
     suspend fun export(context: Context, includeCounters: Boolean): Result = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext Result(false, "Pocket Router Core modülü bulunamadı.")
+        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
         val listing = runRootOutput(
             """
             for f in '$CLIENTS'/*.conf; do
@@ -57,7 +57,7 @@ object BackupManager {
             echo
             echo __DONE__
             """.trimIndent(),
-        ) ?: return@withContext Result(false, "Root komutu çalıştırılamadı.")
+        ) ?: return@withContext Result(false, loc("Could not run root command.", "Root komutu çalıştırılamadı."))
 
         val doc = JSONObject().put("version", VERSION)
             .put("includeCounters", includeCounters)
@@ -71,8 +71,8 @@ object BackupManager {
             if (!macPattern.matches(mac)) return@forEach
             val config = parts[2].trim()
             if (config.split('|').size !in 7..12) return@forEach
-            // Sütunlar: CLIENT, mac, profil, sayaç durumu. Daemon'ın uygulanmış
-            // kural imzası (.policy) cihaza özgüdür; yedeğe girmez.
+            // Columns: CLIENT, mac, profile, counter state. The daemon's applied
+            // rule signature (.policy) is device-specific and excluded from backup.
             val entry = JSONObject()
                 .put("mac", mac)
                 .put("config", config)
@@ -114,24 +114,24 @@ object BackupManager {
                 if (!state.isDefault) doc.put("networkPolicy", state.toConfigJson())
             }
         }
-        Result(true, "Yedek oluşturuldu.", doc)
+        Result(true, loc("Backup created.", "Yedek oluşturuldu."), doc)
     }
 
     /**
-     * Yedeği geri yükler. Belge önce tamamen doğrulanır; geçersiz bir alan
-     * varsa hiçbir dosyaya dokunulmaz.
+     * Restores a backup document. The entire document is validated first; if any
+     * field is invalid, no files are touched.
      *
-     * - Yedekte olmayan mevcut profiller silinmez, kapalı profile çevrilir;
-     *   böylece daemon o cihaza ait tc/iptables kurallarını kendisi kaldırır.
-     * - Daemon'ın uygulanmış kural imzaları (.policy) korunur; eski kurallar
-     *   imza farkı üzerinden temizlenir.
-     * - Yedekte sayaç yoksa cihazdaki mevcut sayaçlar korunur.
-     * - Uygulamanın hız profili tercihleri geri yüklenen profillerle eşitlenir.
+     * - Existing profiles missing from the backup are not deleted; they are
+     *   disabled so the daemon removes their tc/iptables rules cleanly.
+     * - The daemon's applied rule signatures (.policy) are preserved so stale
+     *   rules are cleaned up via signature diffing.
+     * - If the backup omits counters, existing device counters are preserved.
+     * - App-side speed limit preferences are synced with restored profiles.
      */
     suspend fun restore(context: Context, document: JSONObject): Result = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext Result(false, "Pocket Router Core modülü bulunamadı.")
+        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
         if (document.optInt("version", 0) != VERSION) {
-            return@withContext Result(false, "Desteklenmeyen yedek sürümü.")
+            return@withContext Result(false, loc("Unsupported backup version.", "Desteklenmeyen yedek sürümü."))
         }
         val clients = document.optJSONArray("clients") ?: JSONArray()
         val restored = mutableListOf<Triple<String, String, JSONObject>>()
@@ -139,20 +139,20 @@ object BackupManager {
             val entry = clients.optJSONObject(index) ?: continue
             val mac = entry.optString("mac").lowercase()
             val config = entry.optString("config").trim()
-            if (!macPattern.matches(mac)) return@withContext Result(false, "Geçersiz MAC: $mac")
-            if (config.split('|').size !in 7..12) return@withContext Result(false, "$mac için profil biçimi geçersiz.")
+            if (!macPattern.matches(mac)) return@withContext Result(false, loc("Invalid MAC: $mac", "Geçersiz MAC: $mac"))
+            if (config.split('|').size !in 7..12) return@withContext Result(false, loc("Invalid profile format for $mac.", "$mac için profil biçimi geçersiz."))
             if (config.split('|').getOrNull(2)?.lowercase() != mac) {
-                return@withContext Result(false, "$mac için profil MAC adresi eşleşmiyor.")
+                return@withContext Result(false, loc("Profile MAC address mismatch for $mac.", "$mac için profil MAC adresi eşleşmiyor."))
             }
             val state = entry.optString("state").trim()
             if (!safeLine.matches(config) || !safeLine.matches(state)) {
-                return@withContext Result(false, "$mac için profil geçersiz karakter içeriyor.")
+                return@withContext Result(false, loc("Profile for $mac contains invalid characters.", "$mac için profil geçersiz karakter içeriyor."))
             }
             restored += Triple(mac, config, entry)
         }
         val names = document.optJSONObject("deviceNames") ?: JSONObject()
         names.keys().forEach { mac ->
-            if (!macPattern.matches(mac.lowercase())) return@withContext Result(false, "Geçersiz cihaz adı anahtarı: $mac")
+            if (!macPattern.matches(mac.lowercase())) return@withContext Result(false, loc("Invalid device name key: $mac", "Geçersiz cihaz adı anahtarı: $mac"))
         }
         val ttlClients = document.optJSONArray("ttlClients")
         if (ttlClients != null) {
@@ -161,14 +161,14 @@ object BackupManager {
                 if (row.isEmpty()) continue
                 val fields = row.split('|')
                 if (fields.size != 5 || !macPattern.matches(fields[0]) || !safeLine.matches(row)) {
-                    return@withContext Result(false, "Geçersiz TTL istemci satırı.")
+                    return@withContext Result(false, loc("Invalid TTL client entry.", "Geçersiz TTL istemci satırı."))
                 }
             }
         }
 
         for (key in listOf("globalPolicy", "globalState", "ttlConfig")) {
             if (!safeLine.matches(document.optString(key).trim())) {
-                return@withContext Result(false, "Yedekteki $key alanı geçersiz.")
+                return@withContext Result(false, loc("Invalid $key field in backup.", "Yedekteki $key alanı geçersiz."))
             }
         }
 
@@ -181,14 +181,14 @@ object BackupManager {
             done
             echo __DONE__
             """.trimIndent(),
-        ) ?: return@withContext Result(false, "Mevcut profiller okunamadı.")
+        ) ?: return@withContext Result(false, loc("Could not read existing profiles.", "Mevcut profiller okunamadı."))
         val disabledProfiles = currentListing.lineSequence().mapNotNull { line ->
             val parts = line.split('\t')
             val mac = parts.getOrNull(0)?.lowercase() ?: return@mapNotNull null
             if (!macPattern.matches(mac) || mac in restoredMacs) return@mapNotNull null
             val fields = parts.getOrNull(1)?.trim()?.split('|')?.toMutableList() ?: return@mapNotNull null
             if (fields.size !in 7..12) return@mapNotNull null
-            // Hız, kota ve engel kapatılır; arayüz/adres/MAC/tercih korunur.
+            // Disable speed, quota, and block; keep interface/address/MAC/preference.
             fields[3] = "0"; fields[4] = "0"; fields[5] = "0"
             if (fields.size > 7) fields[7] = "0"
             mac to fields.joinToString("|")
@@ -226,7 +226,7 @@ object BackupManager {
             if (!state.isDefault) state.toConfigJson().toString() else null
         }
         if (networkPolicyJson != null) stage("network.json", networkPolicyJson)
-        // Hazırlanan dosyaları atomik olarak yerlerine taşı.
+        // Atomically move staged files into place.
         script.append("chmod 600 \"\$tmp\"/* 2>/dev/null || true\n")
         script.append("for f in \"\$tmp\"/*; do [ -e \"\$f\" ] || continue; b=\${f##*/}; ")
         script.append("case \"\$b\" in global.conf|global.state|ttl.conf|ttl_clients.conf|network.json) mv -f \"\$f\" '$BASE'/\"\$b\" ;; *) mv -f \"\$f\" '$CLIENTS'/\"\$b\" ;; esac; done\n")
@@ -241,13 +241,13 @@ object BackupManager {
         script.append("echo __RESTORE_DONE__\n")
 
         val output = runRootOutput(script.toString())
-            ?: return@withContext Result(false, "Geri yükleme komutu çalıştırılamadı.")
+            ?: return@withContext Result(false, loc("Could not run restore command.", "Geri yükleme komutu çalıştırılamadı."))
         if ("__RESTORE_DONE__" !in output) {
-            return@withContext Result(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: "Geri yükleme başarısız.")
+            return@withContext Result(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: loc("Restore failed.", "Geri yükleme başarısız."))
         }
 
-        // Uygulamanın hız tercihleri profillerle aynı olmalı; aksi halde bir
-        // sonraki taramadaki eşitleme eski hızları geri yazabilir.
+        // App speed preferences must match the restored profiles; otherwise
+        // syncing on the next scan could write back stale speeds.
         loadSavedRateLimits(context).keys.filterNot { it.startsWith("legacy:") }.forEach { clearSavedRateLimit(context, it) }
         restored.forEach { (mac, config, _) ->
             val fields = config.split('|')
@@ -270,7 +270,7 @@ object BackupManager {
             UnknownClientManager.setBlockEnabled(context, document.optBoolean("unknownClientBlock", false))
         }
         UnknownClientManager.syncDaemonPolicy(context, restoredMacs + restoredNames.keys)
-        Result(true, "${restored.size} cihaz profili geri yüklendi.")
+        Result(true, loc("${restored.size} device profiles restored.", "${restored.size} cihaz profili geri yüklendi."))
     }
 
     private fun moduleReady(): Boolean = runRootOutput("[ -f '$MODULE/service.sh' ] && echo yes")?.contains("yes") == true
@@ -305,19 +305,19 @@ object BackupManager {
         null
     }
 
-    /** Yedeği dosya seçicisinin verdiği URI'ye yazar. */
+    /** Writes the backup JSON document to the URI selected by the document picker. */
     suspend fun writeDocumentTo(context: Context, document: JSONObject, uri: android.net.Uri): Result =
         withContext(Dispatchers.IO) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(document.toString(2).toByteArray(Charsets.UTF_8))
-                } ?: return@withContext Result(false, "Seçilen konum açılamadı.")
-                Result(true, "Yedek kaydedildi.")
-            }.getOrElse { Result(false, it.localizedMessage ?: "Yedek yazılamadı.") }
+                } ?: return@withContext Result(false, loc("Could not open selected location.", "Seçilen konum açılamadı."))
+                Result(true, loc("Backup saved.", "Yedek kaydedildi."))
+            }.getOrElse { Result(false, it.localizedMessage ?: loc("Could not write backup.", "Yedek yazılamadı.")) }
         }
 
     fun defaultFileName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.ROOT).format(java.util.Date())
-        return "pocket-router-yedek-$stamp.json"
+        return loc("pocket-router-backup-$stamp.json", "pocket-router-yedek-$stamp.json")
     }
 }

@@ -28,22 +28,38 @@ data class LiveTrafficSnapshot(
     val timestampMs: Long,
 )
 
-enum class QuotaPeriod(val key: String, val label: String) {
-    TOTAL("total", "Toplam"),
-    DAILY("daily", "Günlük"),
-    WEEKLY("weekly", "Haftalık"),
-    MONTHLY("monthly", "Aylık"),
-    CUSTOM("custom", "Özel tarih");
+enum class QuotaPeriod(val key: String) {
+    TOTAL("total"),
+    DAILY("daily"),
+    WEEKLY("weekly"),
+    MONTHLY("monthly"),
+    CUSTOM("custom");
+
+    val label: String
+        get() = when (this) {
+            TOTAL -> loc("Total", "Toplam")
+            DAILY -> loc("Daily", "Günlük")
+            WEEKLY -> loc("Weekly", "Haftalık")
+            MONTHLY -> loc("Monthly", "Aylık")
+            CUSTOM -> loc("Custom dates", "Özel tarih")
+        }
 
     companion object {
         fun fromKey(key: String?): QuotaPeriod = entries.firstOrNull { it.key == key } ?: TOTAL
     }
 }
 
-enum class QuotaAction(val key: String, val label: String) {
-    BLOCK("block", "İnterneti kes"),
-    THROTTLE("throttle", "Hızı düşür"),
-    WARN("warn", "Yalnızca uyar");
+enum class QuotaAction(val key: String) {
+    BLOCK("block"),
+    THROTTLE("throttle"),
+    WARN("warn");
+
+    val label: String
+        get() = when (this) {
+            BLOCK -> loc("Block internet", "İnterneti kes")
+            THROTTLE -> loc("Throttle speed", "Hızı düşür")
+            WARN -> loc("Warn only", "Yalnızca uyar")
+        }
 
     companion object {
         fun fromKey(key: String?): QuotaAction = entries.firstOrNull { it.key == key } ?: BLOCK
@@ -56,7 +72,7 @@ data class ClientSchedule(
     val mode: String = "block", // "block" | "throttle"
     val startTime: String = "23:00",
     val endTime: String = "07:00",
-    val days: String = "1234567", // 1=Pzt .. 7=Paz
+    val days: String = "1234567", // 1=Mon .. 7=Sun
     val throttleMbps: Int = 1,
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -337,23 +353,23 @@ object QuotaManager {
         validateTarget(interfaceName, address, macAddress, tcPreference)?.let { return@withContext RateLimitResult(false, it) }
         macModuleReadiness()?.let { return@withContext RateLimitResult(false, it) }
         if (quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
-            return@withContext RateLimitResult(false, "Kota 1 MB ile 1000 GB arasında olmalı.")
+            return@withContext RateLimitResult(false, loc("Quota must be between 1 MB and 1000 GB.", "Kota 1 MB ile 1000 GB arasında olmalı."))
         }
         if (period == QuotaPeriod.CUSTOM) {
             val start = runCatching { LocalDate.parse(periodStartDate) }.getOrNull()
             val end = runCatching { LocalDate.parse(periodEndDate) }.getOrNull()
             if (start == null || end == null || start.isAfter(end)) {
-                return@withContext RateLimitResult(false, "Özel kota için geçerli başlangıç ve bitiş tarihleri seç.")
+                return@withContext RateLimitResult(false, loc("Select valid start and end dates for the custom quota.", "Özel kota için geçerli başlangıç ve bitiş tarihleri seç."))
             }
         }
         if (rateLimit != null && (rateLimit.interfaceName != interfaceName || !sameClient(rateLimit.macAddress, macAddress))) {
-            return@withContext RateLimitResult(false, "Hız kuralı kota tanımlanan cihazla eşleşmiyor.")
+            return@withContext RateLimitResult(false, loc("Speed rule does not match the device receiving the quota.", "Hız kuralı kota tanımlanan cihazla eşleşmiyor."))
         }
         val current = readAll()[macAddress.lowercase()]
         val down = rateLimit?.downloadMbps ?: current?.rateLimit?.downloadMbps ?: 0
         val up = rateLimit?.uploadMbps ?: current?.rateLimit?.uploadMbps ?: 0
         if (down !in 0..1000 || up !in 0..1000) {
-            return@withContext RateLimitResult(false, "İndirme ve yükleme hız sınırları geçersiz.")
+            return@withContext RateLimitResult(false, loc("Download and upload speed limits are invalid.", "İndirme ve yükleme hız sınırları geçersiz."))
         }
         val config = rateLimit ?: RateLimitConfig(
             interfaceName = interfaceName,
@@ -382,7 +398,7 @@ object QuotaManager {
         validateTarget(interfaceName, address, macAddress, tcPreference)?.let { return@withContext RateLimitResult(false, it) }
         macModuleReadiness()?.let { return@withContext RateLimitResult(false, it) }
         val current = readAll()[macAddress.lowercase()]
-            ?: return@withContext RateLimitResult(false, "Cihaz profili bulunamadı.")
+            ?: return@withContext RateLimitResult(false, loc("Device profile not found.", "Cihaz profili bulunamadı."))
         val config = current.rateLimit?.copy(address = address, tcPreference = current.tcPreference) ?: RateLimitConfig(
             interfaceName = interfaceName,
             address = address,
@@ -397,10 +413,10 @@ object QuotaManager {
     suspend fun updateSpeed(macAddress: String, address: String, rateLimit: RateLimitConfig?): RateLimitResult = withContext(Dispatchers.IO) {
         macModuleReadiness()?.let { return@withContext RateLimitResult(false, it) }
         val current = readAll()[macAddress.lowercase()]
-            ?: return@withContext RateLimitResult(false, "Bu cihazda etkin kota bulunamadı.")
-        if (current.quotaBytes <= 0L) return@withContext RateLimitResult(false, "Bu cihazda etkin kota bulunamadı.")
+            ?: return@withContext RateLimitResult(false, loc("No active quota found on this device.", "Bu cihazda etkin kota bulunamadı."))
+        if (current.quotaBytes <= 0L) return@withContext RateLimitResult(false, loc("No active quota found on this device.", "Bu cihazda etkin kota bulunamadı."))
         if (rateLimit != null && (rateLimit.interfaceName != current.interfaceName || !sameClient(rateLimit.macAddress, macAddress))) {
-            return@withContext RateLimitResult(false, "Hız kuralı kota tanımlanan cihazla eşleşmiyor.")
+            return@withContext RateLimitResult(false, loc("Speed rule does not match the device receiving the quota.", "Hız kuralı kota tanımlanan cihazla eşleşmiyor."))
         }
         val updated = rateLimit ?: RateLimitConfig(
             interfaceName = current.interfaceName,
@@ -414,8 +430,8 @@ object QuotaManager {
         val result = writeProfile(config, current.quotaBytes)
         RateLimitResult(
             result.success,
-            if (rateLimit == null) "Hız sınırı kaldırıldı; kota izlemeye devam ediyor."
-            else "Hız sınırı güncellendi; kota izlemeye devam ediyor.",
+            if (rateLimit == null) loc("Speed limit removed; quota monitoring continues.", "Hız sınırı kaldırıldı; kota izlemeye devam ediyor.")
+            else loc("Speed limit updated; quota monitoring continues.", "Hız sınırı güncellendi; kota izlemeye devam ediyor."),
         )
     }
 
@@ -504,13 +520,13 @@ object QuotaManager {
         val mac = macAddress.lowercase()
         if (rules.schedule.enabled) {
             if (!ClientSchedule.isValidClock(rules.schedule.startTime) || !ClientSchedule.isValidClock(rules.schedule.endTime)) {
-                return@withContext RateLimitResult(false, "Başlangıç ve bitiş saatleri SS:DD biçiminde olmalı.")
+                return@withContext RateLimitResult(false, loc("Start and end times must be in HH:MM format.", "Başlangıç ve bitiş saatleri SS:DD biçiminde olmalı."))
             }
             if (rules.schedule.startTime == rules.schedule.endTime) {
-                return@withContext RateLimitResult(false, "Başlangıç ve bitiş saati aynı olamaz.")
+                return@withContext RateLimitResult(false, loc("Start and end times cannot be the same.", "Başlangıç ve bitiş saati aynı olamaz."))
             }
             if (rules.schedule.days.isEmpty()) {
-                return@withContext RateLimitResult(false, "Zaman planı için en az bir gün seç.")
+                return@withContext RateLimitResult(false, loc("Select at least one day for the schedule.", "Zaman planı için en az bir gün seç."))
             }
         }
         val normalized = rules.copy(
@@ -538,7 +554,7 @@ object QuotaManager {
             mv '$CLIENTS/$mac.rules.json.tmp' '$CLIENTS/$mac.rules.json'
             echo '__RULES_SAVED__'
         """.trimIndent()
-        root(script, "Cihaz kuralı kaydedilemedi.", "__RULES_SAVED__")
+        root(script, loc("Could not save device rule.", "Cihaz kuralı kaydedilemedi."), "__RULES_SAVED__")
     }
 
     suspend fun setTimedBlock(
@@ -630,15 +646,15 @@ object QuotaManager {
         periodStartDate: String? = null,
         periodEndDate: String? = null,
     ): RateLimitResult {
-        val configMac = config.macAddress ?: return RateLimitResult(false, "Cihaz MAC adresi alınamadı.")
+        val configMac = config.macAddress ?: return RateLimitResult(false, loc("Could not obtain device MAC address.", "Cihaz MAC adresi alınamadı."))
         val pref = config.tcPreference ?: TcRateLimiter.allocateTcPreference(configMac, emptySet())
         validateTarget(config.interfaceName, config.address, configMac, pref)?.let { return RateLimitResult(false, it) }
         val speedIsOff = config.downloadMbps == 0 && config.uploadMbps == 0
         if (!speedIsOff && (config.downloadMbps !in 0..1000 || config.uploadMbps !in 0..1000)) {
-            return RateLimitResult(false, "Hız değerleri 0–1000 Mbit/s arasında olmalı; 0 sınırsızdır.")
+            return RateLimitResult(false, loc("Speed values must be between 0 and 1000 Mbit/s; 0 means unlimited.", "Hız değerleri 0–1000 Mbit/s arasında olmalı; 0 sınırsızdır."))
         }
         if (quotaBytes != 0L && quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
-            return RateLimitResult(false, "Kota miktarı geçersiz.")
+            return RateLimitResult(false, loc("Invalid quota amount.", "Kota miktarı geçersiz."))
         }
         val mac = configMac.lowercase()
         val preference = pref
@@ -779,7 +795,7 @@ EOF
             fi
             echo '__PROFILE_SAVED__'
         """.trimIndent()
-        return root(script, "Cihaz profili kaydedilemedi.", "__PROFILE_SAVED__")
+        return root(script, loc("Could not save device profile.", "Cihaz profili kaydedilemedi."), "__PROFILE_SAVED__")
     }
 
     private fun parseProfileEntry(
@@ -876,20 +892,20 @@ EOF
     }
 
     private fun validateRateLimit(config: RateLimitConfig): String? {
-        val mac = config.macAddress ?: return "Cihaz MAC adresi alınamadı."
+        val mac = config.macAddress ?: return loc("Could not obtain device MAC address.", "Cihaz MAC adresi alınamadı.")
         val pref = config.tcPreference ?: 1000
         return validateTarget(config.interfaceName, config.address, mac, pref).takeIf { it != null }
             ?: if (config.downloadMbps !in 0..1000 || config.uploadMbps !in 0..1000 || config.downloadMbps == 0 && config.uploadMbps == 0) {
-                "Hızlardan en az biri 1–1000 Mbit/s olmalı; 0 sınırsızdır."
+                loc("At least one speed must be between 1 and 1000 Mbit/s; 0 means unlimited.", "Hızlardan en az biri 1–1000 Mbit/s olmalı; 0 sınırsızdır.")
             } else null
     }
 
     private fun validateTarget(interfaceName: String, address: String, macAddress: String, tcPreference: Int = 1000): String? {
-        if (!interfaceName.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) return "Hotspot arayüz adı geçersiz."
+        if (!interfaceName.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) return loc("Invalid hotspot interface name.", "Hotspot arayüz adı geçersiz.")
         val parts = address.split('.')
-        if (parts.size != 4 || parts.any { it.toIntOrNull()?.let { value -> value in 0..255 } != true }) return "Cihaz IP adresi geçersiz."
-        if (!macAddress.matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}"))) return "Cihaz MAC adresi geçersiz."
-        if (tcPreference !in 1000..60000) return "Cihaz filtre önceliği geçersiz."
+        if (parts.size != 4 || parts.any { it.toIntOrNull()?.let { value -> value in 0..255 } != true }) return loc("Invalid device IP address.", "Cihaz IP adresi geçersiz.")
+        if (!macAddress.matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}"))) return loc("Invalid device MAC address.", "Cihaz MAC adresi geçersiz.")
+        if (tcPreference !in 1000..60000) return loc("Invalid device filter priority.", "Cihaz filtre önceliği geçersiz.")
         return null
     }
 
@@ -931,32 +947,32 @@ EOF
         val process = try {
             ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
         } catch (error: Exception) {
-            return@withContext RateLimitResult(false, error.localizedMessage ?: "Core servisi yeniden başlatılamadı.")
+            return@withContext RateLimitResult(false, error.localizedMessage ?: loc("Could not restart Core service.", "Core servisi yeniden başlatılamadı."))
         }
         if (!process.waitFor(12, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            return@withContext RateLimitResult(false, "Core servisi yeniden başlatma zaman aşımına uğradı.")
+            return@withContext RateLimitResult(false, loc("Core service restart timed out.", "Core servisi yeniden başlatma zaman aşımına uğradı."))
         }
         val output = process.inputStream.bufferedReader().use { it.readText() }
         val pidMatch = Regex("__RESTART_OK__:(\\d+)").find(output)?.groupValues?.get(1)
         when {
             pidMatch != null && process.exitValue() == 0 ->
-                RateLimitResult(true, "Core servisi yeniden başlatıldı (PID $pidMatch).")
+                RateLimitResult(true, loc("Core service restarted (PID $pidMatch).", "Core servisi yeniden başlatıldı (PID $pidMatch)."))
             "__MODULE_MISSING__" in output ->
-                RateLimitResult(false, "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat.")
+                RateLimitResult(false, loc("Install the Pocket Router Core module (KernelSU/Magisk/APatch) and reboot first.", "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat."))
             "__MODULE_DISABLED__" in output ->
-                RateLimitResult(false, "Pocket Router Core modülü devre dışı.")
+                RateLimitResult(false, loc("Pocket Router Core module is disabled.", "Pocket Router Core modülü devre dışı."))
             else ->
-                RateLimitResult(false, "Core servisi yeniden başlatılamadı. pocketd.err dosyasını kontrol et.")
+                RateLimitResult(false, loc("Could not restart Core service. Check pocketd.err.", "Core servisi yeniden başlatılamadı. pocketd.err dosyasını kontrol et."))
         }
     }
 
     private fun macModuleReadiness(): String? {
         val status = runRootOutput("cat '$MODULE/module.prop' 2>/dev/null; [ -e '$MODULE/update' ] && echo __REBOOT_PENDING__; [ -e '$MODULE/disable' ] && echo __MODULE_DISABLED__; echo __STATUS_READ__")
-            ?: return "Pocket Router Core modülü okunamadı."
+            ?: return loc("Could not read Pocket Router Core module.", "Pocket Router Core modülü okunamadı.")
         val version = Regex("(?m)^versionCode=(\\d+)$").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         return if (version < MINIMUM_MODULE_VERSION_CODE || "__REBOOT_PENDING__" in status || "__MODULE_DISABLED__" in status) {
-            "Pocket Router Core 0.7.0 veya üzeri gerekli. Modülü güncelledikten sonra telefonu yeniden başlat."
+            loc("Pocket Router Core 0.7.0 or newer is required. Reboot after updating the module.", "Pocket Router Core 0.7.0 veya üzeri gerekli. Modülü güncelledikten sonra telefonu yeniden başlat.")
         } else null
     }
 
@@ -979,11 +995,11 @@ EOF
 
     private fun runRoot(script: String, fallback: String, marker: String): RateLimitResult = try {
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
-        if (!process.waitFor(10, TimeUnit.SECONDS)) { process.destroyForcibly(); return RateLimitResult(false, "Root komutu zaman aşımına uğradı.") }
+        if (!process.waitFor(10, TimeUnit.SECONDS)) { process.destroyForcibly(); return RateLimitResult(false, loc("Root command timed out.", "Root komutu zaman aşımına uğradı.")) }
         val output = process.inputStream.bufferedReader().use { it.readText() }
         when {
-            marker in output && process.exitValue() == 0 -> RateLimitResult(true, "Cihaz profili güncellendi.")
-            "__MODULE_MISSING__" in output -> RateLimitResult(false, "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat.")
+            marker in output && process.exitValue() == 0 -> RateLimitResult(true, loc("Device profile updated.", "Cihaz profili güncellendi."))
+            "__MODULE_MISSING__" in output -> RateLimitResult(false, loc("Install the Pocket Router Core module (KernelSU/Magisk/APatch) and reboot first.", "Önce Pocket Router Core modülünü (KernelSU/Magisk/APatch) kurup telefonu yeniden başlat."))
             else -> RateLimitResult(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: fallback)
         }
     } catch (error: Exception) { RateLimitResult(false, error.localizedMessage ?: fallback) }

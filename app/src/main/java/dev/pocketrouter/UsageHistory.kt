@@ -11,8 +11,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Kullanım geçmişi: daemon'ın tuttuğu saatlik (son 24 saat) ve günlük (son 30
- * gün) trafik kovalarının uygulama tarafındaki okuyucusu ve CSV üreticisi.
+ * Usage history: app-side reader and CSV exporter for the daemon's hourly
+ * (last 24 hours) and daily (last 30 days) traffic buckets.
  */
 object UsageHistory {
     private const val BASE = "/data/adb/pocket-router"
@@ -59,27 +59,29 @@ object UsageHistory {
         return buckets.sortedBy { it.key }
     }
 
-    /** CSV: her kova için kapsam, anahtar, indirme, yükleme, toplam bayt. */
+    /** CSV: scope, key, download, upload, and total bytes per bucket. */
     fun toCsv(
         snapshot: Snapshot,
         clientStates: Map<String, QuotaState>,
         deviceNames: Map<String, String> = emptyMap(),
     ): String {
         val builder = StringBuilder()
-        builder.append("kapsam,anahtar,indirme_bayt,yukleme_bayt,toplam_bayt\n")
+        builder.append(loc("scope,key,download_bytes,upload_bytes,total_bytes\n", "kapsam,anahtar,indirme_bayt,yukleme_bayt,toplam_bayt\n"))
+        val hourlyScope = loc("hourly,", "saatlik,")
         snapshot.hourly.forEach { bucket ->
-            builder.append("saatlik,").append(csvField(bucket.key)).append(',')
+            builder.append(hourlyScope).append(csvField(bucket.key)).append(',')
                 .append(bucket.downloadBytes).append(',').append(bucket.uploadBytes).append(',')
                 .append(bucket.totalBytes).append('\n')
         }
+        val dailyScope = loc("daily,", "gunluk,")
         snapshot.daily.forEach { bucket ->
-            builder.append("gunluk,").append(csvField(bucket.key)).append(',')
+            builder.append(dailyScope).append(csvField(bucket.key)).append(',')
                 .append(bucket.downloadBytes).append(',').append(bucket.uploadBytes).append(',')
                 .append(bucket.totalBytes).append('\n')
         }
         if (clientStates.isNotEmpty()) {
             builder.append('\n')
-            builder.append("mac,ad,indirme_bayt,yukleme_bayt,toplam_bayt,kota_bayt,kota_donemi,durum\n")
+            builder.append(loc("mac,name,download_bytes,upload_bytes,total_bytes,quota_bytes,quota_period,status\n", "mac,ad,indirme_bayt,yukleme_bayt,toplam_bayt,kota_bayt,kota_donemi,durum\n"))
             clientStates.values.sortedBy { it.macAddress }.forEach { state ->
                 val mac = state.macAddress.orEmpty()
                 builder.append(csvField(mac)).append(',')
@@ -95,14 +97,14 @@ object UsageHistory {
         return builder.toString()
     }
 
-    fun defaultFileName(prefix: String = "pocket-router-kullanim"): String {
+    fun defaultFileName(prefix: String = loc("pocket-router-usage", "pocket-router-kullanim")): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())
         return "$prefix-$stamp.csv"
     }
 
     private fun csvField(value: String): String {
-        // Elektronik tablolarda formül olarak yorumlanmasın diye =,+,-,@ ile
-        // başlayan kullanıcı metinleri (cihaz adları) tırnak işaretiyle korunur.
+        // Quote user-supplied text (device names) starting with =,+,-,@ to
+        // prevent spreadsheet formula injection.
         val guarded = if (value.firstOrNull() in setOf('=', '+', '-', '@')) "'$value" else value
         val needsQuotes = guarded.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
         if (!needsQuotes) return guarded

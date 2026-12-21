@@ -55,11 +55,11 @@ type DHCPReservation struct {
 	Hostname string `json:"hostname,omitempty"`
 }
 
-// DHCPConfig, `pocketd` içindeki hafif RFC 2131 DHCP sunucusunun yapılandırmasıdır.
+// DHCPConfig configures the lightweight RFC 2131 DHCP server embedded in `pocketd`.
 type DHCPConfig struct {
 	Enabled      bool              `json:"enabled"`
 	Mode         string            `json:"mode,omitempty"`         // "reservations" | "full"
-	CustomSubnet string            `json:"customSubnet,omitempty"` // ör. "192.168.50.1/24" (full mod)
+	CustomSubnet string            `json:"customSubnet,omitempty"` // e.g. "192.168.50.1/24" (full mode)
 	PoolStart    string            `json:"poolStart,omitempty"`
 	PoolEnd      string            `json:"poolEnd,omitempty"`
 	LeaseSeconds int               `json:"leaseSeconds,omitempty"`
@@ -67,7 +67,7 @@ type DHCPConfig struct {
 	Reservations []DHCPReservation `json:"reservations,omitempty"`
 }
 
-// DHCPManagedLease, `pocketd` DHCP sunucusunun verdiği aktif kira kaydıdır.
+// DHCPManagedLease represents an active lease issued by the `pocketd` DHCP server.
 type DHCPManagedLease struct {
 	MAC            string `json:"mac"`
 	IPv4           string `json:"ipv4"`
@@ -245,7 +245,7 @@ func defaultPoolBounds(ipNet *net.IPNet, gateway net.IP) (start, end uint32) {
 	first := netAddr + 1
 	last := bcast - 1
 	if last-first >= 60 {
-		// Klasik /24 benzeri ağlarda ilk .10-.19 aralığını altyapıya bırak
+		// On classic /24-like networks, reserve the first .10-.19 range for infrastructure.
 		candStart := netAddr + 20
 		candEnd := bcast - 10
 		if candStart < candEnd {
@@ -262,8 +262,8 @@ func defaultPoolBounds(ipNet *net.IPNet, gateway net.IP) (start, end uint32) {
 	return first, last
 }
 
-// DHCPServer, UDP 6767 üzerinde dinleyen ve iptables REDIRECT ile yönlendirilen
-// BOOTP/DHCP paketlerini RFC 2131 uyumlu olarak yanıtlayan sunucudur.
+// DHCPServer listens on UDP 6767 and answers BOOTP/DHCP packets redirected by
+// iptables REDIRECT in compliance with RFC 2131.
 type DHCPServer struct {
 	mu          sync.Mutex
 	leasesPath  string
@@ -679,7 +679,7 @@ func (s *DHCPServer) handlePacket(pkt []byte) (reply []byte, dstIP net.IP, dstMA
 		if hasRes {
 			resIP := net.ParseIP(res.IPv4).To4()
 			if targetIP != nil && !targetIP.Equal(resIP) {
-				// Rezervasyonlu cihaz farklı bir IP istiyorsa NAK dön; istemci hemen Discover yapar.
+				// If a reserved client requests a different IP, reply NAK so it immediately re-discovers.
 				return s.buildReplyLocked(req, dhcpMsgNak, nil, false), net.IPv4bcast, req.chaddr, true, true
 			}
 			hostname := res.Hostname
@@ -698,7 +698,7 @@ func (s *DHCPServer) handlePacket(pkt []byte) (reply []byte, dstIP net.IP, dstMA
 			return s.buildReplyLocked(req, dhcpMsgAck, resIP, true), resIP, req.chaddr, bcast, true
 		}
 
-		// Full mod, rezervasyonsuz istemci
+		// Full mode, unreserved client
 		if targetIP == nil {
 			return s.buildReplyLocked(req, dhcpMsgNak, nil, false), net.IPv4bcast, req.chaddr, true, true
 		}

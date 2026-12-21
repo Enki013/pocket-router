@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# pocketd'yi çalıştırır, kapanırsa yeniden başlatır. Tekrar çağrılması güvenlidir.
+# Runs pocketd and restarts it if it exits. Safe to invoke multiple times.
 MODDIR=${0%/*}
 BASE=/data/adb/pocket-router
 PIDFILE=$BASE/pocketd.supervisor.pid
@@ -22,7 +22,7 @@ while [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ]; do
   "$MODDIR/bin/pocketd" -base "$BASE" -module "$MODDIR" </dev/null >/dev/null 2>"$BASE/pocketd.err" &
   CHILD=$!
   wait "$CHILD"
-  # Hemen çöküyorsa bekleme süresini artır; bir dakikadan uzun çalıştıysa sıfırla.
+  # Back off when crashing immediately; reset delay if it ran for over a minute.
   if [ $(($(date +%s) - START)) -gt 60 ]; then DELAY=2; fi
   sleep "$DELAY"
   [ "$DELAY" -lt 60 ] && DELAY=$((DELAY * 2))

@@ -33,8 +33,8 @@ func TestAlertManagerDedupPersistAndWebhook(t *testing.T) {
 	cfg.WebhookURL = srv.URL
 	mgr.SetConfig(cfg)
 
-	mgr.Emit("quota_80", "warn", "Kota %80", "Deneme", "aa:bb", "quota_80:aa:bb:2026-12")
-	mgr.Emit("quota_80", "warn", "Kota %80", "Tekrar", "aa:bb", "quota_80:aa:bb:2026-12")
+	mgr.Emit("quota_80", "warn", "Quota 80%", "Test", "aa:bb", "quota_80:aa:bb:2026-12")
+	mgr.Emit("quota_80", "warn", "Quota 80%", "Duplicate", "aa:bb", "quota_80:aa:bb:2026-12")
 
 	entries := mgr.Snapshot()
 	if len(entries) != 1 {

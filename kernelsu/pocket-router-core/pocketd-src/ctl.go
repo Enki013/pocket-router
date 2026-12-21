@@ -255,7 +255,7 @@ func runCtlCommand(base, cmd string) int {
 			TLSEnabled:         cfg.TLSEnabled,
 			PasswordConfigured: cfg.hasPassword(),
 			LocalURL:           fmt.Sprintf("%s://127.0.0.1:%d", scheme, cfg.Port),
-			Error:              "pocketd çalışmıyor",
+			Error:              "pocketd is not running",
 		}
 		if ep != nil {
 			snap.InterfaceName = ep.InterfaceName
@@ -268,7 +268,7 @@ func runCtlCommand(base, cmd string) int {
 		on := true
 		code, data, err := call(http.MethodPost, "/api/webpanel/config", WebPanelConfigRequest{Enabled: &on})
 		if err != nil {
-			printJSON(map[string]any{"ok": false, "error": "pocketd erişilemedi: " + err.Error()})
+			printJSON(map[string]any{"ok": false, "error": "pocketd unreachable: " + err.Error()})
 			return 1
 		}
 		fmt.Println(strings.TrimSpace(string(data)))
@@ -345,7 +345,7 @@ func runCtlCommand(base, cmd string) int {
 		return 0
 
 	default:
-		printJSON(map[string]any{"ok": false, "error": "Bilinmeyen ctl komutu: " + cmd})
+		printJSON(map[string]any{"ok": false, "error": "Unknown ctl command: " + cmd})
 		return 2
 	}
 }

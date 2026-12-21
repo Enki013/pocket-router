@@ -92,13 +92,13 @@ var (
 	}
 )
 
-// LocalDNSRecord, hotspot içindeki özel *.lan → IPv4 eşlemesidir.
+// LocalDNSRecord maps a custom *.lan hostname to an IPv4 address within the hotspot.
 type LocalDNSRecord struct {
 	Domain string `json:"domain"`
 	IPv4   string `json:"ipv4"`
 }
 
-// DNSFilterConfig, pocketd yerleşik DNS sunucusunun ve engelleyici katmanının ayarıdır.
+// DNSFilterConfig configures the embedded pocketd DNS server and domain blocking layer.
 type DNSFilterConfig struct {
 	Enabled       bool             `json:"enabled"`
 	UpstreamMode  string           `json:"upstreamMode,omitempty"` // "udp" | "dot" | "doh"
@@ -110,7 +110,7 @@ type DNSFilterConfig struct {
 	AutoRouterLan bool             `json:"autoRouterLan"`
 }
 
-// DNSQueryEntry, yerel DNS sorgu günlüğünün tek bir satırıdır.
+// DNSQueryEntry is a single entry in the local DNS query log.
 type DNSQueryEntry struct {
 	TimestampMillis int64  `json:"timestampMillis"`
 	ClientIP        string `json:"clientIp"`
@@ -122,7 +122,7 @@ type DNSQueryEntry struct {
 	LatencyMs       int64  `json:"latencyMs"`
 }
 
-// DNSQueriesResponse, /api/dns/queries JSON yanıtıdır.
+// DNSQueriesResponse is the JSON payload returned by /api/dns/queries.
 type DNSQueriesResponse struct {
 	OK             bool            `json:"ok"`
 	Running        bool            `json:"running"`
@@ -153,7 +153,7 @@ type dnsFilterSnapshot struct {
 	rulesCount     int
 }
 
-// DNSProxy, 0.0.0.0:5354 üzerinde UDP + TCP RFC 1035 DNS proxy ve domain engelleyicidir.
+// DNSProxy is a UDP + TCP RFC 1035 DNS proxy and domain blocker on 0.0.0.0:5354.
 type DNSProxy struct {
 	mu       sync.RWMutex
 	snap     dnsFilterSnapshot
@@ -172,8 +172,8 @@ type DNSProxy struct {
 	cachedQ  atomic.Int64
 }
 
-// loadAndroidRootCAs, Android 14+ Conscrypt APEX ve klasik sistem CA dizinlerini
-// Go linux/arm64 (CGO_ENABLED=0) TLS istemcileri için yükler.
+// loadAndroidRootCAs loads Android 14+ Conscrypt APEX and legacy system CA directories
+// for Go linux/arm64 (CGO_ENABLED=0) TLS clients.
 func loadAndroidRootCAs() *x509.CertPool {
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
@@ -534,7 +534,7 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 		})
 	}
 
-	// 1) Yerel *.lan / özel kayıtlar
+	// 1) Local *.lan / custom records
 	if ip, ok := snap.localMap[domainLower]; ok {
 		p.localQ.Add(1)
 		record("local", ip.String())
@@ -544,10 +544,10 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 		return buildDNSEmptyResponse(req, qEnd, 0) // NOERROR
 	}
 
-	// 2) Allowlist kontrolü
+	// 2) Allowlist check
 	_, allowed := matchesDomainMap(domainLower, snap.allowMap)
 
-	// 3) Blocklist kontrolü
+	// 3) Blocklist check
 	if !allowed {
 		if reason, blocked := matchesDomainMap(domainLower, snap.blockMap); blocked {
 			p.blockedQ.Add(1)
@@ -563,7 +563,7 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 		}
 	}
 
-	// 4) Önbellek kontrolü
+	// 4) Cache lookup
 	cacheKey := fmt.Sprintf("%s|%d", domainLower, qtype)
 	if cached := p.getCache(cacheKey); len(cached) >= 12 {
 		out := make([]byte, len(cached))
@@ -574,7 +574,7 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 		return out
 	}
 
-	// 5) Upstream çözümleme (UDP / DoT / DoH)
+	// 5) Upstream resolution (UDP / DoT / DoH)
 	resp, fwdErr := p.forwardUpstream(req, snap.upstreamMode, snap.upstreamTarget)
 	if fwdErr != nil || len(resp) < 12 {
 		reason := "timeout"
@@ -741,7 +741,7 @@ func (p *DNSProxy) putCache(key string, resp []byte) {
 	if len(resp) < 12 {
 		return
 	}
-	// Yalnızca NOERROR (rcode == 0) yanıtlarını önbelleğe al.
+	// Cache only NOERROR (rcode == 0) responses.
 	if (resp[3] & 0x0F) != 0 {
 		return
 	}
@@ -816,7 +816,7 @@ func (p *DNSProxy) ClearQueries() {
 	p.cacheMu.Unlock()
 }
 
-// matchesDomainMap, tam eşleşme ve üst alan adı (suffix) eşleşmesi yapar.
+// matchesDomainMap performs exact and parent-domain (suffix) matching.
 func matchesDomainMap(domain string, set map[string]string) (string, bool) {
 	cur := strings.ToLower(strings.TrimSuffix(domain, "."))
 	for cur != "" {
@@ -832,7 +832,7 @@ func matchesDomainMap(domain string, set map[string]string) (string, bool) {
 	return "", false
 }
 
-// parseDNSQuestion, RFC 1035 sorgu paketinin ilk soru bölümünü ayrıştırır.
+// parseDNSQuestion parses the first question section of an RFC 1035 query packet.
 func parseDNSQuestion(msg []byte) (qname string, qtype uint16, qclass uint16, questionEnd int, err error) {
 	if len(msg) < 17 {
 		return "", 0, 0, 0, fmt.Errorf("short DNS packet")

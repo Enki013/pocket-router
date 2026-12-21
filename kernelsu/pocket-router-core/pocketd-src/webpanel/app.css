@@ -604,6 +604,23 @@ svg.ico-lg { width: 26px; height: 26px; }
 }
 .m3-icon-btn:hover { background: var(--md-surface-high); color: var(--md-on-surface); }
 .m3-icon-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.lang-toggle-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--md-outline-variant);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 150ms var(--ease-effects), color 150ms var(--ease-effects);
+}
+.lang-toggle-btn:hover { background: var(--md-surface-high); color: var(--md-on-surface); }
 
 /* M3 Expressive Connected Button Group */
 .m3-connected-group {

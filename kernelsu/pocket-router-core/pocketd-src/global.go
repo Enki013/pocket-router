@@ -1,9 +1,8 @@
 package main
 
-// Bu dosya, hotspot geneline uygulanan ortak politika alanlarını ve kullanım
-// geçmişi (saatlik/günlük) kırılımını tutan yardımcıları içerir. Cihaz başına
-// politika dosyaları (clients/*.conf) aynen korunur; toplam değerler ayrı
-// dosyalarda saklanır.
+// This file contains hotspot-wide shared policy helpers and hourly/daily usage
+// history tracking. Per-device policy files (clients/*.conf) are kept intact;
+// aggregate values are stored in separate files.
 
 import (
 	"context"
@@ -17,8 +16,8 @@ import (
 	"time"
 )
 
-// GlobalPolicy, tüm hotspot istemcileri için geçerli ortak kota ve ortak hız
-// ayarlarıdır. Ortak hız sınırı, ortak kota kapalıyken de uygulanabilir.
+// GlobalPolicy holds shared quota and speed settings for all hotspot clients.
+// The shared speed limit can also be enforced when the shared quota is disabled.
 type GlobalPolicy struct {
 	Quota        int64  `json:"quotaBytes"`
 	Period       string `json:"period"`
@@ -35,7 +34,7 @@ func defaultGlobalPolicy() GlobalPolicy {
 	return GlobalPolicy{Period: "monthly", Action: "block", ThrottleMbps: 1}
 }
 
-// parseGlobalPolicy, `global.conf` dosya biçimini okur:
+// parseGlobalPolicy parses the `global.conf` file format:
 //
 //	enabled|quotaBytes|period|action|startDate|endDate[|downMbps|upMbps[|throttleMbps]]
 func parseGlobalPolicy(line string) (GlobalPolicy, error) {
@@ -129,19 +128,18 @@ func (p GlobalPolicy) line() string {
 	}, "|")
 }
 
-// globalPolicyPath, ortak politika dosyasının yoludur.
+// globalPolicyPath returns the path to the shared policy file.
 func globalPolicyPath(base string) string {
 	return filepath.Join(base, "global.conf")
 }
 
-// globalStatePath, ortak kota sayacının kalıcı durumudur.
+// globalStatePath returns the path to the persistent shared quota counter file.
 func globalStatePath(base string) string {
 	return filepath.Join(base, "global.state")
 }
 
-// loadGlobalPolicy, ortak politikayı diskten okur. Dosya yoksa kapalı bir
-// politika döner; bozuk dosya da kapalı kabul edilir, çünkü yanlış bir kota
-// tüm cihazları engelleyebilirdi.
+// loadGlobalPolicy reads the shared policy from disk. Missing or corrupt files
+// return a disabled policy so a bad quota cannot accidentally block all clients.
 func loadGlobalPolicy(base string) GlobalPolicy {
 	data, err := os.ReadFile(globalPolicyPath(base))
 	if err != nil {
@@ -159,12 +157,12 @@ func writeGlobalPolicy(base string, policy GlobalPolicy) error {
 	return atomicWrite(globalPolicyPath(base), policy.line()+"\n", 0600)
 }
 
-// globalState, ortak kota sayacının kalıcı durumudur. `global.state` biçimi:
+// globalState stores the persistent shared quota counter. `global.state` format:
 //
 //	download upload periodKey status periodBase [prevIfaceDown prevIfaceUp source]
 //
-// İlk beş alan Kotlin tarafıyla paylaşılır; son üç alan arayüz sayacı (/proc/net/dev)
-// üzerinden kesintisiz fark hesabı için daemon tarafından tutulur.
+// The first five fields are shared with Kotlin; the last three are maintained by
+// the daemon for seamless delta accounting via /proc/net/dev interface counters.
 type globalState struct {
 	Down          int64
 	Up            int64
@@ -176,7 +174,7 @@ type globalState struct {
 	Source        string
 }
 
-// loadGlobalState, ortak kota sayacını okur. Dosya yoksa ok=false döner.
+// loadGlobalState reads the shared quota counter. Returns ok=false if the file is missing.
 func loadGlobalState(base string) (state globalState, ok bool) {
 	data, err := os.ReadFile(globalStatePath(base))
 	if err != nil {
@@ -230,10 +228,9 @@ func writeGlobalState(base string, state globalState) error {
 	)
 }
 
-// readHotspotNetDev, `/proc/net/dev` içinden hotspot arayüzünün toplam indirme
-// (istemciye giden = tx_bytes) ve yükleme (istemciden gelen = rx_bytes) baytını
-// okur. Böylece bireysel tc kuralı olmayan istemciler ve IPv6 trafiği de ortak
-// kotaya ve kullanım geçmişine dahil edilir.
+// readHotspotNetDev reads total download (to client = tx_bytes) and upload
+// (from client = rx_bytes) bytes for the hotspot interface from `/proc/net/dev`,
+// ensuring clients without per-device tc rules and IPv6 traffic are also counted.
 func readHotspotNetDev(path, iface string) (down, up int64, ok bool) {
 	if path == "" || iface == "" || !ifacePattern.MatchString(iface) {
 		return 0, 0, false
@@ -272,9 +269,9 @@ func sumProfileStates(profiles []string) (totalDown, totalUp int64) {
 	return totalDown, totalUp
 }
 
-// monotonicDelta, toplam sayaçtaki artışı döndürür. Toplam azaldıysa (ör. bir
-// cihaz profili silindi veya yedekten geri yüklendi) artış sıfır sayılır;
-// aksi halde geçmişe sahte bir sıçrama yazılırdı.
+// monotonicDelta returns the positive increase in a total counter. If the total
+// decreased (e.g. a device profile was removed or a backup restored), returns 0
+// so history does not record a bogus spike.
 func monotonicDelta(current, previous int64) int64 {
 	if current > previous {
 		return current - previous
@@ -282,7 +279,7 @@ func monotonicDelta(current, previous int64) int64 {
 	return 0
 }
 
-// usageSample, kullanım geçmişinde tek bir kova (saatlik veya günlük) tutar.
+// usageSample stores a single bucket (hourly or daily) in usage history.
 type usageSample struct {
 	Key      string `json:"key"`
 	Download int64  `json:"downloadBytes"`
@@ -294,7 +291,7 @@ type usageHistory struct {
 	Daily  []usageSample `json:"daily"`
 }
 
-// historyPath, kullanım geçmişi dosyasının yoludur.
+// historyPath returns the path to the usage history file.
 func historyPath(base string) string {
 	return filepath.Join(base, "usage_history.json")
 }
@@ -320,8 +317,8 @@ func writeUsageHistory(base string, history usageHistory) error {
 	return atomicWrite(historyPath(base), string(data)+"\n", 0600)
 }
 
-// addUsageDelta, geçmişe saatlik ve günlük toplam artışını yerel saat diliminde
-// ekler. Kovalar en fazla 24 saat ve 30 gün tutulur.
+// addUsageDelta appends hourly and daily usage deltas in the device's local timezone.
+// Buckets are retained for up to 24 hours and 30 days.
 func addUsageDelta(history usageHistory, dt deviceTime, downloadDelta, uploadDelta int64) usageHistory {
 	if downloadDelta == 0 && uploadDelta == 0 {
 		return history
@@ -349,8 +346,8 @@ func bumpBucket(samples []usageSample, key string, downloadDelta, uploadDelta in
 	return samples
 }
 
-// globalPeriodKey, ortak kota için geçerli dönem anahtarını ve özel kotanın
-// aktif olup olmadığını cihaz yerel tarihine göre döndürür.
+// globalPeriodKey returns the current period key for the shared quota and whether
+// a custom quota window is active based on the device's local date.
 func globalPeriodKey(policy GlobalPolicy, dt deviceTime) (string, bool, error) {
 	switch policy.Period {
 	case "total":
@@ -367,10 +364,9 @@ func globalPeriodKey(policy GlobalPolicy, dt deviceTime) (string, bool, error) {
 	return "", false, fmt.Errorf("unsupported global quota period %q", policy.Period)
 }
 
-// evaluateGlobalPolicy, tüm istemcilerin toplam kullanımını kaydeder ve ortak
-// kota ile ortak hız sınırını değerlendirir. Hotspot arayüzü aktifken
-// `/proc/net/dev` sayacı esas alınır; okunamadığında istemci `.state`
-// dosyalarına düşer.
+// evaluateGlobalPolicy records aggregate client usage and enforces the shared
+// quota and speed limit. Uses `/proc/net/dev` when the hotspot interface is active,
+// falling back to per-client `.state` files if unavailable.
 func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface string, profiles []string, dt deviceTime) {
 	previous, hasPrevious := loadGlobalState(e.base)
 
@@ -402,8 +398,8 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 			totalDown, totalUp = sumProfileStates(profiles)
 		}
 	} else if hotspotInterface == "" && hasPrevious && strings.HasPrefix(previous.Source, "netdev:") {
-		// Hotspot geçici olarak kapandıysa birikmiş toplamı koru ve arayüz
-		// yeniden açıldığında 0'dan itibaren fark alabilmek için tabanı sıfırla.
+		// If hotspot stopped temporarily, preserve accumulated total and reset the
+		// baseline so deltas restart from 0 when the interface comes back up.
 		totalDown = previous.Down
 		totalUp = previous.Up
 		source = previous.Source
@@ -477,8 +473,8 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 			e.alerts.Emit(
 				"global_quota_100",
 				"error",
-				"Ortak Hotspot Kotası Doldu",
-				fmt.Sprintf("Ortak %s kota limiti doldu (%%%d).", policy.Period, pct),
+				"Shared Hotspot Quota Exhausted",
+				fmt.Sprintf("Shared %s quota limit reached (%d%%).", policy.Period, pct),
 				"global",
 				fmt.Sprintf("global_quota_100:%s", key),
 			)
@@ -486,8 +482,8 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 			e.alerts.Emit(
 				"global_quota_80",
 				"warn",
-				"Ortak Hotspot Kotası %80 Eşiğini Aştı",
-				fmt.Sprintf("Ortak %s kotanın %%%d kadarı kullanıldı.", policy.Period, pct),
+				"Shared Hotspot Quota Reached 80%",
+				fmt.Sprintf("%d%% of the shared %s quota has been used.", pct, policy.Period),
 				"global",
 				fmt.Sprintf("global_quota_80:%s", key),
 			)
@@ -512,9 +508,9 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 	next.Exhausted = exhausted
 }
 
-// globalRatePref, ortak toplam hız sınırının tc önceliğidir. Cihaz başına
-// kurallar 1000..60000 aralığında olduğundan pref 500 tüm istemcilerden önce
-// çalışır ve `continue` ile cihaz sayaçlarının işlemeye devam etmesini sağlar.
+// globalRatePref is the tc priority for the shared aggregate speed limit.
+// Per-device rules use 1000..60000, so pref 500 runs before all clients and uses
+// `continue` so per-device counters keep updating.
 const globalRatePref = 500
 
 func (e *Engine) syncGlobalRateLimit(ctx context.Context, iface string, downMbps, upMbps int64) {
@@ -551,8 +547,8 @@ func (e *Engine) syncGlobalRateLimit(ctx context.Context, iface string, downMbps
 		}
 	}
 
-	// Android iproute2-ss171113 bazı çekirdeklerde egress ve ingress kancalarını
-	// birlikte listelediği için güncelleme öncesi her iki yön temizlenir.
+	// Android iproute2-ss171113 lists egress and ingress hooks together on some kernels,
+	// so clear both directions before updating.
 	if filterOwned(showOut) {
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, "egress", "pref", prefStr)
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, "ingress", "pref", prefStr)
@@ -589,13 +585,12 @@ func (e *Engine) syncGlobalRateLimit(ctx context.Context, iface string, downMbps
 	}
 }
 
-// globalBlockChain, ortak kota engelinin zincir adıdır.
+// globalBlockChain is the iptables chain name for the shared quota block.
 const globalBlockChain = "PR_GLOBAL_QUOTA"
 
-// installGlobalBlock, hotspot arayüzünden geçen IPv4 ve IPv6 yönlendirilmiş
-// trafiği (hem yükleme hem indirme yönünde) düşüren ortak kuralı idempotent
-// biçimde kurar. Kurallar zaten yerindeyse zincire dokunmaz; böylece her
-// döngüde paket sızıntısı veya `-N` çakışması oluşmaz.
+// installGlobalBlock idempotently installs the shared rule that drops forwarded
+// IPv4 and IPv6 traffic on the hotspot interface in both directions. Leaves the
+// chain untouched if rules already match to avoid packet leaks or `-N` races.
 func (e *Engine) installGlobalBlock(ctx context.Context, iface string) error {
 	inJump := "-A FORWARD -i " + iface + " -j " + globalBlockChain
 	outJump := "-A FORWARD -o " + iface + " -j " + globalBlockChain
@@ -633,8 +628,8 @@ func (e *Engine) installGlobalBlock(ctx context.Context, iface string) error {
 	return nil
 }
 
-// removeGlobalBlock, ortak kota engelini kaldırır. Zincir yoksa gereksiz
-// alt süreç çağrısı yapmadan çıkar.
+// removeGlobalBlock removes the shared quota block, returning early without
+// unnecessary subprocess calls when the chain does not exist.
 func (e *Engine) removeGlobalBlock(ctx context.Context) {
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		if _, err := e.run(ctx, tool, "-t", "filter", "-S", globalBlockChain); err != nil {

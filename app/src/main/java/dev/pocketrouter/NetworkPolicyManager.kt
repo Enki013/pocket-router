@@ -15,9 +15,9 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
- * Hotspot DNS yönlendirme, istemci bazlı DNS politikası, LAN izolasyonu ve
- * temel güvenlik duvarı ayarlarının uygulama tarafındaki okuyucu/yazıcısı.
- * Kuralları Go daemon'ı (`/data/adb/pocket-router/network.json`) uygular.
+ * App-side reader/writer for hotspot DNS routing, per-client DNS policy,
+ * LAN isolation, and core firewall settings.
+ * Rules are enforced by the Go daemon (`/data/adb/pocket-router/network.json`).
  */
 object NetworkPolicyManager {
     private const val BASE = "/data/adb/pocket-router"
@@ -46,10 +46,17 @@ object NetworkPolicyManager {
     private val groupIdPattern = Regex("^[a-z0-9_-]{1,32}$")
     private val ipv4Pattern = Regex("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$")
 
-    enum class DnsClientMode(val key: String, val label: String) {
-        INHERIT("inherit", "Genel ayarı izle"),
-        CUSTOM("custom", "Özel DNS"),
-        BYPASS("bypass", "Muaf");
+    enum class DnsClientMode(val key: String) {
+        INHERIT("inherit"),
+        CUSTOM("custom"),
+        BYPASS("bypass");
+
+        val label: String
+            get() = when (this) {
+                INHERIT -> loc("Follow global", "Genel ayarı izle")
+                CUSTOM -> loc("Custom DNS", "Özel DNS")
+                BYPASS -> loc("Bypass", "Muaf")
+            }
 
         companion object {
             fun fromKey(key: String?): DnsClientMode = entries.firstOrNull { it.key == key } ?: INHERIT
@@ -68,10 +75,17 @@ object NetworkPolicyManager {
             .apply { if (mode == DnsClientMode.CUSTOM && server.isNotBlank()) put("server", server.trim()) }
     }
 
-    enum class DnsUpstreamMode(val key: String, val label: String) {
-        UDP("udp", "Standart UDP"),
-        DOT("dot", "DoT (TLS 853)"),
-        DOH("doh", "DoH (HTTPS)");
+    enum class DnsUpstreamMode(val key: String) {
+        UDP("udp"),
+        DOT("dot"),
+        DOH("doh");
+
+        val label: String
+            get() = when (this) {
+                UDP -> loc("Standard UDP", "Standart UDP")
+                DOT -> loc("DoT (TLS 853)", "DoT (TLS 853)")
+                DOH -> loc("DoH (HTTPS)", "DoH (HTTPS)")
+            }
 
         companion object {
             fun fromKey(key: String?): DnsUpstreamMode = entries.firstOrNull { it.key == key } ?: UDP
@@ -140,22 +154,38 @@ object NetworkPolicyManager {
             .put("filter", filter.toJson())
     }
 
-    enum class FirewallAction(val key: String, val label: String) {
-        DROP("drop", "Engelle"),
-        ACCEPT("accept", "İzin ver");
+    enum class FirewallAction(val key: String) {
+        DROP("drop"),
+        ACCEPT("accept");
+
+        val label: String
+            get() = when (this) {
+                DROP -> loc("Block", "Engelle")
+                ACCEPT -> loc("Allow", "İzin ver")
+            }
 
         companion object {
             fun fromKey(key: String?): FirewallAction = entries.firstOrNull { it.key == key } ?: DROP
         }
     }
 
-    enum class FirewallProtocol(val key: String, val label: String) {
-        ANY("any", "Herhangi"),
-        TCP("tcp", "TCP"),
-        UDP("udp", "UDP"),
-        BOTH("both", "TCP + UDP"),
-        ICMP("icmp", "ICMP"),
-        ICMPV6("icmpv6", "ICMPv6");
+    enum class FirewallProtocol(val key: String) {
+        ANY("any"),
+        TCP("tcp"),
+        UDP("udp"),
+        BOTH("both"),
+        ICMP("icmp"),
+        ICMPV6("icmpv6");
+
+        val label: String
+            get() = when (this) {
+                ANY -> loc("Any", "Herhangi")
+                TCP -> "TCP"
+                UDP -> "UDP"
+                BOTH -> "TCP + UDP"
+                ICMP -> "ICMP"
+                ICMPV6 -> "ICMPv6"
+            }
 
         companion object {
             fun fromKey(key: String?): FirewallProtocol = entries.firstOrNull { it.key == key } ?: ANY
@@ -248,21 +278,36 @@ object NetworkPolicyManager {
             .put("qosPriority", qosPriority.key)
     }
 
-    enum class QosProfile(val key: String, val label: String) {
-        BALANCED("balanced", "Dengeli"),
-        GAMING("gaming", "Oyun / Düşük Gecikme"),
-        STREAMING("streaming", "Video / Yayın"),
-        WORK("work", "Görüntülü Görüşme & İş");
+    enum class QosProfile(val key: String) {
+        BALANCED("balanced"),
+        GAMING("gaming"),
+        STREAMING("streaming"),
+        WORK("work");
+
+        val label: String
+            get() = when (this) {
+                BALANCED -> loc("Balanced", "Dengeli")
+                GAMING -> loc("Gaming / Low Latency", "Oyun / Düşük Gecikme")
+                STREAMING -> loc("Video / Streaming", "Video / Yayın")
+                WORK -> loc("Video Calls & Work", "Görüntülü Görüşme & İş")
+            }
 
         companion object {
             fun fromKey(key: String?): QosProfile = entries.firstOrNull { it.key == key } ?: BALANCED
         }
     }
 
-    enum class QosPriority(val key: String, val label: String) {
-        HIGH("high", "Yüksek"),
-        NORMAL("normal", "Normal"),
-        LOW("low", "Düşük");
+    enum class QosPriority(val key: String) {
+        HIGH("high"),
+        NORMAL("normal"),
+        LOW("low");
+
+        val label: String
+            get() = when (this) {
+                HIGH -> loc("High", "Yüksek")
+                NORMAL -> loc("Normal", "Normal")
+                LOW -> loc("Low", "Düşük")
+            }
 
         companion object {
             fun fromKey(key: String?): QosPriority = entries.firstOrNull { it.key == key } ?: NORMAL
@@ -279,11 +324,19 @@ object NetworkPolicyManager {
             .put("priority", priority.key)
     }
 
-    enum class ShaperMode(val key: String, val label: String) {
-        AUTO("auto", "Otomatik (HTB/CAKE)"),
-        HTB("htb", "HTB (Bant paylaşımı)"),
-        CAKE("cake", "CAKE"),
-        POLICE("police", "Klasik (Police)");
+    enum class ShaperMode(val key: String) {
+        AUTO("auto"),
+        HTB("htb"),
+        CAKE("cake"),
+        POLICE("police");
+
+        val label: String
+            get() = when (this) {
+                AUTO -> loc("Auto (HTB/CAKE)", "Otomatik (HTB/CAKE)")
+                HTB -> loc("HTB (Bandwidth sharing)", "HTB (Bant paylaşımı)")
+                CAKE -> "CAKE"
+                POLICE -> loc("Classic (Police)", "Klasik (Police)")
+            }
 
         companion object {
             fun fromKey(key: String?): ShaperMode = entries.firstOrNull { it.key == key } ?: AUTO
@@ -323,19 +376,32 @@ object NetworkPolicyManager {
             })
     }
 
-    enum class VpnMode(val key: String, val label: String) {
-        ALL("all", "Tüm hotspot cihazları"),
-        SELECTED("selected", "Yalnızca seçili cihazlar");
+    enum class VpnMode(val key: String) {
+        ALL("all"),
+        SELECTED("selected");
+
+        val label: String
+            get() = when (this) {
+                ALL -> loc("All hotspot devices", "Tüm hotspot cihazları")
+                SELECTED -> loc("Selected devices only", "Yalnızca seçili cihazlar")
+            }
 
         companion object {
             fun fromKey(key: String?): VpnMode = entries.firstOrNull { it.key == key } ?: ALL
         }
     }
 
-    enum class VpnClientAction(val key: String, val label: String) {
-        INHERIT("inherit", "Genel ayarı izle"),
-        VPN("vpn", "VPN'den geçir"),
-        BYPASS("bypass", "VPN'den muaf");
+    enum class VpnClientAction(val key: String) {
+        INHERIT("inherit"),
+        VPN("vpn"),
+        BYPASS("bypass");
+
+        val label: String
+            get() = when (this) {
+                INHERIT -> loc("Follow global", "Genel ayarı izle")
+                VPN -> loc("Route via VPN", "VPN'den geçir")
+                BYPASS -> loc("Bypass VPN", "VPN'den muaf")
+            }
 
         companion object {
             fun fromKey(key: String?): VpnClientAction = entries.firstOrNull { it.key == key } ?: INHERIT
@@ -378,12 +444,21 @@ object NetworkPolicyManager {
             })
     }
 
-    enum class WanMode(val key: String, val label: String) {
-        AUTO("auto", "Otomatik (Android)"),
-        CELLULAR("cellular", "Mobil veri"),
-        WIFI("wifi", "Wi-Fi"),
-        USB("usb", "USB / Ethernet"),
-        CUSTOM("custom", "Özel arayüz");
+    enum class WanMode(val key: String) {
+        AUTO("auto"),
+        CELLULAR("cellular"),
+        WIFI("wifi"),
+        USB("usb"),
+        CUSTOM("custom");
+
+        val label: String
+            get() = when (this) {
+                AUTO -> loc("Auto (Android)", "Otomatik (Android)")
+                CELLULAR -> loc("Cellular data", "Mobil veri")
+                WIFI -> "Wi-Fi"
+                USB -> "USB / Ethernet"
+                CUSTOM -> loc("Custom interface", "Özel arayüz")
+            }
 
         companion object {
             fun fromKey(key: String?): WanMode = entries.firstOrNull { it.key == key } ?: AUTO
@@ -398,10 +473,10 @@ object NetworkPolicyManager {
         val hasDefaultRoute: Boolean = false,
     ) {
         fun kindLabel(): String = when (kind) {
-            "cellular" -> "Mobil"
+            "cellular" -> loc("Cellular", "Mobil")
             "wifi" -> "Wi-Fi"
             "usb" -> "USB / Ethernet"
-            else -> "Diğer"
+            else -> loc("Other", "Diğer")
         }
 
         fun toJson(): JSONObject = JSONObject()
@@ -457,10 +532,17 @@ object NetworkPolicyManager {
             .put("notifyWanFailover", notifyWanFailover)
     }
 
-    enum class PortForwardProtocol(val key: String, val label: String) {
-        TCP("tcp", "TCP"),
-        UDP("udp", "UDP"),
-        BOTH("both", "TCP + UDP");
+    enum class PortForwardProtocol(val key: String) {
+        TCP("tcp"),
+        UDP("udp"),
+        BOTH("both");
+
+        val label: String
+            get() = when (this) {
+                TCP -> "TCP"
+                UDP -> "UDP"
+                BOTH -> "TCP + UDP"
+            }
 
         companion object {
             fun fromKey(key: String?): PortForwardProtocol = entries.firstOrNull { it.key == key } ?: TCP
@@ -505,9 +587,15 @@ object NetworkPolicyManager {
             .put("interface", interfaceName.trim())
     }
 
-    enum class DhcpMode(val key: String, val label: String) {
-        RESERVATIONS("reservations", "Yalnızca rezervasyonlar"),
-        FULL("full", "Tam havuz & özel alt ağ");
+    enum class DhcpMode(val key: String) {
+        RESERVATIONS("reservations"),
+        FULL("full");
+
+        val label: String
+            get() = when (this) {
+                RESERVATIONS -> loc("Reservations only", "Yalnızca rezervasyonlar")
+                FULL -> loc("Full pool & custom subnet", "Tam havuz & özel alt ağ")
+            }
 
         companion object {
             fun fromKey(key: String?): DhcpMode = entries.firstOrNull { it.key == key } ?: RESERVATIONS
@@ -566,9 +654,15 @@ object NetworkPolicyManager {
             .put("hostname", hostname)
     }
 
-    enum class WgRole(val key: String, val label: String) {
-        CLIENT("client", "İstemci (.conf)"),
-        SERVER("server", "Sunucu (Uzaktan Erişim)");
+    enum class WgRole(val key: String) {
+        CLIENT("client"),
+        SERVER("server");
+
+        val label: String
+            get() = when (this) {
+                CLIENT -> loc("Client (.conf)", "İstemci (.conf)")
+                SERVER -> loc("Server (Remote Access)", "Sunucu (Uzaktan Erişim)")
+            }
 
         companion object {
             fun fromKey(key: String?): WgRole = entries.firstOrNull { it.key == key?.lowercase()?.trim() } ?: CLIENT
@@ -678,10 +772,17 @@ object NetworkPolicyManager {
         val port: Int,
     )
 
-    enum class PortalMode(val key: String, val label: String) {
-        CLICKTHROUGH("clickthrough", "Tek tık onay"),
-        VOUCHER("voucher", "Erişim kodu (Voucher)"),
-        BOTH("both", "Onay veya kod");
+    enum class PortalMode(val key: String) {
+        CLICKTHROUGH("clickthrough"),
+        VOUCHER("voucher"),
+        BOTH("both");
+
+        val label: String
+            get() = when (this) {
+                CLICKTHROUGH -> loc("One-tap accept", "Tek tık onay")
+                VOUCHER -> loc("Access code (Voucher)", "Erişim kodu (Voucher)")
+                BOTH -> loc("Accept or code", "Onay veya kod")
+            }
 
         companion object {
             fun fromKey(key: String?): PortalMode = entries.firstOrNull { it.key == key?.lowercase()?.trim() } ?: CLICKTHROUGH
@@ -708,8 +809,8 @@ object NetworkPolicyManager {
     data class PortalPolicy(
         val enabled: Boolean = false,
         val mode: PortalMode = PortalMode.CLICKTHROUGH,
-        val title: String = "Misafir Wi-Fi Erişimi",
-        val message: String = "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.",
+        val title: String = loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi"),
+        val message: String = loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin."),
         val sessionMinutes: Int = 60,
         val bypassMacs: List<String> = emptyList(),
         val vouchers: List<PortalVoucher> = emptyList(),
@@ -720,8 +821,8 @@ object NetworkPolicyManager {
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
             .put("mode", mode.key)
-            .put("title", title.trim().ifBlank { "Misafir Wi-Fi Erişimi" }.take(80))
-            .put("message", message.trim().ifBlank { "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin." }.take(240))
+            .put("title", title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi") }.take(80))
+            .put("message", message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.") }.take(240))
             .put("sessionMinutes", sessionMinutes.coerceIn(5, 43200))
             .put("bypassMacs", JSONArray().apply { bypassMacs.map { it.lowercase().trim() }.distinct().sorted().take(MAX_PORTAL_BYPASS).forEach { put(it) } })
             .put("vouchers", JSONArray().apply { vouchers.take(MAX_PORTAL_VOUCHERS).forEach { put(it.toJson()) } })
@@ -1021,9 +1122,9 @@ object NetworkPolicyManager {
                     "privatekey" -> privateKey = value
                     "address" -> value.split(',').map(String::trim).filter(String::isNotEmpty).forEach { addresses += it }
                     "listenport" -> listenPort = value.toIntOrNull()
-                        ?: return Result.failure(IllegalArgumentException("Geçersiz ListenPort: $value"))
+                        ?: return Result.failure(IllegalArgumentException(loc("Invalid ListenPort: $value", "Geçersiz ListenPort: $value")))
                     "mtu" -> mtu = value.toIntOrNull()
-                        ?: return Result.failure(IllegalArgumentException("Geçersiz MTU: $value"))
+                        ?: return Result.failure(IllegalArgumentException(loc("Invalid MTU: $value", "Geçersiz MTU: $value")))
                     "dns" -> dns = value
                 }
                 "peer" -> when (key) {
@@ -1038,28 +1139,28 @@ object NetworkPolicyManager {
         if (section == "peer") flushPeer()
 
         if (!isValidWgKey32(privateKey)) {
-            return Result.failure(IllegalArgumentException("Geçerli bir [Interface] PrivateKey (32-bayt base64) bulunamadı."))
+            return Result.failure(IllegalArgumentException(loc("No valid [Interface] PrivateKey (32-byte base64) found.", "Geçerli bir [Interface] PrivateKey (32-bayt base64) bulunamadı.")))
         }
         if (addresses.isEmpty() || addresses.any { !isValidIpCidr(it) }) {
-            return Result.failure(IllegalArgumentException("Geçerli bir [Interface] Address CIDR değeri gerekli."))
+            return Result.failure(IllegalArgumentException(loc("A valid [Interface] Address CIDR is required.", "Geçerli bir [Interface] Address CIDR değeri gerekli.")))
         }
         if (peers.isEmpty()) {
-            return Result.failure(IllegalArgumentException("En az bir [Peer] bloğu gerekli."))
+            return Result.failure(IllegalArgumentException(loc("At least one [Peer] block is required.", "En az bir [Peer] bloğu gerekli.")))
         }
         if (peers.any { !isValidWgKey32(it.publicKey) }) {
-            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz PublicKey."))
+            return Result.failure(IllegalArgumentException(loc("Invalid PublicKey for a [Peer].", "Bir [Peer] için geçersiz PublicKey.")))
         }
         if (peers.any { it.presharedKey.isNotEmpty() && !isValidWgKey32(it.presharedKey) }) {
-            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz PresharedKey."))
+            return Result.failure(IllegalArgumentException(loc("Invalid PresharedKey for a [Peer].", "Bir [Peer] için geçersiz PresharedKey.")))
         }
         if (peers.any { it.endpoint.isNotEmpty() && !isValidWgEndpoint(it.endpoint) }) {
-            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz Endpoint."))
+            return Result.failure(IllegalArgumentException(loc("Invalid Endpoint for a [Peer].", "Bir [Peer] için geçersiz Endpoint.")))
         }
         if (peers.any { p -> p.allowedIps.any { !isValidWgAllowedIpCidr(it) } }) {
-            return Result.failure(IllegalArgumentException("Bir [Peer] için geçersiz AllowedIPs CIDR."))
+            return Result.failure(IllegalArgumentException(loc("Invalid AllowedIPs CIDR for a [Peer].", "Bir [Peer] için geçersiz AllowedIPs CIDR.")))
         }
         if (mtu != 0 && mtu !in 1280..1500) {
-            return Result.failure(IllegalArgumentException("MTU 1280–1500 aralığında olmalı."))
+            return Result.failure(IllegalArgumentException(loc("MTU must be between 1280 and 1500.", "MTU 1280–1500 aralığında olmalı.")))
         }
         return Result.success(
             WireGuardPolicy(
@@ -1105,8 +1206,8 @@ object NetworkPolicyManager {
     )
 
     fun sanitizeOpenVpnText(raw: String): Result<ParsedOpenVpn> {
-        if (raw.isBlank()) return Result.failure(IllegalArgumentException(".ovpn içeriği boş."))
-        if (raw.length > 65536) return Result.failure(IllegalArgumentException(".ovpn dosyası çok büyük (en fazla 64 KB)."))
+        if (raw.isBlank()) return Result.failure(IllegalArgumentException(loc(".ovpn content is empty.", ".ovpn içeriği boş.")))
+        if (raw.length > 65536) return Result.failure(IllegalArgumentException(loc(".ovpn file is too large (max 64 KB).", ".ovpn dosyası çok büyük (en fazla 64 KB).")))
         var remote = ""
         var proto = "udp"
         var port = 1194
@@ -1190,8 +1291,8 @@ object NetworkPolicyManager {
         return PortalPolicy(
             enabled = json.optBoolean("enabled", false),
             mode = PortalMode.fromKey(json.optString("mode", "clickthrough")),
-            title = json.optString("title", "Misafir Wi-Fi Erişimi").trim().ifBlank { "Misafir Wi-Fi Erişimi" }.take(80),
-            message = json.optString("message", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.").trim().ifBlank { "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin." }.take(240),
+            title = json.optString("title", loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi")).trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi") }.take(80),
+            message = json.optString("message", loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.")).trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.") }.take(240),
             sessionMinutes = sessMin,
             bypassMacs = bypass.sorted(),
             vouchers = vouchers,
@@ -1800,13 +1901,13 @@ object NetworkPolicyManager {
         openvpn: OpenVpnPolicy? = null,
         portal: PortalPolicy? = null,
     ): RateLimitResult = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
+        if (!moduleReady()) return@withContext RateLimitResult(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
         val cleanedServer = dns.server.trim()
         if (dns.enabled && !isValidDnsIpv4(cleanedServer)) {
-            return@withContext RateLimitResult(false, "Etkin DNS politikası için geçerli bir IPv4 adresi gir.")
+            return@withContext RateLimitResult(false, loc("Enter a valid IPv4 address for the active DNS policy.", "Etkin DNS politikası için geçerli bir IPv4 adresi gir."))
         }
         if (cleanedServer.isNotEmpty() && !isValidDnsIpv4(cleanedServer)) {
-            return@withContext RateLimitResult(false, "Geçersiz DNS IPv4 adresi.")
+            return@withContext RateLimitResult(false, loc("Invalid DNS IPv4 address.", "Geçersiz DNS IPv4 adresi."))
         }
         val cleanedClients = dns.clients.mapNotNull { entry ->
             val mac = entry.mac.lowercase()
@@ -1814,7 +1915,7 @@ object NetworkPolicyManager {
             if (entry.mode == DnsClientMode.CUSTOM) {
                 val ip = entry.server.trim()
                 if (!isValidDnsIpv4(ip)) {
-                    return@withContext RateLimitResult(false, "$mac için geçerli bir özel DNS IPv4 adresi gir.")
+                    return@withContext RateLimitResult(false, loc("Enter a valid custom DNS IPv4 address for $mac.", "$mac için geçerli bir özel DNS IPv4 adresi gir."))
                 }
                 DnsClientOverride(mac, DnsClientMode.CUSTOM, ip)
             } else {
@@ -1828,7 +1929,7 @@ object NetworkPolicyManager {
         }.distinctBy { it.mac }.sortedBy { it.mac }
         val cleanedVpnIface = vpn.interfaceName.trim()
         if (cleanedVpnIface.isNotEmpty() && !cleanedVpnIface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
-            return@withContext RateLimitResult(false, "Geçersiz VPN arayüz adı.")
+            return@withContext RateLimitResult(false, loc("Invalid VPN interface name.", "Geçersiz VPN arayüz adı."))
         }
         val cleanedVpnClients = vpn.clients.mapNotNull { entry ->
             val mac = entry.mac.lowercase()
@@ -1836,61 +1937,61 @@ object NetworkPolicyManager {
             VpnClientOverride(mac, entry.action)
         }.distinctBy { it.mac }.sortedBy { it.mac }
         if (firewall.webPanelPort !in 1024..65535) {
-            return@withContext RateLimitResult(false, "Web paneli portu 1024–65535 arasında olmalı.")
+            return@withContext RateLimitResult(false, loc("Web panel port must be between 1024 and 65535.", "Web paneli portu 1024–65535 arasında olmalı."))
         }
         if (firewall.blockedPorts.any { it !in 1..65535 } || firewall.blockedPorts.distinct().size > MAX_BLOCKED_PORTS) {
-            return@withContext RateLimitResult(false, "En fazla $MAX_BLOCKED_PORTS adet geçerli port (1–65535) engellenebilir.")
+            return@withContext RateLimitResult(false, loc("Up to $MAX_BLOCKED_PORTS valid ports (1–65535) can be blocked.", "En fazla $MAX_BLOCKED_PORTS adet geçerli port (1–65535) engellenebilir."))
         }
         val cleanedWanIface = wan.interfaceName.trim()
         if (cleanedWanIface.isNotEmpty() && !cleanedWanIface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
-            return@withContext RateLimitResult(false, "Geçersiz WAN arayüz adı.")
+            return@withContext RateLimitResult(false, loc("Invalid WAN interface name.", "Geçersiz WAN arayüz adı."))
         }
         if (wan.mode == WanMode.CUSTOM && cleanedWanIface.isEmpty()) {
-            return@withContext RateLimitResult(false, "Özel WAN modu için bir arayüz seç.")
+            return@withContext RateLimitResult(false, loc("Select an interface for custom WAN mode.", "Özel WAN modu için bir arayüz seç."))
         }
         val cleanedPf = portForwards.take(32).map { rule ->
             if (rule.externalPort !in 1..65535 || rule.targetPort !in 1..65535) {
-                return@withContext RateLimitResult(false, "Port yönlendirme portları 1–65535 arasında olmalı.")
+                return@withContext RateLimitResult(false, loc("Port forwarding ports must be between 1 and 65535.", "Port yönlendirme portları 1–65535 arasında olmalı."))
             }
             val ip = rule.targetIp.trim()
             val mac = rule.targetMac.lowercase().trim()
             if (ip.isNotEmpty() && !isValidTargetIp(ip)) {
-                return@withContext RateLimitResult(false, "Port yönlendirme hedef IP geçersiz: $ip")
+                return@withContext RateLimitResult(false, loc("Invalid port forward target IP: $ip", "Port yönlendirme hedef IP geçersiz: $ip"))
             }
             if (mac.isNotEmpty() && !macPattern.matches(mac)) {
-                return@withContext RateLimitResult(false, "Port yönlendirme hedef MAC geçersiz: $mac")
+                return@withContext RateLimitResult(false, loc("Invalid port forward target MAC: $mac", "Port yönlendirme hedef MAC geçersiz: $mac"))
             }
             if (ip.isEmpty() && mac.isEmpty()) {
-                return@withContext RateLimitResult(false, "Port yönlendirme için hedef IP veya MAC gerekli.")
+                return@withContext RateLimitResult(false, loc("A target IP or MAC is required for port forwarding.", "Port yönlendirme için hedef IP veya MAC gerekli."))
             }
             val src = rule.sourceInterface.trim()
             if (src.isNotEmpty() && !src.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
-                return@withContext RateLimitResult(false, "Geçersiz kaynak arayüz: $src")
+                return@withContext RateLimitResult(false, loc("Invalid source interface: $src", "Geçersiz kaynak arayüz: $src"))
             }
             rule.copy(name = rule.name.trim().take(40), targetIp = ip, targetMac = mac, sourceInterface = src)
         }
         val cleanedSr = staticRoutes.take(32).map { route ->
             val dest = route.destination.trim()
             if (!isValidIpCidr(dest)) {
-                return@withContext RateLimitResult(false, "Geçersiz statik rota CIDR: $dest")
+                return@withContext RateLimitResult(false, loc("Invalid static route CIDR: $dest", "Geçersiz statik rota CIDR: $dest"))
             }
             val destIsV6 = dest.contains(':')
             val gw = route.gateway.trim()
             if (gw.isNotEmpty() && !(if (destIsV6) isValidIpv6(gw) else isValidDnsIpv4(gw))) {
-                return@withContext RateLimitResult(false, "Geçersiz veya uyumsuz ağ geçidi: $gw")
+                return@withContext RateLimitResult(false, loc("Invalid or mismatched gateway: $gw", "Geçersiz veya uyumsuz ağ geçidi: $gw"))
             }
             val iface = route.interfaceName.trim()
             if (iface.isNotEmpty() && !iface.matches(Regex("[a-zA-Z0-9_.-]{1,15}"))) {
-                return@withContext RateLimitResult(false, "Geçersiz rota arayüzü: $iface")
+                return@withContext RateLimitResult(false, loc("Invalid route interface: $iface", "Geçersiz rota arayüzü: $iface"))
             }
             if (gw.isEmpty() && iface.isEmpty()) {
-                return@withContext RateLimitResult(false, "$dest rotası için ağ geçidi veya arayüz gerekli.")
+                return@withContext RateLimitResult(false, loc("A gateway or interface is required for route $dest.", "$dest rotası için ağ geçidi veya arayüz gerekli."))
             }
             route.copy(name = route.name.trim().take(40), destination = dest, gateway = gw, interfaceName = iface)
         }
         val cleanedWebhook = alerts.webhookUrl.trim()
         if (cleanedWebhook.isNotEmpty() && !cleanedWebhook.startsWith("https://") && !cleanedWebhook.startsWith("http://")) {
-            return@withContext RateLimitResult(false, "Webhook URL http:// veya https:// ile başlamalı.")
+            return@withContext RateLimitResult(false, loc("Webhook URL must start with http:// or https://.", "Webhook URL http:// veya https:// ile başlamalı."))
         }
         val cleanedAllowlistClients = firewall.allowlistClients.mapNotNull { raw ->
             raw.lowercase().trim().takeIf { macPattern.matches(it) }
@@ -1898,23 +1999,23 @@ object NetworkPolicyManager {
         val cleanedFwRules = firewall.rules.take(MAX_FIREWALL_RULES).map { rule ->
             val mac = rule.mac.lowercase().trim()
             if (mac.isNotEmpty() && !macPattern.matches(mac)) {
-                return@withContext RateLimitResult(false, "Güvenlik duvarı kuralı MAC geçersiz: $mac")
+                return@withContext RateLimitResult(false, loc("Invalid firewall rule MAC: $mac", "Güvenlik duvarı kuralı MAC geçersiz: $mac"))
             }
             val dest = rule.dest.trim()
             if (dest.isNotEmpty() && !isValidFirewallDest(dest)) {
-                return@withContext RateLimitResult(false, "Geçersiz hedef IP/CIDR: $dest")
+                return@withContext RateLimitResult(false, loc("Invalid destination IP/CIDR: $dest", "Geçersiz hedef IP/CIDR: $dest"))
             }
             val port = rule.port.trim()
             if (port.isNotEmpty()) {
                 if (rule.protocol != FirewallProtocol.TCP && rule.protocol != FirewallProtocol.UDP && rule.protocol != FirewallProtocol.BOTH) {
-                    return@withContext RateLimitResult(false, "Port belirtmek için protokol TCP, UDP veya TCP+UDP olmalı.")
+                    return@withContext RateLimitResult(false, loc("Protocol must be TCP, UDP, or TCP+UDP when specifying a port.", "Port belirtmek için protokol TCP, UDP veya TCP+UDP olmalı."))
                 }
                 if (!isValidFirewallPortSpec(port)) {
-                    return@withContext RateLimitResult(false, "Geçersiz port veya aralık: $port")
+                    return@withContext RateLimitResult(false, loc("Invalid port or range: $port", "Geçersiz port veya aralık: $port"))
                 }
             }
             if (mac.isEmpty() && dest.isEmpty() && port.isEmpty() && rule.protocol == FirewallProtocol.ANY) {
-                return@withContext RateLimitResult(false, "Güvenlik duvarı kuralı en az bir seçici (cihaz, hedef, port veya protokol) içermeli.")
+                return@withContext RateLimitResult(false, loc("Firewall rule must include at least one selector (device, destination, port, or protocol).", "Güvenlik duvarı kuralı en az bir seçici (cihaz, hedef, port veya protokol) içermeli."))
             }
             rule.copy(name = rule.name.trim().take(40), mac = mac, dest = dest, port = port)
         }
@@ -1923,12 +2024,12 @@ object NetworkPolicyManager {
         val cleanedGroups = groups.take(MAX_DEVICE_GROUPS).mapNotNull { group ->
             val id = group.id.lowercase().trim()
             if (!isValidGroupId(id)) {
-                return@withContext RateLimitResult(false, "Geçersiz grup kimliği: $id")
+                return@withContext RateLimitResult(false, loc("Invalid group ID: $id", "Geçersiz grup kimliği: $id"))
             }
             if (!seenGroupIds.add(id)) return@mapNotNull null
             val dnsServer = group.dnsServer.trim()
             if (group.dnsMode == DnsClientMode.CUSTOM && !isValidDnsIpv4(dnsServer)) {
-                return@withContext RateLimitResult(false, "${group.name} grubu için geçerli bir DNS IPv4 gir.")
+                return@withContext RateLimitResult(false, loc("Enter a valid DNS IPv4 for group ${group.name}.", "${group.name} grubu için geçerli bir DNS IPv4 gir."))
             }
             val members = group.members.mapNotNull { raw ->
                 val m = raw.lowercase().trim()
@@ -1945,29 +2046,29 @@ object NetworkPolicyManager {
         }
         val cleanedDhcpSubnet = dhcp.customSubnet.trim()
         if (cleanedDhcpSubnet.isNotEmpty() && !isValidHostIpv4Cidr(cleanedDhcpSubnet)) {
-            return@withContext RateLimitResult(false, "Özel alt ağ geçerli bir IPv4 CIDR (/16–/30) olmalı (ör. 192.168.50.1/24).")
+            return@withContext RateLimitResult(false, loc("Custom subnet must be a valid IPv4 CIDR (/16–/30), e.g. 192.168.50.1/24.", "Özel alt ağ geçerli bir IPv4 CIDR (/16–/30) olmalı (ör. 192.168.50.1/24)."))
         }
         val cleanedPoolStart = dhcp.poolStart.trim()
         val cleanedPoolEnd = dhcp.poolEnd.trim()
         if (cleanedPoolStart.isNotEmpty() && !isValidDnsIpv4(cleanedPoolStart)) {
-            return@withContext RateLimitResult(false, "Geçersiz DHCP havuz başlangıcı: $cleanedPoolStart")
+            return@withContext RateLimitResult(false, loc("Invalid DHCP pool start: $cleanedPoolStart", "Geçersiz DHCP havuz başlangıcı: $cleanedPoolStart"))
         }
         if (cleanedPoolEnd.isNotEmpty() && !isValidDnsIpv4(cleanedPoolEnd)) {
-            return@withContext RateLimitResult(false, "Geçersiz DHCP havuz bitişi: $cleanedPoolEnd")
+            return@withContext RateLimitResult(false, loc("Invalid DHCP pool end: $cleanedPoolEnd", "Geçersiz DHCP havuz bitişi: $cleanedPoolEnd"))
         }
         val cleanedDhcpDns = dhcp.dnsServer.trim()
         if (cleanedDhcpDns.isNotEmpty() && !isValidDnsIpv4(cleanedDhcpDns)) {
-            return@withContext RateLimitResult(false, "Geçersiz DHCP DNS sunucusu: $cleanedDhcpDns")
+            return@withContext RateLimitResult(false, loc("Invalid DHCP DNS server: $cleanedDhcpDns", "Geçersiz DHCP DNS sunucusu: $cleanedDhcpDns"))
         }
         val seenResMacs = mutableSetOf<String>()
         val seenResIps = mutableSetOf<String>()
         val cleanedReservations = dhcp.reservations.take(MAX_DHCP_RESERVATIONS).mapNotNull { r ->
             val m = r.mac.lowercase().trim()
             val ip = r.ipv4.trim()
-            if (!macPattern.matches(m)) return@withContext RateLimitResult(false, "Geçersiz DHCP rezervasyon MAC: $m")
-            if (!isValidDnsIpv4(ip)) return@withContext RateLimitResult(false, "Geçersiz DHCP rezervasyon IPv4: $ip")
+            if (!macPattern.matches(m)) return@withContext RateLimitResult(false, loc("Invalid DHCP reservation MAC: $m", "Geçersiz DHCP rezervasyon MAC: $m"))
+            if (!isValidDnsIpv4(ip)) return@withContext RateLimitResult(false, loc("Invalid DHCP reservation IPv4: $ip", "Geçersiz DHCP rezervasyon IPv4: $ip"))
             if (!seenResMacs.add(m)) return@mapNotNull null
-            if (!seenResIps.add(ip)) return@withContext RateLimitResult(false, "Aynı IPv4 birden fazla cihaza rezerve edilemez: $ip")
+            if (!seenResIps.add(ip)) return@withContext RateLimitResult(false, loc("The same IPv4 cannot be reserved for multiple devices: $ip", "Aynı IPv4 birden fazla cihaza rezerve edilemez: $ip"))
             r.copy(mac = m, ipv4 = ip, hostname = r.hostname.trim().take(32))
         }.sortedBy { it.mac }
         val existingForWg = if (wireguard == null || openvpn == null || portal == null) read() ?: NetworkState() else null
@@ -1975,11 +2076,11 @@ object NetworkPolicyManager {
         val effOvpn = openvpn ?: existingForWg?.openvpn ?: OpenVpnPolicy()
         val effPortal = portal ?: existingForWg?.portal ?: PortalPolicy()
         if (effWg.enabled && !isValidWgKey32(effWg.privateKey)) {
-            return@withContext RateLimitResult(false, "Etkin WireGuard için geçerli bir özel anahtar gerekli.")
+            return@withContext RateLimitResult(false, loc("A valid private key is required for enabled WireGuard.", "Etkin WireGuard için geçerli bir özel anahtar gerekli."))
         }
         val wgAddrs = effWg.address.split(',').map(String::trim).filter(String::isNotEmpty)
         if (effWg.enabled && (wgAddrs.isEmpty() || wgAddrs.any { !isValidIpCidr(it) })) {
-            return@withContext RateLimitResult(false, "Etkin WireGuard için geçerli tünel IP/CIDR adresi gerekli.")
+            return@withContext RateLimitResult(false, loc("A valid tunnel IP/CIDR address is required for enabled WireGuard.", "Etkin WireGuard için geçerli tünel IP/CIDR adresi gerekli."))
         }
         val payload = NetworkState(
             dns = dns.copy(server = cleanedServer, clients = cleanedClients),
@@ -2025,17 +2126,17 @@ object NetworkPolicyManager {
             """.trimIndent(),
         )
         if (output?.contains("__NET_SAVED__") == true) {
-            RateLimitResult(true, "Ağ politikası kaydedildi.")
+            RateLimitResult(true, loc("Network policy saved.", "Ağ politikası kaydedildi."))
         } else {
-            RateLimitResult(false, "Ağ politikası kaydedilemedi.")
+            RateLimitResult(false, loc("Could not save network policy.", "Ağ politikası kaydedilemedi."))
         }
     }
 
     suspend fun setClientDns(override: DnsClientOverride): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = override.mac.lowercase()
-        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         if (override.mode == DnsClientMode.CUSTOM && !isValidDnsIpv4(override.server)) {
-            return@withContext RateLimitResult(false, "Özel DNS için geçerli bir IPv4 adresi gir.")
+            return@withContext RateLimitResult(false, loc("Enter a valid IPv4 address for custom DNS.", "Özel DNS için geçerli bir IPv4 adresi gir."))
         }
         val current = read() ?: NetworkState()
         val remaining = current.dns.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
@@ -2045,12 +2146,12 @@ object NetworkPolicyManager {
             remaining + override.copy(mac = mac, server = override.server.trim())
         }
         val result = save(current.dns.copy(clients = updated), current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
-        if (result.success) RateLimitResult(true, "Cihaz DNS politikası güncellendi.") else result
+        if (result.success) RateLimitResult(true, loc("Device DNS policy updated.", "Cihaz DNS politikası güncellendi.")) else result
     }
 
     suspend fun setClientQos(macAddress: String, priority: QosPriority): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase()
-        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val current = read() ?: NetworkState()
         val remaining = current.qos.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
         val updated = if (priority == QosPriority.NORMAL) {
@@ -2059,12 +2160,12 @@ object NetworkPolicyManager {
             remaining + QosClientOverride(mac, priority)
         }
         val result = save(current.dns, current.firewall, current.qos.copy(clients = updated), current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
-        if (result.success) RateLimitResult(true, "Cihaz QoS önceliği güncellendi.") else result
+        if (result.success) RateLimitResult(true, loc("Device QoS priority updated.", "Cihaz QoS önceliği güncellendi.")) else result
     }
 
     suspend fun setClientVpn(macAddress: String, action: VpnClientAction): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase()
-        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val current = read() ?: NetworkState()
         val remaining = current.vpn.clients.filterNot { it.mac.equals(mac, ignoreCase = true) }
         val updated = if (action == VpnClientAction.INHERIT) {
@@ -2073,43 +2174,43 @@ object NetworkPolicyManager {
             remaining + VpnClientOverride(mac, action)
         }
         val result = save(current.dns, current.firewall, current.qos, current.vpn.copy(clients = updated), current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
-        if (result.success) RateLimitResult(true, "Cihaz VPN politikası güncellendi.") else result
+        if (result.success) RateLimitResult(true, loc("Device VPN policy updated.", "Cihaz VPN politikası güncellendi.")) else result
     }
 
     suspend fun savePortForwards(rules: List<PortForwardRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, rules, current.staticRoutes, current.alerts, current.groups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Port yönlendirme kuralları kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("Port forwarding rules saved.", "Port yönlendirme kuralları kaydedildi.")) else res
     }
 
     suspend fun saveStaticRoutes(rules: List<StaticRouteRule>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, rules, current.alerts, current.groups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Statik rotalar kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("Static routes saved.", "Statik rotalar kaydedildi.")) else res
     }
 
     suspend fun saveAlerts(alerts: AlertPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, alerts, current.groups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Bildirim ayarları kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("Alert settings saved.", "Bildirim ayarları kaydedildi.")) else res
     }
 
     suspend fun saveFirewall(firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Güvenlik duvarı kuralları kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("Firewall rules saved.", "Güvenlik duvarı kuralları kaydedildi.")) else res
     }
 
     suspend fun saveGroups(groups: List<DeviceGroup>): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, groups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Cihaz grupları kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("Device groups saved.", "Cihaz grupları kaydedildi.")) else res
     }
 
     suspend fun saveDhcp(dhcp: DhcpPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, dhcp, current.wireguard, current.openvpn)
-        if (res.success) RateLimitResult(true, "DHCP ayarları kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("DHCP settings saved.", "DHCP ayarları kaydedildi.")) else res
     }
 
     suspend fun saveWireGuard(policy: WireGuardPolicy, keepExistingKeyIfBlank: Boolean = true): RateLimitResult = withContext(Dispatchers.IO) {
@@ -2117,14 +2218,14 @@ object NetworkPolicyManager {
         val effKey = if (policy.privateKey.isBlank() && keepExistingKeyIfBlank) current.wireguard.privateKey else policy.privateKey.trim()
         val updated = policy.copy(privateKey = effKey)
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, updated, current.openvpn)
-        if (res.success) RateLimitResult(true, if (updated.enabled) "WireGuard yapılandırması kaydedildi." else "WireGuard kapatıldı.") else res
+        if (res.success) RateLimitResult(true, if (updated.enabled) loc("WireGuard configuration saved.", "WireGuard yapılandırması kaydedildi.") else loc("WireGuard disabled.", "WireGuard kapatıldı.")) else res
     }
 
     suspend fun saveOpenVpn(policy: OpenVpnPolicy, rawContent: String? = null): RateLimitResult = withContext(Dispatchers.IO) {
         var updated = policy
         if (!rawContent.isNullOrBlank()) {
             val parsed = sanitizeOpenVpnText(rawContent).getOrElse {
-                return@withContext RateLimitResult(false, it.message ?: "Geçersiz .ovpn dosyası.")
+                return@withContext RateLimitResult(false, it.message ?: loc("Invalid .ovpn file.", "Geçersiz .ovpn dosyası."))
             }
             val written = runRootOutput(
                 """
@@ -2136,7 +2237,7 @@ object NetworkPolicyManager {
                 """.trimIndent(),
             )
             if (written?.contains("__OVPN_SAVED__") != true) {
-                return@withContext RateLimitResult(false, ".ovpn profili yazılamadı.")
+                return@withContext RateLimitResult(false, loc("Could not write .ovpn profile.", ".ovpn profili yazılamadı."))
             }
             updated = updated.copy(
                 remote = parsed.remote.ifBlank { updated.remote },
@@ -2146,7 +2247,7 @@ object NetworkPolicyManager {
         }
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, updated)
-        if (res.success) RateLimitResult(true, "OpenVPN profili kaydedildi.") else res
+        if (res.success) RateLimitResult(true, loc("OpenVPN profile saved.", "OpenVPN profili kaydedildi.")) else res
     }
 
     suspend fun savePortal(portal: PortalPolicy): RateLimitResult = withContext(Dispatchers.IO) {
@@ -2156,13 +2257,13 @@ object NetworkPolicyManager {
             current.portForwards, current.staticRoutes, current.alerts, current.groups,
             current.dhcp, current.wireguard, current.openvpn, portal,
         )
-        if (res.success) RateLimitResult(true, if (portal.enabled) "Captive portal ayarları kaydedildi." else "Captive portal kapatıldı.") else res
+        if (res.success) RateLimitResult(true, if (portal.enabled) loc("Captive portal settings saved.", "Captive portal ayarları kaydedildi.") else loc("Captive portal disabled.", "Captive portal kapatıldı.")) else res
     }
 
     suspend fun grantPortalSession(mac: String, durationMinutes: Int): RateLimitResult = withContext(Dispatchers.IO) {
-        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, "API anahtarı okunamadı.")
+        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, loc("Could not read API token.", "API anahtarı okunamadı."))
         val norm = mac.lowercase().trim()
-        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val body = JSONObject().put("mac", norm).put("durationMinutes", durationMinutes.coerceIn(1, 43200)).toString()
         runCatching {
             val conn = (URL("$POCKETD_BASE_URL/api/portal/session/grant").openConnection() as HttpURLConnection).apply {
@@ -2175,18 +2276,18 @@ object NetworkPolicyManager {
             }
             try {
                 conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
-                if (conn.responseCode == 200) RateLimitResult(true, "$norm için ${durationMinutes} dk oturum açıldı.")
-                else RateLimitResult(false, "Oturum açılamadı (HTTP ${conn.responseCode}).")
+                if (conn.responseCode == 200) RateLimitResult(true, loc("Granted ${durationMinutes}m session for $norm.", "$norm için ${durationMinutes} dk oturum açıldı."))
+                else RateLimitResult(false, loc("Could not grant session (HTTP ${conn.responseCode}).", "Oturum açılamadı (HTTP ${conn.responseCode})."))
             } finally {
                 conn.disconnect()
             }
-        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: "Bağlantı hatası.") }
+        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası.")) }
     }
 
     suspend fun revokePortalSession(mac: String): RateLimitResult = withContext(Dispatchers.IO) {
-        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, "API anahtarı okunamadı.")
+        val token = ConntrackManager.readToken() ?: return@withContext RateLimitResult(false, loc("Could not read API token.", "API anahtarı okunamadı."))
         val norm = mac.lowercase().trim()
-        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(norm)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val body = JSONObject().put("mac", norm).toString()
         runCatching {
             val conn = (URL("$POCKETD_BASE_URL/api/portal/session/revoke").openConnection() as HttpURLConnection).apply {
@@ -2199,12 +2300,12 @@ object NetworkPolicyManager {
             }
             try {
                 conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
-                if (conn.responseCode == 200) RateLimitResult(true, "$norm oturumu sonlandırıldı.")
-                else RateLimitResult(false, "Oturum kapatılamadı (HTTP ${conn.responseCode}).")
+                if (conn.responseCode == 200) RateLimitResult(true, loc("Session revoked for $norm.", "$norm oturumu sonlandırıldı."))
+                else RateLimitResult(false, loc("Could not revoke session (HTTP ${conn.responseCode}).", "Oturum kapatılamadı (HTTP ${conn.responseCode})."))
             } finally {
                 conn.disconnect()
             }
-        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: "Bağlantı hatası.") }
+        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası.")) }
     }
 
     suspend fun generateWireGuardKeypair(): Pair<String, String>? = withContext(Dispatchers.IO) {
@@ -2234,37 +2335,37 @@ object NetworkPolicyManager {
 
     suspend fun setClientGroup(macAddress: String, groupId: String?): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase().trim()
-        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val current = read() ?: NetworkState()
         val targetId = groupId?.lowercase()?.trim()?.takeIf { it.isNotEmpty() }
         if (targetId != null && current.groups.none { it.id == targetId }) {
-            return@withContext RateLimitResult(false, "Seçili grup bulunamadı.")
+            return@withContext RateLimitResult(false, loc("Selected group not found.", "Seçili grup bulunamadı."))
         }
         val updatedGroups = current.groups.map { group ->
             val without = group.members.filterNot { it.equals(mac, ignoreCase = true) }
             if (group.id == targetId) group.copy(members = (without + mac).distinct().sorted()) else group.copy(members = without)
         }
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, updatedGroups, current.dhcp)
-        if (res.success) RateLimitResult(true, "Cihaz grubu güncellendi.") else res
+        if (res.success) RateLimitResult(true, loc("Device group updated.", "Cihaz grubu güncellendi.")) else res
     }
 
     suspend fun setClientAllowlist(macAddress: String, enabled: Boolean): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase().trim()
-        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
         val current = read() ?: NetworkState()
         val remaining = current.firewall.allowlistClients.filterNot { it.equals(mac, ignoreCase = true) }
         val updated = if (enabled) (remaining + mac).distinct().sorted() else remaining
         val res = saveFirewall(current.firewall.copy(allowlistClients = updated))
-        if (res.success) RateLimitResult(true, if (enabled) "Cihaz allowlist moduna alındı." else "Cihaz allowlist modundan çıkarıldı.") else res
+        if (res.success) RateLimitResult(true, if (enabled) loc("Device added to allowlist mode.", "Cihaz allowlist moduna alındı.") else loc("Device removed from allowlist mode.", "Cihaz allowlist modundan çıkarıldı.")) else res
     }
 
     /**
-     * Verilen IPv4 DNS sunucusuna minimal UDP `example.com A` sorgusu gönderip
-     * yanıt süresini ölçer.
+     * Sends a minimal UDP `example.com A` query to the given IPv4 DNS server
+     * and measures response latency.
      */
     suspend fun testDnsReachability(serverIp: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val ip = serverIp.trim()
-        if (!isValidDnsIpv4(ip)) return@withContext false to "Geçerli bir IPv4 DNS adresi gir."
+        if (!isValidDnsIpv4(ip)) return@withContext false to loc("Enter a valid IPv4 DNS address.", "Geçerli bir IPv4 DNS adresi gir.")
         val query = byteArrayOf(
             0x50, 0x52, // Transaction ID ("PR")
             0x01, 0x00, // Standard query, recursion desired
@@ -2288,13 +2389,13 @@ object NetworkPolicyManager {
                 socket.receive(response)
                 val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 if (response.length >= 12 && buf[0] == 0x50.toByte() && buf[1] == 0x52.toByte()) {
-                    true to "$ip yanıt verdi (${elapsedMs} ms)"
+                    true to loc("$ip responded (${elapsedMs} ms)", "$ip yanıt verdi (${elapsedMs} ms)")
                 } else {
-                    false to "$ip geçersiz DNS yanıtı döndürdü."
+                    false to loc("$ip returned an invalid DNS response.", "$ip geçersiz DNS yanıtı döndürdü.")
                 }
             }
         }.getOrElse { error ->
-            false to "Yanıt alınamadı: ${error.localizedMessage ?: "zaman aşımı"}"
+            false to loc("No response: ${error.localizedMessage ?: "timeout"}", "Yanıt alınamadı: ${error.localizedMessage ?: "zaman aşımı"}")
         }
     }
 

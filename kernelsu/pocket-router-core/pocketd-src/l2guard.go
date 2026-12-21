@@ -31,7 +31,7 @@ var l2BurstOffsets = []time.Duration{
 	2200 * time.Millisecond,
 }
 
-// L2KickEntry, aktif bir L2 Deauth Guard kaydının API özetidir.
+// L2KickEntry is the API summary of an active L2 Deauth Guard entry.
 type L2KickEntry struct {
 	MAC              string `json:"mac"`
 	UntilEpoch       int64  `json:"untilEpoch"`
@@ -52,9 +52,9 @@ type l2KickState struct {
 	deauthCount int
 }
 
-// L2Guard, Android framework veya hostapd SELinux kurallarına dokunmadan
-// Linux nl80211 (`iw event` + `iw dev <if> station del`) üzerinden istemcileri
-// belirli bir süre Wi-Fi'dan uzak tutar.
+// L2Guard keeps clients off Wi-Fi for a specified duration via Linux nl80211
+// (`iw event` + `iw dev <if> station del`) without touching Android framework
+// or hostapd SELinux rules.
 type L2Guard struct {
 	mu              sync.Mutex
 	base            string
@@ -162,8 +162,8 @@ func normalizeL2KickDuration(durationSec int64) int64 {
 	return durationSec
 }
 
-// parseIwNewStationEvent, `iw event` çıktısındaki `new station <mac>` satırlarını ayrıştırır.
-// Örnekler:
+// parseIwNewStationEvent parses `new station <mac>` lines from `iw event` output.
+// Examples:
 //   ap0 (phy #0): new station 02:a5:9e:c1:4d:99
 //   ap0: new station 02:a5:9e:c1:4d:99
 func parseIwNewStationEvent(line string) (iface, mac string, ok bool) {

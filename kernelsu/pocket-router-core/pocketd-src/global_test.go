@@ -180,7 +180,7 @@ func TestGlobalQuotaBlockInstalledAndRemoved(t *testing.T) {
 		t.Fatal("global state should be marked exhausted after crossing the quota")
 	}
 
-	// Politika kapatılınca engel kaldırılmalı.
+	// Block must be removed when the policy is disabled.
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: false, Quota: 1000, Period: "total", Action: "block"}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,19 +218,19 @@ func TestGlobalPeriodBasePersistsAcrossTicks(t *testing.T) {
 	engine.netDevPath = ""
 	engine.runner = &fakeRunner{}
 
-	// İlk tick: mevcut 5000 bayt dönem tabanı olur, kota dolmamalı.
+	// First tick: existing 5000 bytes becomes the period baseline; quota must not trip.
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, ok := loadGlobalState(base)
 	if !ok || state.PeriodBase != 5000 || state.Exhausted {
 		t.Fatalf("first tick state = %+v", state)
 	}
-	// İkinci tick: taban korunmalı; 500 bayt artış kotayı doldurmaz.
+	// Second tick: baseline must hold; a 500-byte increase does not exhaust the quota.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "5500 0 0 0 active 0 total")
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if state, _ = loadGlobalState(base); state.PeriodBase != 5000 || state.Exhausted {
 		t.Fatalf("second tick lost the period base: %+v", state)
 	}
-	// Üçüncü tick: dönem içi kullanım 1000 bayta ulaşınca dolmalı.
+	// Third tick: quota must exhaust once period usage reaches 1000 bytes.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "6000 0 0 0 active 0 total")
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if state, _ = loadGlobalState(base); !state.Exhausted {
@@ -255,7 +255,7 @@ func TestUsageHistoryRecordedWhileGlobalPolicyDisabled(t *testing.T) {
 	if len(history.Daily) != 1 || history.Daily[0].Download != 200 || history.Daily[0].Upload != 30 {
 		t.Fatalf("usage history = %+v", history)
 	}
-	// Sayaç azalırsa (profil silindi) sahte artış yazılmamalı.
+	// If the counter decreases (e.g. profile deleted), no bogus delta should be recorded.
 	writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "10 10 0 0 active 0 total")
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	if history = loadUsageHistory(base); history.Daily[0].Download != 200 || history.Daily[0].Upload != 30 {
@@ -279,7 +279,7 @@ func writeFakeNetDev(t *testing.T, path string, rxBytes, txBytes int64) {
 func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 	base := t.TempDir()
 	netDev := filepath.Join(base, "net_dev")
-	// İstemcide bireysel kota/hız yok; .state sabit kalacak.
+	// Client has no per-device quota/speed; .state remains constant.
 	profile := writeTestClient(t, base, "aa-bb-cc-dd-ee-ff", "1000 500 0 0 active 0 total")
 	writeFakeNetDev(t, netDev, 4000, 9000)
 
@@ -290,14 +290,14 @@ func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// İlk tick: mevcut ap0 sayacı yalnızca referans alınır; geçmişe sıçrama yazılmaz.
+	// First tick: existing ap0 counter is only used as a baseline; no history spike.
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, _ := loadGlobalState(base)
 	if state.Down != 1000 || state.Up != 500 || state.PeriodBase != 1500 || state.Exhausted {
 		t.Fatalf("seed tick state = %+v", state)
 	}
 
-	// İkinci tick: ap0 üzerinden 800 B indirme (tx), 200 B yükleme (rx).
+	// Second tick: 800 B download (tx) and 200 B upload (rx) over ap0.
 	writeFakeNetDev(t, netDev, 4200, 9800)
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	state, _ = loadGlobalState(base)
@@ -309,7 +309,7 @@ func TestNetDevAccountingCountsUnlimitedClientsAndHotspotReset(t *testing.T) {
 		t.Fatalf("netdev usage history = %+v", history)
 	}
 
-	// Hotspot kapanıp açıldığında yeni ap0 sayacı 0'dan başlar; 600 B daha gelince kota (1500 B) dolar.
+	// After hotspot restart the new ap0 counter starts from 0; another 600 B exhausts the 1500 B quota.
 	engine.evaluateGlobalPolicy(context.Background(), "", []string{profile}, deviceTimeFromTime(time.Now()))
 	writeFakeNetDev(t, netDev, 100, 500)
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
@@ -409,7 +409,7 @@ func TestGlobalBlockRemainsActiveAcrossRepeatedTicks(t *testing.T) {
 	engine.netDevPath = ""
 	engine.runner = ipt
 
-	// Ardışık iki tick çalıştırıldığında zincir boşalmamalı; DROP korunmalı.
+	// Two consecutive ticks must not empty the chain; DROP must remain in place.
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 	engine.evaluateGlobalPolicy(context.Background(), "ap0", []string{profile}, deviceTimeFromTime(time.Now()))
 
@@ -423,7 +423,7 @@ func TestGlobalBlockRemainsActiveAcrossRepeatedTicks(t *testing.T) {
 		}
 	}
 
-	// Politika kapatılınca hem FORWARD atlamaları hem zincir silinmeli.
+	// When policy is disabled, both FORWARD jumps and the chain must be removed.
 	if err := writeGlobalPolicy(base, GlobalPolicy{Enabled: false, Quota: 1000, Period: "total", Action: "block"}); err != nil {
 		t.Fatal(err)
 	}

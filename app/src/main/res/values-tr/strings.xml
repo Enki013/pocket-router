@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocket Router</string>
+    <string name="notif_channel_alerts_name">Router uyarıları</string>
+    <string name="notif_channel_alerts_desc" formatted="false">Kota eşiği (%80/%100) ve WAN failover bildirimleri</string>
+    <string name="notif_channel_unknown_name">Bilinmeyen cihazlar</string>
+    <string name="notif_channel_unknown_desc">Hotspot ağına yeni bir cihaz bağlandığında bildirir.</string>
+    <string name="lang_system">Sistem dili</string>
+    <string name="lang_english">English</string>
+    <string name="lang_turkish">Türkçe</string>
+</resources>

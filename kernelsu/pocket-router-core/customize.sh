@@ -1,5 +1,18 @@
+is_tr() {
+  LOC=$(getprop persist.sys.locale 2>/dev/null || true)
+  [ -z "$LOC" ] && LOC=$(getprop ro.product.locale 2>/dev/null || true)
+  case "$LOC" in
+    tr*|TR*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if [ "$ARCH" != "arm64" ]; then
-  abort "Pocket Router yalnızca arm64 cihazları destekler."
+  if is_tr; then
+    abort "Pocket Router yalnızca arm64 cihazları destekler."
+  else
+    abort "Pocket Router supports arm64 devices only."
+  fi
 fi
 
 if [ "$KSU" = "true" ]; then
@@ -9,9 +22,13 @@ elif [ "$APATCH" = "true" ]; then
 elif [ -n "$MAGISK_VER_CODE" ]; then
   ROOT_MGR="Magisk ${MAGISK_VER:-}"
 else
-  ROOT_MGR="Bilinmiyor"
+  if is_tr; then ROOT_MGR="Bilinmiyor"; else ROOT_MGR="Unknown"; fi
 fi
-ui_print "- Root yöneticisi: $ROOT_MGR"
+if is_tr; then
+  ui_print "- Root yöneticisi: $ROOT_MGR"
+else
+  ui_print "- Root manager: $ROOT_MGR"
+fi
 
 mkdir -p /data/adb/pocket-router
 chmod 700 /data/adb/pocket-router

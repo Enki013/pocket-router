@@ -20,7 +20,7 @@ const (
 	maxAlertEvents = 100
 )
 
-// AlertConfig, yerel olay bildirimleri ve isteğe bağlı webhook ayarlarıdır.
+// AlertConfig configures local event notifications and optional webhooks.
 type AlertConfig struct {
 	Enabled             bool   `json:"enabled"`
 	WebhookURL          string `json:"webhookUrl,omitempty"`
@@ -57,7 +57,7 @@ func normalizeAlertConfig(cfg AlertConfig) (AlertConfig, error) {
 	}, nil
 }
 
-// AlertEvent, kota/WAN/yeni cihaz uyarı kaydıdır.
+// AlertEvent records a quota, WAN, or new-device alert entry.
 type AlertEvent struct {
 	ID              string `json:"id"`
 	TimestampMillis int64  `json:"timestampMillis"`
@@ -76,7 +76,7 @@ type alertsDiskFile struct {
 	Entries []AlertEvent `json:"entries"`
 }
 
-// AlertManager, olayları diske kaydeder, tekilleştirir ve webhook'a gönderir.
+// AlertManager persists events to disk, deduplicates them, and delivers webhooks.
 type AlertManager struct {
 	base    string
 	mu      sync.Mutex
@@ -235,7 +235,7 @@ func (m *AlertManager) postWebhookPayload(ctx context.Context, targetURL string,
 		"message":         ev.Message,
 		"subject":         ev.Subject,
 		"timestampMillis": ev.TimestampMillis,
-		// Discord / Slack / generic webhook uyumluluğu
+		// Discord / Slack / generic webhook compatibility
 		"content": summary,
 		"text":    summary,
 	})
@@ -261,7 +261,11 @@ func (m *AlertManager) postWebhookPayload(ctx context.Context, targetURL string,
 	return nil
 }
 
-func (m *AlertManager) TestWebhook(ctx context.Context, rawURL string) error {
+func (m *AlertManager) TestWebhook(ctx context.Context, rawURL string, lang ...string) error {
+	l := "en"
+	if len(lang) > 0 {
+		l = lang[0]
+	}
 	url := strings.TrimSpace(rawURL)
 	if url == "" {
 		m.mu.Lock()
@@ -269,18 +273,18 @@ func (m *AlertManager) TestWebhook(ctx context.Context, rawURL string) error {
 		m.mu.Unlock()
 	}
 	if url == "" {
-		return fmt.Errorf("webhook URL girilmedi")
+		return fmt.Errorf("%s", trMsg(l, "webhook URL is required", "webhook URL girilmedi"))
 	}
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return fmt.Errorf("webhook URL http:// veya https:// ile başlamalı")
+		return fmt.Errorf("%s", trMsg(l, "webhook URL must start with http:// or https://", "webhook URL http:// veya https:// ile başlamalı"))
 	}
 	ev := AlertEvent{
 		ID:              fmt.Sprintf("%d-test", time.Now().UnixMilli()),
 		TimestampMillis: time.Now().UnixMilli(),
 		Kind:            "test",
 		Severity:        "info",
-		Title:           "Test Bildirimi",
-		Message:         "Pocket Router webhook bağlantısı başarıyla doğrulandı.",
+		Title:           trMsg(l, "Test Alert", "Test Bildirimi"),
+		Message:         trMsg(l, "Pocket Router webhook connection verified successfully.", "Pocket Router webhook bağlantısı başarıyla doğrulandı."),
 		Subject:         "webhook",
 	}
 	return m.postWebhookPayload(ctx, url, ev)

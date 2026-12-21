@@ -10,8 +10,8 @@ import (
 
 const clientBlockChain = "PR_BLOCK_MAC"
 
-// ipv6PrefFor, IPv4 kural önceliğine (1000..60000) karşılık çakışmayan bir
-// IPv6 tc önceliği (60001..64999) üretir.
+// ipv6PrefFor maps an IPv4 rule preference (1000..60000) to a non-overlapping
+// IPv6 tc priority (60001..64999).
 func ipv6PrefFor(pref int) int {
 	offset := pref - 1000
 	if offset < 0 {
@@ -80,7 +80,7 @@ func parseClientIPv6Neighbors(output string) map[string][]string {
 			li := net.ParseIP(list[i]).IsLinkLocalUnicast()
 			lj := net.ParseIP(list[j]).IsLinkLocalUnicast()
 			if li != lj {
-				return !li // Küresel IPv6 adresleri önce
+				return !li // Prefer global IPv6 addresses first
 			}
 			return list[i] < list[j]
 		})
@@ -170,7 +170,7 @@ func (e *Engine) syncClientIPv6TC(
 
 	egressLimit := effDown
 	if htbShaped {
-		egressLimit = 0 // İndirme yönü HTB ile şekillendirilir; tc police yalnızca sayar.
+		egressLimit = 0 // Download is shaped by HTB; tc police only counts.
 	}
 	if strings.Contains(inOut, "drop/drop") || strings.Contains(outOut, "drop/drop") {
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", profile.Interface, "ingress", "pref", v6Pref)

@@ -25,7 +25,7 @@ var (
 	dhcpLeaseHostPattern = regexp.MustCompile(`hostname:\s*([^,\s]+)`)
 )
 
-// PortForwardRule, dış arayüzden gelen trafiği bir LAN cihazına (IP veya MAC) yönlendirir.
+// PortForwardRule forwards inbound traffic from the external interface to a LAN device (IP or MAC).
 type PortForwardRule struct {
 	Enabled         bool   `json:"enabled"`
 	Name            string `json:"name,omitempty"`
@@ -37,16 +37,16 @@ type PortForwardRule struct {
 	SourceInterface string `json:"sourceInterface,omitempty"`
 }
 
-// StaticRouteRule, hotspot alt ağından çıkan trafik için özel yönlendirme tablosu (192) kuralıdır.
+// StaticRouteRule defines a custom routing table (192) rule for traffic leaving the hotspot subnet.
 type StaticRouteRule struct {
 	Enabled     bool   `json:"enabled"`
 	Name        string `json:"name,omitempty"`
-	Destination string `json:"destination"` // IPv4 CIDR (ör. 192.168.10.0/24)
+	Destination string `json:"destination"` // IPv4 CIDR (e.g. 192.168.10.0/24)
 	Gateway     string `json:"gateway,omitempty"`
 	Interface   string `json:"interface,omitempty"`
 }
 
-// DHCPLeaseInfo, Android network_stack DHCP sunucusunun verdiği aktif kira kaydıdır.
+// DHCPLeaseInfo represents an active lease issued by Android's network_stack DHCP server.
 type DHCPLeaseInfo struct {
 	MAC      string `json:"mac"`
 	IPv4     string `json:"ipv4"`
@@ -297,7 +297,7 @@ func (e *Engine) syncPortForwards(ctx context.Context, hotspotIface string, rule
 			protos = []string{"tcp", "udp"}
 		}
 
-		// IPv4 hedef (DNAT + FORWARD)
+		// IPv4 target (DNAT + FORWARD)
 		targetIP := ""
 		if r.TargetMAC != "" {
 			targetIP = macToIP[r.TargetMAC]
@@ -323,7 +323,7 @@ func (e *Engine) syncPortForwards(ctx context.Context, hotspotIface string, rule
 			continue
 		}
 
-		// IPv6 hedef (Android GKI çekirdeğinde NAT yok: doğrudan ip6tables FORWARD ACCEPT)
+		// IPv6 target (no NAT on Android GKI kernels: direct ip6tables FORWARD ACCEPT)
 		targetIP6 := ""
 		if isIPv6Address(r.TargetIP) {
 			targetIP6 = r.TargetIP

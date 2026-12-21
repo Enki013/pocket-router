@@ -17,13 +17,13 @@ var tetheringClientPattern = regexp.MustCompile(`client:\s*/([0-9.]+)\s+\(([0-9a
 
 const maxUnknownRecentEvents = 32
 
-// UnknownPolicy, uygulama ile daemon arasında paylaşılan bilinmeyen cihaz politikasıdır.
+// UnknownPolicy is the unknown-device policy shared between the app and daemon.
 type UnknownPolicy struct {
 	BlockUnknown bool     `json:"blockUnknown"`
 	KnownMacs    []string `json:"knownMacs,omitempty"`
 }
 
-// UnknownClientEvent, daemon'ın arka planda gördüğü yeni bir MAC adresini kaydeder.
+// UnknownClientEvent records a new MAC address observed by the daemon in the background.
 type UnknownClientEvent struct {
 	MAC          string `json:"mac"`
 	IP           string `json:"ip"`
@@ -31,7 +31,7 @@ type UnknownClientEvent struct {
 	SeenAtMillis int64  `json:"seenAtMillis"`
 }
 
-// UnknownEvents, daemon tarafından otomatik engellenen ve son algılanan cihazları tutar.
+// UnknownEvents stores recently detected and auto-blocked devices tracked by the daemon.
 type UnknownEvents struct {
 	AutoBlocked []string             `json:"autoBlocked,omitempty"`
 	Recent      []UnknownClientEvent `json:"recent,omitempty"`
@@ -267,12 +267,12 @@ func (e *Engine) evaluateUnknownClients(ctx context.Context, hotspotInterface, t
 			SeenAtMillis: dt.Unix * 1000,
 		})
 		if e.alerts != nil {
-			title := "Yeni Bilinmeyen Cihaz Bağlandı"
-			msg := fmt.Sprintf("%s (%s) hotspot ağına katıldı.", client.MAC, client.IP)
+			title := "New Unknown Device Connected"
+			msg := fmt.Sprintf("%s (%s) joined the hotspot network.", client.MAC, client.IP)
 			sev := "warn"
 			if blockedNow {
-				title = "Bilinmeyen Cihaz Otomatik Engellendi"
-				msg = fmt.Sprintf("%s (%s) otomatik olarak engellendi.", client.MAC, client.IP)
+				title = "Unknown Device Auto-Blocked"
+				msg = fmt.Sprintf("%s (%s) was blocked automatically.", client.MAC, client.IP)
 				sev = "error"
 			}
 			e.alerts.Emit("unknown_client", sev, title, msg, client.MAC, "unknown:"+client.MAC)

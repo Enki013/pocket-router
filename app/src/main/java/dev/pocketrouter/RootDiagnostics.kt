@@ -58,11 +58,11 @@ data class WifiStationInfo(
     val connectedSeconds: Long? = null,
 ) {
     fun signalLabel(): String = when {
-        signalDbm == null -> "Bilinmiyor"
-        signalDbm >= -55 -> "Çok iyi"
-        signalDbm >= -67 -> "İyi"
-        signalDbm >= -75 -> "Orta"
-        else -> "Zayıf"
+        signalDbm == null -> loc("Unknown", "Bilinmiyor")
+        signalDbm >= -55 -> loc("Excellent", "Çok iyi")
+        signalDbm >= -67 -> loc("Good", "İyi")
+        signalDbm >= -75 -> loc("Fair", "Orta")
+        else -> loc("Weak", "Zayıf")
     }
 
     fun formatDuration(): String? {
@@ -71,9 +71,9 @@ data class WifiStationInfo(
         val minutes = (sec % 3600L) / 60L
         val remSec = sec % 60L
         return when {
-            hours > 0L -> "${hours}s ${minutes}dk"
-            minutes > 0L -> "${minutes}dk ${remSec}sn"
-            else -> "${remSec}sn"
+            hours > 0L -> loc("${hours}h ${minutes}m", "${hours}s ${minutes}dk")
+            minutes > 0L -> loc("${minutes}m ${remSec}s", "${minutes}dk ${remSec}sn")
+            else -> loc("${remSec}s", "${remSec}sn")
         }
     }
 
@@ -178,14 +178,14 @@ object RootDiagnostics {
                     neighbors = emptyList(),
                     hotspotClients = emptyList(),
                     scannedAt = timestamp,
-                    error = "Root komutu zaman aşımına uğradı.",
+                    error = loc("Root command timed out.", "Root komutu zaman aşımına uğradı."),
                 )
             }
 
             val output = process.inputStream.bufferedReader().use { it.readText() }
             val sections = splitSections(output)
             val uid = sections["UID"].orEmpty().trim().lineSequence().firstOrNull().orEmpty()
-            // Betiğin çıkış kodu son grep'e bağlıdır; root olup olmadığını yalnızca uid belirler.
+            // Script exit code depends on the last grep; only uid determines root access.
             val rootGranted = uid == "0"
 
             RootScanResult(
@@ -203,7 +203,7 @@ object RootDiagnostics {
                 ),
                 wifiStations = parseWifiStations(sections["WIFI_STATIONS"].orEmpty()),
                 scannedAt = timestamp,
-                error = if (rootGranted) null else "Root izni verilmedi veya su komutu başarısız oldu.",
+                error = if (rootGranted) null else loc("Root permission denied or su command failed.", "Root izni verilmedi veya su komutu başarısız oldu."),
                 coreModule = if (rootGranted) parseCoreModule(sections["ROOT_ENV"].orEmpty()) else null,
             )
         } catch (error: IOException) {
@@ -215,7 +215,7 @@ object RootDiagnostics {
                 neighbors = emptyList(),
                 hotspotClients = emptyList(),
                 scannedAt = timestamp,
-                error = "su başlatılamadı: ${error.localizedMessage ?: "Root yöneticisi bulunamadı."}",
+                error = loc("Could not start su: ${error.localizedMessage ?: "Root manager not found."}", "su başlatılamadı: ${error.localizedMessage ?: "Root yöneticisi bulunamadı."}"),
             )
         } catch (error: Exception) {
             RootScanResult(
@@ -226,7 +226,7 @@ object RootDiagnostics {
                 neighbors = emptyList(),
                 hotspotClients = emptyList(),
                 scannedAt = timestamp,
-                error = error.localizedMessage ?: "Tarama tamamlanamadı.",
+                error = error.localizedMessage ?: loc("Scan could not be completed.", "Tarama tamamlanamadı."),
             )
         }
     }
@@ -251,8 +251,8 @@ object RootDiagnostics {
         .filter(String::isNotEmpty)
         .mapNotNull { line ->
             when {
-                line.endsWith(": missing") -> line.removeSuffix(": missing") to "Yok"
-                line.startsWith("/") -> line.substringAfterLast('/').let { it to "Var" }
+                line.endsWith(": missing") -> line.removeSuffix(": missing") to loc("Missing", "Yok")
+                line.startsWith("/") -> line.substringAfterLast('/').let { it to loc("Available", "Var") }
                 else -> null
             }
         }
@@ -327,7 +327,7 @@ object RootDiagnostics {
             val block = section.substring(start, end)
             val rawSignal = signalPattern.find(block)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: signalAvgPattern.find(block)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            // MediaTek sürücüleri gerçek RSSI yerine -108 dBm gibi yer tutucu döndürebiliyor.
+            // MediaTek drivers may return placeholder values like -108 dBm instead of real RSSI.
             val signal = rawSignal?.takeIf { it in -99..-1 }
             val tx = txBitratePattern.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
             val rx = rxBitratePattern.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -385,7 +385,7 @@ object RootDiagnostics {
                 if (ver.isNotBlank()) "Magisk $ver" else "Magisk"
             }
             suVer.isNotBlank() -> suVer
-            else -> "Bilinmiyor"
+            else -> loc("Unknown", "Bilinmiyor")
         }
         val pocketdPid = values["POCKETD_PID"]?.toIntOrNull()?.takeIf { it > 0 }
         val ttlPid = values["TTL_PID"]?.toIntOrNull()?.takeIf { it > 0 }

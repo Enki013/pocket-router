@@ -22,14 +22,14 @@ const (
 	defaultPanelPort = 8080
 )
 
-// DNSClientRule, bir istemci MAC adresi için özel DNS veya muafiyet kuralıdır.
+// DNSClientRule defines a custom DNS or bypass rule for a client MAC address.
 type DNSClientRule struct {
 	MAC    string `json:"mac"`
 	Mode   string `json:"mode"`             // "inherit" | "custom" | "bypass"
 	Server string `json:"server,omitempty"` // mode == "custom" iken IPv4
 }
 
-// DNSConfig, hotspot genelindeki DNS yönlendirmesini, yerel filtreyi ve DoT/IPv6 korumasını tutar.
+// DNSConfig holds hotspot-wide DNS redirection, local filtering, and DoT/IPv6 protection settings.
 type DNSConfig struct {
 	Enabled bool            `json:"enabled"`
 	Server  string          `json:"server,omitempty"`
@@ -38,7 +38,7 @@ type DNSConfig struct {
 	Filter  DNSFilterConfig `json:"filter,omitempty"`
 }
 
-// FirewallConfig, istemci izolasyonu ve ileri güvenlik duvarı ayarlarıdır.
+// FirewallConfig configures client isolation and advanced firewall settings.
 type FirewallConfig struct {
 	ClientIsolation    bool           `json:"clientIsolation"`
 	BlockRouterAccess  bool           `json:"blockRouterAccess"`
@@ -54,7 +54,7 @@ type FirewallConfig struct {
 	Rules              []FirewallRule `json:"rules,omitempty"`
 }
 
-// NetworkConfig, `/data/adb/pocket-router/network.json` dosyasının şemasıdır.
+// NetworkConfig defines the schema of `/data/adb/pocket-router/network.json`.
 type NetworkConfig struct {
 	DNS          DNSConfig         `json:"dns"`
 	Firewall     FirewallConfig    `json:"firewall"`
@@ -394,7 +394,7 @@ func (e *Engine) ensureChainRules(ctx context.Context, tool, table, chain, hook,
 			hasJump = true
 			continue
 		}
-		// Eski hotspot arayüzüne ait atlamaları temizle.
+		// Remove jumps belonging to the previous hotspot interface.
 		delRule := strings.TrimSpace(strings.Replace(trimmed, "-A "+hook, "-D "+hook, 1))
 		fields := strings.Fields(delRule)
 		if len(fields) >= 3 {
@@ -830,7 +830,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 	}
 
-	// 0.5) Yerel DHCP sunucusu (rezervasyonlar ve özel alt ağ / havuz)
+	// 0.5) Local DHCP server (reservations and custom subnet/pool)
 	wantDHCP := cfg.DHCP.Enabled && (cfg.DHCP.Mode == "full" || len(cfg.DHCP.Reservations) > 0)
 	if e.appliedDHCPSub != "" {
 		wantSubKey := ""
@@ -894,7 +894,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 	}
 
-	// 0.7) Captive portal HTTP sunucusu (:8088) ve yönlendirme/filtre kuralları
+	// 0.7) Captive portal HTTP server (:8088) and redirect/filter rules
 	if cfg.Portal.Enabled && e.portalServer != nil {
 		portalActive, pErr := e.portalServer.Sync(cfg.Portal, hotspotIP, ipToMAC)
 		if pErr != nil {
@@ -931,7 +931,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD")
 	}
 
-	// 1) DNS yönlendirme (PR_DNS / nat PREROUTING)
+	// 1) DNS redirection (PR_DNS / nat PREROUTING)
 	if wantDNS {
 		var rules [][]string
 		for _, client := range effDNSClients {
@@ -998,7 +998,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
 	}
 
-	// 3) LAN istemci izolasyonu, SYN flood, özel kurallar, allowlist, IPv6 ve engellenen portlar (PR_LAN_FWD)
+	// 3) LAN client isolation, SYN flood, custom rules, allowlist, IPv6, and blocked ports (PR_LAN_FWD)
 	synRules, fwV4Rules, fwV6Rules, enabledFWRules := buildFirewallRules(hotspotInterface, cidr, cfg.Firewall)
 	if cfg.Firewall.SynFloodProtection {
 		if err := e.ensureStandaloneChain(ctx, "iptables", "filter", synFloodChain, synRules); err != nil {
@@ -1045,7 +1045,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "ip6tables", "filter", synFloodChain, lanForwardChain)
 	}
 
-	// 4) Telefona (router) yerel erişim kısıtı (PR_LAN_INPUT)
+	// 4) Local access restriction to the router phone (PR_LAN_INPUT)
 	if wantInput {
 		v4Rules := [][]string{
 			{"-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
@@ -1094,7 +1094,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "ip6tables", "filter", lanInputChain, "INPUT")
 	}
 
-	// 5) QoS öncelik profilleri ve cihaz öncelikleri (PR_QOS / mangle FORWARD)
+	// 5) QoS priority profiles and per-device priorities (PR_QOS / mangle FORWARD)
 	if wantQoS {
 		effQoSCfg := cfg.QoS
 		effQoSCfg.Clients = effQoSClients
@@ -1126,7 +1126,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.QoSFairQueueApplied = fqApplied
 	}
 
-	// 6) VPN tünel yönlendirme (PR_VPN_FWD, PR_VPN_NAT, ip rule + table 190)
+	// 6) VPN tunnel routing (PR_VPN_FWD, PR_VPN_NAT, ip rule + table 190)
 	effVPN := cfg.VPN
 	if cfg.WireGuard.Enabled && cfg.WireGuard.Role == "client" && cfg.WireGuard.AutoRouteHotspot && wgActive {
 		effVPN.Enabled = true
@@ -1149,7 +1149,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.VPNClientsCount = len(cfg.VPN.Clients)
 	}
 
-	// 7) WAN internet kaynağı seçimi (PR_WAN_FWD, PR_WAN_NAT, ip rule pref 20700)
+	// 7) WAN upstream selection (PR_WAN_FWD, PR_WAN_NAT, ip rule pref 20700)
 	wanApplied, wanIface, wanErr := e.syncWANPolicy(ctx, hotspotInterface, cfg.WAN, availableWANs, defaultUpstream, wanTarget)
 	if wanErr != nil {
 		errs = append(errs, wanErr.Error())
@@ -1158,7 +1158,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.WANInterface = wanIface
 	}
 
-	// 8) Port yönlendirme (PR_PF_DNAT, PR_PF_FWD) ve statik rotalar (table 192, pref 20400)
+	// 8) Port forwarding (PR_PF_DNAT, PR_PF_FWD) and static routes (table 192, pref 20400)
 	var v6Neighbors map[string][]string
 	for _, pf := range cfg.PortForwards {
 		if pf.Enabled && pf.TargetMAC != "" {

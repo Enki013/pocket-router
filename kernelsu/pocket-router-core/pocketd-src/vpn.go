@@ -17,16 +17,16 @@ const (
 	vpnMainRulePref   = "20500"
 )
 
-// VPNClientRule, bir istemci MAC adresi için VPN yönlendirme kuralıdır.
+// VPNClientRule defines a VPN routing rule for a client MAC address.
 type VPNClientRule struct {
 	MAC    string `json:"mac"`
 	Action string `json:"action"` // "inherit" | "vpn" | "bypass"
 }
 
-// VPNConfig, hotspot trafiğini aktif bir VPN tünelinden geçirme ayarlarıdır.
+// VPNConfig holds settings for routing hotspot traffic through an active VPN tunnel.
 type VPNConfig struct {
 	Enabled    bool            `json:"enabled"`
-	Interface  string          `json:"interface,omitempty"` // boş = otomatik tespit
+	Interface  string          `json:"interface,omitempty"` // empty = auto-detect
 	Mode       string          `json:"mode,omitempty"`      // "all" | "selected"
 	KillSwitch bool            `json:"killSwitch"`
 	Clients    []VPNClientRule `json:"clients,omitempty"`
@@ -226,9 +226,9 @@ func (e *Engine) ensurePostroutingChain(ctx context.Context, tool, table, chain 
 	return nil
 }
 
-// ensureForwardChainBeforeTether, zinciri `tetherctrl_FORWARD` atlamasının hemen
-// önüne yerleştirir; böylece PR_BLOCK_MAC / PR_GLOBAL_QUOTA / PR_LAN_FWD / PR_DNS_GUARD
-// önce çalışır, PR_VPN_FWD ise tetherctrl_FORWARD'un son DROP kuralından önce işlenir.
+// ensureForwardChainBeforeTether inserts the chain right before the
+// `tetherctrl_FORWARD` jump so PR_BLOCK_MAC / PR_GLOBAL_QUOTA / PR_LAN_FWD / PR_DNS_GUARD
+// run first, and PR_VPN_FWD runs before tetherctrl_FORWARD's trailing DROP rule.
 func (e *Engine) ensureForwardChainBeforeTether(ctx context.Context, tool, chain string, rules [][]string) error {
 	_, _ = e.run(ctx, tool, "-t", "filter", "-N", chain)
 	if _, err := e.run(ctx, tool, "-t", "filter", "-F", chain); err != nil {
@@ -252,7 +252,7 @@ func (e *Engine) ensureForwardChainBeforeTether(ctx context.Context, tool, chain
 		}
 	}
 
-	// Temizlikten sonra tetherctrl_FORWARD'un 1 tabanlı sırasını bul.
+	// Find the 1-based position of tetherctrl_FORWARD after cleanup.
 	afterOut, _ := e.run(ctx, tool, "-t", "filter", "-S", "FORWARD")
 	ruleIdx := 0
 	insertPos := 0
@@ -287,7 +287,7 @@ func (e *Engine) syncVPNPolicy(
 		return false, "", false, nil
 	}
 
-	// Etkin VPN arayüzünü seç.
+	// Select the active VPN interface.
 	if cfg.Interface != "" {
 		for _, cand := range availableVPNs {
 			if cand == cfg.Interface {
@@ -313,7 +313,7 @@ func (e *Engine) syncVPNPolicy(
 		}
 	}
 
-	// Durum A: Etkin VPN arayüzü yok.
+	// Case A: No active VPN interface.
 	if activeIface == "" {
 		e.deleteVPNIPRules(ctx)
 		_, _ = e.run(ctx, "ip", "-4", "route", "flush", "table", vpnRouteTable)
@@ -350,7 +350,7 @@ func (e *Engine) syncVPNPolicy(
 		return false, "", false, nil
 	}
 
-	// Durum B: Etkin VPN tüneli bulundu.
+	// Case B: Active VPN tunnel found.
 	if _, routeErr := e.run(ctx, "ip", "-4", "route", "replace", "default", "dev", activeIface, "table", vpnRouteTable); routeErr != nil {
 		return false, "", false, fmt.Errorf("vpn route table %s: %w", vpnRouteTable, routeErr)
 	}
@@ -409,7 +409,7 @@ func (e *Engine) syncVPNPolicy(
 		return false, "", false, fmt.Errorf("PR_VPN_FWD v4: %w", fwErr)
 	}
 
-	// IPv6 sızıntı koruması.
+	// IPv6 leak protection.
 	var v6Fwd [][]string
 	if e.interfaceHasGlobalIPv6(ctx, activeIface) {
 		v6Fwd = [][]string{

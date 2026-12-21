@@ -251,7 +251,7 @@ func (e *Engine) syncTrafficShaper(
 		}
 		_, _ = e.run(ctx, "tc", "qdisc", "replace", "dev", iface, "parent", defClassID, "handle", strconv.Itoa(htbDefaultClassMinor)+":", "fq_codel")
 
-		// Eski sınıflandırma filtrelerini temizle; aşağıda güncel üyeler yeniden yazılır.
+		// Clear old classification filters; active members are rewritten below.
 		_, _ = e.run(ctx, "tc", "filter", "del", "dev", iface, "parent", "1:")
 
 		htbMACs = map[string]bool{}
@@ -297,7 +297,7 @@ func (e *Engine) syncTrafficShaper(
 		return "cake", 0, true, nil, nil
 	}
 
-	// Fallback: klasik police + isteğe bağlı fq_codel (mq üzerinde)
+	// Fallback: classic police + optional fq_codel (on mq)
 	e.restoreDefaultRootQdisc(ctx, iface)
 	e.shaperSig = ""
 	wantFQ := cfg.Enabled && cfg.FairQueue

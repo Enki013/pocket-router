@@ -6,10 +6,10 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
- * FR-11 & Kabul Koşulu #7: Pocket Router tarafından eklenen tüm politika
- * dosyalarını, yalnızca `PR_*` isim alanındaki iptables/ip6tables zincirlerini,
- * `table 190/191/192` rotalarını ve `clsact`/`fq_codel` kurallarını güvenli
- * biçimde temizler. Cihaz adları, web parolası ve kullanım geçmişi korunur.
+ * FR-11 & Acceptance Criterion #7: Safely removes all policy files added by
+ * Pocket Router, only `PR_*` namespaced iptables/ip6tables chains,
+ * `table 190/191/192` routes, and `clsact`/`fq_codel` qdiscs.
+ * Device names, web panel password, and usage history are preserved.
  */
 object PolicyCleanupManager {
     private const val BASE = "/data/adb/pocket-router"
@@ -19,13 +19,13 @@ object PolicyCleanupManager {
         context: Context,
         hotspotInterfaceName: String?,
         nativeLibraryDir: String,
-        source: String = "Uygulama",
+        source: String = loc("App", "Uygulama"),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         clearAllSavedRateLimits(context)
         UnknownClientManager.setBlockEnabled(context, false)
         UnknownClientManager.takeAutoBlocked(context)
 
-        // TTL ve Hop-Limit kurallarını önce standart yol ile kapat.
+        // Disable TTL and Hop-Limit rules via the standard path first.
         val ttlDisable = TtlManager.applyGlobal(
             ipv4Enabled = false,
             ipv4Ttl = 65,
@@ -41,28 +41,37 @@ object PolicyCleanupManager {
         val result = when {
             output == null -> RateLimitResult(
                 false,
-                "Root komutu çalıştırılamadı. Cihazdaki kurallar temizlenemedi.",
+                loc(
+                    "Could not run root command. Rules on the device could not be cleared.",
+                    "Root komutu çalıştırılamadı. Cihazdaki kurallar temizlenemedi.",
+                ),
             )
             output.contains("__ALL_POLICIES_CLEARED__") -> {
                 if (ttlDisable.first.success) {
                     RateLimitResult(
                         true,
-                        "Tüm kurallar kaldırıldı; cihaz adları, web parolası ve kullanım geçmişi korundu.",
+                        loc(
+                            "All rules removed; device names, web password, and usage history were preserved.",
+                            "Tüm kurallar kaldırıldı; cihaz adları, web parolası ve kullanım geçmişi korundu.",
+                        ),
                     )
                 } else {
                     RateLimitResult(
                         true,
-                        "Politika ve ağ kuralları temizlendi (TTL notu: ${ttlDisable.first.message}).",
+                        loc(
+                            "Policy and network rules cleared (TTL note: ${ttlDisable.first.message}).",
+                            "Politika ve ağ kuralları temizlendi (TTL notu: ${ttlDisable.first.message}).",
+                        ),
                     )
                 }
             }
             else -> RateLimitResult(
                 false,
                 output.lineSequence().lastOrNull { it.isNotBlank() }?.take(180)
-                    ?: "Kurallar temizlenirken hata oluştu.",
+                    ?: loc("An error occurred while clearing rules.", "Kurallar temizlenirken hata oluştu."),
             )
         }
-        AuditLogManager.record(context, source, "Tüm kuralları kaldır", result.message, result.success)
+        AuditLogManager.record(context, source, loc("Remove all rules", "Tüm kuralları kaldır"), result.message, result.success)
         result
     }
 

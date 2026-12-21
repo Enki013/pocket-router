@@ -12,14 +12,14 @@ import (
 
 const qosChain = "PR_QOS"
 
-// QoSClientRule, bir istemci MAC adresi için öncelik sınıfıdır.
+// QoSClientRule assigns a priority class to a client MAC address.
 type QoSClientRule struct {
 	MAC      string `json:"mac"`
 	Priority string `json:"priority"` // "high" | "normal" | "low"
 }
 
-// QoSConfig, hotspot genelindeki DSCP öncelik profilini, trafik şekillendirme
-// (HTB/CAKE/police) ve cihaz bazlı öncelik istisnalarını tutar.
+// QoSConfig holds the hotspot-wide DSCP priority profile, traffic shaping
+// (HTB/CAKE/police), and per-device priority overrides.
 type QoSConfig struct {
 	Enabled         bool            `json:"enabled"`
 	Profile         string          `json:"profile,omitempty"`         // "balanced" | "gaming" | "streaming" | "work"
@@ -27,7 +27,7 @@ type QoSConfig struct {
 	ShaperMode      string          `json:"shaperMode,omitempty"`      // "auto" | "htb" | "cake" | "police"
 	TotalDownMbps   int64           `json:"totalDownMbps,omitempty"`   // 0..1000
 	TotalUpMbps     int64           `json:"totalUpMbps,omitempty"`     // 0..1000
-	MinGuaranteePct int             `json:"minGuaranteePct,omitempty"` // 10..100 (varsayılan 40)
+	MinGuaranteePct int             `json:"minGuaranteePct,omitempty"` // 10..100 (default 40)
 	Clients         []QoSClientRule `json:"clients,omitempty"`
 }
 
@@ -111,7 +111,7 @@ func normalizeQoSConfig(cfg QoSConfig) (QoSConfig, error) {
 }
 
 func buildQoSRules(iface string, cfg QoSConfig, macToIP map[string]string) (v4Rules [][]string, v6Rules [][]string) {
-	// Cihaz bazlı öncelik kuralları her zaman profil kurallarından önce çalışır.
+	// Per-device priority rules always take precedence over profile rules.
 	for _, client := range cfg.Clients {
 		dscp := ""
 		switch client.Priority {
@@ -153,7 +153,7 @@ func buildQoSRules(iface string, cfg QoSConfig, macToIP map[string]string) (v4Ru
 		addBoth("-p", proto, "--sport", portRange, "-j", "DSCP", "--set-dscp-class", dscp)
 	}
 
-	// Tüm profillerde DNS trafiği düşük gecikmeli EF sınıfında işaretlenir.
+	// DNS traffic is marked in the low-latency EF class across all profiles.
 	addPortPair("udp", "53", "EF")
 	addPortPair("tcp", "53", "EF")
 

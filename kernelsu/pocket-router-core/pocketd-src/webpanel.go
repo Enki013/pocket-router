@@ -129,12 +129,16 @@ func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
 	return out[:keyLen]
 }
 
-func hashWebPanelPassword(password string) (saltB64, hashB64 string, err error) {
+func hashWebPanelPassword(password string, lang ...string) (saltB64, hashB64 string, err error) {
+	l := "en"
+	if len(lang) > 0 {
+		l = lang[0]
+	}
 	if len(password) < 6 {
-		return "", "", fmt.Errorf("Parola en az 6 karakter olmalı.")
+		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at least 6 characters.", "Parola en az 6 karakter olmalı."))
 	}
 	if len(password) > 128 {
-		return "", "", fmt.Errorf("Parola en fazla 128 karakter olabilir.")
+		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at most 128 characters.", "Parola en fazla 128 karakter olabilir."))
 	}
 	salt := make([]byte, webPanelSaltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -465,7 +469,7 @@ type WebPanelManager struct {
 func newWebPanelManager(engine *Engine) *WebPanelManager {
 	cfg := loadWebPanelConfig(engine.base)
 	assets := map[string][]byte{}
-	for _, name := range []string{"index.html", "app.css", "app.js"} {
+	for _, name := range []string{"index.html", "app.css", "i18n.js", "app.js"} {
 		if data, err := fs.ReadFile(webPanelAssets, "webpanel/"+name); err == nil {
 			assets[name] = data
 		} else {
@@ -588,7 +592,7 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 		localAddr := fmt.Sprintf("127.0.0.1:%d", wm.cfg.Port)
 		localRaw, err := net.Listen("tcp", localAddr)
 		if err != nil {
-			wm.lastError = fmt.Sprintf("Port %d açılamadı: %v", wm.cfg.Port, err)
+			wm.lastError = fmt.Sprintf("Failed to open port %d: %v", wm.cfg.Port, err)
 			return fmt.Errorf("%s", wm.lastError)
 		}
 		var localLn net.Listener = localRaw
@@ -649,7 +653,7 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 			hsAddr := fmt.Sprintf("%s:%d", ep.IPAddress, wm.cfg.Port)
 			hsRaw, err := net.Listen("tcp", hsAddr)
 			if err != nil {
-				wm.lastError = fmt.Sprintf("Hotspot LAN dinleyicisi açılamadı (%s): %v", hsAddr, err)
+				wm.lastError = fmt.Sprintf("Hotspot LAN listener failed (%s): %v", hsAddr, err)
 				logf("%s", wm.lastError)
 			} else {
 				var hsLn net.Listener = hsRaw
@@ -684,7 +688,7 @@ func (wm *WebPanelManager) ApplyConfig(req WebPanelConfigRequest, hotspotIface s
 	if req.Port != nil {
 		if *req.Port < 1024 || *req.Port > 65535 {
 			wm.mu.Unlock()
-			return wm.Status(hotspotIface), fmt.Errorf("Port 1024 ile 65535 arasında olmalı.")
+			return wm.Status(hotspotIface), fmt.Errorf("Port must be between 1024 and 65535.")
 		}
 		if cfg.Port != *req.Port {
 			cfg.Port = *req.Port
@@ -919,6 +923,9 @@ func (wm *WebPanelManager) handler() http.Handler {
 			case "/app.css":
 				wm.serveAsset(w, r, "app.css", "text/css; charset=utf-8")
 				return
+			case "/i18n.js":
+				wm.serveAsset(w, r, "i18n.js", "application/javascript; charset=utf-8")
+				return
 			case "/app.js":
 				wm.serveAsset(w, r, "app.js", "application/javascript; charset=utf-8")
 				return
@@ -966,20 +973,21 @@ func (wm *WebPanelManager) handler() http.Handler {
 			return
 
 		case method == http.MethodPost && path == "/api/setup":
+			lang := reqLang(r)
 			var body struct {
 				Password string `json:"password"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Geçersiz istek."})
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid request.", "Geçersiz istek.")})
 				return
 			}
 			wm.mu.Lock()
 			if wm.cfg.hasPassword() {
 				wm.mu.Unlock()
-				writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "Yönetici parolası zaten ayarlandı."})
+				writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "Admin password is already set.", "Yönetici parolası zaten ayarlandı.")})
 				return
 			}
-			salt, hash, err := hashWebPanelPassword(body.Password)
+			salt, hash, err := hashWebPanelPassword(body.Password, lang)
 			if err != nil {
 				wm.mu.Unlock()
 				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -995,7 +1003,7 @@ func (wm *WebPanelManager) handler() http.Handler {
 			tlsOn := wm.cfg.TLSEnabled
 			wm.mu.Unlock()
 			csrf := wm.issueSessionCookie(w, tlsOn)
-			wm.engine.recordAudit("Web", "İlk parola kurulumu", "Yönetici parolası oluşturuldu.", true)
+			wm.engine.recordAudit("Web", trMsg(lang, "Initial password setup", "İlk parola kurulumu"), trMsg(lang, "Admin password created.", "Yönetici parolası oluşturuldu."), true)
 			wm.BumpMutation()
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "csrfToken": csrf})
 			return
@@ -1024,13 +1032,14 @@ func (wm *WebPanelManager) handler() http.Handler {
 		}
 
 		// Protected API endpoints
+		lang := reqLang(r)
 		sess := wm.resolveSession(r)
 		if sess == nil {
-			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Oturum gerekli."})
+			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Session required.", "Oturum gerekli.")})
 			return
 		}
 		if method == http.MethodPost && !wm.validCSRF(sess, r.Header.Get("X-CSRF-Token")) {
-			writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "CSRF doğrulaması başarısız."})
+			writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "CSRF verification failed.", "CSRF doğrulaması başarısız.")})
 			return
 		}
 
@@ -1052,6 +1061,7 @@ func (wm *WebPanelManager) serveAsset(w http.ResponseWriter, r *http.Request, na
 }
 
 func (wm *WebPanelManager) handleLogin(w http.ResponseWriter, r *http.Request) {
+	lang := reqLang(r)
 	remoteIP := extractRemoteIP(r.RemoteAddr)
 	now := time.Now()
 	wm.mu.Lock()
@@ -1063,14 +1073,14 @@ func (wm *WebPanelManager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if now.Before(att.LockedUntil) {
 		waitSec := int(att.LockedUntil.Sub(now).Seconds()) + 1
 		wm.mu.Unlock()
-		writeAPIJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": fmt.Sprintf("Çok fazla hatalı deneme. %d sn bekle.", waitSec)})
+		writeAPIJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": trMsg(lang, fmt.Sprintf("Too many failed attempts. Wait %ds.", waitSec), fmt.Sprintf("Çok fazla hatalı deneme. %d sn bekle.", waitSec))})
 		return
 	}
 	cfg := wm.cfg
 	wm.mu.Unlock()
 
 	if !cfg.hasPassword() {
-		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Önce yönetici parolası oluştur."})
+		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Create an admin password first.", "Önce yönetici parolası oluştur.")})
 		return
 	}
 	var body struct {
@@ -1085,7 +1095,7 @@ func (wm *WebPanelManager) handleLogin(w http.ResponseWriter, r *http.Request) {
 			att.Failures = 0
 		}
 		wm.mu.Unlock()
-		writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Parola hatalı."})
+		writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Incorrect password.", "Parola hatalı.")})
 		return
 	}
 	wm.mu.Lock()

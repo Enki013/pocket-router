@@ -13,10 +13,10 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Bilinmeyen istemci politikası: yeni bir MAC ilk kez görüldüğünde bildirim
- * gönderir ve kullanıcı isterse cihazı otomatik olarak engeller. Politika
- * ayrıca Go daemon'ına (`unknown_policy.json`) eşitlenir; böylece uygulama
- * kapalıyken bile yeni cihazlar algılanıp engellenebilir.
+ * Unknown client policy: sends a notification when a new MAC is seen for the
+ * first time and optionally blocks the device automatically. The policy is also
+ * synced to the Go daemon (`unknown_policy.json`) so new devices are detected
+ * and blocked even while the app is closed.
  */
 object UnknownClientManager {
     private const val BASE = "/data/adb/pocket-router"
@@ -43,9 +43,9 @@ object UnknownClientManager {
     )
 
     /**
-     * Yeni görülen çevrimiçi cihazları döndürür ve bilinen listeyi günceller.
-     * İlk tarama mevcut tüm geçmiş cihazları (`knownBaseline`) tohumlar ve
-     * bildirim üretmez; sonrasında ilk kez bağlanan her MAC bildirilir.
+     * Returns newly observed online devices and updates the known list.
+     * The first scan seeds all historical devices (`knownBaseline`) without
+     * emitting a notification; subsequent scans notify on every new MAC.
      */
     fun trackNewClients(
         context: Context,
@@ -74,7 +74,7 @@ object UnknownClientManager {
         return newMacs
     }
 
-    /** Yedekten geri yüklenen cihazları bilinen listeye ekler. */
+    /** Adds devices restored from a backup to the known list. */
     fun markKnown(context: Context, macs: Collection<String>) {
         val normalized = macs.map(String::lowercase).filter { MAC.matches(it) }.toSet()
         if (normalized.isEmpty()) return
@@ -96,7 +96,7 @@ object UnknownClientManager {
             .apply()
     }
 
-    /** Politikanın otomatik engellediği cihazları kaydeder. */
+    /** Records devices automatically blocked by policy. */
     fun recordAutoBlocked(context: Context, macs: Collection<String>) {
         if (macs.isEmpty()) return
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -105,8 +105,8 @@ object UnknownClientManager {
     }
 
     /**
-     * Politika tarafından engellenmiş cihazları döndürür ve listeyi temizler.
-     * Kullanıcının elle engellediği cihazlar bu listede yoktur.
+     * Returns devices automatically blocked by policy and clears the list.
+     * Devices manually blocked by the user are not included here.
      */
     fun takeAutoBlocked(context: Context): Set<String> {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -115,7 +115,7 @@ object UnknownClientManager {
         return current
     }
 
-    /** Bilinen cihaz listesini unutur; sonraki tarama yeni cihazları yeniden keşfeder. */
+    /** Clears the known device list so the next scan re-discovers devices. */
     fun resetKnown(context: Context) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
             .remove(KEY_KNOWN_MACS)
@@ -123,7 +123,7 @@ object UnknownClientManager {
             .apply()
     }
 
-    /** Yeni cihazları cihaz adlarıyla birlikte tek bir bildirimde gösterir. */
+    /** Shows a single notification listing newly connected devices with their names. */
     fun notifyNewClients(context: Context, clients: List<HotspotClient>) {
         if (clients.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -135,14 +135,20 @@ object UnknownClientManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val blockPolicy = isBlockEnabled(context)
-        val title = if (clients.size == 1) "Yeni cihaz bağlandı" else "${clients.size} yeni cihaz bağlandı"
+        val title = if (clients.size == 1) loc("New device connected", "Yeni cihaz bağlandı") else loc("${clients.size} new devices connected", "${clients.size} yeni cihaz bağlandı")
         val description = clients.joinToString(", ") { client ->
             client.displayName?.takeIf(String::isNotBlank) ?: client.address
         }
         val text = if (blockPolicy) {
-            "$description · Bilinmeyen cihaz politikası gereği erişim engellendi."
+            loc(
+                "$description · Access blocked by unknown device policy.",
+                "$description · Bilinmeyen cihaz politikası gereği erişim engellendi.",
+            )
         } else {
-            "$description · Cihazlar sekmesinden inceleyip engelleyebilirsin."
+            loc(
+                "$description · Review or block it from the Devices tab.",
+                "$description · Cihazlar sekmesinden inceleyip engelleyebilirsin.",
+            )
         }
         if (!manager.areNotificationsEnabled()) return
         val notification = Notification.Builder(context, CHANNEL_ID)
@@ -163,10 +169,10 @@ object UnknownClientManager {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "Bilinmeyen cihazlar",
+                loc("Unknown devices", "Bilinmeyen cihazlar"),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Hotspot ağına yeni bir cihaz bağlandığında bildirir."
+                description = loc("Notifies when a new device connects to the hotspot network.", "Hotspot ağına yeni bir cihaz bağlandığında bildirir.")
             },
         )
     }
@@ -187,8 +193,8 @@ object UnknownClientManager {
     }
 
     /**
-     * Uygulamadaki bilinmeyen cihaz politikasını ve bilinen MAC listesini
-     * daemon'ın okuduğu `unknown_policy.json` dosyasına atomik olarak eşitler.
+     * Atomically syncs the unknown device policy and known MAC list to
+     * `unknown_policy.json`, which is read by the daemon.
      */
     suspend fun syncDaemonPolicy(
         context: Context,
@@ -286,7 +292,7 @@ object UnknownClientManager {
         current.autoBlocked
     }
 
-    /** Daemon'ın arka planda yakaladığı yeni cihaz olaylarını bir kez bildirir. */
+    /** Notifies once about new device events detected by the daemon in the background. */
     fun notifyDaemonEvents(
         context: Context,
         events: List<DaemonUnknownEvent>,

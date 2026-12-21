@@ -7,9 +7,9 @@ import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
- * Hotspot geneline uygulanan ortak kota politikasının uygulama tarafındaki
- * okuyucu/yazıcısıdır. Kotayı uygulayan taraf Go daemon'ıdır; bu sınıf
- * `global.conf` dosyasını yazar ve `global.state` dosyasını okur.
+ * App-side reader/writer for the hotspot-wide shared quota policy.
+ * The Go daemon enforces the quota; this object writes `global.conf`
+ * and reads `global.state`.
  */
 object GlobalPolicyManager {
     private const val BASE = "/data/adb/pocket-router"
@@ -55,8 +55,8 @@ object GlobalPolicyManager {
     }
 
     /**
-     * Ortak politikayı kaydeder. `enabled=false` çağrısı ortak kotayı kapatır;
-     * `downMbps`/`upMbps` ortak hız sınırı kotadan bağımsız çalışır.
+     * Saves the shared policy. Setting `enabled=false` disables the shared quota;
+     * `downMbps`/`upMbps` shared speed limits operate independently of quota.
      */
     suspend fun save(
         enabled: Boolean,
@@ -69,22 +69,22 @@ object GlobalPolicyManager {
         upMbps: Int = 0,
         throttleMbps: Int = 1,
     ): RateLimitResult = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext RateLimitResult(false, "Pocket Router Core modülü bulunamadı.")
+        if (!moduleReady()) return@withContext RateLimitResult(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
         if (downMbps !in 0..1000 || upMbps !in 0..1000) {
-            return@withContext RateLimitResult(false, "Ortak hız sınırı 0–1000 Mbit/s arasında olmalı.")
+            return@withContext RateLimitResult(false, loc("Shared speed limit must be between 0 and 1000 Mbit/s.", "Ortak hız sınırı 0–1000 Mbit/s arasında olmalı."))
         }
         if (throttleMbps !in 1..1000) {
-            return@withContext RateLimitResult(false, "Kota sonrası hız 1–1000 Mbit/s arasında olmalı.")
+            return@withContext RateLimitResult(false, loc("Post-quota speed must be between 1 and 1000 Mbit/s.", "Kota sonrası hız 1–1000 Mbit/s arasında olmalı."))
         }
         if (enabled) {
             if (quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
-                return@withContext RateLimitResult(false, "Ortak kota 1 MB ile 1000 GB arasında olmalı.")
+                return@withContext RateLimitResult(false, loc("Shared quota must be between 1 MB and 1000 GB.", "Ortak kota 1 MB ile 1000 GB arasında olmalı."))
             }
             if (period == QuotaPeriod.CUSTOM) {
                 val start = runCatching { LocalDate.parse(startDate) }.getOrNull()
                 val end = runCatching { LocalDate.parse(endDate) }.getOrNull()
                 if (start == null || end == null || start.isAfter(end)) {
-                    return@withContext RateLimitResult(false, "Özel ortak kota için geçerli başlangıç ve bitiş tarihleri seç.")
+                    return@withContext RateLimitResult(false, loc("Select valid start and end dates for the custom shared quota.", "Özel ortak kota için geçerli başlangıç ve bitiş tarihleri seç."))
                 }
             }
         }
@@ -111,15 +111,15 @@ object GlobalPolicyManager {
             """.trimIndent(),
         )
         when {
-            output?.contains("__GLOBAL_SAVED__") == true -> RateLimitResult(true, "Ortak kota güncellendi.")
-            else -> RateLimitResult(false, "Ortak kota kaydedilemedi.")
+            output?.contains("__GLOBAL_SAVED__") == true -> RateLimitResult(true, loc("Shared quota updated.", "Ortak kota güncellendi."))
+            else -> RateLimitResult(false, loc("Could not save shared quota.", "Ortak kota kaydedilemedi."))
         }
     }
 
     internal fun parse(policyLine: String, stateLine: String): State {
         val policyFields = policyLine.split('|')
         val parsed = if (policyFields.size in setOf(6, 8, 9)) policyFields else emptyList()
-        // global.state: "indirme yükleme dönemAnahtarı durum dönemTabanı"
+        // global.state: "download upload periodKey status periodBase"
         val stateFields = stateLine.split(Regex("\\s+")).filter(String::isNotBlank)
         val enabled = parsed.getOrNull(0) == "1"
         val down = stateFields.getOrNull(0)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L

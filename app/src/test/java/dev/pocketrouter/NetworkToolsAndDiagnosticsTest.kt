@@ -31,12 +31,27 @@ class NetworkToolsAndDiagnosticsTest {
             rxBitrateMbps = 433.0,
             connectedSeconds = 3720L,
         )
-        assertEquals("Çok iyi", full.signalLabel())
-        assertEquals("1s 2dk", full.formatDuration())
-        assertEquals("-52 dBm (Çok iyi) · 866.5 / 433 Mbps · 1s 2dk", full.formatSummary())
-
         val partial = WifiStationInfo(mac = "aa:bb:cc:dd:ee:02", txBitrateMbps = 150.0)
-        assertEquals("Bilinmiyor", partial.signalLabel())
-        assertEquals("TX 150 Mbps", partial.formatSummary())
+        try {
+            AppLocale.overrideForTest(AppLanguage.TURKISH)
+            assertEquals("Çok iyi", full.signalLabel())
+            assertEquals("1s 2dk", full.formatDuration())
+            assertEquals("-52 dBm (Çok iyi) · 866.5 / 433 Mbps · 1s 2dk", full.formatSummary())
+            assertEquals("Bilinmiyor", partial.signalLabel())
+            assertEquals("TX 150 Mbps", partial.formatSummary())
+            assertEquals("Günlük", QuotaPeriod.DAILY.label)
+            assertEquals("Genel ayarı izle", NetworkPolicyManager.DnsClientMode.INHERIT.label)
+
+            AppLocale.overrideForTest(AppLanguage.ENGLISH)
+            assertEquals("Excellent", full.signalLabel())
+            assertEquals("1h 2m", full.formatDuration())
+            assertEquals("-52 dBm (Excellent) · 866.5 / 433 Mbps · 1h 2m", full.formatSummary())
+            assertEquals("Unknown", partial.signalLabel())
+            assertEquals("TX 150 Mbps", partial.formatSummary())
+            assertEquals("Daily", QuotaPeriod.DAILY.label)
+            assertEquals("Follow global", NetworkPolicyManager.DnsClientMode.INHERIT.label)
+        } finally {
+            AppLocale.overrideForTest(null)
+        }
     }
 }

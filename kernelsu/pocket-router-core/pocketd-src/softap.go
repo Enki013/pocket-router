@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// WifiScanEntry, `cmd wifi list-scan-results` çıktısındaki tekil erişim noktası kaydıdır.
+// WifiScanEntry is a single access point entry parsed from `cmd wifi list-scan-results`.
 type WifiScanEntry struct {
 	BSSID   string `json:"bssid"`
 	FreqMHz int    `json:"freqMhz"`
@@ -19,7 +19,7 @@ type WifiScanEntry struct {
 	SSID    string `json:"ssid"`
 }
 
-// ChannelStats, izinli bir SoftAP kanalı için yoğunluk özetidir.
+// ChannelStats summarizes congestion metrics for an allowed SoftAP channel.
 type ChannelStats struct {
 	FreqMHz       int    `json:"freqMhz"`
 	Channel       int    `json:"channel"`
@@ -29,7 +29,7 @@ type ChannelStats struct {
 	StrongestRSSI int    `json:"strongestRssi"`
 }
 
-// SoftAPScanResponse, /api/softap/scan JSON yanıtıdır.
+// SoftAPScanResponse is the JSON payload returned by /api/softap/scan.
 type SoftAPScanResponse struct {
 	OK           bool            `json:"ok"`
 	AllowedFreqs []int           `json:"allowedFreqs"`

@@ -6,6 +6,19 @@ RELEASE_URL="https://github.com/Enki013/pocket-router/releases"
 PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH"
 export PATH
 
+is_tr() {
+  LOC=$(getprop persist.sys.locale 2>/dev/null || true)
+  [ -z "$LOC" ] && LOC=$(getprop ro.product.locale 2>/dev/null || true)
+  case "$LOC" in
+    tr*|TR*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+msg() {
+  if is_tr; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi
+}
+
 MOD_VER=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
 MOD_CODE=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
 
@@ -21,25 +34,25 @@ elif [ -n "$AP_VER" ] || echo "$SU_VER" | grep -qi "APatch"; then
 elif [ -n "$MAGISK_VER" ] || echo "$SU_VER" | grep -qi "MAGISK"; then
   ROOT_MGR="Magisk (${MAGISK_VER:-$SU_VER})"
 else
-  ROOT_MGR="${SU_VER:-Bilinmiyor}"
+  if is_tr; then ROOT_MGR="${SU_VER:-Bilinmiyor}"; else ROOT_MGR="${SU_VER:-Unknown}"; fi
 fi
 
 echo "Pocket Router Core v${MOD_VER:-?} (code ${MOD_CODE:-?})"
-echo "Root yöneticisi: $ROOT_MGR"
+msg "Root manager: $ROOT_MGR" "Root yöneticisi: $ROOT_MGR"
 
 if pm path "$PKG" >/dev/null 2>&1; then
   APP_VER=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1)
-  echo "Uygulama: Kurulu (v${APP_VER:-?})"
+  msg "App: Installed (v${APP_VER:-?})" "Uygulama: Kurulu (v${APP_VER:-?})"
 else
-  echo "Uygulama: Kurulu değil ($RELEASE_URL)"
+  msg "App: Not installed ($RELEASE_URL)" "Uygulama: Kurulu değil ($RELEASE_URL)"
 fi
 
 POCKETD_PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)
 if [ -z "$POCKETD_PID" ]; then
   if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
-    echo "pocketd: Modül devre dışı veya kaldırılmayı bekliyor."
+    msg "pocketd: Module is disabled or pending removal." "pocketd: Modül devre dışı veya kaldırılmayı bekliyor."
   else
-    echo "pocketd: Çalışmıyor, başlatılıyor..."
+    msg "pocketd: Not running, starting..." "pocketd: Çalışmıyor, başlatılıyor..."
     /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
     sleep 2
     POCKETD_PID=$(pidof pocketd 2>/dev/null | awk '{print $1}' || true)
@@ -47,23 +60,23 @@ if [ -z "$POCKETD_PID" ]; then
 fi
 
 if [ -n "$POCKETD_PID" ]; then
-  echo "pocketd: Çalışıyor (PID $POCKETD_PID)"
+  msg "pocketd: Running (PID $POCKETD_PID)" "pocketd: Çalışıyor (PID $POCKETD_PID)"
 else
-  echo "pocketd: Çalışmıyor!"
+  msg "pocketd: Not running!" "pocketd: Çalışmıyor!"
 fi
 
 TTL_PID=$(pidof pocket_ttl 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$TTL_PID" ]; then
-  echo "pocket_ttl: Çalışıyor (PID $TTL_PID)"
+  msg "pocket_ttl: Running (PID $TTL_PID)" "pocket_ttl: Çalışıyor (PID $TTL_PID)"
 else
-  echo "pocket_ttl: Pasif"
+  msg "pocket_ttl: Inactive" "pocket_ttl: Pasif"
 fi
 
 WP_URL=$("$MODDIR/bin/pocketd" -base "$BASE" -module "$MODDIR" -ctl web-url 2>/dev/null || true)
 if [ -n "$WP_URL" ]; then
-  echo "Web Panel: Açık ($WP_URL)"
+  msg "Web Panel: On ($WP_URL)" "Web Panel: Açık ($WP_URL)"
 else
-  echo "Web Panel: Kapalı"
+  msg "Web Panel: Off" "Web Panel: Kapalı"
 fi
 
 IP=""
@@ -79,15 +92,15 @@ done
 if [ -n "$IP" ]; then
   echo "Hotspot: $HOTSPOT_IF ($IP)"
 else
-  echo "Hotspot: Etkin arayüz bulunamadı"
+  msg "Hotspot: No active interface found" "Hotspot: Etkin arayüz bulunamadı"
 fi
 
 ERR_SIZE=0
 if [ -r "$BASE/pocketd.err" ]; then
   ERR_SIZE=$(wc -c < "$BASE/pocketd.err" | tr -d ' ')
 fi
-echo "pocketd.err: ${ERR_SIZE:-0} bayt"
+msg "pocketd.err: ${ERR_SIZE:-0} bytes" "pocketd.err: ${ERR_SIZE:-0} bayt"
 if [ "${ERR_SIZE:-0}" -gt 0 ]; then
-  echo "--- Son hata satırları ---"
+  msg "--- Recent error lines ---" "--- Son hata satırları ---"
   tail -n 15 "$BASE/pocketd.err" 2>/dev/null || true
 fi

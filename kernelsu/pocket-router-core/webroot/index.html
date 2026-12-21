@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -78,56 +78,59 @@ pre.log-box{
   <header>
     <div>
       <h1>Pocket Router Core</h1>
-      <div class="sub" id="hdr-sub">Yükleniyor…</div>
+      <div class="sub" id="hdr-sub">Loading…</div>
     </div>
-    <button class="tonal sm" id="btn-refresh" type="button" onclick="loadAll()">Yenile</button>
+    <div class="row">
+      <button class="outlined sm" id="btn-lang" type="button" onclick="onToggleLang()">EN / TR</button>
+      <button class="tonal sm" id="btn-refresh" type="button" onclick="loadAll()">Refresh</button>
+    </div>
   </header>
 
   <div class="pills" id="status-pills">
-    <span class="pill">Kontrol ediliyor…</span>
+    <span class="pill">Checking…</span>
   </div>
 
   <section class="card" id="app-card">
     <div class="card-head">
       <div>
-        <h2 class="card-title">Android Uygulaması</h2>
-        <div class="muted" id="app-sub">Kurulum durumu kontrol ediliyor…</div>
+        <h2 class="card-title" id="app-title">Android App</h2>
+        <div class="muted" id="app-sub">Checking installation status…</div>
       </div>
       <span class="pill" id="app-pill">—</span>
     </div>
-    <button id="app-btn" class="full" type="button" onclick="openApp()">Yükleniyor…</button>
+    <button id="app-btn" class="full" type="button" onclick="openApp()">Loading…</button>
   </section>
 
   <section class="card" id="web-card">
     <div class="card-head">
       <div>
-        <h2 class="card-title">Web Yönetim Paneli</h2>
-        <div class="muted" id="web-sub">pocketd içinde çalışan yerel konsol</div>
+        <h2 class="card-title" id="web-title">Web Management Panel</h2>
+        <div class="muted" id="web-sub">Local console running inside pocketd</div>
       </div>
-      <label class="switch" title="Web panelini aç/kapat">
+      <label class="switch" id="web-switch-label" title="Toggle web panel">
         <input id="web-toggle" type="checkbox" onchange="toggleWeb(this.checked)">
         <span class="track"><span class="thumb"></span></span>
       </label>
     </div>
     <div class="url-box" id="web-urls" style="display:none"></div>
     <div class="row">
-      <button id="web-open-btn" class="tonal full" type="button" onclick="openWeb()">Tarayıcıda Aç</button>
+      <button id="web-open-btn" class="tonal full" type="button" onclick="openWeb()">Open in Browser</button>
     </div>
   </section>
 
   <section class="card">
     <div class="card-head">
       <div>
-        <h2 class="card-title">Loglar</h2>
-        <div class="muted" id="log-sub">pocketd servis hataları ve işlem geçmişi</div>
+        <h2 class="card-title" id="log-title">Logs</h2>
+        <div class="muted" id="log-sub">pocketd service errors and audit history</div>
       </div>
-      <button class="danger sm" type="button" onclick="clearLogs()">Temizle</button>
+      <button class="danger sm" id="btn-clear-logs" type="button" onclick="clearLogs()">Clear</button>
     </div>
     <div class="seg">
-      <button id="tab-err" class="active" type="button" onclick="setLogTab('err')">Servis Logu</button>
-      <button id="tab-audit" type="button" onclick="setLogTab('audit')">İşlem Günlüğü</button>
+      <button id="tab-err" class="active" type="button" onclick="setLogTab('err')">Service Log</button>
+      <button id="tab-audit" type="button" onclick="setLogTab('audit')">Audit Log</button>
     </div>
-    <div id="log-view"><pre class="log-box">Yükleniyor…</pre></div>
+    <div id="log-view"><pre class="log-box">Loading…</pre></div>
   </section>
 </div>
 <div id="toast" class="toast" role="status"></div>
@@ -138,6 +141,45 @@ let state = null;
 let logs = { errBytes: 0, pocketdErr: '', auditLog: [] };
 let logTab = 'err';
 let busy = false;
+
+const LANG_KEY = 'pr_core_lang';
+function getLang() {
+  try {
+    const s = localStorage.getItem(LANG_KEY);
+    if (s === 'tr' || s === 'en') return s;
+  } catch (_) {}
+  return (navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en';
+}
+function L(en, tr) {
+  return getLang() === 'tr' ? tr : en;
+}
+function localeTag() {
+  return getLang() === 'tr' ? 'tr-TR' : 'en-US';
+}
+function applyStaticStrings() {
+  document.documentElement.lang = getLang();
+  const btnLang = document.getElementById('btn-lang');
+  if (btnLang) {
+    btnLang.textContent = getLang() === 'tr' ? 'TR / EN' : 'EN / TR';
+    btnLang.title = L('Switch to Turkish', 'İngilizceye geç');
+  }
+  document.getElementById('btn-refresh').textContent = L('Refresh', 'Yenile');
+  document.getElementById('app-title').textContent = L('Android App', 'Android Uygulaması');
+  document.getElementById('web-title').textContent = L('Web Management Panel', 'Web Yönetim Paneli');
+  document.getElementById('web-switch-label').title = L('Toggle web panel', 'Web panelini aç/kapat');
+  document.getElementById('web-open-btn').textContent = L('Open in Browser', 'Tarayıcıda Aç');
+  document.getElementById('log-title').textContent = L('Logs', 'Loglar');
+  document.getElementById('btn-clear-logs').textContent = L('Clear', 'Temizle');
+  document.getElementById('tab-err').textContent = L('Service Log', 'Servis Logu');
+  document.getElementById('tab-audit').textContent = L('Audit Log', 'İşlem Günlüğü');
+}
+function onToggleLang() {
+  const next = getLang() === 'tr' ? 'en' : 'tr';
+  try { localStorage.setItem(LANG_KEY, next); } catch (_) {}
+  applyStaticStrings();
+  renderStatus();
+  renderLogs();
+}
 
 function toast(text) {
   const el = document.getElementById('toast');
@@ -150,7 +192,7 @@ function toast(text) {
 function execSh(args) {
   return new Promise((resolve, reject) => {
     if (typeof ksu === 'undefined' || !ksu.exec) {
-      reject(new Error('Bu sayfa KernelSU WebUI içinden açılmalı.'));
+      reject(new Error(L('This page must be opened inside KernelSU WebUI.', 'Bu sayfa KernelSU WebUI içinden açılmalı.')));
       return;
     }
     const name = '__pr_cb_' + (++cbSeq);
@@ -172,24 +214,24 @@ function esc(s) {
 
 function fmtTime(ms) {
   if (!ms) return '';
-  try { return new Date(ms).toLocaleString('tr-TR', { hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit' }); } catch (_) { return ''; }
+  try { return new Date(ms).toLocaleString(localeTag(), { hour:'2-digit', minute:'2-digit', day:'2-digit', month:'2-digit' }); } catch (_) { return ''; }
 }
 
 function renderStatus() {
   const s = state || {};
   const sub = document.getElementById('hdr-sub');
-  sub.textContent = 'Modül v' + (s.coreVersion || '?') + (s.pocketdPid ? ' · PID ' + s.pocketdPid : '');
+  sub.textContent = L('Module v', 'Modül v') + (s.coreVersion || '?') + (s.pocketdPid ? ' · PID ' + s.pocketdPid : '');
 
   const pills = [];
   pills.push(s.pocketdRunning
-    ? '<span class="pill ok">pocketd: Çalışıyor</span>'
-    : '<span class="pill err">pocketd: Kapalı</span>');
+    ? '<span class="pill ok">' + L('pocketd: Running', 'pocketd: Çalışıyor') + '</span>'
+    : '<span class="pill err">' + L('pocketd: Stopped', 'pocketd: Kapalı') + '</span>');
   pills.push(s.ipAddress
     ? '<span class="pill pri">' + esc(s.interfaceName || 'Hotspot') + ': ' + esc(s.ipAddress) + '</span>'
-    : '<span class="pill">Hotspot: Kapalı</span>');
+    : '<span class="pill">' + L('Hotspot: Off', 'Hotspot: Kapalı') + '</span>');
   pills.push(s.running
-    ? '<span class="pill ok">Web Panel: Açık</span>'
-    : '<span class="pill">Web Panel: Kapalı</span>');
+    ? '<span class="pill ok">' + L('Web Panel: On', 'Web Panel: Açık') + '</span>'
+    : '<span class="pill">' + L('Web Panel: Off', 'Web Panel: Kapalı') + '</span>');
   document.getElementById('status-pills').innerHTML = pills.join('');
 
   const appPill = document.getElementById('app-pill');
@@ -197,16 +239,16 @@ function renderStatus() {
   const appBtn = document.getElementById('app-btn');
   if (s.appInstalled) {
     appPill.className = 'pill ok';
-    appPill.textContent = s.appVersion ? 'v' + s.appVersion : 'Kurulu';
-    appSub.textContent = 'Cihazda kurulu. Doğrudan başlatabilirsiniz.';
+    appPill.textContent = s.appVersion ? 'v' + s.appVersion : L('Installed', 'Kurulu');
+    appSub.textContent = L('Installed on device. You can launch it directly.', 'Cihazda kurulu. Doğrudan başlatabilirsiniz.');
     appBtn.className = 'full';
-    appBtn.textContent = 'Uygulamayı Aç';
+    appBtn.textContent = L('Open App', 'Uygulamayı Aç');
   } else {
     appPill.className = 'pill warn';
-    appPill.textContent = 'Kurulu değil';
-    appSub.textContent = 'İsterseniz uygulama olmadan web paneliyle devam edebilir veya Releases sayfasından indirebilirsiniz.';
+    appPill.textContent = L('Not installed', 'Kurulu değil');
+    appSub.textContent = L('You can continue with the web panel without the app or download it from the Releases page.', 'İsterseniz uygulama olmadan web paneliyle devam edebilir veya Releases sayfasından indirebilirsiniz.');
     appBtn.className = 'tonal full';
-    appBtn.textContent = 'Uygulamayı İndir (Releases)';
+    appBtn.textContent = L('Download App (Releases)', 'Uygulamayı İndir (Releases)');
   }
 
   const wt = document.getElementById('web-toggle');
@@ -216,7 +258,7 @@ function renderStatus() {
   const hints = [];
   hints.push('Port ' + (s.port || 8080));
   hints.push(s.tlsEnabled ? 'HTTPS' : 'HTTP');
-  hints.push(s.passwordConfigured ? 'Parola ayarlı' : 'İlk girişte parola oluşturulur');
+  hints.push(s.passwordConfigured ? L('Password set', 'Parola ayarlı') : L('Password created on first sign-in', 'İlk girişte parola oluşturulur'));
   ws.textContent = hints.join(' · ');
 
   const urls = document.getElementById('web-urls');
@@ -224,7 +266,7 @@ function renderStatus() {
     urls.style.display = 'flex';
     const lines = [];
     if (s.url) lines.push('<div><strong>LAN:</strong> ' + esc(s.url) + '</div>');
-    if (s.localUrl) lines.push('<div><strong>Yerel:</strong> ' + esc(s.localUrl) + '</div>');
+    if (s.localUrl) lines.push('<div><strong>' + L('Local', 'Yerel') + ':</strong> ' + esc(s.localUrl) + '</div>');
     urls.innerHTML = lines.join('');
   } else {
     urls.style.display = 'none';
@@ -238,15 +280,15 @@ function renderLogs() {
   audBtn.classList.toggle('active', logTab === 'audit');
   document.getElementById('log-sub').textContent =
     logTab === 'err'
-      ? 'pocketd.err (' + (logs.errBytes || 0) + ' bayt)'
-      : 'Son ' + (logs.auditLog || []).length + ' işlem kaydı';
+      ? 'pocketd.err (' + (logs.errBytes || 0) + ' ' + L('bytes', 'bayt') + ')'
+      : L('Last ' + (logs.auditLog || []).length + ' audit entries', 'Son ' + (logs.auditLog || []).length + ' işlem kaydı');
   const view = document.getElementById('log-view');
   if (logTab === 'err') {
-    view.innerHTML = '<pre class="log-box">' + esc(logs.pocketdErr || 'Hata kaydı yok.') + '</pre>';
+    view.innerHTML = '<pre class="log-box">' + esc(logs.pocketdErr || L('No errors recorded.', 'Hata kaydı yok.')) + '</pre>';
   } else {
     const items = logs.auditLog || [];
     if (!items.length) {
-      view.innerHTML = '<pre class="log-box">Henüz işlem kaydı yok.</pre>';
+      view.innerHTML = '<pre class="log-box">' + L('No audit entries yet.', 'Henüz işlem kaydı yok.') + '</pre>';
       return;
     }
     view.innerHTML = '<div class="audit-list">' + items.map(ev =>
@@ -278,7 +320,7 @@ async function loadAll() {
 async function openApp() {
   try {
     const res = await execSh('app');
-    toast(res.stdout || res.stderr || 'Tamam');
+    toast(res.stdout || res.stderr || L('OK', 'Tamam'));
   } catch (e) { toast(e.message); }
 }
 
@@ -290,9 +332,9 @@ async function toggleWeb(on) {
     const res = await execSh(on ? 'web-on' : 'web-off');
     const parsed = parseJson(res.stdout);
     if (parsed && parsed.ok === false) {
-      toast(parsed.error || 'İşlem başarısız');
+      toast(parsed.error || L('Operation failed', 'İşlem başarısız'));
     } else {
-      toast(on ? 'Web paneli başlatıldı.' : 'Web paneli durduruldu.');
+      toast(on ? L('Web panel started.', 'Web paneli başlatıldı.') : L('Web panel stopped.', 'Web paneli durduruldu.'));
     }
   } catch (e) {
     toast(e.message);
@@ -304,9 +346,9 @@ async function toggleWeb(on) {
 
 async function openWeb() {
   try {
-    toast('Web paneli açılıyor…');
+    toast(L('Opening web panel…', 'Web paneli açılıyor…'));
     const res = await execSh('web-open');
-    toast(res.stdout || res.stderr || 'Tamam');
+    toast(res.stdout || res.stderr || L('OK', 'Tamam'));
     await loadAll();
   } catch (e) { toast(e.message); }
 }
@@ -314,11 +356,14 @@ async function openWeb() {
 async function clearLogs() {
   try {
     await execSh('logs-clear ' + (logTab === 'err' ? 'err' : 'audit'));
-    toast(logTab === 'err' ? 'Servis logu temizlendi.' : 'İşlem günlüğü temizlendi.');
+    toast(logTab === 'err' ? L('Service log cleared.', 'Servis logu temizlendi.') : L('Audit log cleared.', 'İşlem günlüğü temizlendi.'));
     await loadAll();
   } catch (e) { toast(e.message); }
 }
 
+applyStaticStrings();
+renderStatus();
+renderLogs();
 loadAll();
 </script>
 </body>

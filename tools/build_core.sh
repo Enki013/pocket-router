@@ -1,13 +1,13 @@
 #!/bin/sh
-# Pocket Router Core'u baştan sona üretir: Go testleri, ARM64 daemon ikilisi,
-# pocket_ttl yardımcısı (NDK) ve dağıtılabilir KernelSU modül zip'i.
+# Builds Pocket Router Core end-to-end: Go tests, ARM64 daemon binary,
+# pocket_ttl helper (NDK), and distributable KernelSU module zip.
 #
-# macOS veya Linux'ta çalışır. Go ve Android NDK host'ta kurulu olmalıdır;
-# bu betik sandbox'ta değil, geliştiricinin kendi makinesinde çalıştırılır.
+# Works on macOS or Linux. Go and Android NDK must be installed on the host;
+# run this script on the developer machine rather than inside a sandbox.
 #
-# Kullanım:
+# Usage:
 #   ./tools/build_core.sh
-#   ANDROID_NDK_ROOT=/yol/ndk ./tools/build_core.sh
+#   ANDROID_NDK_ROOT=/path/to/ndk ./tools/build_core.sh
 #   ./tools/build_core.sh --skip-tests --no-package
 set -eu
 
@@ -23,7 +23,7 @@ SKIP_TESTS=0
 PACKAGE=1
 
 usage() {
-    echo "Kullanım: $0 [--skip-tests] [--no-package] [--ndk <yol>]" >&2
+    echo "Usage: $0 [--skip-tests] [--no-package] [--ndk <path>]" >&2
 }
 
 NDK_ARG=
@@ -40,21 +40,21 @@ done
 step() { printf '\n==> %s\n' "$1"; }
 
 if ! command -v go >/dev/null 2>&1; then
-    echo "Go bulunamadı. macOS: brew install go (veya go.dev/dl)." >&2
+    echo "Go not found. macOS: brew install go (or go.dev/dl)." >&2
     exit 1
 fi
 printf 'go: %s\n' "$(go version)"
 
 if [ "$SKIP_TESTS" -eq 0 ]; then
-    step "Go testleri"
+    step "Go tests"
     go -C "$SRC_DIR" test ./...
 fi
 
-step "pocketd (linux/arm64) derleniyor"
+step "Building pocketd (linux/arm64)"
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go -C "$SRC_DIR" build -trimpath -ldflags='-s -w' -o ../bin/pocketd .
 
-step "pocket_ttl (NDK) derleniyor"
+step "Building pocket_ttl (NDK)"
 if [ -n "$NDK_ARG" ]; then
     "$REPO_ROOT/tools/build_pocket_ttl.sh" --ndk "$NDK_ARG" --abi arm64-v8a
 else
@@ -66,16 +66,16 @@ chmod 755 "$MODULE_DIR/bin/pocketd" "$MODULE_DIR/bin/pocket_ttl" \
     "$MODULE_DIR/action.sh" "$MODULE_DIR/uninstall.sh" \
     "$MODULE_DIR/open.sh" "$MODULE_DIR/META-INF/com/google/android/update-binary"
 
-# Sürüm doğrulaması: daemon'un beklediği yardımcı sürümü ikilide bulunmalı.
+# Version check: confirm the helper binary exposes the expected usage line.
 if command -v strings >/dev/null 2>&1; then
     printf 'pocket_ttl: %s\n' "$(strings "$MODULE_DIR/bin/pocket_ttl" | grep -m1 '^Usage: ' || true)"
 fi
-printf 'pocketd: %s bayt, %s\n' \
+printf 'pocketd: %s bytes, %s\n' \
     "$(wc -c < "$MODULE_DIR/bin/pocketd" | tr -d ' ')" \
     "$(file -b "$MODULE_DIR/bin/pocketd" 2>/dev/null | cut -c1-40 || echo '')"
 
 if [ "$PACKAGE" -eq 1 ]; then
-    step "Modül zip'i paketleniyor"
+    step "Packaging module zip"
     mkdir -p "$DIST_DIR"
     rm -f "$ZIP_PATH"
     ( cd "$MODULE_DIR" && zip -q -r -X "$ZIP_PATH" \
@@ -89,5 +89,5 @@ if [ "$PACKAGE" -eq 1 ]; then
     fi
 fi
 
-step "Tamam"
-echo "Telefona kurmadan önce: modül KernelSU / Magisk / APatch için Core 0.8.0+ ve arm64 gerektirir; güncellemeden sonra reboot yap."
+step "Done"
+echo "Before flashing: module requires Core 0.8.0+ and arm64 for KernelSU / Magisk / APatch; reboot after updating."

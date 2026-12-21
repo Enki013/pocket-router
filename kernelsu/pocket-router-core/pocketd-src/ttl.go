@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// NFQUEUE numaraları hedef TTL/Hop-Limit değerini taşır. IPv4 ve IPv6 ayrı
-// aralıklar kullanır; böylece aynı değer iki ailede aynı kuyruğa düşmez.
+// NFQUEUE numbers encode the target TTL/Hop-Limit value. IPv4 and IPv6 use
+// separate ranges so identical values never collide on the same queue.
 const (
 	queueBase       = 60000
 	queueFamilySpan = 256
@@ -30,8 +30,8 @@ func ttlQueueNumber(ipv6 bool, value int) int {
 	return queueBase + value
 }
 
-// ttlQueueFamilyKnown, yardımcının komut satırında gördüğü kuyruk numarasının
-// bilinen bir aile aralığına düşüp düşmediğini söyler.
+// ttlQueueFamilyKnown reports whether a queue number seen on the helper command
+// line falls within a known address-family range.
 func ttlQueueFamilyKnown(queue int) bool {
 	return (queue > queueBase && queue <= queueBase+255) ||
 		(queue > queueV6Base && queue <= queueV6Base+255)
@@ -157,17 +157,17 @@ func (e *Engine) syncTTL(ctx context.Context, activeInterface string) {
 
 	rules4 := need4 && e.ttlCaps.ipv4Backend != ""
 	rules6 := need6 && e.ttlCaps.ipv6Backend != ""
-	// iP6tables kuralı, kuyruğu dinleyen yardımcı yoksa kurulmamalı: aksi halde
-	// paketler --queue-bypass ile değiştirilmeden geçer ve arayüz yine de
-	// "uygulandı" der. IPv4 için aynı koşul NFQUEUE kullanan tarafta geçerlidir.
+	// Do not install the ip6tables rule unless a helper is listening on the queue;
+	// otherwise packets pass unmodified via --queue-bypass while the UI claims it
+	// is applied. The same rule applies to IPv4 when using the NFQUEUE backend.
 	if rules4 && e.ttlCaps.ipv4Backend == "nfqueue" && !helperReady.ipv4 {
 		rules4 = false
 	}
 	if rules6 && e.ttlCaps.ipv6Backend == "nfqueue" && !helperReady.ipv6 {
 		rules6 = false
 	}
-	// Kurulu aile kümesi de hash'e girer: yardımcı ölüp IPv6 düşürüldüğünde
-	// hash değişir, erken dönülmez ve bayat ip6tables zinciri kaldırılır.
+	// Include the active family set in the hash so dropping IPv6 when the helper
+	// dies changes the hash, prevents an early return, and removes the stale ip6tables chain.
 	stateHash := fmt.Sprintf("%s|v4=%t|v6=%t", desiredHash, rules4, rules6)
 	if stateHash == e.ttlHash && e.ttlRulesPresent(ctx, config.Interface, rules4, rules6) {
 		return
@@ -373,8 +373,7 @@ func (e *Engine) ttlHelperPath() string {
 	return filepath.Join(e.base, "bin", "pocket_ttl")
 }
 
-// helperQueuesStatus, yardımcının hangi ailelerin kuyruğunu gerçekten servis
-// edebildiğini bildirir.
+// helperQueuesStatus reports which address families the helper can actually service.
 type helperQueuesStatus struct {
 	ipv4 bool
 	ipv6 bool
@@ -388,10 +387,9 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 		return helperQueuesStatus{}
 	}
 
-	// Eski yardımcı yalnız IPv4 kuyruklarını bağlar. Bu durumda IPv4 TTL
-	// çalışmaya devam eder, IPv6 kuyrukları ise düşürülür; çağıran taraf
-	// ip6tables kuralını kurmaz. Aksi halde paketler dinleyicisiz kuyruğa
-	// gidip --queue-bypass ile değiştirilmeden geçerdi.
+	// Older helpers only bind IPv4 queues. Keep IPv4 TTL active and drop IPv6
+	// queues so the caller does not install the ip6tables rule; otherwise packets
+	// would enter an unlistened queue and pass unmodified via --queue-bypass.
 	effective := queues
 	if requiresV6Queues(effective) && !e.helperSupportsV6(helper) {
 		logf("NFQUEUE TTL helper at %s is version %d or older and cannot serve IPv6 hop-limit queues; IPv6 rules stay inactive until the app ships the updated helper", helper, minimumHelperVersion)
@@ -430,7 +428,7 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 	return queueFamilies(effective)
 }
 
-// queueFamilies, verilen kuyruk listesinde hangi ailelerin bulunduğunu söyler.
+// queueFamilies reports which address families are present in the given queue list.
 func queueFamilies(queues []int) helperQueuesStatus {
 	status := helperQueuesStatus{}
 	for _, queue := range queues {
@@ -443,8 +441,7 @@ func queueFamilies(queues []int) helperQueuesStatus {
 	return status
 }
 
-// requiresV6Queues, verilen kuyruk listesinde IPv6 aralığına düşen bir numara
-// olup olmadığını söyler.
+// requiresV6Queues reports whether any queue in the list falls in the IPv6 range.
 func requiresV6Queues(queues []int) bool {
 	for _, queue := range queues {
 		if queue > queueV6Base && queue <= queueV6Base+255 {
@@ -454,22 +451,21 @@ func requiresV6Queues(queues []int) bool {
 	return false
 }
 
-// minimumHelperVersion, daemon'ın kuyruk düzeniyle uyumlu en eski pocket_ttl
-// sürümüdür. Sürüm 2, IPv4/IPv6 kuyruk aralıklarını ve aile başına NFQUEUE
-// bağlamasını getirir; daha eski ikili IPv6 paketlerini sessizce değiştirmeden
-// geçirirdi.
+// minimumHelperVersion is the oldest pocket_ttl version compatible with the
+// daemon's queue layout. Version 2 introduces separate IPv4/IPv6 queue ranges
+// and per-family NFQUEUE binding; older binaries would silently pass IPv6 packets unchanged.
 const minimumHelperVersion = 2
 
-// helperSupportsV6, yardımcının IPv6 kuyruklarını bağlayabildiğini söyler.
-// Sürüm yardımcı yolu başına bir kez okunur; yoksa her 2 saniyelik tick bir
-// `pocket_ttl --version` süreci doğururdu.
+// helperSupportsV6 reports whether the helper supports binding IPv6 queues.
+// The version is cached per helper path so each 2-second tick does not spawn
+// `pocket_ttl --version`.
 func (e *Engine) helperSupportsV6(helper string) bool {
 	info, err := os.Stat(helper)
 	if err != nil {
 		return false
 	}
-	// Sürüm yalnız yardımcı dosyası değiştiğinde yeniden okunur; her 2 saniyelik
-	// tick'te bir --version süreci doğurmayı önler.
+	// Re-read the version only when the helper binary changes to avoid spawning
+	// --version on every 2-second tick.
 	if e.helperVersionCached && e.helperVersionPath == helper &&
 		e.helperVersionSize == info.Size() && e.helperVersionMod.Equal(info.ModTime()) {
 		return e.helperVersionValue >= minimumHelperVersion
@@ -488,7 +484,7 @@ func (e *Engine) helperSupportsV6(helper string) bool {
 	return version >= minimumHelperVersion
 }
 
-// ipv4QueuesOnly, listeden IPv6 aralığındaki kuyrukları çıkarır.
+// ipv4QueuesOnly strips IPv6-range queues from the list.
 func ipv4QueuesOnly(queues []int) []int {
 	kept := make([]int, 0, len(queues))
 	for _, queue := range queues {
@@ -499,7 +495,7 @@ func ipv4QueuesOnly(queues []int) []int {
 	return kept
 }
 
-// helperVersion, `pocket_ttl --version` çıktısını okur.
+// helperVersion parses the output of `pocket_ttl --version`.
 func helperVersion(helper string) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

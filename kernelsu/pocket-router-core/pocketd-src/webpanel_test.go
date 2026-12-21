@@ -270,3 +270,69 @@ func TestControlAPIWebPanelConfigAndLogs(t *testing.T) {
 		t.Fatalf("unexpected persisted webpanel config: %+v", cfg)
 	}
 }
+
+func TestReqLangPrecedenceAndLocalization(t *testing.T) {
+	// 1. Default is "en"
+	r := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	if got := reqLang(r); got != "en" {
+		t.Fatalf("default reqLang = %q, want en", got)
+	}
+
+	// 2. Accept-Language picks "tr"
+	r = httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	r.Header.Set("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8")
+	if got := reqLang(r); got != "tr" {
+		t.Fatalf("Accept-Language reqLang = %q, want tr", got)
+	}
+
+	// 3. Query ?lang= overrides Accept-Language
+	r = httptest.NewRequest(http.MethodGet, "/api/state?lang=en", nil)
+	r.Header.Set("Accept-Language", "tr-TR,tr;q=0.9")
+	if got := reqLang(r); got != "en" {
+		t.Fatalf("query lang override = %q, want en", got)
+	}
+
+	// 4. X-Lang header overrides query param and Accept-Language
+	r = httptest.NewRequest(http.MethodGet, "/api/state?lang=en", nil)
+	r.Header.Set("Accept-Language", "en-US")
+	r.Header.Set("X-Lang", "tr")
+	if got := reqLang(r); got != "tr" {
+		t.Fatalf("X-Lang override = %q, want tr", got)
+	}
+
+	// 5. Verify localized helper labels and HTTP responses (en & tr)
+	if got := quotaPeriodLabel("daily", "en"); got != "Daily" {
+		t.Fatalf("quotaPeriodLabel(daily, en) = %q", got)
+	}
+	if got := quotaPeriodLabel("daily", "tr"); got != "Günlük" {
+		t.Fatalf("quotaPeriodLabel(daily, tr) = %q", got)
+	}
+	if got := quotaActionLabel("throttle", "en"); got != "Throttle speed" {
+		t.Fatalf("quotaActionLabel(throttle, en) = %q", got)
+	}
+	if got := quotaActionLabel("throttle", "tr"); got != "Hızı düşür" {
+		t.Fatalf("quotaActionLabel(throttle, tr) = %q", got)
+	}
+
+	dir := t.TempDir()
+	eng := newEngine(dir, dir)
+	h := eng.webPanel.handler()
+
+	reqEN := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	reqEN.RemoteAddr = "127.0.0.1:12345"
+	reqEN.Header.Set("X-Lang", "en")
+	rrEN := httptest.NewRecorder()
+	h.ServeHTTP(rrEN, reqEN)
+	if rrEN.Code != http.StatusUnauthorized || !strings.Contains(rrEN.Body.String(), "Session required.") {
+		t.Fatalf("expected English 401 message, got %d %s", rrEN.Code, rrEN.Body.String())
+	}
+
+	reqTR := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	reqTR.RemoteAddr = "127.0.0.1:12345"
+	reqTR.Header.Set("X-Lang", "tr")
+	rrTR := httptest.NewRecorder()
+	h.ServeHTTP(rrTR, reqTR)
+	if rrTR.Code != http.StatusUnauthorized || !strings.Contains(rrTR.Body.String(), "Oturum gerekli.") {
+		t.Fatalf("expected Turkish 401 message, got %d %s", rrTR.Code, rrTR.Body.String())
+	}
+}

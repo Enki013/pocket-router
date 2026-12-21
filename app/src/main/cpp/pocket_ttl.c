@@ -12,18 +12,19 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-/* Kuyruk numarası hedef değeri taşır. IPv4 ve IPv6 ayrı aralıklardadır, böylece
- * aynı TTL/Hop-Limit değeri iki ailede çakışmaz ve aile numaradan türetilebilir.
- *   60001..60255 -> IPv4 TTL, hedef = numara - QUEUE_V4_BASE
- *   60257..60511 -> IPv6 Hop-Limit, hedef = numara - QUEUE_V6_BASE          */
+/* The queue number encodes the target value. IPv4 and IPv6 use separate ranges
+ * so the same TTL/Hop-Limit value never collides across families and the family
+ * can be derived from the queue number:
+ *   60001..60255 -> IPv4 TTL, target = num - QUEUE_V4_BASE
+ *   60257..60511 -> IPv6 Hop-Limit, target = num - QUEUE_V6_BASE            */
 #define QUEUE_V4_BASE 60000
 #define QUEUE_V6_BASE 60256
 #define MAX_QUEUES 64
 #define PKT_BUF_SIZE 70000
 
-/* Daemon bu sürümü `--version` çıktısından doğrular. Eski ikili IPv6
- * kuyruklarını bilmez ve aile bağlamasını yalnız AF_INET yapar; daemon bu
- * yüzden uyumsuz yardımcıyı başlatmayı reddeder. */
+/* The daemon verifies this version from `--version` output. Older binaries do
+ * not recognize IPv6 queues and bind only AF_INET, so the daemon refuses to
+ * start an incompatible helper. */
 #define POCKET_TTL_VERSION 2
 
 static int queue_is_ipv6(uint16_t queue_num) { return queue_num > QUEUE_V6_BASE && queue_num <= QUEUE_V6_BASE + 255; }

@@ -60,7 +60,7 @@ func TestEvaluateUnknownClientsAutoBlocksAndProtectsExisting(t *testing.T) {
 	if err := os.MkdirAll(clientsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// Mevcut profil knownMacs listesinde olmasa da korunmalıdır.
+	// Existing profile must be preserved even if absent from knownMacs.
 	existing := Profile{Interface: "ap0", IPv4: "10.52.93.20", MAC: "aa:bb:cc:dd:ee:02", Preference: 1500, Period: "total", Action: "block"}
 	if err := atomicWrite(filepath.Join(clientsDir, "aa:bb:cc:dd:ee:02.conf"), existing.line()+"\n", 0600); err != nil {
 		t.Fatal(err)
@@ -81,14 +81,14 @@ func TestEvaluateUnknownClientsAutoBlocksAndProtectsExisting(t *testing.T) {
 
 	engine.runOnce(context.Background())
 
-	// Mevcut profil hala engellenmemiş olmalı.
+	// Existing profile must remain unblocked.
 	existingData, _ := os.ReadFile(filepath.Join(clientsDir, "aa:bb:cc:dd:ee:02.conf"))
 	existingProf, err := parseProfile(string(existingData))
 	if err != nil || existingProf.Blocked {
 		t.Fatalf("existing profile must remain unblocked: %+v err=%v", existingProf, err)
 	}
 
-	// Yeni istemci aynı tick'te engellenmeli.
+	// New client must be blocked on the same tick.
 	newData, err := os.ReadFile(filepath.Join(clientsDir, "11:22:33:44:55:66.conf"))
 	if err != nil {
 		t.Fatalf("expected auto-block profile to be created: %v", err)
@@ -111,7 +111,7 @@ func TestEvaluateUnknownClientsAutoBlocksAndProtectsExisting(t *testing.T) {
 		t.Fatalf("unexpected recent events: %+v", events.Recent)
 	}
 
-	// Kullanıcı engeli kaldırdığında sonraki tick tekrar engellememeli.
+	// Once unblocked by the user, the next tick must not block it again.
 	newProf.Blocked = false
 	_ = atomicWrite(filepath.Join(clientsDir, "11:22:33:44:55:66.conf"), newProf.line()+"\n", 0600)
 	engine.runOnce(context.Background())

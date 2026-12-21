@@ -16,15 +16,15 @@ const (
 	defaultSynBurst  = 50
 )
 
-// FirewallRule, cihaz/hedef IP/CIDR/port bazlı ileri güvenlik duvarı kuralıdır.
+// FirewallRule defines an advanced per-device/destination IP/CIDR/port firewall rule.
 type FirewallRule struct {
 	Enabled  bool   `json:"enabled"`
 	Name     string `json:"name,omitempty"`
 	MAC      string `json:"mac,omitempty"`
 	Action   string `json:"action"`             // "drop" | "accept"
 	Protocol string `json:"protocol,omitempty"` // "any" | "tcp" | "udp" | "both" | "icmp"
-	Dest     string `json:"dest,omitempty"`     // IPv4 veya IPv4/CIDR (1..32)
-	Port     string `json:"port,omitempty"`     // "443" veya "8000:8080"
+	Dest     string `json:"dest,omitempty"`     // IPv4 or IPv4/CIDR (1..32)
+	Port     string `json:"port,omitempty"`     // "443" or "8000:8080"
 }
 
 func validFirewallDest(raw string) (string, bool) {
@@ -219,7 +219,7 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		}
 	}
 
-	// 1) İstemci izolasyonu
+	// 1) Client isolation
 	if cfg.ClientIsolation {
 		v4Rules = append(v4Rules, []string{"-o", iface, "-j", "DROP"})
 		if cidr != "" {
@@ -227,12 +227,12 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		}
 	}
 
-	// 2) SYN flood koruması
+	// 2) SYN flood protection
 	if cfg.SynFloodProtection {
 		v4Rules = append(v4Rules, []string{"-p", "tcp", "--syn", "-j", synFloodChain})
 	}
 
-	// 3) Özel güvenlik duvarı kuralları (sıralı — IPv4)
+	// 3) Custom firewall rules (ordered — IPv4)
 	for _, r := range cfg.Rules {
 		if !r.Enabled {
 			continue
@@ -282,7 +282,7 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		)
 	}
 
-	// 5) Allowlist ("yalnızca izin verilenlere çık") modu
+	// 5) Allowlist mode ("allow listed clients only")
 	if cfg.AllowlistMode {
 		v4Rules = append(v4Rules,
 			[]string{"-p", "udp", "--dport", "53", "-j", "RETURN"},
@@ -299,7 +299,7 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 		}
 	}
 
-	// IPv6 kuralları (Allowlist modunda IPv6 üzerinden atlamayı önlemek için tümünü kes)
+	// IPv6 rules (drop all in Allowlist mode to prevent bypassing via IPv6)
 	if cfg.BlockIPv6 || cfg.AllowlistMode {
 		v6Rules = [][]string{{"-j", "DROP"}}
 	} else {

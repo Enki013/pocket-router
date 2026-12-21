@@ -31,7 +31,7 @@ const (
 	maxOpenVPNBytes    = 65536
 )
 
-// WGPeerConfig, WireGuard [Peer] bloğunu temsil eder.
+// WGPeerConfig represents a WireGuard [Peer] block.
 type WGPeerConfig struct {
 	Name                string   `json:"name,omitempty"`
 	PublicKey           string   `json:"publicKey"`
@@ -41,13 +41,13 @@ type WGPeerConfig struct {
 	PersistentKeepalive int      `json:"persistentKeepalive,omitempty"`
 }
 
-// WireGuardConfig, dahili çekirdek WireGuard (İstemci veya Sunucu) yapılandırmasıdır.
+// WireGuardConfig holds the built-in kernel WireGuard (client or server) configuration.
 type WireGuardConfig struct {
 	Enabled          bool           `json:"enabled"`
 	Role             string         `json:"role,omitempty"` // "client" | "server"
 	Interface        string         `json:"interface,omitempty"`
 	PrivateKey       string         `json:"privateKey,omitempty"`
-	Address          string         `json:"address,omitempty"` // virgülle ayrılmış IPv4/IPv6 CIDR
+	Address          string         `json:"address,omitempty"` // comma-separated IPv4/IPv6 CIDR
 	ListenPort       int            `json:"listenPort,omitempty"`
 	MTU              int            `json:"mtu,omitempty"`
 	DNS              string         `json:"dns,omitempty"`
@@ -55,7 +55,7 @@ type WireGuardConfig struct {
 	Peers            []WGPeerConfig `json:"peers,omitempty"`
 }
 
-// WGPeerRuntimeStatus, network.status.json içinde yayınlanan güvenli eş istatistikleridir.
+// WGPeerRuntimeStatus holds safe peer statistics published in network.status.json.
 type WGPeerRuntimeStatus struct {
 	Name               string   `json:"name,omitempty"`
 	PublicKey          string   `json:"publicKey"`
@@ -66,7 +66,7 @@ type WGPeerRuntimeStatus struct {
 	TxBytes            int64    `json:"txBytes"`
 }
 
-// OpenVPNConfig, isteğe bağlı harici OpenVPN profili meta verisidir.
+// OpenVPNConfig holds metadata for an optional external OpenVPN profile.
 type OpenVPNConfig struct {
 	Enabled          bool   `json:"enabled"`
 	ProfileName      string `json:"profileName,omitempty"`
@@ -302,7 +302,7 @@ func normalizeOpenVPNConfig(cfg OpenVPNConfig) (OpenVPNConfig, error) {
 	}, nil
 }
 
-// parseWGConfigText, standart wg-quick `.conf` metnini WireGuardConfig yapısına dönüştürür.
+// parseWGConfigText parses a standard wg-quick `.conf` string into WireGuardConfig.
 func parseWGConfigText(raw string) (WireGuardConfig, error) {
 	cfg := defaultWireGuardConfig()
 	section := ""
