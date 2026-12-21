@@ -15,10 +15,27 @@ android {
         versionName = "0.8.0"
     }
 
+    signingConfigs {
+        create("release") {
+            val keystoreFile = System.getenv("POCKET_ROUTER_KEYSTORE_FILE")
+            if (!keystoreFile.isNullOrBlank()) {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv("POCKET_ROUTER_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("POCKET_ROUTER_KEY_ALIAS")
+                keyPassword = System.getenv("POCKET_ROUTER_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = if (!System.getenv("POCKET_ROUTER_KEYSTORE_FILE").isNullOrBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

@@ -1,0 +1,273 @@
+name: Release
+
+# Publishes a GitHub Release with the Android APK, universal KernelSU/Magisk/APatch Core ZIP,
+# SHA256SUMS.txt, and auto-generated Conventional Commits changelog when a version tag is pushed:
+#   git tag v0.8.0 && git push origin v0.8.0
+# The tag must match versionName in app/build.gradle.kts.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish, e.g. v0.8.0"
+        required: true
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+
+    steps:
+      - name: Resolve tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Record target commit SHA
+        run: echo "RELEASE_TARGET_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Check tag matches versionName
+        run: |
+          VERSION_NAME="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1 | tr -d '[:space:]')"
+          if [ "v${VERSION_NAME#v}" != "$RELEASE_TAG" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match versionName $VERSION_NAME. Bump versionName (and versionCode) in app/build.gradle.kts first."
+            exit 1
+          fi
+          CORE_VERSION="$(sed -n 's/^version=//p' kernelsu/pocket-router-core/module.prop | head -n 1 | tr -d '[:space:]')"
+          if [ "v${CORE_VERSION#v}" != "$RELEASE_TAG" ]; then
+            echo "::warning::Core module version ($CORE_VERSION) in module.prop differs from tag $RELEASE_TAG."
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache-dependency-path: kernelsu/pocket-router-core/pocketd-src/go.mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Core daemon, pocket_ttl and module ZIP
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "::error::Android NDK not found on runner."
+            exit 1
+          fi
+          echo "Using NDK: $NDK_DIR"
+          ./tools/build_core.sh --ndk "$NDK_DIR"
+
+      - name: Restore release keystore (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKET_ROUTER_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            echo "POCKET_ROUTER_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "USING_RELEASE_KEY=true" >> "$GITHUB_ENV"
+            echo "Signing APK with the release keystore."
+          else
+            echo "USING_RELEASE_KEY=false" >> "$GITHUB_ENV"
+            echo "::notice::POCKET_ROUTER_KEYSTORE_BASE64 secret is not set; falling back to debug signing."
+          fi
+
+      - name: Test and build Android release APK
+        env:
+          POCKET_ROUTER_KEYSTORE_PASSWORD: ${{ secrets.POCKET_ROUTER_KEYSTORE_PASSWORD }}
+          POCKET_ROUTER_KEY_ALIAS: ${{ secrets.POCKET_ROUTER_KEY_ALIAS }}
+          POCKET_ROUTER_KEY_PASSWORD: ${{ secrets.POCKET_ROUTER_KEY_PASSWORD }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --stacktrace
+
+      - name: Verify release signature
+        if: env.USING_RELEASE_KEY == 'true'
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee signature.txt
+          if grep -q "CN=Android Debug" signature.txt; then
+            echo "::error::APK is signed with the debug key despite release keystore being configured."
+            exit 1
+          fi
+
+      - name: Collect APK, Core module ZIP and SHA-256
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/pocket-router-${RELEASE_TAG}.apk"
+          cp kernelsu/dist/pocket-router-core.zip "release-artifacts/pocket-router-core-${RELEASE_TAG}.zip"
+          cd release-artifacts
+          sha256sum *.apk *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate changelog from Conventional Commits
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CURRENT_TAG="$RELEASE_TAG"
+          PREVIOUS_TAG="$(git describe --tags --abbrev=0 "${CURRENT_TAG}^" 2>/dev/null || true)"
+
+          if [ -n "$PREVIOUS_TAG" ]; then
+            RANGE="${PREVIOUS_TAG}..${CURRENT_TAG}"
+          else
+            RANGE="${CURRENT_TAG}"
+          fi
+
+          tmpdir="$(mktemp -d)"
+          features="$tmpdir/features.md"
+          fixes="$tmpdir/fixes.md"
+          chores="$tmpdir/chores.md"
+          docs="$tmpdir/docs.md"
+          perf="$tmpdir/perf.md"
+          refactor="$tmpdir/refactor.md"
+          build_ci="$tmpdir/build-ci.md"
+          tests="$tmpdir/tests.md"
+          other="$tmpdir/other.md"
+          breaking="$tmpdir/breaking.md"
+
+          touch "$features" "$fixes" "$chores" "$docs" "$perf" "$refactor" "$build_ci" "$tests" "$other" "$breaking"
+          conventional_regex='^([a-zA-Z]+)(\([^)]+\))?(!)?:[[:space:]]+(.+)$'
+
+          while IFS= read -r subject; do
+            [ -z "$subject" ] && continue
+
+            if [[ "$subject" =~ $conventional_regex ]]; then
+              type="${BASH_REMATCH[1]}"
+              bang="${BASH_REMATCH[3]}"
+              text="${BASH_REMATCH[4]}"
+            else
+              type="other"
+              bang=""
+              text="$subject"
+            fi
+
+            [ "$bang" = "!" ] && printf -- "- %s\n" "$text" >> "$breaking"
+
+            case "$type" in
+              feat) printf -- "- %s\n" "$text" >> "$features" ;;
+              fix) printf -- "- %s\n" "$text" >> "$fixes" ;;
+              chore) printf -- "- %s\n" "$text" >> "$chores" ;;
+              docs) printf -- "- %s\n" "$text" >> "$docs" ;;
+              perf) printf -- "- %s\n" "$text" >> "$perf" ;;
+              refactor) printf -- "- %s\n" "$text" >> "$refactor" ;;
+              build|ci) printf -- "- %s\n" "$text" >> "$build_ci" ;;
+              test) printf -- "- %s\n" "$text" >> "$tests" ;;
+              *) printf -- "- %s\n" "$text" >> "$other" ;;
+            esac
+          done < <(git log --format=%s --no-merges "$RANGE")
+
+          changelog="release-artifacts/CHANGELOG.md"
+          {
+            if [ -n "$PREVIOUS_TAG" ]; then
+              echo "Changes since ${PREVIOUS_TAG}."
+            else
+              echo "Initial release."
+            fi
+            echo
+
+            if [ -s "$breaking" ]; then
+              echo "### Breaking Changes"
+              cat "$breaking"
+              echo
+            fi
+            if [ -s "$features" ]; then
+              echo "### Features"
+              cat "$features"
+              echo
+            fi
+            if [ -s "$fixes" ]; then
+              echo "### Bug Fixes"
+              cat "$fixes"
+              echo
+            fi
+            if [ -s "$perf" ]; then
+              echo "### Performance"
+              cat "$perf"
+              echo
+            fi
+            if [ -s "$refactor" ]; then
+              echo "### Refactoring"
+              cat "$refactor"
+              echo
+            fi
+            if [ -s "$docs" ]; then
+              echo "### Documentation"
+              cat "$docs"
+              echo
+            fi
+            if [ -s "$build_ci" ]; then
+              echo "### Build & CI"
+              cat "$build_ci"
+              echo
+            fi
+            if [ -s "$tests" ]; then
+              echo "### Tests"
+              cat "$tests"
+              echo
+            fi
+            if [ -s "$chores" ]; then
+              echo "### Chores"
+              cat "$chores"
+              echo
+            fi
+            if [ -s "$other" ]; then
+              echo "### Other Changes"
+              cat "$other"
+              echo
+            fi
+
+            echo "### Artifacts"
+            echo "- \`pocket-router-${CURRENT_TAG}.apk\` — Android control app (Jetpack Compose / M3 Expressive)"
+            echo "- \`pocket-router-core-${CURRENT_TAG}.zip\` — Universal KernelSU / Magisk / APatch module (\`pocketd\` ARM64 + \`pocket_ttl\`)"
+            echo "- \`SHA256SUMS.txt\` — SHA-256 checksums for all assets"
+          } > "$changelog"
+
+          cat "$changelog"
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --title "Pocket Router $RELEASE_TAG" \
+              --notes-file release-artifacts/CHANGELOG.md
+          else
+            gh release create "$RELEASE_TAG" \
+              --title "Pocket Router $RELEASE_TAG" \
+              --notes-file release-artifacts/CHANGELOG.md \
+              --target "$RELEASE_TARGET_SHA"
+          fi
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "release-artifacts/pocket-router-${RELEASE_TAG}.apk" \
+            "release-artifacts/pocket-router-core-${RELEASE_TAG}.zip" \
+            release-artifacts/SHA256SUMS.txt \
+            --clobber
