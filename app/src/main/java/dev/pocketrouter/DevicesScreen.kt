@@ -81,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,7 +136,8 @@ internal fun DevicesScreen(
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
-    onKickClient: (HotspotClient) -> Unit = {},
+    onKickClient: (HotspotClient, Int) -> Unit = { _, _ -> },
+    onCancelKickClient: (HotspotClient) -> Unit = {},
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     networkState: NetworkPolicyManager.NetworkState?,
@@ -193,6 +195,7 @@ internal fun DevicesScreen(
                 onResetQuotaPeriod = onResetQuotaPeriod,
                 onToggleBlock = onToggleBlock,
                 onKickClient = onKickClient,
+                onCancelKickClient = onCancelKickClient,
                 onSetTimedBlock = onSetTimedBlock,
                 onSaveClientRules = onSaveClientRules,
                 networkState = networkState,
@@ -421,10 +424,7 @@ internal fun DevicesScreen(
                             if (onlineClients.isNotEmpty()) {
                                 if (offlineClients.isNotEmpty()) {
                                     item(key = "online_devices_header", contentType = "section_header") {
-                                        DeviceSectionHeader(
-                                            title = "Bağlı cihazlar",
-                                            count = "${onlineClients.size} aktif",
-                                        )
+                                        DeviceSectionHeader(title = "Bağlı cihazlar")
                                     }
                                 }
                                 itemsIndexed(
@@ -454,7 +454,7 @@ internal fun DevicesScreen(
                                 item(key = "offline_devices_header", contentType = "section_header") {
                                     DeviceSectionHeader(
                                         title = "Son görülen cihazlar",
-                                        count = "${offlineClients.size} cihaz",
+                                        count = "${offlineClients.size}",
                                         expanded = offlineExpanded,
                                         onClick = { showOffline = !showOffline },
                                     )
@@ -538,7 +538,6 @@ private fun DeviceListItem(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val timeFormatter = remember { java.text.SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance() }
     val timedUntilText = if (isTimedBlocked) {
         timeFormatter.format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
     } else null
@@ -584,9 +583,7 @@ private fun DeviceListItem(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val identityLine = when {
                     isOnline -> if (client.displayName != null) "${client.address} · ${client.mac}" else client.mac
-                    client.isPresenceKnown && !client.isOnline ->
-                        "${client.mac} · Son görülme: ${client.lastSeenAtMillis?.let { dateTimeFormatter.format(java.util.Date(it)) } ?: "bilinmiyor"}"
-                    else -> "${client.mac} · Durum bilinmiyor"
+                    else -> client.mac
                 }
                 Text(
                     identityLine,
@@ -623,6 +620,20 @@ private fun DeviceListItem(
                             "↓ ${formatSpeed(downBps)} · ↑ ${formatSpeed(upBps)}$signalPart",
                             style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
                             color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    else -> {
+                        val statusLine = if (client.isPresenceKnown && !client.isOnline) {
+                            "Son görülme: ${formatRelativeLastSeen(client.lastSeenAtMillis)}"
+                        } else {
+                            "Bağlantı durumu bilinmiyor"
+                        }
+                        Text(
+                            statusLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -791,11 +802,37 @@ private fun ClientSectionCard(
     }
 }
 
+private fun formatRelativeLastSeen(millis: Long?): String {
+    if (millis == null || millis <= 0L) return "bilinmiyor"
+    val nowMillis = System.currentTimeMillis()
+    val diffMs = nowMillis - millis
+    if (diffMs in 0L until 60_000L) return "az önce"
+    val locale = Locale.getDefault()
+    val targetCal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+    val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val timeText = java.text.SimpleDateFormat("HH:mm", locale).format(java.util.Date(millis))
+    val targetStart = java.util.Calendar.getInstance().apply {
+        set(targetCal.get(java.util.Calendar.YEAR), targetCal.get(java.util.Calendar.MONTH), targetCal.get(java.util.Calendar.DAY_OF_MONTH), 0, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val nowStart = java.util.Calendar.getInstance().apply {
+        set(nowCal.get(java.util.Calendar.YEAR), nowCal.get(java.util.Calendar.MONTH), nowCal.get(java.util.Calendar.DAY_OF_MONTH), 0, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val dayDiff = kotlin.math.round((nowStart - targetStart) / 86_400_000.0).toLong()
+    return when {
+        dayDiff == 0L -> "Bugün $timeText"
+        dayDiff == 1L -> "Dün $timeText"
+        dayDiff in 2L..6L -> "$dayDiff gün önce"
+        else -> java.text.SimpleDateFormat("d MMM HH:mm", locale).format(java.util.Date(millis))
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DeviceSectionHeader(
     title: String,
-    count: String,
+    count: String = "",
     expanded: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -812,11 +849,13 @@ private fun DeviceSectionHeader(
     ) {
         Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
         Spacer(Modifier.weight(1f))
-        Text(
-            count,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (count.isNotBlank()) {
+            Text(
+                count,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (expanded != null) {
             Icon(
                 imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -845,7 +884,8 @@ private fun ClientSettingsScreen(
     onRemoveQuota: (String, String, Int) -> Unit,
     onResetQuotaPeriod: (String, String, String, Int) -> Unit,
     onToggleBlock: (HotspotClient, Boolean, Int) -> Unit,
-    onKickClient: (HotspotClient) -> Unit = {},
+    onKickClient: (HotspotClient, Int) -> Unit = { _, _ -> },
+    onCancelKickClient: (HotspotClient) -> Unit = {},
     onSetTimedBlock: (HotspotClient, Long, Int) -> Unit,
     onSaveClientRules: (HotspotClient, ClientRules, Int) -> Unit,
     networkState: NetworkPolicyManager.NetworkState?,
@@ -870,6 +910,7 @@ private fun ClientSettingsScreen(
     var isEditingDeviceName by remember(client.mac) { mutableStateOf(false) }
     var isConfirmingPeriodReset by remember(client.mac) { mutableStateOf(false) }
     var showCustomTimedBlockDialog by remember(client.mac) { mutableStateOf(false) }
+    var showCustomL2KickDialog by remember(client.mac) { mutableStateOf(false) }
     var deviceNameDraft by remember(client.mac, client.customName, client.name) {
         mutableStateOf(client.customName ?: client.name.orEmpty())
     }
@@ -887,7 +928,6 @@ private fun ClientSettingsScreen(
     val clientPreference = clientLimit?.tcPreference ?: clientPolicy?.tcPreference
     ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
     val timeFormatter = remember { java.text.SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateTimeFormatter = remember { java.text.DateFormat.getDateTimeInstance() }
     var downloadLimit by remember(client.mac, clientLimit?.downloadMbps) {
         mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, speedUnit) } ?: "")
     }
@@ -948,6 +988,24 @@ private fun ClientSettingsScreen(
     val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
     val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
     var selectedTab by remember(client.mac) { mutableStateOf(ClientDetailTab.CONTROL) }
+    val l2KickUntilEpoch = telemetry.activeL2Kicks[mac] ?: 0L
+    var l2KickNowSec by remember(mac, l2KickUntilEpoch) { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    val l2KickRemainingSec = (l2KickUntilEpoch - l2KickNowSec).coerceAtLeast(0L)
+    LaunchedEffect(mac) {
+        telemetry.activeL2Kicks = HotspotConfigManager.listActiveL2Kicks()
+    }
+    LaunchedEffect(mac, l2KickUntilEpoch) {
+        if (l2KickUntilEpoch <= 0L) return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis() / 1000L
+            l2KickNowSec = now
+            if (now >= l2KickUntilEpoch) {
+                telemetry.activeL2Kicks = HotspotConfigManager.listActiveL2Kicks()
+                break
+            }
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
     val refreshState = rememberPullToRefreshState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pullToRefreshEnabled by remember(scrollBehavior) {
@@ -967,7 +1025,7 @@ private fun ClientSettingsScreen(
     }
     val subtitleMeta = when {
         client.isPresenceKnown && !client.isOnline ->
-            client.lastSeenAtMillis?.let { "$statusText · Son: ${dateTimeFormatter.format(java.util.Date(it))}" }
+            client.lastSeenAtMillis?.let { "$statusText · Son: ${formatRelativeLastSeen(it)}" }
                 ?: "$statusText · ${client.mac}"
         client.displayName != null -> "$statusText · ${client.address} · ${client.mac}"
         else -> "$statusText · ${client.mac}"
@@ -1148,12 +1206,55 @@ private fun ClientSettingsScreen(
                                 },
                             )
                         }
-                        OutlinedButton(
-                            onClick = { onKickClient(client) },
-                            enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                            modifier = Modifier.fillMaxWidth(),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text("Wi-Fi'dan at (L2 Deauth)") }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Wi-Fi'dan at (L2)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (l2KickRemainingSec > 0L) {
+                                    Spacer(Modifier.weight(1f))
+                                    val hrs = l2KickRemainingSec / 3600L
+                                    val mins = (l2KickRemainingSec % 3600L) / 60L
+                                    val secs = l2KickRemainingSec % 60L
+                                    val countdownText = if (hrs > 0L) {
+                                        String.format(Locale.getDefault(), "Uzaklaştırıldı · %d:%02d:%02d", hrs, mins, secs)
+                                    } else {
+                                        String.format(Locale.getDefault(), "Uzaklaştırıldı · %d:%02d", mins, secs)
+                                    }
+                                    Text(
+                                        countdownText,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = if (isBlockedAny) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                            }
+                            val l2KickOptions = buildList<Pair<String, Int?>> {
+                                add("1 dk" to 60)
+                                add("5 dk" to 300)
+                                add("15 dk" to 900)
+                                add("30 dk" to 1800)
+                                add("1 saat" to 3600)
+                                add("Özel…" to null)
+                                if (l2KickRemainingSec > 0L) add("İptal et" to 0)
+                            }
+                            ScrollableConnectedActionButtonGroup(
+                                options = l2KickOptions,
+                                label = { it.first },
+                                enabled = !isApplyingRateLimit && (hotspotInterfaceName != null || l2KickRemainingSec > 0L),
+                                onClick = { (_, duration) ->
+                                    when (duration) {
+                                        null -> showCustomL2KickDialog = true
+                                        0 -> onCancelKickClient(client)
+                                        else -> onKickClient(client, duration)
+                                    }
+                                },
+                            )
+                        }
                         ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
                             Text(
                                 "Belirli süreli engelle",
@@ -1997,6 +2098,20 @@ private fun ClientSettingsScreen(
             onDismiss = { showCustomTimedBlockDialog = false },
         )
     }
+    if (showCustomL2KickDialog) {
+        CustomTimedBlockDialog(
+            title = "Özel Wi-Fi uzaklaştırma (L2)",
+            confirmLabel = "Wi-Fi'dan at",
+            maxHours = 24,
+            defaultMinutes = 10,
+            onConfirm = { untilEpoch ->
+                showCustomL2KickDialog = false
+                val durationSec = (untilEpoch - System.currentTimeMillis() / 1000L).coerceIn(60L, 86400L).toInt()
+                onKickClient(client, durationSec)
+            },
+            onDismiss = { showCustomL2KickDialog = false },
+        )
+    }
     if (isConfirmingPeriodReset && hotspotInterfaceName != null) {
         AlertDialog(
             onDismissRequest = { isConfirmingPeriodReset = false },
@@ -2552,12 +2667,16 @@ private enum class CustomTimedBlockMode(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CustomTimedBlockDialog(
+    title: String = "Özel süreli engel",
+    confirmLabel: String = "Engelle",
+    maxHours: Int = 168,
+    defaultMinutes: Int = 45,
     onConfirm: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var mode by remember { mutableStateOf(CustomTimedBlockMode.DURATION) }
     var hoursText by remember { mutableStateOf("0") }
-    var minutesText by remember { mutableStateOf("45") }
+    var minutesText by remember { mutableStateOf(defaultMinutes.coerceIn(1, 59).toString()) }
     val defaultClock = remember {
         java.util.Calendar.getInstance().apply {
             add(java.util.Calendar.HOUR_OF_DAY, 1)
@@ -2569,13 +2688,13 @@ private fun CustomTimedBlockDialog(
         is24Hour = true,
     )
 
-    val hours = hoursText.toIntOrNull()?.coerceIn(0, 168) ?: 0
+    val hours = hoursText.toIntOrNull()?.coerceIn(0, maxHours) ?: 0
     val minutes = minutesText.toIntOrNull()?.coerceIn(0, 59) ?: 0
     val totalMinutes = hours * 60 + minutes
     val durationValid = hoursText.isNotEmpty() && minutesText.isNotEmpty() &&
-        hoursText.toIntOrNull() in 0..168 &&
+        hoursText.toIntOrNull() in 0..maxHours &&
         minutesText.toIntOrNull() in 0..59 &&
-        totalMinutes in 1..(7 * 24 * 60)
+        totalMinutes in 1..(maxHours * 60)
 
     val nowCal = java.util.Calendar.getInstance()
     val targetEpochSec: Long? = when (mode) {
@@ -2614,7 +2733,7 @@ private fun CustomTimedBlockDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Özel süreli engel") },
+        title = { Text(title) },
         text = {
             Column(
                 modifier = Modifier
@@ -2636,7 +2755,7 @@ private fun CustomTimedBlockDialog(
                                 onValueChange = { hoursText = it.filter(Char::isDigit).take(3) },
                                 label = { Text("Saat") },
                                 singleLine = true,
-                                isError = hoursText.isNotEmpty() && hoursText.toIntOrNull() !in 0..168,
+                                isError = hoursText.isNotEmpty() && hoursText.toIntOrNull() !in 0..maxHours,
                                 keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                 modifier = Modifier.weight(1f),
                             )
@@ -2651,8 +2770,13 @@ private fun CustomTimedBlockDialog(
                             )
                         }
                         if (!durationValid) {
+                            val rangeText = if (maxHours == 24) {
+                                "1 dakika ile 24 saat arasında geçerli bir süre gir."
+                            } else {
+                                "1 dakika ile 7 gün (168 saat) arasında geçerli bir süre gir."
+                            }
                             Text(
-                                "1 dakika ile 7 gün (168 saat) arasında geçerli bir süre gir.",
+                                rangeText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -2688,7 +2812,7 @@ private fun CustomTimedBlockDialog(
                 onClick = { targetEpochSec?.let(onConfirm) },
                 enabled = targetEpochSec != null,
                 shapes = ButtonDefaults.shapes(),
-            ) { Text("Engelle") }
+            ) { Text(confirmLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("İptal") }

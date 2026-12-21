@@ -75,6 +75,7 @@ type Engine struct {
 	dhcpServer     *DHCPServer
 	portalServer   *PortalServer
 	alerts         *AlertManager
+	l2Guard        *L2Guard
 	appliedDHCPSub string
 	wgKernelChecked   bool
 	wgKernelSupported bool
@@ -105,7 +106,7 @@ type Engine struct {
 }
 
 func newEngine(base, module string) *Engine {
-	return &Engine{
+	e := &Engine{
 		base:           base,
 		module:         module,
 		netDevPath:     "/proc/net/dev",
@@ -116,6 +117,14 @@ func newEngine(base, module string) *Engine {
 		alerts:         newAlertManager(base),
 		htbShapedMACs:  map[string]bool{},
 		v6PrevCounters: map[string][2]int64{},
+	}
+	e.l2Guard = newL2Guard(base, e.kickClientL2)
+	return e
+}
+
+func (e *Engine) stopL2Guard() {
+	if e.l2Guard != nil {
+		e.l2Guard.Stop()
 	}
 }
 
@@ -133,6 +142,9 @@ func (e *Engine) runOnce(ctx context.Context) {
 	hotspotInterface, tetheringOutput := e.discoverHotspotState(ctx)
 	e.syncTTL(ctx, hotspotInterface)
 	dt := e.now(ctx)
+	if e.l2Guard != nil {
+		e.l2Guard.Reconcile(ctx, hotspotInterface, dt.Unix)
+	}
 	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
 	netCfg, _ := loadNetworkConfig(e.base)
 	groupMap := groupByMAC(netCfg.Groups)

@@ -9,6 +9,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -394,18 +397,144 @@ object HotspotConfigManager {
         }
     }
 
-    suspend fun kickClientL2(interfaceName: String?, macAddress: String): RateLimitResult = withContext(Dispatchers.IO) {
+    private const val POCKETD_BASE_URL = "http://127.0.0.1:47800"
+    private const val TOKEN_HEADER = "X-Pocket-Token"
+
+    private fun postPocketdKick(payload: JSONObject): Pair<Int, JSONObject?>? {
+        var token = ConntrackManager.readToken() ?: return null
+        repeat(2) { attempt ->
+            val conn = try {
+                (URL("$POCKETD_BASE_URL/api/clients/kick").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2000
+                    readTimeout = 6000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty(TOKEN_HEADER, token)
+                }
+            } catch (_: Exception) {
+                return null
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(StandardCharsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
+                    token = ConntrackManager.readToken(forceRefresh = true) ?: return null
+                    return@repeat
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val json = raw.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                return code to json
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
+    suspend fun kickClientL2(
+        interfaceName: String?,
+        macAddress: String,
+        durationSeconds: Int = 60,
+    ): RateLimitResult = withContext(Dispatchers.IO) {
         val iface = interfaceName?.trim()?.takeIf { validIfaceRegex.matches(it) }
             ?: return@withContext RateLimitResult(false, "Aktif hotspot arayüzü bulunamadı.")
         val mac = macAddress.lowercase().trim()
         if (!macRegex.matches(mac)) {
             return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
         }
-        val out = runRootOutput("/system/bin/iw dev '$iface' station del '$mac' subtype 0xC reason-code 3 2>&1 && echo __OK__")
-        if (out?.contains("__OK__") == true) {
-            RateLimitResult(true, "$mac cihazının Wi-Fi bağlantısı kesildi (L2 Deauth).")
+        val clampedDuration = durationSeconds.coerceIn(10, 86400)
+        val payload = JSONObject()
+            .put("mac", mac)
+            .put("interface", iface)
+            .put("durationSeconds", clampedDuration)
+        val daemonResponse = postPocketdKick(payload)
+        if (daemonResponse != null) {
+            val (code, json) = daemonResponse
+            if (code in 200..299 && json?.optBoolean("ok", false) == true) {
+                val message = json.optString("message")
+                    .ifBlank { "$mac istemcisi $clampedDuration sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard)." }
+                return@withContext RateLimitResult(true, message)
+            }
+            val err = json?.optString("error")?.takeIf { it.isNotBlank() }
+                ?: json?.optString("message")?.takeIf { it.isNotBlank() }
+            if (err != null) {
+                return@withContext RateLimitResult(false, err)
+            }
+        }
+        val (ok, output) = runRootResult(
+            "/system/bin/iw dev '$iface' station del '$mac' subtype 0xC reason-code 5 2>&1 || /system/bin/iw dev '$iface' station del '$mac' 2>&1",
+        )
+        if (ok) {
+            RateLimitResult(true, "$mac cihazına tek seferlik L2 Deauth gönderildi (pocketd kapalı).")
         } else {
-            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: "İstemci çıkarılamadı.")
+            val detail = output.lineSequence().lastOrNull { it.isNotBlank() }?.take(140)
+            RateLimitResult(false, detail ?: "İstemci çıkarılamadı.")
+        }
+    }
+
+    suspend fun listActiveL2Kicks(): Map<String, Long> = withContext(Dispatchers.IO) {
+        var token = ConntrackManager.readToken() ?: return@withContext emptyMap()
+        repeat(2) { attempt ->
+            val conn = try {
+                (URL("$POCKETD_BASE_URL/api/clients/kicks").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 2000
+                    readTimeout = 4000
+                    setRequestProperty(TOKEN_HEADER, token)
+                }
+            } catch (_: Exception) {
+                return@withContext emptyMap()
+            }
+            try {
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
+                    token = ConntrackManager.readToken(forceRefresh = true) ?: return@withContext emptyMap()
+                    return@repeat
+                }
+                if (code !in 200..299) {
+                    return@withContext emptyMap()
+                }
+                val raw = conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext emptyMap()
+                val array = json.optJSONArray("kicks") ?: return@withContext emptyMap()
+                val nowSec = System.currentTimeMillis() / 1000L
+                val result = mutableMapOf<String, Long>()
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val mac = item.optString("mac").lowercase().trim()
+                    val untilEpoch = item.optLong("untilEpoch", 0L)
+                    if (macRegex.matches(mac) && untilEpoch > nowSec) {
+                        result[mac] = untilEpoch
+                    }
+                }
+                return@withContext result
+            } catch (_: Exception) {
+                return@withContext emptyMap()
+            } finally {
+                conn.disconnect()
+            }
+        }
+        emptyMap()
+    }
+
+    suspend fun cancelKickClientL2(macAddress: String): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase().trim()
+        if (!macRegex.matches(mac)) {
+            return@withContext RateLimitResult(false, "Geçersiz MAC adresi.")
+        }
+        val daemonResponse = postPocketdKick(JSONObject().put("mac", mac).put("cancel", true))
+            ?: return@withContext RateLimitResult(false, "pocketd servisine ulaşılamadı.")
+        val (code, json) = daemonResponse
+        if (code in 200..299 && json?.optBoolean("ok", false) == true) {
+            val message = json.optString("message").ifBlank { "L2 uzaklaştırma koruması kaldırıldı." }
+            RateLimitResult(true, message)
+        } else {
+            val err = json?.optString("error")?.takeIf { it.isNotBlank() } ?: "L2 uzaklaştırma kaldırılamadı."
+            RateLimitResult(false, err)
         }
     }
 
@@ -431,16 +560,21 @@ object HotspotConfigManager {
         return text.substring(contentStart, end)
     }
 
-    private fun runRootOutput(script: String): String? = try {
+    private fun runRootResult(script: String): Pair<Boolean, String> = try {
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
         if (!process.waitFor(10, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            null
+            false to "Root komutu zaman aşımına uğradı."
         } else {
             val text = process.inputStream.bufferedReader().use { it.readText() }
-            if (process.exitValue() == 0) text else null
+            (process.exitValue() == 0) to text
         }
-    } catch (_: Exception) {
-        null
+    } catch (e: Exception) {
+        false to (e.message ?: "Root komutu çalıştırılamadı.")
+    }
+
+    private fun runRootOutput(script: String): String? {
+        val (ok, text) = runRootResult(script)
+        return if (ok) text else null
     }
 }

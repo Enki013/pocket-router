@@ -935,9 +935,15 @@ class WebPanelServer(
             return
         }
         val mac = json.optString("mac", "").lowercase().trim()
-        val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
-        val result = HotspotConfigManager.kickClientL2(iface, mac)
-        AuditLogManager.record(context, "Web", "Wi-Fi'dan at (L2)", "$mac · ${result.message}", result.success)
+        val cancel = json.optBoolean("cancel", false)
+        val result = if (cancel) {
+            HotspotConfigManager.cancelKickClientL2(mac)
+        } else {
+            val durationSeconds = json.optInt("durationSeconds", 60).coerceIn(10, 86400)
+            val iface = lastScanResult?.hotspotInterfaceName ?: endpoint.interfaceName
+            HotspotConfigManager.kickClientL2(iface, mac, durationSeconds)
+        }
+        AuditLogManager.record(context, "Web", if (cancel) "L2 uzaklaştırma kaldırıldı" else "Wi-Fi'dan at (L2)", "$mac · ${result.message}", result.success)
         if (result.success) onStateMutated()
         writeJson(
             out,
@@ -2375,7 +2381,7 @@ function renderClientCards(clients){
           ${'$'}{c.inAllowlist?`<span class="pill warn">Allowlist</span>`:''}
           ${'$'}{c.vpnAction==='vpn'?`<span class="pill ok">VPN</span>`:(c.vpnAction==='bypass'?`<span class="pill">VPN Muaf</span>`:'')}
           <button class="${'$'}{c.blocked?'':'danger'} sm-btn" onclick="act('/api/client/block',{mac:'${'$'}{esc(c.mac)}',address:'${'$'}{esc(c.address)}',blocked:${'$'}{!c.blocked},tcPreference:${'$'}{c.tcPreference}})">${'$'}{c.blocked?'Erişimi Aç':'İnterneti Kes'}</button>
-          <button class="danger sm-btn" onclick="act('/api/clients/kick',{mac:'${'$'}{esc(c.mac)}'},'Wi-Fi bağlantısı kesildi')">Wi-Fi At (L2)</button>
+          <button class="danger sm-btn" onclick="act('/api/clients/kick',{mac:'${'$'}{esc(c.mac)}',durationSeconds:60},'Wi-Fi bağlantısı kesildi (60 sn koruma)')">Wi-Fi At (60 sn)</button>
           <button class="tonal sm-btn" onclick="openManage('${'$'}{esc(c.mac)}')">Cihazı Yönet</button>
         </div>
       </div>

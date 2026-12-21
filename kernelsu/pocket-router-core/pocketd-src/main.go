@@ -52,6 +52,7 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
+			engine.stopL2Guard()
 			engine.stopOpenVPN()
 			if engine.portalServer != nil {
 				engine.portalServer.Stop()

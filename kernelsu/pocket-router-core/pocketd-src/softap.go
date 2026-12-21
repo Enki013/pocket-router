@@ -245,8 +245,19 @@ func (e *Engine) kickClientL2(ctx context.Context, iface, mac string) error {
 	if !macPattern.MatchString(mac) {
 		return fmt.Errorf("invalid client MAC %q", mac)
 	}
-	if _, err := e.run(ctx, "/system/bin/iw", "dev", iface, "station", "del", mac, "subtype", "0xC", "reason-code", "3"); err != nil {
-		return fmt.Errorf("iw station del failed: %w", err)
+	out, err := e.run(ctx, "/system/bin/iw", "dev", iface, "station", "del", mac, "subtype", "0xC", "reason-code", "5")
+	if err != nil {
+		fallbackOut, fallbackErr := e.run(ctx, "/system/bin/iw", "dev", iface, "station", "del", mac)
+		if fallbackErr != nil {
+			detail := strings.TrimSpace(fallbackOut)
+			if detail == "" {
+				detail = strings.TrimSpace(out)
+			}
+			if detail != "" {
+				return fmt.Errorf("iw station del failed: %s", detail)
+			}
+			return fmt.Errorf("iw station del failed: %w", fallbackErr)
+		}
 	}
 	return nil
 }

@@ -709,22 +709,75 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			return
 		}
 		var body struct {
-			MAC       string `json:"mac"`
-			Interface string `json:"interface"`
+			MAC             string `json:"mac"`
+			Interface       string `json:"interface"`
+			DurationSeconds int64  `json:"durationSeconds"`
+			Cancel          bool   `json:"cancel"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		mac := strings.ToLower(strings.TrimSpace(body.MAC))
+		if !macPattern.MatchString(mac) {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid client MAC"})
+			return
+		}
+		if body.Cancel {
+			cancelled := false
+			if engine.l2Guard != nil {
+				cancelled = engine.l2Guard.Cancel(mac)
+			}
+			msg := "Aktif L2 uzaklaştırma kaydı bulunamadı."
+			if cancelled {
+				msg = "İstemcinin L2 uzaklaştırma koruması kaldırıldı."
+			}
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled, "message": msg})
 			return
 		}
 		iface := strings.TrimSpace(body.Interface)
 		if iface == "" {
 			iface, _ = engine.discoverHotspotState(r.Context())
 		}
-		if err := engine.kickClientL2(r.Context(), iface, body.MAC); err != nil {
+		if engine.l2Guard == nil {
+			if err := engine.kickClientL2(r.Context(), iface, mac); err != nil {
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": mac, "message": "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth)."})
+			return
+		}
+		entry, err := engine.l2Guard.Kick(r.Context(), iface, mac, body.DurationSeconds)
+		if err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth)."})
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"mac":              entry.MAC,
+			"untilEpoch":       entry.UntilEpoch,
+			"remainingSeconds": entry.RemainingSeconds,
+			"deauthCount":      entry.DeauthCount,
+			"message":          fmt.Sprintf("İstemci %d sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).", entry.RemainingSeconds),
+		})
+	})
+
+	mux.HandleFunc("/api/clients/kicks", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var kicks []L2KickEntry
+		if engine.l2Guard != nil {
+			kicks = engine.l2Guard.Snapshot(time.Now().Unix())
+		} else {
+			kicks = []L2KickEntry{}
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "kicks": kicks})
 	})
 
 	mux.HandleFunc("/api/softap/scan", func(w http.ResponseWriter, r *http.Request) {

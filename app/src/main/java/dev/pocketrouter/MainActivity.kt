@@ -118,6 +118,7 @@ internal class LiveTelemetryState {
     var liveWanRate by mutableStateOf<LiveTrafficRate?>(null)
     var liveWanCounters by mutableStateOf<InterfaceCounters?>(null)
     var wifiStations by mutableStateOf<Map<String, WifiStationInfo>>(emptyMap())
+    var activeL2Kicks by mutableStateOf<Map<String, Long>>(emptyMap())
     private var previousSnapshot: LiveTrafficSnapshot? = null
 
     fun applySnapshot(snapshot: LiveTrafficSnapshot) {
@@ -591,7 +592,7 @@ private fun PocketRouterApp() {
                             },
                             icon = {
                                 val icon = if (selected) destination.selectedIcon else destination.unselectedIcon
-                                if (destination == Destination.Devices && onlineClientCount > 0) {
+                                if (destination == Destination.Devices && !selected && onlineClientCount > 0) {
                                     BadgedBox(
                                         badge = {
                                             Badge {
@@ -922,13 +923,26 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = false
                     }
                 },
-                onKickClient = { client ->
+                onKickClient = { client, durationSeconds ->
                     val interfaceName = scanResult?.hotspotInterfaceName
                     if (!isApplyingRateLimit && interfaceName != null) scope.launch {
                         isApplyingRateLimit = true
-                        val result = HotspotConfigManager.kickClientL2(interfaceName, client.mac)
+                        val result = HotspotConfigManager.kickClientL2(interfaceName, client.mac, durationSeconds = durationSeconds)
+                        if (result.success) {
+                            telemetry.activeL2Kicks = HotspotConfigManager.listActiveL2Kicks()
+                        }
                         showFeedback(result.message, isError = !result.success)
-                        logAction("Wi-Fi'dan at (L2)", client.displayName ?: client.mac, result.success)
+                        logAction("Wi-Fi'dan at (L2)", "${client.displayName ?: client.mac} · ${result.message}", result.success)
+                        isApplyingRateLimit = false
+                    }
+                },
+                onCancelKickClient = { client ->
+                    if (!isApplyingRateLimit) scope.launch {
+                        isApplyingRateLimit = true
+                        val result = HotspotConfigManager.cancelKickClientL2(client.mac)
+                        telemetry.activeL2Kicks = HotspotConfigManager.listActiveL2Kicks()
+                        showFeedback(result.message, isError = !result.success)
+                        logAction("L2 uzaklaştırma iptal", "${client.displayName ?: client.mac} · ${result.message}", result.success)
                         isApplyingRateLimit = false
                     }
                 },
