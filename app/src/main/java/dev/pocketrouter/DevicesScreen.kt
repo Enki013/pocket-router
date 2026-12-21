@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,8 +35,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
@@ -52,12 +51,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -70,7 +67,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -304,7 +300,11 @@ internal fun DevicesScreen(
                     },
                     actions = {
                         IconButton(onClick = onRefreshDevices, enabled = !isRefreshing, shapes = IconButtonDefaults.shapes()) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Cihaz listesini yenile")
+                            if (isRefreshing) {
+                                LoadingIndicator(Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Outlined.Refresh, contentDescription = "Cihaz listesini yenile")
+                            }
                         }
                     },
                     scrollBehavior = scrollBehavior,
@@ -345,21 +345,10 @@ internal fun DevicesScreen(
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedTextField(
+                                    ExpressiveSearchField(
                                         value = searchQuery,
                                         onValueChange = { searchQuery = it },
-                                        placeholder = { Text("Cihaz, IP veya MAC ara…") },
-                                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                                        trailingIcon = {
-                                            if (searchQuery.isNotBlank()) {
-                                                IconButton(onClick = { searchQuery = "" }, shapes = IconButtonDefaults.shapes()) {
-                                                    Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
-                                                }
-                                            }
-                                        },
-                                        singleLine = true,
-                                        shape = MaterialTheme.shapes.large,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = "Cihaz, IP veya MAC ara…",
                                     )
                                     Row(
                                         modifier = Modifier
@@ -380,32 +369,22 @@ internal fun DevicesScreen(
                             }
                             if (filteredClients.isEmpty()) {
                                 item(key = "devices_filter_empty", contentType = "empty_filter") {
-                                    Card(
-                                        shape = MaterialTheme.shapes.largeIncreased,
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(20.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text("Eşleşen cihaz yok", style = MaterialTheme.typography.titleMediumEmphasized)
-                                            Text(
-                                                "Arama terimini veya seçili filtreyi değiştirmeyi dene.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            TextButton(
+                                    EmptyState(
+                                        icon = Icons.Outlined.Search,
+                                        title = "Eşleşen cihaz yok",
+                                        body = "Arama terimini veya seçili filtreyi değiştirmeyi dene.",
+                                        action = {
+                                            FilledTonalButton(
                                                 onClick = {
                                                     searchQuery = ""
                                                     activeFilter = DeviceFilter.ALL
                                                 },
-                                             shapes = ButtonDefaults.shapes(),) {
+                                                shapes = ButtonDefaults.shapes(),
+                                            ) {
                                                 Text("Filtreyi temizle")
                                             }
-                                        }
-                                    }
+                                        },
+                                    )
                                 }
                             }
                             if (onlineClients.isNotEmpty()) {
@@ -680,6 +659,7 @@ private fun DeviceListItem(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientLiveConnectionsCard(
     clientMac: String,
@@ -700,62 +680,105 @@ private fun ClientLiveConnectionsCard(
     LaunchedEffect(clientMac) { loadFlows() }
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.largeIncreased,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Aktif bağlantılar", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
-                TextButton(onClick = { scope.launch { loadFlows() } }, enabled = !isLoading, shapes = ButtonDefaults.shapes()) {
-                    Text(if (isLoading) "…" else "Yenile")
+                IconButton(
+                    onClick = { scope.launch { loadFlows() } },
+                    enabled = !isLoading,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    if (isLoading) {
+                        LoadingIndicator(Modifier.size(20.dp))
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Bağlantıları yenile")
+                    }
                 }
             }
             val snap = snapshot
             when {
-                snap == null -> Text("Yükleniyor…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                snap == null -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LoadingIndicator()
+                }
                 !snap.ok -> Text(snap.error ?: "Okunamadı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 snap.entries.isEmpty() -> Text("Bu cihaza ait aktif IPv4 akışı yok.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> snap.entries.take(12).forEach { entry ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${entry.protocol.uppercase()} · ${entry.state}" +
-                                    if (entry.totalBytes > 0L) " · ↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}" else "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    val res = ConntrackManager.kill(entry)
-                                    onFeedback(res.message, !res.success)
-                                    onLogAction(
-                                        "Bağlantı kesme",
-                                        "${entry.protocol.uppercase()} $clientLabel → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
-                                        res.success,
+                else -> {
+                    val visibleEntries = snap.entries.take(12)
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        visibleEntries.forEachIndexed { idx, entry ->
+                            SegmentedListItem(
+                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
+                                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                supportingContent = {
+                                    Text(
+                                        "${entry.protocol.uppercase()} · ${entry.state}" +
+                                            if (entry.totalBytes > 0L) " · ↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    loadFlows()
-                                }
-                            },
-                         shapes = ButtonDefaults.shapes(),) {
-                            Text("Kes", color = MaterialTheme.colorScheme.error)
+                                },
+                                trailingContent = {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val res = ConntrackManager.kill(entry)
+                                                onFeedback(res.message, !res.success)
+                                                onLogAction(
+                                                    "Bağlantı kesme",
+                                                    "${entry.protocol.uppercase()} $clientLabel → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
+                                                    res.success,
+                                                )
+                                                loadFlows()
+                                            }
+                                        },
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) {
+                                        Text("Kes", color = MaterialTheme.colorScheme.error)
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ClientSectionCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
     }
 }
 
@@ -862,7 +885,6 @@ private fun ClientSettingsScreen(
             if (clientQuota == null || clientQuota.quotaBytes % 1_073_741_824L == 0L) "GB" else "MB",
         )
     }
-    var quotaUnitMenuOpen by remember { mutableStateOf(false) }
     var selectedPeriod by remember(client.mac, clientQuota?.quotaPeriod) {
         mutableStateOf(clientQuota?.quotaPeriod ?: QuotaPeriod.DAILY)
     }
@@ -909,7 +931,11 @@ private fun ClientSettingsScreen(
             },
             actions = {
                 IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage, shapes = IconButtonDefaults.shapes()) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Kullanımı yenile")
+                    if (isReadingUsage) {
+                        LoadingIndicator(Modifier.size(20.dp))
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Kullanımı yenile")
+                    }
                 }
             },
             scrollBehavior = scrollBehavior,
@@ -1001,8 +1027,30 @@ private fun ClientSettingsScreen(
                     onSelect = { selectedTab = it },
                 )
 
-                when (selectedTab) {
-                    ClientDetailTab.CONTROL -> {
+                val tabMotionScheme = MaterialTheme.motionScheme
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val spatialSpec = tabMotionScheme.defaultSpatialSpec<IntOffset>()
+                        val effectsSpec = tabMotionScheme.defaultEffectsSpec<Float>()
+                        val forward = targetState.ordinal > initialState.ordinal
+                        val enterSlide = slideInHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                            if (forward) fullWidth / 4 else -fullWidth / 4
+                        }
+                        val exitSlide = slideOutHorizontally(animationSpec = spatialSpec) { fullWidth ->
+                            if (forward) -fullWidth / 4 else fullWidth / 4
+                        }
+                        (enterSlide + fadeIn(animationSpec = effectsSpec)) togetherWith
+                            (exitSlide + fadeOut(animationSpec = effectsSpec)) using null
+                    },
+                    label = "client_detail_tab_transition",
+                ) { tab ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        when (tab) {
+                            ClientDetailTab.CONTROL -> {
                 val isManuallyBlocked = clientPolicy?.blocked == true
                 val isTimedBlocked = clientPolicy?.isTimedBlocked == true
                 val isBlockedAny = isManuallyBlocked || isTimedBlocked
@@ -1026,7 +1074,7 @@ private fun ClientSettingsScreen(
                     label = "access_subtitle_color",
                 )
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
+                    shape = MaterialTheme.shapes.largeIncreased,
                     color = accessContainerColor,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1115,7 +1163,7 @@ private fun ClientSettingsScreen(
                         else -> "Uygulama durumu henüz raporlanmadı"
                     }
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
+                        shape = MaterialTheme.shapes.largeIncreased,
                         color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1137,9 +1185,9 @@ private fun ClientSettingsScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClientSectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                             Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
@@ -1315,11 +1363,9 @@ private fun ClientSettingsScreen(
                     }
                 }
 
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClientSectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
@@ -1343,7 +1389,7 @@ private fun ClientSettingsScreen(
                         val periodUsed = clientPolicy.periodUsedBytes
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (clientQuota != null) {
@@ -1483,27 +1529,25 @@ private fun ClientSettingsScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = quotaAmount,
-                            onValueChange = { quotaAmount = it.filter(Char::isDigit).take(9) },
-                            label = { Text("Kota miktarı") },
-                            singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Birim:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ConnectedChoiceButtonGroup(
+                            options = listOf("MB", "GB"),
+                            selected = quotaUnit,
+                            label = { it },
+                            onSelect = { quotaUnit = it },
                             modifier = Modifier.weight(1f),
                         )
-                        Box {
-                            FilledTonalButton(onClick = { quotaUnitMenuOpen = true }, shapes = ButtonDefaults.shapes()) { Text(quotaUnit) }
-                            DropdownMenu(expanded = quotaUnitMenuOpen, onDismissRequest = { quotaUnitMenuOpen = false }) {
-                                listOf("MB", "GB").forEach { unit ->
-                                    DropdownMenuItem(
-                                        text = { Text(unit) },
-                                        onClick = { quotaUnit = unit; quotaUnitMenuOpen = false },
-                                    )
-                                }
-                            }
-                        }
                     }
+                    OutlinedTextField(
+                        value = quotaAmount,
+                        onValueChange = { quotaAmount = it.filter(Char::isDigit).take(9) },
+                        label = { Text("Kota miktarı") },
+                        suffix = { Text(quotaUnit) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     val clientQuotaPresets = listOf("500" to "MB", "1" to "GB", "2" to "GB", "5" to "GB", "10" to "GB", "20" to "GB")
                     ConnectedChoiceButtonGroup(
                         options = clientQuotaPresets,
@@ -1624,67 +1668,67 @@ private fun ClientSettingsScreen(
 
                     }
                     ClientDetailTab.POLICIES -> {
-                ClientScheduleSection(
-                    client = client,
-                    currentRules = clientPolicy?.rules ?: ClientRules(),
-                    isApplying = isApplyingRateLimit,
-                    enabled = hotspotInterfaceName != null,
-                    onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
-                )
+                ClientSectionCard {
+                    ClientScheduleSection(
+                        client = client,
+                        currentRules = clientPolicy?.rules ?: ClientRules(),
+                        isApplying = isApplyingRateLimit,
+                        enabled = hotspotInterfaceName != null,
+                        onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
+                    )
+                }
 
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ClientSectionCard {
+                    ClientGroupSection(
+                        mac = mac,
+                        networkState = networkState,
+                        isApplying = isApplyingNetwork,
+                        onSave = onSaveClientGroup,
+                    )
+                }
 
-                ClientGroupSection(
-                    mac = mac,
-                    networkState = networkState,
-                    isApplying = isApplyingNetwork,
-                    onSave = onSaveClientGroup,
-                )
+                ClientSectionCard {
+                    ClientFirewallSection(
+                        mac = mac,
+                        networkState = networkState,
+                        isApplying = isApplyingNetwork,
+                        onToggleAllowlist = onSaveClientAllowlist,
+                        onSaveFirewall = onSaveFirewall,
+                    )
+                }
 
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ClientSectionCard {
+                    ClientDnsSection(
+                        client = client,
+                        currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
+                        defaultDnsEnabled = networkState?.dns?.enabled == true,
+                        defaultDnsServer = networkState?.dns?.server.orEmpty(),
+                        isApplying = isApplyingNetwork,
+                        onSave = onSaveClientDns,
+                    )
+                }
 
-                ClientFirewallSection(
-                    mac = mac,
-                    networkState = networkState,
-                    isApplying = isApplyingNetwork,
-                    onToggleAllowlist = onSaveClientAllowlist,
-                    onSaveFirewall = onSaveFirewall,
-                )
+                ClientSectionCard {
+                    ClientQosSection(
+                        mac = mac,
+                        currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
+                        isApplying = isApplyingNetwork,
+                        onSave = onSaveClientQos,
+                    )
+                }
 
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ClientSectionCard {
+                    ClientVpnSection(
+                        mac = mac,
+                        currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
+                        isApplying = isApplyingNetwork,
+                        onSave = onSaveClientVpn,
+                    )
+                }
 
-                ClientDnsSection(
-                    client = client,
-                    currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
-                    defaultDnsEnabled = networkState?.dns?.enabled == true,
-                    defaultDnsServer = networkState?.dns?.server.orEmpty(),
-                    isApplying = isApplyingNetwork,
-                    onSave = onSaveClientDns,
-                )
-
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ClientQosSection(
-                    mac = mac,
-                    currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
-                    isApplying = isApplyingNetwork,
-                    onSave = onSaveClientQos,
-                )
-
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ClientVpnSection(
-                    mac = mac,
-                    currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
-                    isApplying = isApplyingNetwork,
-                    onSave = onSaveClientVpn,
-                )
-
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClientSectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                             Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
@@ -1843,7 +1887,7 @@ private fun ClientSettingsScreen(
                     ClientDetailTab.CONNECTIONS -> {
                         if (wifiStation != null) {
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
+                                shape = MaterialTheme.shapes.largeIncreased,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                             ) {
                                 Column(
@@ -1896,6 +1940,8 @@ private fun ClientSettingsScreen(
                             onLogAction = onLogAction,
                             onFeedback = onFeedback,
                         )
+                    }
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -2030,7 +2076,7 @@ private fun ClientScheduleSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
+            ExpressiveSwitch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
         }
         ExpressiveExpandable(visible = schedEnabled) {
             ConnectedChoiceButtonGroup(
@@ -2185,19 +2231,18 @@ private fun ClientDnsSection(
                 isError = !validServer,
                 modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(
-                    "1.1.1.3" to "Aile",
-                    "94.140.14.14" to "AdGuard",
-                    "1.1.1.1" to "Cloudflare",
-                ).forEach { (ip, label) ->
-                    ExpressiveFilterChip(
-                        selected = serverText.trim() == ip,
-                        onClick = { serverText = ip },
-                        label = "$label ($ip)",
-                    )
-                }
-            }
+            val dnsPresets = listOf(
+                "1.1.1.3" to "Aile",
+                "94.140.14.14" to "AdGuard",
+                "1.1.1.1" to "Cloudflare",
+            )
+            ConnectedChoiceButtonGroup(
+                options = dnsPresets,
+                selected = dnsPresets.firstOrNull { (ip, _) -> serverText.trim() == ip },
+                label = { (ip, label) -> "$label ($ip)" },
+                onSelect = { (ip, _) -> serverText = ip },
+                scrollable = true,
+            )
         }
         FilledTonalButton(
             onClick = {
@@ -2299,22 +2344,15 @@ private fun ClientGroupSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ExpressiveFilterChip(
-                    selected = currentGroupId == null,
-                    onClick = { onSave(mac, null) },
-                    enabled = !isApplying,
-                    label = "Grup yok",
-                )
-                groups.forEach { group ->
-                    ExpressiveFilterChip(
-                        selected = currentGroupId == group.id,
-                        onClick = { onSave(mac, group.id) },
-                        enabled = !isApplying,
-                        label = group.name,
-                    )
-                }
-            }
+            val groupOptions: List<NetworkPolicyManager.DeviceGroup?> = listOf(null) + groups
+            ConnectedChoiceButtonGroup(
+                options = groupOptions,
+                selected = groups.firstOrNull { it.id == currentGroupId },
+                label = { it?.name ?: "Grup yok" },
+                enabled = { !isApplying },
+                onSelect = { onSave(mac, it?.id) },
+                scrollable = true,
+            )
         }
     }
 }
@@ -2352,24 +2390,39 @@ private fun ClientFirewallSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(
+            ExpressiveSwitch(
                 checked = inAllowlist,
                 onCheckedChange = { onToggleAllowlist(mac, it) },
                 enabled = !isApplying,
             )
         }
-        clientRules.forEach { (idx, r) ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${r.action.label}: ${r.dest.ifBlank { "herhangi IP" }} · ${r.protocol.label}${if (r.port.isNotBlank()) ":${r.port}" else ""}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (r.action == NetworkPolicyManager.FirewallAction.ACCEPT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
-                    enabled = !isApplying,
-                 shapes = ButtonDefaults.shapes(),) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+        if (clientRules.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                clientRules.forEachIndexed { listIdx, (idx, r) ->
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(index = listIdx, count = clientRules.size),
+                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        trailingContent = {
+                            IconButton(
+                                onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
+                                enabled = !isApplying,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Close,
+                                    contentDescription = "Kuralı sil",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        },
+                    ) {
+                        Text(
+                            "${r.action.label}: ${r.dest.ifBlank { "herhangi IP" }} · ${r.protocol.label}${if (r.port.isNotBlank()) ":${r.port}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (r.action == NetworkPolicyManager.FirewallAction.ACCEPT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
         TextButton(onClick = { showAdd = !showAdd }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) {

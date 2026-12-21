@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -47,12 +48,16 @@ import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
@@ -101,7 +106,12 @@ internal fun SectionLabel(label: String) {
 }
 
 @Composable
-internal fun EmptyState(icon: ImageVector, title: String, body: String) {
+internal fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    action: (@Composable () -> Unit)? = null,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -115,6 +125,10 @@ internal fun EmptyState(icon: ImageVector, title: String, body: String) {
             Text(title, style = MaterialTheme.typography.titleLargeEmphasized)
             Spacer(Modifier.height(6.dp))
             Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (action != null) {
+                Spacer(Modifier.height(14.dp))
+                action()
+            }
         }
     }
 }
@@ -203,6 +217,67 @@ internal fun InternetAccessSwitch(
     )
 }
 
+/** Shared M3 Expressive switch showing a check icon inside the thumb when enabled. */
+@Composable
+internal fun ExpressiveSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        thumbContent = if (checked) {
+            {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                )
+            }
+        } else null,
+    )
+}
+
+/** Shared M3 Expressive contained, borderless pill search field. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
+                }
+            }
+        },
+        singleLine = true,
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+        ),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
 /** Expand/collapse container using M3 Expressive spatial (bounce) and effects (no overshoot) springs. */
 @Composable
 internal fun ExpressiveExpandable(
@@ -262,21 +337,29 @@ internal fun <T> ConnectedChoiceButtonGroup(
     }
 }
 
-/** M3 Expressive ButtonGroup wrapper with standard overflow indicator and horizontal spacing. */
+/**
+ * M3 Expressive ButtonGroup wrapper with standard overflow indicator and horizontal spacing.
+ *
+ * Wraps [ButtonGroup] in a loose-constraint [Box] so `ButtonGroupMeasurePolicy` (Material3 1.5.0)
+ * always receives `minWidth = 0` — avoiding an upstream crash when overflowing items measure the
+ * overflow indicator with `constraints.copy(maxWidth = remainingSpace + overflowWidth)`.
+ * Weighted children (`Modifier.weight(...)`) still fill the full width via `constraints.maxWidth`.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpressiveButtonGroup(
     modifier: Modifier = Modifier,
     content: ButtonGroupScope.() -> Unit,
 ) {
-    ButtonGroup(
-        overflowIndicator = { menuState ->
-            ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
-        },
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
-        content = content,
-    )
+    Box(modifier = modifier.fillMaxWidth()) {
+        ButtonGroup(
+            overflowIndicator = { menuState ->
+                ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+            },
+            horizontalArrangement = ButtonGroupDefaults.HorizontalArrangement,
+            content = content,
+        )
+    }
 }
 
 /** M3 Expressive standard ButtonGroup for 2–4 discrete action buttons with sibling width morphing and overflow. */

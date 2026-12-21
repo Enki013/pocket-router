@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
@@ -65,10 +64,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -83,6 +84,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -303,6 +305,14 @@ private data class SystemSearchEntry(
     val target: SystemSubScreen,
 )
 
+private data class SystemCategoryItem(
+    val icon: ImageVector,
+    val title: String,
+    val summary: String,
+    val active: Boolean,
+    val target: SystemSubScreen,
+)
+
 private val systemSearchEntries = listOf(
     SystemSearchEntry("Hotspot ağ ayarları & kanal tarayıcı", "SSID, bant zorlama, 2.4/5 GHz kanal analizi", "hotspot softap ssid kanal bant 2.4 5 ghz frekans radyo tarama", SystemSubScreen.WIFI_GUEST),
     SystemSearchEntry("Captive Portal / Misafir Erişim", "Karşılama sayfası, onay veya voucher kodları", "captive portal misafir voucher kod onay giris", SystemSubScreen.WIFI_GUEST),
@@ -435,52 +445,52 @@ private fun SystemHubScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
+            ExpressiveSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Ayar ara (WireGuard, AdBlock, DHCP, Portal…)") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = "Ayar ara (WireGuard, AdBlock, DHCP, Portal…)",
             )
 
             if (trimmedQuery.isNotEmpty()) {
                 if (matches.isEmpty()) {
-                    Text(
-                        "“$query” için eşleşen ayar bulunamadı.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
+                    EmptyState(
+                        icon = Icons.Outlined.Search,
+                        title = "Eşleşen ayar yok",
+                        body = "“$query” için eşleşen ayar bulunamadı.",
                     )
                 } else {
-                    matches.forEach { entry ->
-                        Card(
-                            onClick = {
-                                query = ""
-                                onNavigate(entry.target)
-                            },
-                            shape = MaterialTheme.shapes.largeIncreased,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        matches.forEachIndexed { index, entry ->
+                            SegmentedListItem(
+                                onClick = {
+                                    query = ""
+                                    onNavigate(entry.target)
+                                },
+                                shapes = ListItemDefaults.segmentedShapes(index = index, count = matches.size),
+                                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                supportingContent = {
+                                    Text(
+                                        entry.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        Icons.Outlined.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
                             ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(entry.title, style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    entry.title,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -515,76 +525,93 @@ private fun SystemHubScreen(
                     }
                 }
 
-                Spacer(Modifier.height(2.dp))
-                SectionLabel("Kategoriler")
+                val categories = listOf(
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Wifi,
+                        title = "Wi-Fi & Misafir",
+                        summary = wifiSummary,
+                        active = netStatus?.portalActive == true || ttlState?.ipv4Active == true || ttlState?.ipv6Active == true,
+                        target = SystemSubScreen.WIFI_GUEST,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Public,
+                        title = "İnternet & Yönlendirme",
+                        summary = internetSummary,
+                        active = netStatus?.dhcpServerActive == true || netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
+                        target = SystemSubScreen.INTERNET_ROUTING,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Shield,
+                        title = "DNS & Güvenlik",
+                        summary = dnsSecSummary,
+                        active = netStatus?.dnsFilterActive == true || netStatus?.dnsApplied == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
+                        target = SystemSubScreen.DNS_SECURITY,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.VpnKey,
+                        title = "VPN",
+                        summary = vpnSummary,
+                        active = netStatus?.wgActive == true || netStatus?.vpnApplied == true,
+                        target = SystemSubScreen.VPN,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Tune,
+                        title = "Kota, QoS & Gruplar",
+                        summary = quotaSummary,
+                        active = globalPolicy?.enabled == true || netStatus?.qosApplied == true || (networkState?.groups?.isNotEmpty() == true),
+                        target = SystemSubScreen.QUOTA_QOS,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Build,
+                        title = "Sistem & Araçlar",
+                        summary = toolsSummary,
+                        active = webPanelStatus.running || coreModule?.pocketdRunning == true,
+                        target = SystemSubScreen.SYSTEM_TOOLS,
+                    ),
+                )
 
-                SystemCategoryCard(
-                    icon = Icons.Outlined.Wifi,
-                    title = "Wi-Fi & Misafir",
-                    summary = wifiSummary,
-                    active = netStatus?.portalActive == true || ttlState?.ipv4Active == true || ttlState?.ipv6Active == true,
-                    onClick = { onNavigate(SystemSubScreen.WIFI_GUEST) },
-                )
-                SystemCategoryCard(
-                    icon = Icons.Outlined.Public,
-                    title = "İnternet & Yönlendirme",
-                    summary = internetSummary,
-                    active = netStatus?.dhcpServerActive == true || netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
-                    onClick = { onNavigate(SystemSubScreen.INTERNET_ROUTING) },
-                )
-                SystemCategoryCard(
-                    icon = Icons.Outlined.Shield,
-                    title = "DNS & Güvenlik",
-                    summary = dnsSecSummary,
-                    active = netStatus?.dnsFilterActive == true || netStatus?.dnsApplied == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
-                    onClick = { onNavigate(SystemSubScreen.DNS_SECURITY) },
-                )
-                SystemCategoryCard(
-                    icon = Icons.Outlined.VpnKey,
-                    title = "VPN",
-                    summary = vpnSummary,
-                    active = netStatus?.wgActive == true || netStatus?.vpnApplied == true,
-                    onClick = { onNavigate(SystemSubScreen.VPN) },
-                )
-                SystemCategoryCard(
-                    icon = Icons.Outlined.Tune,
-                    title = "Kota, QoS & Gruplar",
-                    summary = quotaSummary,
-                    active = globalPolicy?.enabled == true || netStatus?.qosApplied == true || (networkState?.groups?.isNotEmpty() == true),
-                    onClick = { onNavigate(SystemSubScreen.QUOTA_QOS) },
-                )
-                SystemCategoryCard(
-                    icon = Icons.Outlined.Build,
-                    title = "Sistem & Araçlar",
-                    summary = toolsSummary,
-                    active = webPanelStatus.running || coreModule?.pocketdRunning == true,
-                    onClick = { onNavigate(SystemSubScreen.SYSTEM_TOOLS) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Kategoriler",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        categories.forEachIndexed { index, item ->
+                            SystemCategoryListItem(
+                                icon = item.icon,
+                                title = item.title,
+                                summary = item.summary,
+                                active = item.active,
+                                index = index,
+                                count = categories.size,
+                                onClick = { onNavigate(item.target) },
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(20.dp))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SystemCategoryCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun SystemCategoryListItem(
+    icon: ImageVector,
     title: String,
     summary: String,
     active: Boolean,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
 ) {
-    Card(
+    SegmentedListItem(
         onClick = onClick,
-        shape = MaterialTheme.shapes.largeIncreased,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        leadingContent = {
             Surface(
                 shape = CircleShape,
                 color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -596,16 +623,30 @@ private fun SystemCategoryCard(
                     tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        },
+        supportingContent = {
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
