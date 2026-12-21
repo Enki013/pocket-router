@@ -9,14 +9,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +37,8 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
@@ -86,6 +86,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -213,6 +214,8 @@ internal fun DevicesScreen(
             )
         } else {
             var searchQuery by remember { mutableStateOf("") }
+            var searchVisible by remember { mutableStateOf(false) }
+            var showOffline by remember { mutableStateOf(false) }
             var activeFilter by remember { mutableStateOf(DeviceFilter.ALL) }
             val usedTcPreferences = remember(rateLimits, telemetry.policyStates) {
                 (rateLimits.values.mapNotNull { it.tcPreference } + telemetry.policyStates.values.map { it.tcPreference }).toSet()
@@ -279,6 +282,16 @@ internal fun DevicesScreen(
             val offlineClientCount = remember(hotspotClients) {
                 hotspotClients.size - hotspotClients.count { it.isPresenceKnown && it.isOnline }
             }
+            val visibleFilters = remember(filterCounts, activeFilter, offlineClientCount) {
+                DeviceFilter.entries.filter { filter ->
+                    when (filter) {
+                        DeviceFilter.ALL -> true
+                        DeviceFilter.ONLINE -> offlineClientCount > 0 || activeFilter == DeviceFilter.ONLINE
+                        DeviceFilter.BLOCKED -> (filterCounts[filter] ?: 0) > 0 || activeFilter == DeviceFilter.BLOCKED
+                        DeviceFilter.LIMITED -> (filterCounts[filter] ?: 0) > 0 || activeFilter == DeviceFilter.LIMITED
+                    }
+                }
+            }
             val refreshState = rememberPullToRefreshState()
             val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
             val pullToRefreshEnabled by remember(scrollBehavior) {
@@ -299,6 +312,24 @@ internal fun DevicesScreen(
                         )
                     },
                     actions = {
+                        if (scanDone && hotspotClients.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    if (searchVisible) {
+                                        searchQuery = ""
+                                        searchVisible = false
+                                    } else {
+                                        searchVisible = true
+                                    }
+                                },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    if (searchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
+                                    contentDescription = if (searchVisible) "Aramayı kapat" else "Cihaz ara",
+                                )
+                            }
+                        }
                         IconButton(onClick = onRefreshDevices, enabled = !isRefreshing, shapes = IconButtonDefaults.shapes()) {
                             if (isRefreshing) {
                                 LoadingIndicator(Modifier.size(20.dp))
@@ -340,28 +371,29 @@ internal fun DevicesScreen(
                                 )
                             }
                         } else {
-                            item(key = "devices_search_and_filters", contentType = "search_filters") {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    ExpressiveSearchField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        placeholder = "Cihaz, IP veya MAC ara…",
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            if (searchVisible || searchQuery.isNotBlank() || visibleFilters.size > 1) {
+                                item(key = "devices_search_and_filters", contentType = "search_filters") {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        DeviceFilter.entries.forEach { filter ->
-                                            val count = filterCounts[filter] ?: 0
-                                            ExpressiveFilterChip(
-                                                selected = activeFilter == filter,
-                                                onClick = { activeFilter = filter },
-                                                label = "${filter.label} ($count)",
+                                        ExpressiveExpandable(
+                                            visible = searchVisible || searchQuery.isNotBlank(),
+                                            verticalSpacing = 0.dp,
+                                        ) {
+                                            ExpressiveSearchField(
+                                                value = searchQuery,
+                                                onValueChange = { searchQuery = it },
+                                                placeholder = "Cihaz, IP veya MAC ara…",
+                                            )
+                                        }
+                                        if (visibleFilters.size > 1) {
+                                            ConnectedChoiceButtonGroup(
+                                                options = visibleFilters,
+                                                selected = activeFilter,
+                                                label = { filter -> "${filter.label} (${filterCounts[filter] ?: 0})" },
+                                                onSelect = { activeFilter = it },
+                                                scrollable = visibleFilters.size > 3,
                                             )
                                         }
                                     }
@@ -388,11 +420,13 @@ internal fun DevicesScreen(
                                 }
                             }
                             if (onlineClients.isNotEmpty()) {
-                                item(key = "online_devices_header", contentType = "section_header") {
-                                    DeviceSectionHeader(
-                                        title = "Bağlı cihazlar",
-                                        count = "${onlineClients.size} aktif",
-                                    )
+                                if (offlineClients.isNotEmpty()) {
+                                    item(key = "online_devices_header", contentType = "section_header") {
+                                        DeviceSectionHeader(
+                                            title = "Bağlı cihazlar",
+                                            count = "${onlineClients.size} aktif",
+                                        )
+                                    }
                                 }
                                 itemsIndexed(
                                     items = onlineClients,
@@ -417,31 +451,39 @@ internal fun DevicesScreen(
                             }
 
                             if (offlineClients.isNotEmpty()) {
+                                val offlineExpanded = showOffline ||
+                                    onlineClients.isEmpty() ||
+                                    searchQuery.isNotBlank() ||
+                                    activeFilter != DeviceFilter.ALL
                                 item(key = "offline_devices_header", contentType = "section_header") {
                                     DeviceSectionHeader(
                                         title = "Son görülen cihazlar",
                                         count = "${offlineClients.size} cihaz",
+                                        expanded = offlineExpanded,
+                                        onClick = { showOffline = !showOffline },
                                     )
                                 }
-                                itemsIndexed(
-                                    items = offlineClients,
-                                    key = { _, it -> "offline-${it.address}-${it.mac}" },
-                                    contentType = { _, _ -> "device_row" },
-                                ) { index, client ->
-                                    DeviceListItem(
-                                        client = client,
-                                        index = index,
-                                        count = offlineClients.size,
-                                        hotspotInterfaceName = hotspotInterfaceName,
-                                        rateLimits = rateLimits,
-                                        usedTcPreferences = usedTcPreferences,
-                                        telemetry = telemetry,
-                                        networkState = networkState,
-                                        isApplyingRateLimit = isApplyingRateLimit,
-                                        onToggleBlock = onToggleBlock,
-                                        onOpenClient = onOpenClient,
-                                        modifier = Modifier.animateItem(),
-                                    )
+                                if (offlineExpanded) {
+                                    itemsIndexed(
+                                        items = offlineClients,
+                                        key = { _, it -> "offline-${it.address}-${it.mac}" },
+                                        contentType = { _, _ -> "device_row" },
+                                    ) { index, client ->
+                                        DeviceListItem(
+                                            client = client,
+                                            index = index,
+                                            count = offlineClients.size,
+                                            hotspotInterfaceName = hotspotInterfaceName,
+                                            rateLimits = rateLimits,
+                                            usedTcPreferences = usedTcPreferences,
+                                            telemetry = telemetry,
+                                            networkState = networkState,
+                                            isApplyingRateLimit = isApplyingRateLimit,
+                                            onToggleBlock = onToggleBlock,
+                                            onOpenClient = onOpenClient,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -484,27 +526,6 @@ private fun DeviceListItem(
     val isQuotaThrottled = clientPolicy?.activeReason == "quota_throttle"
     val isScheduleThrottled = clientPolicy?.activeReason == "schedule_throttle" || clientPolicy?.activeReason == "group_schedule_throttle"
     val isAlertState = isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || clientQuota?.exhausted == true
-    val statusLabel = when {
-        !client.isPresenceKnown -> "Durum bilinmiyor"
-        !client.isOnline -> "Çevrimdışı"
-        isManuallyBlocked -> "Engelli"
-        isTimedBlocked -> "Süreli engelli"
-        isScheduleBlocked -> "Zaman engeli"
-        isQuotaThrottled -> "Hız düşürüldü"
-        isScheduleThrottled -> "Planlı hız"
-        clientQuota?.exhausted == true -> when (clientQuota.quotaAction) {
-            QuotaAction.BLOCK -> "Kota doldu"
-            QuotaAction.THROTTLE -> "Hız düşürüldü"
-            QuotaAction.WARN -> "Kota aşıldı"
-        }
-        else -> "Bağlı"
-    }
-    val statusColor = when {
-        isAlertState -> MaterialTheme.colorScheme.error
-        isScheduleThrottled -> MaterialTheme.colorScheme.tertiary
-        !client.isPresenceKnown || !client.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.primary
-    }
     val avatarContainerColor = when {
         isAlertState -> MaterialTheme.colorScheme.errorContainer
         client.isPresenceKnown && client.isOnline -> MaterialTheme.colorScheme.primaryContainer
@@ -552,82 +573,72 @@ private fun DeviceListItem(
         },
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (client.isPresenceKnown && !client.isOnline) {
-                    Text(
-                        "Son görülme: ${client.lastSeenAtMillis?.let { dateTimeFormatter.format(java.util.Date(it)) } ?: "bilinmiyor"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (statusLabel != "Bağlı") {
-                        Text(statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
-                    }
-                    if (clientGroup != null) {
-                        Text("Grup: ${clientGroup.name}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                    }
-                    if (inAllowlist) {
-                        Text("Allowlist", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                    }
-                }
-                if (client.isPresenceKnown && client.isOnline) {
-                    Text(
-                        "${client.address} · ${client.mac}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (clientRate != null) {
-                        val isActiveFlow = clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L
+                when {
+                    client.isPresenceKnown && client.isOnline -> {
+                        val metaLine = listOfNotNull(
+                            if (client.displayName != null) client.address else client.mac,
+                            wifiStation?.signalDbm?.let { "$it dBm" },
+                            clientGroup?.name,
+                            if (inAllowlist) "Allowlist" else null,
+                        ).joinToString(" · ")
                         Text(
-                            "↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
-                            style = MaterialTheme.typography.labelMediumEmphasized,
-                            color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            metaLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (wifiStation != null) {
-                        val stationSummary = wifiStation.formatSummary()
-                        if (stationSummary.isNotBlank()) {
-                            Text(
-                                "Wi-Fi: $stationSummary",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    client.isPresenceKnown && !client.isOnline -> {
+                        Text(
+                            "Son görülme: ${client.lastSeenAtMillis?.let { dateTimeFormatter.format(java.util.Date(it)) } ?: "bilinmiyor"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    else -> {
+                        Text(
+                            "Durum bilinmiyor",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || isScheduleThrottled || clientQuota?.exhausted == true) {
+                if (client.isPresenceKnown && client.isOnline && clientRate != null &&
+                    (clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L)
+                ) {
                     Text(
-                        accessSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        "↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (clientPolicy != null && clientPolicy.applyStatus != "applied") {
-                    val applyLabel = when (clientPolicy.applyStatus) {
-                        "syncing" -> "Kurallar uygulanıyor"
-                        "waiting" -> "Hotspot bekleniyor"
-                        "failed" -> "Kurallar uygulanamadı"
-                        "disabled" -> "Politika kapalı"
-                        else -> "Uygulama durumu bekleniyor"
+                when {
+                    isManuallyBlocked || isTimedBlocked || isScheduleBlocked || isQuotaThrottled || isScheduleThrottled || clientQuota?.exhausted == true -> {
+                        Text(
+                            accessSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isManuallyBlocked || isTimedBlocked || isScheduleBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        clientPolicy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (clientPolicy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    clientPolicy != null && (clientPolicy.applyStatus == "failed" || clientPolicy.applyStatus == "syncing") -> {
+                        val applyLabel = if (clientPolicy.applyStatus == "failed") "Kurallar uygulanamadı" else "Kurallar uygulanıyor"
+                        Text(
+                            clientPolicy.applyLastError?.let { "$applyLabel · $it" } ?: applyLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (clientPolicy.applyStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         },
@@ -784,10 +795,22 @@ private fun ClientSectionCard(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DeviceSectionHeader(title: String, count: String) {
+private fun DeviceSectionHeader(
+    title: String,
+    count: String,
+    expanded: Boolean? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 12.dp, bottom = 6.dp)
+        .clip(MaterialTheme.shapes.medium)
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .padding(horizontal = 4.dp, vertical = 4.dp)
     Row(
-        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
         Spacer(Modifier.weight(1f))
@@ -796,10 +819,18 @@ private fun DeviceSectionHeader(title: String, count: String) {
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (expanded != null) {
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "Bölümü daralt" else "Bölümü genişlet",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientSettingsScreen(
     client: HotspotClient,
@@ -2046,7 +2077,7 @@ private fun ClientSettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientScheduleSection(
     client: HotspotClient,
@@ -2134,18 +2165,17 @@ private fun ClientScheduleSection(
                 },
                 scrollable = true,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (code, label) ->
-                    val active = code in days
-                    ExpressiveFilterChip(
-                        selected = active,
-                        onClick = {
-                            days = if (active) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
-                        },
-                        label = label,
-                    )
-                }
-            }
+            val dayEntries = listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz")
+            ConnectedMultiChoiceButtonGroup(
+                options = dayEntries,
+                selected = dayEntries.filter { (code, _) -> code in days }.toSet(),
+                label = { it.second },
+                enabled = { enabled && !isApplying },
+                onToggle = { (code, _) ->
+                    days = if (code in days) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            )
             val dayPresets = listOf("1234567" to "Her gün", "12345" to "Hafta içi", "67" to "Hafta sonu")
             ConnectedChoiceButtonGroup(
                 options = dayPresets,
@@ -2184,7 +2214,7 @@ private fun ClientScheduleSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientDnsSection(
     client: HotspotClient,
@@ -2261,7 +2291,7 @@ private fun ClientDnsSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientQosSection(
     mac: String,
@@ -2293,7 +2323,7 @@ private fun ClientQosSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientVpnSection(
     mac: String,
@@ -2325,7 +2355,7 @@ private fun ClientVpnSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientGroupSection(
     mac: String,
@@ -2357,7 +2387,7 @@ private fun ClientGroupSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientFirewallSection(
     mac: String,

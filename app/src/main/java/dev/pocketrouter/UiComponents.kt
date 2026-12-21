@@ -45,8 +45,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -163,7 +161,7 @@ internal fun TrafficSummaryTile(
 ) {
     Card(
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -171,19 +169,23 @@ internal fun TrafficSummaryTile(
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 if (rate != null) "↓ ${formatSpeed(rate.downloadBytesPerSec)}" else "↓ —",
-                style = MaterialTheme.typography.titleMediumEmphasized,
+                style = MaterialTheme.typography.titleLargeEmphasized,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 if (rate != null) "↑ ${formatSpeed(rate.uploadBytesPerSec)}" else "↑ —",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Toplam ↓ ${formatBytes(counters.downloadBytes)} · ↑ ${formatBytes(counters.uploadBytes)}",
-                style = MaterialTheme.typography.bodySmall,
+                "↓ ${formatBytes(counters.downloadBytes)} · ↑ ${formatBytes(counters.uploadBytes)}",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -337,6 +339,45 @@ internal fun <T> ConnectedChoiceButtonGroup(
     }
 }
 
+/** M3 Expressive connected toggle button group for multi-select options (e.g. days of week). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun <T> ConnectedMultiChoiceButtonGroup(
+    options: List<T>,
+    selected: Set<T>,
+    label: (T) -> String,
+    onToggle: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: (T) -> Boolean = { true },
+    scrollable: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+) {
+    Row(
+        modifier = if (scrollable) modifier.horizontalScroll(rememberScrollState()) else modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, option ->
+            val shapes = when {
+                options.size <= 1 -> ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size)
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = option in selected,
+                onCheckedChange = { onToggle(option) },
+                enabled = enabled(option),
+                shapes = shapes,
+                modifier = (if (scrollable) Modifier.widthIn(min = 52.dp) else Modifier.weight(1f))
+                    .semantics { role = Role.Checkbox },
+                contentPadding = contentPadding,
+            ) {
+                Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 /**
  * M3 Expressive ButtonGroup wrapper with standard overflow indicator and horizontal spacing.
  *
@@ -442,38 +483,6 @@ internal fun <T> ScrollableConnectedActionButtonGroup(
             )
         }
     }
-}
-
-/** M3 Expressive FilterChip with soft outlineVariant border, leading check icon, and single-line label. */
-@Composable
-internal fun ExpressiveFilterChip(
-    selected: Boolean,
-    onClick: () -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = if (selected) {
-            {
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                )
-            }
-        } else null,
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = enabled,
-            selected = selected,
-            borderColor = MaterialTheme.colorScheme.outlineVariant,
-        ),
-    )
 }
 
 internal fun formatGigabytes(bytes: Long): String {

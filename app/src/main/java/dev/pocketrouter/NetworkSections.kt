@@ -1,7 +1,12 @@
 package dev.pocketrouter
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -25,7 +30,6 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,10 +44,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -225,41 +231,31 @@ internal fun HotspotConfigSection(
             }
 
             scanReport?.let { report ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val recommended = buildList<Triple<String, Int, String>> {
                     if (report.best24FreqMhz > 0) {
                         val (ch, _) = HotspotConfigManager.freqToChannel(report.best24FreqMhz)
-                        ExpressiveFilterChip(
-                            selected = false,
-                            enabled = !isApplyingRadio,
-                            onClick = {
-                                scope.launch {
-                                    isApplyingRadio = true
-                                    val res = HotspotConfigManager.setForcedChannel(report.best24FreqMhz, selectedBw)
-                                    onFeedback(res.message, !res.success)
-                                    onLogAction("Hotspot kanal", "2.4G K$ch (${report.best24FreqMhz} MHz)", res.success)
-                                    isApplyingRadio = false
-                                }
-                            },
-                            label = "Önerilen 2.4G: K$ch (${report.best24FreqMhz})",
-                        )
+                        add(Triple("2.4G: K$ch (${report.best24FreqMhz})", report.best24FreqMhz, "2.4G K$ch (${report.best24FreqMhz} MHz)"))
                     }
                     if (report.best5FreqMhz > 0) {
                         val (ch, _) = HotspotConfigManager.freqToChannel(report.best5FreqMhz)
-                        ExpressiveFilterChip(
-                            selected = false,
-                            enabled = !isApplyingRadio,
-                            onClick = {
-                                scope.launch {
-                                    isApplyingRadio = true
-                                    val res = HotspotConfigManager.setForcedChannel(report.best5FreqMhz, selectedBw)
-                                    onFeedback(res.message, !res.success)
-                                    onLogAction("Hotspot kanal", "5G K$ch (${report.best5FreqMhz} MHz)", res.success)
-                                    isApplyingRadio = false
-                                }
-                            },
-                            label = "Önerilen 5G: K$ch (${report.best5FreqMhz})",
-                        )
+                        add(Triple("5G: K$ch (${report.best5FreqMhz})", report.best5FreqMhz, "5G K$ch (${report.best5FreqMhz} MHz)"))
                     }
+                }
+                if (recommended.isNotEmpty()) {
+                    ExpressiveActionButtonGroup(
+                        options = recommended,
+                        label = { it.first },
+                        enabled = !isApplyingRadio,
+                        onClick = { (_, freq, logDetail) ->
+                            scope.launch {
+                                isApplyingRadio = true
+                                val res = HotspotConfigManager.setForcedChannel(freq, selectedBw)
+                                onFeedback(res.message, !res.success)
+                                onLogAction("Hotspot kanal", logDetail, res.success)
+                                isApplyingRadio = false
+                            }
+                        },
+                    )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     report.channels.sortedBy { it.score }.take(8).forEach { c ->
@@ -325,21 +321,108 @@ private fun HotspotInfoRow(
     }
 }
 
+private enum class HotspotDnsMode(val label: String) {
+    DEFAULT("Varsayılan"),
+    CUSTOM("Özel DNS"),
+    ADBLOCK("AdBlock"),
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun DnsPolicySection(
+internal fun HotspotDnsSection(
     networkState: NetworkPolicyManager.NetworkState?,
+    deviceNames: Map<String, String>,
     isApplying: Boolean,
     isTesting: Boolean,
     onSave: (NetworkPolicyManager.DnsPolicy) -> Unit,
     onTest: (String) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
+    val filter = dns.filter
     val status = networkState?.status
-    var enabled by remember(dns.enabled) { mutableStateOf(dns.enabled) }
+    val savedMode = when {
+        filter.enabled -> HotspotDnsMode.ADBLOCK
+        dns.enabled -> HotspotDnsMode.CUSTOM
+        else -> HotspotDnsMode.DEFAULT
+    }
+
+    var mode by remember(savedMode) { mutableStateOf(savedMode) }
     var serverText by remember(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
     var enforce by remember(dns.enforce) { mutableStateOf(dns.enforce) }
+
+    var upstreamMode by remember(filter.upstreamMode) { mutableStateOf(filter.upstreamMode) }
+    var upstreamUrl by remember(filter.upstreamUrl) { mutableStateOf(filter.upstreamUrl) }
+    var categories by remember(filter.categories) { mutableStateOf(filter.categories.toSet()) }
+    var customBlockText by remember(filter.customBlock) { mutableStateOf(filter.customBlock.joinToString("\n")) }
+    var customAllowText by remember(filter.customAllow) { mutableStateOf(filter.customAllow.joinToString("\n")) }
+    var autoRouterLan by remember(filter.autoRouterLan) { mutableStateOf(filter.autoRouterLan) }
+    var localRecords by remember(filter.localRecords) { mutableStateOf(filter.localRecords) }
+    var newLocalDomain by remember { mutableStateOf("") }
+    var newLocalIp by remember { mutableStateOf("") }
+    var showAdvancedLocal by remember { mutableStateOf(false) }
+
+    var showLog by remember { mutableStateOf(false) }
+    var querySnapshot by remember { mutableStateOf<DnsQueryManager.DnsQueriesSnapshot?>(null) }
+    var isLoadingLog by remember { mutableStateOf(false) }
+
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+    val customClientCount = remember(dns.clients) {
+        dns.clients.count { it.mode == NetworkPolicyManager.DnsClientMode.CUSTOM }
+    }
+    val parsedBlockList = remember(customBlockText) { NetworkPolicyManager.parseDomainList(customBlockText) }
+    val parsedAllowList = remember(customAllowText) { NetworkPolicyManager.parseDomainList(customAllowText) }
+    val isDirty = mode != savedMode || when (mode) {
+        HotspotDnsMode.DEFAULT -> false
+        HotspotDnsMode.CUSTOM -> serverText.trim() != dns.server.trim() || enforce != dns.enforce
+        HotspotDnsMode.ADBLOCK -> enforce != dns.enforce ||
+            upstreamMode != filter.upstreamMode ||
+            upstreamUrl.trim() != filter.upstreamUrl.trim() ||
+            categories.sorted() != filter.categories.sorted() ||
+            parsedBlockList != filter.customBlock ||
+            parsedAllowList != filter.customAllow ||
+            localRecords != filter.localRecords ||
+            autoRouterLan != filter.autoRouterLan
+    }
+
+    fun buildUpdatedDnsPolicy(): NetworkPolicyManager.DnsPolicy = dns.copy(
+        enabled = mode == HotspotDnsMode.CUSTOM,
+        server = serverText.trim(),
+        enforce = enforce,
+        filter = filter.copy(
+            enabled = mode == HotspotDnsMode.ADBLOCK,
+            upstreamMode = upstreamMode,
+            upstreamUrl = upstreamUrl.trim(),
+            categories = categories.sorted(),
+            customBlock = parsedBlockList,
+            customAllow = parsedAllowList,
+            localRecords = localRecords,
+            autoRouterLan = autoRouterLan,
+        ),
+    )
+
+    val categoryOptions = listOf(
+        "ads" to "Reklam & İzleyici",
+        "malware" to "Zararlı / Madenci",
+        "adult" to "Yetişkin",
+        "social" to "Sosyal Medya",
+        "gambling" to "Bahis",
+    )
+
+    val statusText = when {
+        status?.dnsFilterActive == true ->
+            "Aktif: AdBlock (:${status.dnsFilterPort}) · ${status.dnsFilterRulesCount} kural" +
+                if (status.dnsEnforceApplied) " · DoT/IPv6 engelli" else ""
+        dns.enabled && status?.dnsApplied == true ->
+            "Aktif: Özel DNS (${dns.server})" +
+                if (status.dnsEnforceApplied) " · DoT/IPv6 engelli" else ""
+        customClientCount > 0 && status?.dnsApplied == true ->
+            "Genel: Varsayılan · $customClientCount cihazda özel DNS etkin"
+        else -> "Aktif: Varsayılan hotspot DNS"
+    }
+    val statusIsActive = status?.dnsFilterActive == true || (dns.enabled && status?.dnsApplied == true)
+    val motionScheme = MaterialTheme.motionScheme
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -347,106 +430,384 @@ internal fun DnsPolicySection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Hotspot DNS yönlendirme", style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        "Tüm cihazların IPv4 DNS sorgularını seçilen sunucuya yönlendirir.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
-            }
-            if (status?.dnsApplied == true) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Hotspot DNS", style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(
-                    "Durum: Etkin" + if (status.dnsEnforceApplied) " · DoT/IPv6 DNS engelli" else "",
+                    statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (statusIsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             status?.lastError?.let {
                 Text("Hata: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            ExpressiveExpandable(visible = enabled) {
-                OutlinedTextField(
-                    value = serverText,
-                    onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
-                    label = { Text("IPv4 DNS sunucusu") },
-                    singleLine = true,
-                    isError = !validServer,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(
-                        "1.1.1.1" to "Cloudflare",
-                        "8.8.8.8" to "Google",
-                        "9.9.9.9" to "Quad9",
-                        "94.140.14.14" to "AdGuard",
-                    ).forEach { (ip, label) ->
-                        ExpressiveFilterChip(
-                            selected = serverText.trim() == ip,
-                            onClick = { serverText = ip },
-                            label = "$label ($ip)",
-                        )
+            ConnectedChoiceButtonGroup(
+                options = HotspotDnsMode.entries,
+                selected = mode,
+                label = { it.label },
+                enabled = { !isApplying },
+                onSelect = { mode = it },
+            )
+            AnimatedContent(
+                targetState = mode,
+                transitionSpec = {
+                    val effects = motionScheme.defaultEffectsSpec<Float>()
+                    fadeIn(animationSpec = effects) togetherWith fadeOut(animationSpec = effects)
+                },
+                label = "hotspot_dns_mode_content",
+            ) { currentMode ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (currentMode) {
+                        HotspotDnsMode.DEFAULT -> {
+                            Text(
+                                "Tüm cihazlar Android hotspot'un varsayılan DNS sunucusunu kullanır.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            UnsavedChangesBanner(visible = isDirty)
+                            if (isDirty) {
+                                FilledTonalButton(
+                                    onClick = { onSave(buildUpdatedDnsPolicy()) },
+                                    enabled = !isApplying,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) { Text(if (isApplying) "Uygulanıyor…" else "Varsayılan DNS'e dön") }
+                            }
+                        }
+                        HotspotDnsMode.CUSTOM -> {
+                            val dnsPresets = listOf(
+                                "1.1.1.1" to "Cloudflare",
+                                "8.8.8.8" to "Google",
+                                "9.9.9.9" to "Quad9",
+                                "94.140.14.14" to "AdGuard",
+                            )
+                            OutlinedTextField(
+                                value = serverText,
+                                onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                                label = { Text("IPv4 DNS sunucusu") },
+                                singleLine = true,
+                                isError = !validServer,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ConnectedChoiceButtonGroup(
+                                options = dnsPresets,
+                                selected = dnsPresets.firstOrNull { (ip, _) -> serverText.trim() == ip },
+                                label = { (ip, label) -> "$label ($ip)" },
+                                enabled = { !isApplying },
+                                onSelect = { (ip, _) -> serverText = ip },
+                                scrollable = true,
+                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("DoT (853) ve IPv6 DNS'i engelle", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                ExpressiveSwitch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
+                            }
+                            UnsavedChangesBanner(visible = isDirty)
+                            ExpressiveButtonGroup {
+                                customItem(
+                                    buttonGroupContent = {
+                                        val interactionSource = remember { MutableInteractionSource() }
+                                        OutlinedButton(
+                                            onClick = { onTest(serverText) },
+                                            enabled = !isTesting && validServer,
+                                            interactionSource = interactionSource,
+                                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                    },
+                                    menuContent = { state ->
+                                        DropdownMenuItem(
+                                            text = { Text("Bağlantıyı test et") },
+                                            enabled = !isTesting && validServer,
+                                            onClick = { state.dismiss(); onTest(serverText) },
+                                        )
+                                    },
+                                )
+                                customItem(
+                                    buttonGroupContent = {
+                                        val interactionSource = remember { MutableInteractionSource() }
+                                        FilledTonalButton(
+                                            onClick = { onSave(buildUpdatedDnsPolicy()) },
+                                            enabled = !isApplying && validServer,
+                                            interactionSource = interactionSource,
+                                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet", maxLines = 1, softWrap = false) }
+                                    },
+                                    menuContent = { state ->
+                                        DropdownMenuItem(
+                                            text = { Text("DNS kaydet") },
+                                            enabled = !isApplying && validServer,
+                                            onClick = {
+                                                state.dismiss()
+                                                onSave(buildUpdatedDnsPolicy())
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        HotspotDnsMode.ADBLOCK -> {
+                            Text("Üst DNS protokolü", style = MaterialTheme.typography.labelLarge)
+                            ConnectedChoiceButtonGroup(
+                                options = NetworkPolicyManager.DnsUpstreamMode.entries,
+                                selected = upstreamMode,
+                                label = { it.label },
+                                onSelect = { nextMode ->
+                                    upstreamMode = nextMode
+                                    upstreamUrl = when (nextMode) {
+                                        NetworkPolicyManager.DnsUpstreamMode.DOH -> "https://cloudflare-dns.com/dns-query"
+                                        NetworkPolicyManager.DnsUpstreamMode.DOT -> "1.1.1.1:853"
+                                        NetworkPolicyManager.DnsUpstreamMode.UDP -> "1.1.1.1"
+                                    }
+                                },
+                                scrollable = true,
+                            )
+                            OutlinedTextField(
+                                value = upstreamUrl,
+                                onValueChange = { upstreamUrl = it.trim().take(128) },
+                                label = {
+                                    Text(
+                                        when (upstreamMode) {
+                                            NetworkPolicyManager.DnsUpstreamMode.DOH -> "DoH HTTPS URL"
+                                            NetworkPolicyManager.DnsUpstreamMode.DOT -> "DoT adres (ör. 1.1.1.1:853)"
+                                            NetworkPolicyManager.DnsUpstreamMode.UDP -> "UDP DNS IPv4 (ör. 1.1.1.1)"
+                                        },
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (upstreamMode == NetworkPolicyManager.DnsUpstreamMode.DOH) {
+                                val dohPresets = listOf(
+                                    "Cloudflare" to "https://cloudflare-dns.com/dns-query",
+                                    "Google" to "https://dns.google/dns-query",
+                                    "Quad9" to "https://dns.quad9.net/dns-query",
+                                    "AdGuard" to "https://dns.adguard-dns.com/dns-query",
+                                )
+                                ConnectedChoiceButtonGroup(
+                                    options = dohPresets,
+                                    selected = dohPresets.firstOrNull { (_, url) -> upstreamUrl == url },
+                                    label = { it.first },
+                                    enabled = { !isApplying },
+                                    onSelect = { (_, url) -> upstreamUrl = url },
+                                    scrollable = true,
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("DoT (853) ve IPv6 DNS'i engelle", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Cihazların özel DNS ile filtreyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                ExpressiveSwitch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text("Engelleme kategorileri", style = MaterialTheme.typography.labelLarge)
+                            ConnectedMultiChoiceButtonGroup(
+                                options = categoryOptions,
+                                selected = categoryOptions.filter { it.first in categories }.toSet(),
+                                label = { it.second },
+                                onToggle = { (key, _) ->
+                                    categories = if (key in categories) categories - key else categories + key
+                                },
+                                scrollable = true,
+                            )
+                            TextButton(
+                                onClick = { showAdvancedLocal = !showAdvancedLocal },
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(if (showAdvancedLocal) "Özel listeler & *.lan kayıtlarını gizle" else "Özel listeler & *.lan kayıtları")
+                            }
+                            ExpressiveExpandable(visible = showAdvancedLocal, verticalSpacing = 12.dp) {
+                                OutlinedTextField(
+                                    value = customBlockText,
+                                    onValueChange = { customBlockText = it.take(4096) },
+                                    label = { Text("Özel engellenen alan adları (satır/virgülle)") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = customAllowText,
+                                    onValueChange = { customAllowText = it.take(4096) },
+                                    label = { Text("İzin verilen istisnalar (allowlist)") },
+                                    minLines = 1,
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("router.lan otomatik çözümle", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "Hotspot geçidini router.lan olarak yerel cihazlara çözer.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    ExpressiveSwitch(checked = autoRouterLan, onCheckedChange = { autoRouterLan = it }, enabled = !isApplying)
+                                }
+                                if (localRecords.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                                        localRecords.forEachIndexed { idx, rec ->
+                                            SegmentedListItem(
+                                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = localRecords.size),
+                                                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                                trailingContent = {
+                                                    IconButton(
+                                                        onClick = { localRecords = localRecords.filterIndexed { i, _ -> i != idx } },
+                                                        enabled = !isApplying,
+                                                        shapes = IconButtonDefaults.shapes(),
+                                                    ) {
+                                                        Icon(Icons.Outlined.Close, contentDescription = "Kaydı sil", tint = MaterialTheme.colorScheme.error)
+                                                    }
+                                                },
+                                            ) {
+                                                Text("${rec.domain} → ${rec.ipv4}", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = newLocalDomain,
+                                        onValueChange = { newLocalDomain = it.trim().lowercase().take(64) },
+                                        label = { Text("Alan (ör. nas.lan)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        value = newLocalIp,
+                                        onValueChange = { newLocalIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                                        label = { Text("IPv4") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val d = newLocalDomain.trim().lowercase()
+                                            val ip = newLocalIp.trim()
+                                            if (NetworkPolicyManager.isValidDomain(d) && NetworkPolicyManager.isValidDnsIpv4(ip)) {
+                                                localRecords = (localRecords.filterNot { it.domain == d } + NetworkPolicyManager.LocalDnsRecord(d, ip))
+                                                newLocalDomain = ""
+                                                newLocalIp = ""
+                                            } else {
+                                                onFeedback("Geçerli alan adı ve IPv4 gir.", true)
+                                            }
+                                        },
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) { Text("Ekle") }
+                                }
+                            }
+                            UnsavedChangesBanner(visible = isDirty)
+                            FilledTonalButton(
+                                onClick = { onSave(buildUpdatedDnsPolicy()) },
+                                enabled = !isApplying,
+                                modifier = Modifier.fillMaxWidth(),
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text(if (isApplying) "Kaydediliyor…" else "AdBlock ayarlarını uygula") }
+
+                            if (savedMode == HotspotDnsMode.ADBLOCK || status?.dnsFilterActive == true) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("DNS sorgu günlüğü", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (showLog) {
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        val res = DnsQueryManager.clear()
+                                                        onFeedback(res.message, !res.success)
+                                                        querySnapshot = DnsQueryManager.fetch()
+                                                    }
+                                                },
+                                                shapes = ButtonDefaults.shapes(),
+                                            ) { Text("Temizle") }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                showLog = true
+                                                scope.launch {
+                                                    isLoadingLog = true
+                                                    querySnapshot = DnsQueryManager.fetch()
+                                                    isLoadingLog = false
+                                                }
+                                            },
+                                            enabled = !isLoadingLog,
+                                            shapes = IconButtonDefaults.shapes(),
+                                        ) {
+                                            if (isLoadingLog) {
+                                                LoadingIndicator(Modifier.size(20.dp))
+                                            } else {
+                                                Icon(Icons.Outlined.Refresh, contentDescription = "DNS günlüğünü yenile")
+                                            }
+                                        }
+                                    }
+                                }
+                                if (showLog) {
+                                    val qs = querySnapshot
+                                    if (qs == null) {
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                            LoadingIndicator()
+                                        }
+                                    } else if (!qs.ok) {
+                                        Text(qs.error ?: "Okunamadı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    } else {
+                                        Text(
+                                            "Toplam: ${qs.totalQueries} · Engellenen: ${qs.blockedQueries} · Yerel: ${qs.localQueries} · Önbellek: ${qs.cachedQueries}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (qs.entries.isEmpty()) {
+                                            Text("Henüz kaydedilen DNS sorgusu yok.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                qs.entries.take(30).forEach { entry ->
+                                                    val clientLabel = deviceNames[entry.clientMac] ?: entry.clientIp
+                                                    val actionColor = when (entry.action) {
+                                                        "blocked" -> MaterialTheme.colorScheme.error
+                                                        "local" -> MaterialTheme.colorScheme.tertiary
+                                                        "cached" -> MaterialTheme.colorScheme.secondary
+                                                        else -> MaterialTheme.colorScheme.primary
+                                                    }
+                                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(
+                                                            entry.action.uppercase(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = actionColor,
+                                                        )
+                                                        Text(
+                                                            "${entry.domain} (${entry.qtype})",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        Text(
+                                                            "$clientLabel · ${entry.latencyMs}ms",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("DoT (853) ve IPv6 DNS'i engelle", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
-                }
-            }
-            ExpressiveButtonGroup {
-                customItem(
-                    buttonGroupContent = {
-                        val interactionSource = remember { MutableInteractionSource() }
-                        OutlinedButton(
-                            onClick = { onTest(serverText) },
-                            enabled = !isTesting && validServer,
-                            interactionSource = interactionSource,
-                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(if (isTesting) "Test…" else "Bağlantıyı test et", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
-                    },
-                    menuContent = { state ->
-                        DropdownMenuItem(
-                            text = { Text("Bağlantıyı test et") },
-                            enabled = !isTesting && validServer,
-                            onClick = { state.dismiss(); onTest(serverText) },
-                        )
-                    },
-                )
-                customItem(
-                    buttonGroupContent = {
-                        val interactionSource = remember { MutableInteractionSource() }
-                        FilledTonalButton(
-                            onClick = {
-                                onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
-                            },
-                            enabled = !isApplying && (!enabled || validServer),
-                            interactionSource = interactionSource,
-                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(if (isApplying) "Kaydediliyor…" else "DNS kaydet", maxLines = 1, softWrap = false) }
-                    },
-                    menuContent = { state ->
-                        DropdownMenuItem(
-                            text = { Text("DNS kaydet") },
-                            enabled = !isApplying && (!enabled || validServer),
-                            onClick = {
-                                state.dismiss()
-                                onSave(dns.copy(enabled = enabled, server = serverText.trim(), enforce = enforce))
-                            },
-                        )
-                    },
-                )
             }
         }
     }
@@ -506,7 +867,7 @@ internal fun FirewallPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = isolation, onCheckedChange = { isolation = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = isolation, onCheckedChange = { isolation = it }, enabled = !isApplying)
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -518,12 +879,12 @@ internal fun FirewallPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
             }
             ExpressiveExpandable(visible = blockRouter, verticalSpacing = 0.dp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Web yönetim paneline izin ver", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
+                    ExpressiveSwitch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -536,7 +897,7 @@ internal fun FirewallPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it }, enabled = !isApplying)
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -548,7 +909,7 @@ internal fun FirewallPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = synFlood, onCheckedChange = { synFlood = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = synFlood, onCheckedChange = { synFlood = it }, enabled = !isApplying)
             }
             ExpressiveExpandable(visible = synFlood, verticalSpacing = 0.dp) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -582,7 +943,7 @@ internal fun FirewallPolicySection(
                         color = if (allowlistMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = allowlistMode, onCheckedChange = { allowlistMode = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = allowlistMode, onCheckedChange = { allowlistMode = it }, enabled = !isApplying)
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(
@@ -593,20 +954,17 @@ internal fun FirewallPolicySection(
                 isError = parsedPorts == null,
                 modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(22 to "SSH (22)", 23 to "Telnet (23)", 445 to "SMB (445)").forEach { (port, label) ->
+            val portPresets = listOf(22 to "SSH (22)", 23 to "Telnet (23)", 445 to "SMB (445)")
+            ConnectedMultiChoiceButtonGroup(
+                options = portPresets,
+                selected = portPresets.filter { it.first in parsedPorts.orEmpty() }.toSet(),
+                label = { it.second },
+                onToggle = { (port, _) ->
                     val current = parsedPorts.orEmpty()
-                    val selected = port in current
-                    ExpressiveFilterChip(
-                        selected = selected,
-                        onClick = {
-                            val next = if (selected) current - port else (current + port).distinct().sorted()
-                            portsText = next.joinToString(", ")
-                        },
-                        label = label,
-                    )
-                }
-            }
+                    val next = if (port in current) current - port else (current + port).distinct().sorted()
+                    portsText = next.joinToString(", ")
+                },
+            )
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -698,21 +1056,18 @@ internal fun FirewallPolicySection(
                         scrollable = true,
                     )
                     Text("Cihaz seçimi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ExpressiveFilterChip(
-                            selected = ruleMac.isBlank(),
-                            onClick = { ruleMac = "" },
-                            label = "Tüm cihazlar",
-                        )
-                        clients.distinctBy { it.mac.lowercase() }.take(8).forEach { client ->
+                    val deviceOptions = listOf("" to "Tüm cihazlar") +
+                        clients.distinctBy { it.mac.lowercase() }.take(8).map { client ->
                             val m = client.mac.lowercase()
-                            ExpressiveFilterChip(
-                                selected = ruleMac == m,
-                                onClick = { ruleMac = m },
-                                label = deviceNames[m] ?: client.address,
-                            )
+                            m to (deviceNames[m] ?: client.address)
                         }
-                    }
+                    ConnectedChoiceButtonGroup(
+                        options = deviceOptions,
+                        selected = deviceOptions.firstOrNull { it.first == ruleMac },
+                        label = { it.second },
+                        onSelect = { (m, _) -> ruleMac = m },
+                        scrollable = true,
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = ruleDest,
@@ -969,22 +1324,17 @@ internal fun VpnPolicySection(
                 Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             Text("VPN arayüzü", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ExpressiveFilterChip(
-                    selected = iface.isBlank(),
-                    onClick = { iface = "" },
-                    enabled = !isApplying,
-                    label = if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik",
-                )
-                (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().forEach { name ->
-                    ExpressiveFilterChip(
-                        selected = iface == name,
-                        onClick = { iface = name },
-                        enabled = !isApplying,
-                        label = name,
-                    )
-                }
-            }
+            val ifaceOptions = listOf(
+                "" to (if (available.isNotEmpty()) "Otomatik (${available.first()})" else "Otomatik"),
+            ) + (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().map { it to it }
+            ConnectedChoiceButtonGroup(
+                options = ifaceOptions,
+                selected = ifaceOptions.firstOrNull { it.first == iface },
+                label = { it.second },
+                enabled = { !isApplying },
+                onSelect = { (name, _) -> iface = name },
+                scrollable = true,
+            )
             ConnectedChoiceButtonGroup(
                 options = NetworkPolicyManager.VpnMode.entries,
                 selected = mode,
@@ -1647,16 +1997,16 @@ internal fun CaptivePortalSection(
 
             if (knownMacs.isNotEmpty()) {
                 Text("Muaf cihazlar (portal sormaz)", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    knownMacs.forEach { (mac, label) ->
-                        val sel = mac in bypassMacs
-                        ExpressiveFilterChip(
-                            selected = sel,
-                            onClick = { bypassMacs = if (sel) bypassMacs - mac else (bypassMacs + mac).distinct().sorted() },
-                            label = label,
-                        )
-                    }
-                }
+                val bypassOptions = knownMacs.map { it.key to it.value }
+                ConnectedMultiChoiceButtonGroup(
+                    options = bypassOptions,
+                    selected = bypassOptions.filter { it.first in bypassMacs }.toSet(),
+                    label = { it.second },
+                    onToggle = { (mac, _) ->
+                        bypassMacs = if (mac in bypassMacs) bypassMacs - mac else (bypassMacs + mac).distinct().sorted()
+                    },
+                    scrollable = true,
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1819,22 +2169,16 @@ internal fun WanPolicySection(
             )
             ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
                 Text("Aday arayüzler", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ExpressiveFilterChip(
-                        selected = iface.isBlank(),
-                        onClick = { iface = "" },
-                        enabled = !isApplying,
-                        label = "Otomatik seç",
-                    )
-                    available.forEach { info ->
-                        ExpressiveFilterChip(
-                            selected = iface == info.name,
-                            onClick = { iface = info.name },
-                            enabled = !isApplying,
-                            label = "${info.name} (${info.kindLabel()})",
-                        )
-                    }
-                }
+                val candidateOptions = listOf("" to "Otomatik seç") +
+                    available.map { info -> info.name to "${info.name} (${info.kindLabel()})" }
+                ConnectedChoiceButtonGroup(
+                    options = candidateOptions,
+                    selected = candidateOptions.firstOrNull { it.first == iface },
+                    label = { it.second },
+                    enabled = { !isApplying },
+                    onSelect = { (name, _) -> iface = name },
+                    scrollable = true,
+                )
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -2020,15 +2364,15 @@ internal fun PortForwardSection(
                 OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text("Hedef port") }, singleLine = true, modifier = Modifier.weight(1f))
             }
             if (knownMacs.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    knownMacs.entries.take(6).forEach { (mac, label) ->
-                        ExpressiveFilterChip(
-                            selected = targetMac == mac,
-                            onClick = { targetMac = if (targetMac == mac) "" else mac },
-                            label = label.take(18),
-                        )
-                    }
-                }
+                val targetDeviceOptions = listOf("" to "IP ile") +
+                    knownMacs.entries.take(6).map { (mac, label) -> mac to label.take(18) }
+                ConnectedChoiceButtonGroup(
+                    options = targetDeviceOptions,
+                    selected = targetDeviceOptions.firstOrNull { it.first == targetMac },
+                    label = { it.second },
+                    onSelect = { (mac, _) -> targetMac = mac },
+                    scrollable = true,
+                )
             }
             OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) }, label = { Text("veya Hedef IPv4 / IPv6") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             FilledTonalButton(
@@ -2269,20 +2613,19 @@ internal fun DhcpPolicySection(
             ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (clients.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            clients.distinctBy { it.mac.lowercase() }.take(8).forEach { c ->
+                        val dhcpClientOptions = clients.distinctBy { it.mac.lowercase() }.take(8)
+                        ConnectedChoiceButtonGroup(
+                            options = dhcpClientOptions,
+                            selected = dhcpClientOptions.firstOrNull { it.mac.equals(resMac, ignoreCase = true) },
+                            label = { c -> deviceNames[c.mac.lowercase()] ?: c.address },
+                            onSelect = { c ->
                                 val m = c.mac.lowercase()
-                                ExpressiveFilterChip(
-                                    selected = resMac.equals(m, ignoreCase = true),
-                                    onClick = {
-                                        resMac = m
-                                        if (resIp.isBlank()) resIp = c.address
-                                        if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
-                                    },
-                                    label = deviceNames[m] ?: c.address,
-                                )
-                            }
-                        }
+                                resMac = m
+                                if (resIp.isBlank()) resIp = c.address
+                                if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
+                            },
+                            scrollable = true,
+                        )
                     }
                     OutlinedTextField(value = resMac, onValueChange = { resMac = it.trim().take(17) }, label = { Text("MAC adresi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2425,16 +2768,14 @@ internal fun NetworkToolsSection(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (clients.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    clients.take(6).forEach { client ->
-                        val label = deviceNames[client.mac.lowercase()] ?: client.displayName ?: client.address
-                        ExpressiveFilterChip(
-                            selected = macInput.equals(client.mac, ignoreCase = true),
-                            onClick = { macInput = client.mac.lowercase() },
-                            label = label,
-                        )
-                    }
-                }
+                val wolClients = clients.take(6)
+                ConnectedChoiceButtonGroup(
+                    options = wolClients,
+                    selected = wolClients.firstOrNull { macInput.equals(it.mac, ignoreCase = true) },
+                    label = { client -> deviceNames[client.mac.lowercase()] ?: client.displayName ?: client.address },
+                    onSelect = { client -> macInput = client.mac.lowercase() },
+                    scrollable = true,
+                )
             }
             FilledTonalButton(
                 onClick = {
@@ -2596,24 +2937,10 @@ internal fun LiveConnectionsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedTextField(
+                    ExpressiveSearchField(
                         value = query,
                         onValueChange = { query = it.take(64) },
-                        placeholder = { Text("IP, port, servis veya cihaz ara") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (query.isNotBlank()) {
-                                IconButton(
-                                    onClick = { query = "" },
-                                    shapes = IconButtonDefaults.shapes(),
-                                ) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "Aramayı temizle")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "IP, port, servis veya cihaz ara",
                     )
                     val protoOptions = listOf("all" to "Tümü", "tcp" to "TCP", "udp" to "UDP")
                     ConnectedChoiceButtonGroup(
@@ -2623,22 +2950,18 @@ internal fun LiveConnectionsScreen(
                         onSelect = { (key, _) -> protoFilter = key },
                     )
                     if (clients.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ExpressiveFilterChip(
-                                selected = macFilter.isEmpty(),
-                                onClick = { macFilter = "" },
-                                label = "Tüm cihazlar",
-                            )
-                            clients.take(8).forEach { client ->
+                        val clientFilterOptions = listOf("" to "Tüm cihazlar") +
+                            clients.take(8).map { client ->
                                 val mac = client.mac.lowercase()
-                                val label = deviceNames[mac] ?: client.displayName ?: client.address
-                                ExpressiveFilterChip(
-                                    selected = macFilter == mac,
-                                    onClick = { macFilter = mac },
-                                    label = label,
-                                )
+                                mac to (deviceNames[mac] ?: client.displayName ?: client.address)
                             }
-                        }
+                        ConnectedChoiceButtonGroup(
+                            options = clientFilterOptions,
+                            selected = clientFilterOptions.firstOrNull { it.first == macFilter },
+                            label = { it.second },
+                            onSelect = { (mac, _) -> macFilter = mac },
+                            scrollable = true,
+                        )
                     }
                 }
             }
@@ -2749,292 +3072,6 @@ internal fun LiveConnectionsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun DnsFilterSection(
-    networkState: NetworkPolicyManager.NetworkState?,
-    deviceNames: Map<String, String>,
-    isApplying: Boolean,
-    onSave: (NetworkPolicyManager.DnsFilterPolicy) -> Unit,
-    onFeedback: (String, Boolean) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val current = networkState?.dns?.filter ?: NetworkPolicyManager.DnsFilterPolicy()
-    val status = networkState?.status
-
-    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
-    var upstreamMode by remember(current.upstreamMode) { mutableStateOf(current.upstreamMode) }
-    var upstreamUrl by remember(current.upstreamUrl) { mutableStateOf(current.upstreamUrl) }
-    var categories by remember(current.categories) { mutableStateOf(current.categories.toSet()) }
-    var customBlockText by remember(current.customBlock) { mutableStateOf(current.customBlock.joinToString("\n")) }
-    var customAllowText by remember(current.customAllow) { mutableStateOf(current.customAllow.joinToString("\n")) }
-    var autoRouterLan by remember(current.autoRouterLan) { mutableStateOf(current.autoRouterLan) }
-    var localRecords by remember(current.localRecords) { mutableStateOf(current.localRecords) }
-    var newLocalDomain by remember { mutableStateOf("") }
-    var newLocalIp by remember { mutableStateOf("") }
-
-    var showLog by remember { mutableStateOf(false) }
-    var querySnapshot by remember { mutableStateOf<DnsQueryManager.DnsQueriesSnapshot?>(null) }
-    var isLoadingLog by remember { mutableStateOf(false) }
-
-    val categoryOptions = listOf(
-        "ads" to "Reklam & İzleyici",
-        "malware" to "Zararlı / Madenci",
-        "adult" to "Yetişkin",
-        "social" to "Sosyal Medya",
-        "gambling" to "Bahis",
-    )
-
-    Card(
-        shape = MaterialTheme.shapes.largeIncreased,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Yerel DNS ve reklam engelleme", style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        "Yerleşik :5354 DNS sunucusu, kategori/domain engelleme, *.lan kayıtları ve DoT/DoH desteği.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
-            }
-            if (status?.dnsFilterActive == true) {
-                Text(
-                    "Durum: Aktif (:${status.dnsFilterPort}) · ${status.dnsFilterRulesCount} kural",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            ExpressiveExpandable(visible = enabled, verticalSpacing = 12.dp) {
-                Text("Üst DNS protokolü", style = MaterialTheme.typography.labelLarge)
-                ConnectedChoiceButtonGroup(
-                    options = NetworkPolicyManager.DnsUpstreamMode.entries,
-                    selected = upstreamMode,
-                    label = { it.label },
-                    onSelect = { mode ->
-                        upstreamMode = mode
-                        upstreamUrl = when (mode) {
-                            NetworkPolicyManager.DnsUpstreamMode.DOH -> "https://cloudflare-dns.com/dns-query"
-                            NetworkPolicyManager.DnsUpstreamMode.DOT -> "1.1.1.1:853"
-                            NetworkPolicyManager.DnsUpstreamMode.UDP -> "1.1.1.1"
-                        }
-                    },
-                    scrollable = true,
-                )
-                OutlinedTextField(
-                    value = upstreamUrl,
-                    onValueChange = { upstreamUrl = it.trim().take(128) },
-                    label = {
-                        Text(
-                            when (upstreamMode) {
-                                NetworkPolicyManager.DnsUpstreamMode.DOH -> "DoH HTTPS URL"
-                                NetworkPolicyManager.DnsUpstreamMode.DOT -> "DoT adres (ör. 1.1.1.1:853)"
-                                NetworkPolicyManager.DnsUpstreamMode.UDP -> "UDP DNS IPv4 (ör. 1.1.1.1)"
-                            },
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (upstreamMode == NetworkPolicyManager.DnsUpstreamMode.DOH) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(
-                            "Cloudflare" to "https://cloudflare-dns.com/dns-query",
-                            "Google" to "https://dns.google/dns-query",
-                            "Quad9" to "https://dns.quad9.net/dns-query",
-                            "AdGuard" to "https://dns.adguard-dns.com/dns-query",
-                        ).forEach { (label, url) ->
-                            ExpressiveFilterChip(selected = upstreamUrl == url, onClick = { upstreamUrl = url }, label = label)
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Engelleme kategorileri", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    categoryOptions.forEach { (key, label) ->
-                        val selected = key in categories
-                        ExpressiveFilterChip(
-                            selected = selected,
-                            onClick = { categories = if (selected) categories - key else categories + key },
-                            label = label,
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = customBlockText,
-                    onValueChange = { customBlockText = it.take(4096) },
-                    label = { Text("Özel engellenen alan adları (satır/virgülle)") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = customAllowText,
-                    onValueChange = { customAllowText = it.take(4096) },
-                    label = { Text("İzin verilen istisnalar (allowlist)") },
-                    minLines = 1,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("router.lan otomatik çözümle", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "Hotspot geçidini router.lan olarak yerel cihazlara çözer.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = autoRouterLan, onCheckedChange = { autoRouterLan = it }, enabled = !isApplying)
-                }
-
-                localRecords.forEachIndexed { idx, rec ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${rec.domain} → ${rec.ipv4}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { localRecords = localRecords.filterIndexed { i, _ -> i != idx } }, shapes = ButtonDefaults.shapes()) { Text("Sil") }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newLocalDomain,
-                        onValueChange = { newLocalDomain = it.trim().lowercase().take(64) },
-                        label = { Text("Alan (ör. nas.lan)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = newLocalIp,
-                        onValueChange = { newLocalIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
-                        label = { Text("IPv4") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            val d = newLocalDomain.trim().lowercase()
-                            val ip = newLocalIp.trim()
-                            if (NetworkPolicyManager.isValidDomain(d) && NetworkPolicyManager.isValidDnsIpv4(ip)) {
-                                localRecords = (localRecords.filterNot { it.domain == d } + NetworkPolicyManager.LocalDnsRecord(d, ip))
-                                newLocalDomain = ""
-                                newLocalIp = ""
-                            } else {
-                                onFeedback("Geçerli alan adı ve IPv4 gir.", true)
-                            }
-                        },
-                     shapes = ButtonDefaults.shapes(),) { Text("Ekle") }
-                }
-            }
-
-            FilledTonalButton(
-                onClick = {
-                    onSave(
-                        NetworkPolicyManager.DnsFilterPolicy(
-                            enabled = enabled,
-                            upstreamMode = upstreamMode,
-                            upstreamUrl = upstreamUrl.trim(),
-                            categories = categories.sorted(),
-                            customBlock = NetworkPolicyManager.parseDomainList(customBlockText),
-                            customAllow = NetworkPolicyManager.parseDomainList(customAllowText),
-                            localRecords = localRecords,
-                            autoRouterLan = autoRouterLan,
-                        ),
-                    )
-                },
-                enabled = !isApplying,
-                modifier = Modifier.fillMaxWidth(),
-                shapes = ButtonDefaults.shapes(),
-            ) { Text(if (isApplying) "Kaydediliyor…" else "Yerel DNS ayarlarını kaydet") }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("DNS sorgu günlüğü", style = MaterialTheme.typography.titleSmallEmphasized)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            showLog = true
-                            scope.launch {
-                                isLoadingLog = true
-                                querySnapshot = DnsQueryManager.fetch()
-                                isLoadingLog = false
-                            }
-                        },
-                        enabled = !isLoadingLog,
-                     shapes = ButtonDefaults.shapes(),) { Text(if (isLoadingLog) "…" else "Yenile") }
-                    if (showLog) {
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    val res = DnsQueryManager.clear()
-                                    onFeedback(res.message, !res.success)
-                                    querySnapshot = DnsQueryManager.fetch()
-                                }
-                            },
-                         shapes = ButtonDefaults.shapes(),) { Text("Temizle") }
-                    }
-                }
-            }
-            if (showLog) {
-                val qs = querySnapshot
-                if (qs == null) {
-                    Text("Yükleniyor…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else if (!qs.ok) {
-                    Text(qs.error ?: "Okunamadı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                } else {
-                    Text(
-                        "Toplam: ${qs.totalQueries} · Engellenen: ${qs.blockedQueries} · Yerel: ${qs.localQueries} · Önbellek: ${qs.cachedQueries}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (qs.entries.isEmpty()) {
-                        Text("Henüz kaydedilen DNS sorgusu yok.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            qs.entries.take(30).forEach { entry ->
-                                val clientLabel = deviceNames[entry.clientMac] ?: entry.clientIp
-                                val actionColor = when (entry.action) {
-                                    "blocked" -> MaterialTheme.colorScheme.error
-                                    "local" -> MaterialTheme.colorScheme.tertiary
-                                    "cached" -> MaterialTheme.colorScheme.secondary
-                                    else -> MaterialTheme.colorScheme.primary
-                                }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        entry.action.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = actionColor,
-                                    )
-                                    Text(
-                                        "${entry.domain} (${entry.qtype})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        "$clientLabel · ${entry.latencyMs}ms",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -3279,65 +3316,53 @@ internal fun DeviceGroupsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ExpressiveFilterChip(
-                    selected = savedGroups.any { it.id == "cocuklar" },
-                    onClick = {
-                        addTemplate(
-                            id = "cocuklar",
-                            name = "Çocuklar",
-                            down = 5L,
-                            up = 2L,
-                            schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
-                            dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                            server = "1.1.1.3",
-                            qos = NetworkPolicyManager.QosPriority.LOW,
-                        )
-                    },
-                    enabled = !isApplying,
-                    label = "+ Çocuklar",
-                )
-                ExpressiveFilterChip(
-                    selected = savedGroups.any { it.id == "misafirler" },
-                    onClick = {
-                        addTemplate(
-                            id = "misafirler",
-                            name = "Misafirler",
-                            down = 10L,
-                            up = 5L,
-                            schedule = ClientSchedule(),
-                            dns = NetworkPolicyManager.DnsClientMode.INHERIT,
-                            server = "",
-                            qos = NetworkPolicyManager.QosPriority.LOW,
-                        )
-                    },
-                    enabled = !isApplying,
-                    label = "+ Misafirler",
-                )
-                ExpressiveFilterChip(
-                    selected = savedGroups.any { it.id == "is" },
-                    onClick = {
-                        addTemplate(
-                            id = "is",
-                            name = "İş",
-                            down = 0L,
-                            up = 0L,
-                            schedule = ClientSchedule(),
-                            dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                            server = "1.1.1.1",
-                            qos = NetworkPolicyManager.QosPriority.HIGH,
-                        )
-                    },
-                    enabled = !isApplying,
-                    label = "+ İş",
-                )
-                ExpressiveFilterChip(
-                    selected = showForm && editingGroupId == null,
-                    onClick = { if (showForm && editingGroupId == null) showForm = false else openEditor(null) },
-                    enabled = !isApplying,
-                    label = "+ Özel grup",
-                )
-            }
+            val templateActions: List<Pair<String, () -> Unit>> = listOf(
+                "+ Çocuklar" to {
+                    addTemplate(
+                        id = "cocuklar",
+                        name = "Çocuklar",
+                        down = 5L,
+                        up = 2L,
+                        schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
+                        dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                        server = "1.1.1.3",
+                        qos = NetworkPolicyManager.QosPriority.LOW,
+                    )
+                },
+                "+ Misafirler" to {
+                    addTemplate(
+                        id = "misafirler",
+                        name = "Misafirler",
+                        down = 10L,
+                        up = 5L,
+                        schedule = ClientSchedule(),
+                        dns = NetworkPolicyManager.DnsClientMode.INHERIT,
+                        server = "",
+                        qos = NetworkPolicyManager.QosPriority.LOW,
+                    )
+                },
+                "+ İş" to {
+                    addTemplate(
+                        id = "is",
+                        name = "İş",
+                        down = 0L,
+                        up = 0L,
+                        schedule = ClientSchedule(),
+                        dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                        server = "1.1.1.1",
+                        qos = NetworkPolicyManager.QosPriority.HIGH,
+                    )
+                },
+                "+ Özel grup" to {
+                    if (showForm && editingGroupId == null) showForm = false else openEditor(null)
+                },
+            )
+            ScrollableConnectedActionButtonGroup(
+                options = templateActions,
+                label = { it.first },
+                enabled = !isApplying,
+                onClick = { it.second() },
+            )
             if (status != null && status.groupsCount > 0) {
                 Text(
                     "Aktif: ${status.groupsCount} grup · ${status.groupMembersCount} atanmış cihaz",
@@ -3462,18 +3487,16 @@ internal fun DeviceGroupsSection(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz").forEach { (d, lbl) ->
-                                val sel = d in schedDays
-                                ExpressiveFilterChip(
-                                    selected = sel,
-                                    onClick = {
-                                        schedDays = if (sel) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
-                                    },
-                                    label = lbl,
-                                )
-                            }
-                        }
+                        val groupDayEntries = listOf('1' to "Pzt", '2' to "Sal", '3' to "Çar", '4' to "Per", '5' to "Cum", '6' to "Cmt", '7' to "Paz")
+                        ConnectedMultiChoiceButtonGroup(
+                            options = groupDayEntries,
+                            selected = groupDayEntries.filter { it.first in schedDays }.toSet(),
+                            label = { it.second },
+                            onToggle = { (d, _) ->
+                                schedDays = if (d in schedDays) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        )
                     }
                     Text("DNS politikası", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ConnectedChoiceButtonGroup(
@@ -3503,16 +3526,15 @@ internal fun DeviceGroupsSection(
                     )
                     if (knownMacs.isNotEmpty()) {
                         Text("Üye cihazlar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            knownMacs.forEach { (mac, label) ->
-                                val sel = mac in selectedMembers
-                                ExpressiveFilterChip(
-                                    selected = sel,
-                                    onClick = { selectedMembers = if (sel) selectedMembers - mac else selectedMembers + mac },
-                                    label = label,
-                                )
-                            }
-                        }
+                        ConnectedMultiChoiceButtonGroup(
+                            options = knownMacs,
+                            selected = knownMacs.filter { it.first in selectedMembers }.toSet(),
+                            label = { it.second },
+                            onToggle = { (mac, _) ->
+                                selectedMembers = if (mac in selectedMembers) selectedMembers - mac else selectedMembers + mac
+                            },
+                            scrollable = true,
+                        )
                     }
                     val saveGroupAction: () -> Unit = {
                         val id = editingGroupId ?: slugifyGroupId(nameText)

@@ -10,8 +10,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,25 +18,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ConfirmationNumber
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VpnKey
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiTethering
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,10 +47,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
@@ -73,7 +69,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun RouterScreen(
     result: RootScanResult?,
@@ -100,7 +96,6 @@ internal fun RouterScreen(
     Column(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text("Pocket Router") },
-            subtitle = { Text("Telefonunu yönetilebilir router’a dönüştür") },
             actions = {
                 IconButton(
                     onClick = onScan,
@@ -174,7 +169,7 @@ internal fun RouterScreen(
                     )
                 }
                 Spacer(Modifier.height(18.dp))
-                ActiveFeaturesSection(
+                ProtectionSummarySection(
                     networkState = networkState,
                     onNavigateSystem = onNavigateSystem,
                 )
@@ -184,7 +179,6 @@ internal fun RouterScreen(
                     webPasswordConfigured = webPasswordConfigured,
                     isApplyingNetwork = isApplyingNetwork,
                     onToggleWebPanel = onToggleWebPanel,
-                    onNavigateSystem = onNavigateSystem,
                     onQuickVoucher = onQuickVoucher,
                 )
             }
@@ -269,7 +263,6 @@ private fun CompactRouterStatusCard(
     val metaLine = listOfNotNull(
         radioPart,
         "$onlineClientCount bağlı cihaz",
-        "Tarama ${result.scannedAt}",
     ).joinToString(" · ")
     Card(
         onClick = onClick,
@@ -284,7 +277,7 @@ private fun CompactRouterStatusCard(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    "Hotspot aktif · $iface · Root ✓",
+                    "Hotspot aktif · $iface",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
@@ -498,90 +491,120 @@ private fun GlobalQuotaCard(
     }
 }
 
-private data class FeaturePill(
-    val label: String,
+private data class RouterStatusRow(
     val icon: ImageVector,
+    val title: String,
+    val summary: String,
+    val active: Boolean,
     val destination: SystemSubScreen,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ActiveFeaturesSection(
+private fun ProtectionSummarySection(
     networkState: NetworkPolicyManager.NetworkState?,
     onNavigateSystem: (SystemSubScreen) -> Unit,
 ) {
-    val activePills = buildList {
-        if (networkState != null) {
-            if (networkState.status.dnsFilterActive || networkState.dns.filter.enabled) {
-                add(FeaturePill("AdBlock", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY))
-            }
-            if (networkState.status.dnsApplied || networkState.dns.enabled) {
-                add(FeaturePill("Özel DNS", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY))
-            }
-            if (networkState.status.wgActive || networkState.wireguard.enabled) {
-                add(FeaturePill("WireGuard", Icons.Outlined.VpnKey, SystemSubScreen.VPN))
-            }
-            if (networkState.status.vpnApplied || networkState.vpn.enabled) {
-                add(FeaturePill("VPN Tünel", Icons.Outlined.VpnKey, SystemSubScreen.VPN))
-            }
-            if (networkState.status.portalActive || networkState.portal.enabled) {
-                add(FeaturePill("Misafir Portalı", Icons.Outlined.Wifi, SystemSubScreen.WIFI_GUEST))
-            }
-            if (!networkState.firewall.isDefault) {
-                add(FeaturePill("Güvenlik Duvarı", Icons.Outlined.Security, SystemSubScreen.DNS_SECURITY))
-            }
-            if (networkState.wan.failoverEnabled) {
-                add(FeaturePill("WAN Failover", Icons.Outlined.Public, SystemSubScreen.INTERNET_ROUTING))
-            }
-            if (networkState.status.dhcpServerActive || networkState.dhcp.enabled) {
-                add(FeaturePill("DHCP Sunucu", Icons.Outlined.Hub, SystemSubScreen.INTERNET_ROUTING))
-            }
+    val netStatus = networkState?.status
+    val netDns = networkState?.dns
+    val netFw = networkState?.firewall
+    val netWg = networkState?.wireguard
+    val netVpn = networkState?.vpn
+
+    val dnsActive = netStatus?.dnsFilterActive == true ||
+        (netDns?.enabled == true && netStatus?.dnsApplied == true) ||
+        netStatus?.isolationApplied == true ||
+        netFw?.allowlistMode == true
+    val dnsSummary = buildList {
+        if (netStatus?.dnsFilterActive == true) {
+            add("AdBlock · ${netStatus.dnsFilterRulesCount} kural")
+        } else if (netDns?.enabled == true && (netStatus?.dnsApplied == true || netDns.server.isNotBlank())) {
+            add("Özel DNS (${netDns.server.ifBlank { "etkin" }})")
+        } else if (netStatus?.dnsApplied == true) {
+            add("Cihaz bazlı DNS")
         }
+        if (netStatus?.isolationApplied == true || netFw?.clientIsolation == true) add("İzolasyon")
+        if (netFw?.allowlistMode == true) add("Allowlist")
+    }.joinToString(" · ").ifBlank { "Varsayılan DNS · Standart koruma" }
+
+    val vpnActive = netStatus?.wgActive == true || netStatus?.vpnApplied == true
+    val vpnSummary = buildList {
+        if (netStatus?.wgActive == true) {
+            add("WireGuard (${netStatus.wgInterface ?: "wgpr0"})")
+        } else if (netWg?.enabled == true) {
+            add("WireGuard bekliyor")
+        }
+        if (netStatus?.vpnApplied == true) {
+            add("Tünel (${netStatus.vpnInterface ?: "aktif"})")
+        } else if (netVpn?.enabled == true) {
+            add("Tünel bekliyor")
+        }
+    }.joinToString(" · ").ifBlank {
+        if (netStatus?.wgKernelSupported == true) "Kapalı · Çekirdek WireGuard hazır" else "Kapalı"
     }
-    val hasActive = activePills.isNotEmpty()
-    val pillsToShow = when {
-        activePills.size == 1 -> activePills + FeaturePill("Tüm ayarlar", Icons.Outlined.Tune, SystemSubScreen.MAIN)
-        hasActive -> activePills
-        else -> listOf(
-            FeaturePill("AdBlock", Icons.Outlined.Shield, SystemSubScreen.DNS_SECURITY),
-            FeaturePill("WireGuard VPN", Icons.Outlined.VpnKey, SystemSubScreen.VPN),
-            FeaturePill("Misafir Portalı", Icons.Outlined.Wifi, SystemSubScreen.WIFI_GUEST),
-        )
-    }
-    Text(
-        if (hasActive) "Aktif özellikler" else "Hızlı kurulum",
-        style = MaterialTheme.typography.titleLargeEmphasized,
+
+    val rows = listOf(
+        RouterStatusRow(
+            icon = Icons.Outlined.Shield,
+            title = "DNS & Koruma",
+            summary = dnsSummary,
+            active = dnsActive,
+            destination = SystemSubScreen.DNS_SECURITY,
+        ),
+        RouterStatusRow(
+            icon = Icons.Outlined.VpnKey,
+            title = "VPN",
+            summary = vpnSummary,
+            active = vpnActive,
+            destination = SystemSubScreen.VPN,
+        ),
     )
-    Spacer(Modifier.height(8.dp))
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        pillsToShow.forEach { pill ->
-            AssistChip(
-                onClick = { onNavigateSystem(pill.destination) },
-                label = { Text(pill.label, maxLines = 1, softWrap = false) },
-                leadingIcon = {
+
+    Text("Ağ koruması", style = MaterialTheme.typography.titleLargeEmphasized)
+    Spacer(Modifier.height(10.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        rows.forEachIndexed { index, row ->
+            SegmentedListItem(
+                onClick = { onNavigateSystem(row.destination) },
+                shapes = ListItemDefaults.segmentedShapes(index = index, count = rows.size),
+                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                leadingContent = {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (row.active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ) {
+                        Icon(
+                            row.icon,
+                            contentDescription = null,
+                            modifier = Modifier.padding(10.dp).size(22.dp),
+                            tint = if (row.active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                supportingContent = {
+                    Text(
+                        row.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingContent = {
                     Icon(
-                        pill.icon,
+                        Icons.Outlined.ChevronRight,
                         contentDescription = null,
-                        modifier = Modifier.size(AssistChipDefaults.IconSize),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
-                border = if (hasActive) null else AssistChipDefaults.assistChipBorder(
-                    enabled = true,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                ),
-                colors = if (hasActive) {
-                    AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                } else {
-                    AssistChipDefaults.assistChipColors()
-                },
-            )
+            ) {
+                Text(
+                    row.title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -593,119 +616,66 @@ private fun QuickActionsSection(
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
     onToggleWebPanel: (Boolean) -> Unit,
-    onNavigateSystem: (SystemSubScreen) -> Unit,
     onQuickVoucher: () -> Unit,
 ) {
     Text("Hızlı işlemler", style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
     val webPanelLabel = if (!webPasswordConfigured && !webPanelRunning) "Panel Kur" else "Web Paneli"
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ExpressiveButtonGroup {
-            customItem(
-                buttonGroupContent = {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    FilledTonalToggleButton(
-                        checked = webPanelRunning,
-                        onCheckedChange = { onToggleWebPanel(!webPanelRunning) },
-                        shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
-                        interactionSource = interactionSource,
-                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                    ) {
-                        Icon(
-                            if (webPanelRunning) Icons.Filled.Language else Icons.Outlined.Language,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                menuContent = { state ->
-                    DropdownMenuItem(
-                        text = { Text(if (webPanelRunning) "Web Paneli Kapat" else webPanelLabel) },
-                        onClick = {
-                            state.dismiss()
-                            onToggleWebPanel(!webPanelRunning)
-                        },
+    ExpressiveButtonGroup {
+        customItem(
+            buttonGroupContent = {
+                val interactionSource = remember { MutableInteractionSource() }
+                FilledTonalToggleButton(
+                    checked = webPanelRunning,
+                    onCheckedChange = { onToggleWebPanel(!webPanelRunning) },
+                    shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
+                    interactionSource = interactionSource,
+                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                ) {
+                    Icon(
+                        if (webPanelRunning) Icons.Filled.Language else Icons.Outlined.Language,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
                     )
-                },
-            )
-            customItem(
-                buttonGroupContent = {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    FilledTonalButton(
-                        onClick = { onNavigateSystem(SystemSubScreen.CONNECTIONS) },
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = interactionSource,
-                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                    ) {
-                        Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Bağlantılar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                menuContent = { state ->
-                    DropdownMenuItem(
-                        text = { Text("Canlı Bağlantılar") },
-                        onClick = {
-                            state.dismiss()
-                            onNavigateSystem(SystemSubScreen.CONNECTIONS)
-                        },
-                    )
-                },
-            )
-        }
-        ExpressiveButtonGroup {
-            customItem(
-                buttonGroupContent = {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    FilledTonalButton(
-                        onClick = { onNavigateSystem(SystemSubScreen.DIAGNOSTICS) },
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = interactionSource,
-                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Tanılama", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                menuContent = { state ->
-                    DropdownMenuItem(
-                        text = { Text("Tanılama") },
-                        onClick = {
-                            state.dismiss()
-                            onNavigateSystem(SystemSubScreen.DIAGNOSTICS)
-                        },
-                    )
-                },
-            )
-            customItem(
-                buttonGroupContent = {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    FilledTonalButton(
-                        onClick = onQuickVoucher,
-                        enabled = !isApplyingNetwork,
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = interactionSource,
-                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                    ) {
-                        Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Misafir Kodu", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                menuContent = { state ->
-                    DropdownMenuItem(
-                        text = { Text("Misafir Kodu Üret") },
-                        enabled = !isApplyingNetwork,
-                        onClick = {
-                            state.dismiss()
-                            onQuickVoucher()
-                        },
-                    )
-                },
-            )
-        }
+                    Spacer(Modifier.width(6.dp))
+                    Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            menuContent = { state ->
+                DropdownMenuItem(
+                    text = { Text(if (webPanelRunning) "Web Paneli Kapat" else webPanelLabel) },
+                    onClick = {
+                        state.dismiss()
+                        onToggleWebPanel(!webPanelRunning)
+                    },
+                )
+            },
+        )
+        customItem(
+            buttonGroupContent = {
+                val interactionSource = remember { MutableInteractionSource() }
+                FilledTonalButton(
+                    onClick = onQuickVoucher,
+                    enabled = !isApplyingNetwork,
+                    shapes = ButtonDefaults.shapes(),
+                    interactionSource = interactionSource,
+                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                ) {
+                    Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Misafir Kodu", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            menuContent = { state ->
+                DropdownMenuItem(
+                    text = { Text("Misafir Kodu Üret") },
+                    enabled = !isApplyingNetwork,
+                    onClick = {
+                        state.dismiss()
+                        onQuickVoucher()
+                    },
+                )
+            },
+        )
     }
 }

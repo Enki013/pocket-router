@@ -437,7 +437,6 @@ private fun SystemHubScreen(
     Column(modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text("Sistem ayarları") },
-            subtitle = { Text("Kategoriler, arama ve hızlı araçlar") },
             scrollBehavior = scrollBehavior,
         )
         Column(
@@ -496,55 +495,26 @@ private fun SystemHubScreen(
                     }
                 }
             } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(
-                        onClick = { onNavigate(SystemSubScreen.CONNECTIONS) },
-                        shape = MaterialTheme.shapes.largeIncreased,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Outlined.Hub, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text("Canlı bağlantılar", style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text("Conntrack akışları", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-                        }
-                    }
-                    Card(
-                        onClick = { onNavigate(SystemSubScreen.DIAGNOSTICS) },
-                        shape = MaterialTheme.shapes.largeIncreased,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.AutoMirrored.Outlined.FactCheck, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                            Text("Tanılama", style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                            Text("Günlük ve arayüzler", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f))
-                        }
-                    }
-                }
-
                 val categories = listOf(
                     SystemCategoryItem(
                         icon = Icons.Outlined.Wifi,
                         title = "Wi-Fi & Misafir",
                         summary = wifiSummary,
-                        active = netStatus?.portalActive == true || ttlState?.ipv4Active == true || ttlState?.ipv6Active == true,
+                        active = netStatus?.portalActive == true,
                         target = SystemSubScreen.WIFI_GUEST,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Public,
                         title = "İnternet & Yönlendirme",
                         summary = internetSummary,
-                        active = netStatus?.dhcpServerActive == true || netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
+                        active = netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
                         target = SystemSubScreen.INTERNET_ROUTING,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Shield,
                         title = "DNS & Güvenlik",
                         summary = dnsSecSummary,
-                        active = netStatus?.dnsFilterActive == true || netStatus?.dnsApplied == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
+                        active = netStatus?.dnsFilterActive == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
                         target = SystemSubScreen.DNS_SECURITY,
                     ),
                     SystemCategoryItem(
@@ -558,33 +528,65 @@ private fun SystemHubScreen(
                         icon = Icons.Outlined.Tune,
                         title = "Kota, QoS & Gruplar",
                         summary = quotaSummary,
-                        active = globalPolicy?.enabled == true || netStatus?.qosApplied == true || (networkState?.groups?.isNotEmpty() == true),
+                        active = globalPolicy?.enabled == true || netStatus?.qosApplied == true,
                         target = SystemSubScreen.QUOTA_QOS,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Build,
                         title = "Sistem & Araçlar",
                         summary = toolsSummary,
-                        active = webPanelStatus.running || coreModule?.pocketdRunning == true,
+                        active = webPanelStatus.running,
                         target = SystemSubScreen.SYSTEM_TOOLS,
                     ),
                 )
 
+                val tools = listOf(
+                    SystemCategoryItem(
+                        icon = Icons.Outlined.Hub,
+                        title = "Canlı bağlantılar",
+                        summary = "Aktif Conntrack IPv4 akışları",
+                        active = false,
+                        target = SystemSubScreen.CONNECTIONS,
+                    ),
+                    SystemCategoryItem(
+                        icon = Icons.AutoMirrored.Outlined.FactCheck,
+                        title = "Tanılama",
+                        summary = "Arayüzler, komşular ve sistem günlüğü",
+                        active = false,
+                        target = SystemSubScreen.DIAGNOSTICS,
+                    ),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    categories.forEachIndexed { index, item ->
+                        SystemCategoryListItem(
+                            icon = item.icon,
+                            title = item.title,
+                            summary = item.summary,
+                            active = item.active,
+                            index = index,
+                            count = categories.size,
+                            onClick = { onNavigate(item.target) },
+                        )
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Kategoriler",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        "Araçlar",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                        categories.forEachIndexed { index, item ->
+                        tools.forEachIndexed { index, item ->
                             SystemCategoryListItem(
                                 icon = item.icon,
                                 title = item.title,
                                 summary = item.summary,
                                 active = item.active,
                                 index = index,
-                                count = categories.size,
+                                count = tools.size,
                                 onClick = { onNavigate(item.target) },
                             )
                         }
@@ -628,7 +630,7 @@ private fun SystemCategoryListItem(
             Text(
                 summary,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1017,15 +1019,10 @@ private fun SystemCategoryScreen(
                 }
 
                 SystemSubScreen.DNS_SECURITY -> {
-                    SectionLabel("DNS yönlendirme & reklam engelleme")
-                    Text(
-                        "Önce upstream DNS sunucusunu seç; reklam/izleyici filtresi açıldığında tüm DNS sorguları yerel proxy üzerinden süzülür.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    DnsPolicySection(
+                    SectionLabel("Hotspot DNS & AdBlock")
+                    HotspotDnsSection(
                         networkState = networkState,
+                        deviceNames = deviceNames,
                         isApplying = isApplyingNetwork,
                         isTesting = isTestingDns,
                         onSave = { updatedDns ->
@@ -1038,22 +1035,6 @@ private fun SystemCategoryScreen(
                             )
                         },
                         onTest = onTestDns,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    DnsFilterSection(
-                        networkState = networkState,
-                        deviceNames = deviceNames,
-                        isApplying = isApplyingNetwork,
-                        onSave = { updatedFilter ->
-                            val curDns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
-                            onSaveNetworkPolicy(
-                                curDns.copy(filter = updatedFilter),
-                                networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy(),
-                                networkState?.qos ?: NetworkPolicyManager.QosPolicy(),
-                                networkState?.vpn ?: NetworkPolicyManager.VpnPolicy(),
-                                networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
-                            )
-                        },
                         onFeedback = onFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
@@ -1089,7 +1070,7 @@ private fun SystemCategoryScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Switch(checked = hiddenClientsBlocked, onCheckedChange = onToggleHiddenClientsBlock)
+                            ExpressiveSwitch(checked = hiddenClientsBlocked, onCheckedChange = onToggleHiddenClientsBlock)
                         }
                     }
                 }
