@@ -1600,13 +1600,12 @@ private fun ClientSettingsScreen(
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(loc("Quota period", "Kota dönemi"), style = MaterialTheme.typography.labelLarge)
-                        ConnectedChoiceButtonGroup(
+                        ExpressiveDropdownSelector(
                             options = QuotaPeriod.entries,
                             selected = selectedPeriod,
                             label = { it.label },
+                            labelText = loc("Quota period", "Kota dönemi"),
                             onSelect = { selectedPeriod = it },
-                            scrollable = true,
                         )
                     }
                     ExpressiveExpandable(visible = selectedPeriod == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
@@ -1655,9 +1654,8 @@ private fun ClientSettingsScreen(
                         ConnectedChoiceButtonGroup(
                             options = QuotaAction.entries,
                             selected = selectedAction,
-                            label = { it.label },
+                            label = { it.shortLabel },
                             onSelect = { selectedAction = it },
-                            scrollable = true,
                         )
                         ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                             OutlinedTextField(
@@ -1907,7 +1905,7 @@ private fun ClientSettingsScreen(
                     ConnectedChoiceButtonGroup(
                         options = ClientTtlMode.entries,
                         selected = v4TtlMode,
-                        label = { it.label },
+                        label = { it.shortLabel },
                         enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv4Supported == true) },
                         onSelect = { v4TtlMode = it },
                     )
@@ -1933,7 +1931,7 @@ private fun ClientSettingsScreen(
                     ConnectedChoiceButtonGroup(
                         options = ClientTtlMode.entries,
                         selected = v6HlMode,
-                        label = { it.label },
+                        label = { it.shortLabel },
                         enabled = { mode -> !isApplyingTtl && (mode == ClientTtlMode.INHERIT || ttlCaps?.ipv6Supported == true) },
                         onSelect = { v6HlMode = it },
                     )
@@ -2318,7 +2316,7 @@ private fun ClientScheduleSection(
                 '6' to loc("Sat", "Cmt"),
                 '7' to loc("Sun", "Paz"),
             )
-            ConnectedMultiChoiceButtonGroup(
+            ExpressiveFlowMultiToggleGroup(
                 options = dayEntries,
                 selected = dayEntries.filter { (code, _) -> code in days }.toSet(),
                 label = { it.second },
@@ -2326,7 +2324,6 @@ private fun ClientScheduleSection(
                 onToggle = { (code, _) ->
                     days = if (code in days) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
                 },
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
             )
             val dayPresets = listOf("1234567" to loc("Every day", "Her gün"), "12345" to loc("Weekdays", "Hafta içi"), "67" to loc("Weekends", "Hafta sonu"))
             ConnectedChoiceButtonGroup(
@@ -2400,7 +2397,7 @@ private fun ClientDnsSection(
         ConnectedChoiceButtonGroup(
             options = NetworkPolicyManager.DnsClientMode.entries,
             selected = mode,
-            label = { it.label },
+            label = { it.shortLabel },
             enabled = { !isApplying },
             onSelect = { mode = it },
         )
@@ -2494,7 +2491,7 @@ private fun ClientVpnSection(
         ConnectedChoiceButtonGroup(
             options = NetworkPolicyManager.VpnClientAction.entries,
             selected = action,
-            label = { it.label },
+            label = { it.shortLabel },
             enabled = { !isApplying },
             onSelect = { action = it },
         )

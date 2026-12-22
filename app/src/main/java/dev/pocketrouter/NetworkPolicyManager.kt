@@ -59,6 +59,13 @@ object NetworkPolicyManager {
                 BYPASS -> loc("Bypass", "Muaf")
             }
 
+        val shortLabel: String
+            get() = when (this) {
+                INHERIT -> loc("Global", "Genel")
+                CUSTOM -> loc("Custom", "Özel")
+                BYPASS -> loc("Bypass", "Muaf")
+            }
+
         companion object {
             fun fromKey(key: String?): DnsClientMode = entries.firstOrNull { it.key == key } ?: INHERIT
         }
@@ -404,6 +411,13 @@ object NetworkPolicyManager {
                 BYPASS -> loc("Bypass VPN", "VPN'den muaf")
             }
 
+        val shortLabel: String
+            get() = when (this) {
+                INHERIT -> loc("Global", "Genel")
+                VPN -> "VPN"
+                BYPASS -> loc("Bypass", "Muaf")
+            }
+
         companion object {
             fun fromKey(key: String?): VpnClientAction = entries.firstOrNull { it.key == key } ?: INHERIT
         }
@@ -661,8 +675,8 @@ object NetworkPolicyManager {
 
         val label: String
             get() = when (this) {
-                CLIENT -> loc("Client (.conf)", "İstemci (.conf)")
-                SERVER -> loc("Server (Remote Access)", "Sunucu (Uzaktan Erişim)")
+                CLIENT -> loc("Client", "İstemci")
+                SERVER -> loc("Server", "Sunucu")
             }
 
         companion object {

@@ -31,6 +31,13 @@ enum class ClientTtlMode(val key: String) {
             BYPASS -> loc("Bypass", "Hariç tut")
         }
 
+    val shortLabel: String
+        get() = when (this) {
+            INHERIT -> loc("Global", "Genel")
+            CUSTOM -> loc("Custom", "Özel")
+            BYPASS -> loc("Bypass", "Muaf")
+        }
+
     companion object {
         fun fromKey(key: String?): ClientTtlMode = entries.firstOrNull { it.key == key } ?: INHERIT
     }

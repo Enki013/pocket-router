@@ -343,7 +343,7 @@ private enum class HotspotDnsMode {
     val label: String
         get() = when (this) {
             DEFAULT -> loc("Default", "Varsayılan")
-            CUSTOM -> loc("Custom DNS", "Özel DNS")
+            CUSTOM -> loc("Custom", "Özel")
             ADBLOCK -> "AdBlock"
         }
 }
@@ -650,14 +650,13 @@ internal fun HotspotDnsSection(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(loc("Block categories", "Engelleme kategorileri"), style = MaterialTheme.typography.labelLarge)
-                            ConnectedMultiChoiceButtonGroup(
+                            ExpressiveFlowMultiToggleGroup(
                                 options = categoryOptions,
                                 selected = categoryOptions.filter { it.first in categories }.toSet(),
                                 label = { it.second },
                                 onToggle = { (key, _) ->
                                     categories = if (key in categories) categories - key else categories + key
                                 },
-                                scrollable = true,
                             )
                             TextButton(
                                 onClick = { showAdvancedLocal = !showAdvancedLocal },
@@ -1253,22 +1252,21 @@ internal fun QosPolicySection(
                 }
                 Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = NetworkPolicyManager.QosProfile.entries,
                 selected = profile,
                 label = { it.label },
+                labelText = loc("QoS profile", "QoS profili"),
                 onSelect = { profile = it },
-                enabled = { !isApplying },
-                scrollable = true,
+                enabled = !isApplying,
             )
-            Text(loc("Traffic shaping engine (HTB / CAKE)", "Trafik şekillendirme motoru (HTB / CAKE)"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = NetworkPolicyManager.ShaperMode.entries,
                 selected = shaperMode,
                 label = { it.label },
+                labelText = loc("Traffic shaping engine (HTB / CAKE)", "Trafik şekillendirme motoru (HTB / CAKE)"),
                 onSelect = { shaperMode = it },
-                enabled = { !isApplying },
-                scrollable = true,
+                enabled = !isApplying,
             )
             if (status != null) {
                 Text(
@@ -1405,7 +1403,7 @@ internal fun VpnPolicySection(
                 onSelect = { (name, _) -> iface = name },
                 scrollable = true,
             )
-            ConnectedChoiceButtonGroup(
+            ExpressiveRadioGroup(
                 options = NetworkPolicyManager.VpnMode.entries,
                 selected = mode,
                 label = { it.label },
@@ -2044,7 +2042,7 @@ internal fun CaptivePortalSection(
                 }
             }
 
-            ConnectedChoiceButtonGroup(
+            ExpressiveRadioGroup(
                 options = NetworkPolicyManager.PortalMode.entries,
                 selected = mode,
                 label = { it.label },
@@ -2095,14 +2093,13 @@ internal fun CaptivePortalSection(
             if (knownMacs.isNotEmpty()) {
                 Text(loc("Exempt devices (skip portal)", "Muaf cihazlar (portal sormaz)"), style = MaterialTheme.typography.labelLarge)
                 val bypassOptions = knownMacs.map { it.key to it.value }
-                ConnectedMultiChoiceButtonGroup(
+                ExpressiveFlowMultiToggleGroup(
                     options = bypassOptions,
                     selected = bypassOptions.filter { it.first in bypassMacs }.toSet(),
                     label = { it.second },
                     onToggle = { (mac, _) ->
                         bypassMacs = if (mac in bypassMacs) bypassMacs - mac else (bypassMacs + mac).distinct().sorted()
                     },
-                    scrollable = true,
                 )
             }
 
@@ -2275,13 +2272,13 @@ internal fun WanPolicySection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = NetworkPolicyManager.WanMode.entries,
                 selected = mode,
                 label = { it.label },
+                labelText = loc("Internet source", "İnternet kaynağı"),
                 onSelect = { mode = it },
-                enabled = { !isApplying },
-                scrollable = true,
+                enabled = !isApplying,
             )
             ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
                 Text(loc("Candidate interfaces", "Aday arayüzler"), style = MaterialTheme.typography.labelLarge)
@@ -2326,8 +2323,7 @@ internal fun WanPolicySection(
                 Switch(checked = failoverEnabled, onCheckedChange = { failoverEnabled = it }, enabled = !isApplying)
             }
             ExpressiveExpandable(visible = failoverEnabled, verticalSpacing = 8.dp) {
-                Text(loc("Backup WAN uplink", "Yedek WAN kaynağı"), style = MaterialTheme.typography.labelLarge)
-                ConnectedChoiceButtonGroup(
+                ExpressiveDropdownSelector(
                     options = listOf(
                         NetworkPolicyManager.WanMode.CELLULAR,
                         NetworkPolicyManager.WanMode.WIFI,
@@ -2336,9 +2332,9 @@ internal fun WanPolicySection(
                     ),
                     selected = backupMode,
                     label = { it.label },
+                    labelText = loc("Backup WAN uplink", "Yedek WAN kaynağı"),
                     onSelect = { backupMode = it },
-                    enabled = { !isApplying },
-                    scrollable = true,
+                    enabled = !isApplying,
                 )
                 OutlinedTextField(
                     value = watchdogHost,
@@ -2670,7 +2666,7 @@ internal fun DhcpPolicySection(
                     color = if (status.dhcpServerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ConnectedChoiceButtonGroup(
+            ExpressiveRadioGroup(
                 options = NetworkPolicyManager.DhcpMode.entries,
                 selected = mode,
                 label = { it.label },
@@ -3649,21 +3645,20 @@ internal fun DeviceGroupsSection(
                             '6' to loc("Sat", "Cmt"),
                             '7' to loc("Sun", "Paz"),
                         )
-                        ConnectedMultiChoiceButtonGroup(
+                        ExpressiveFlowMultiToggleGroup(
                             options = groupDayEntries,
                             selected = groupDayEntries.filter { it.first in schedDays }.toSet(),
                             label = { it.second },
                             onToggle = { (d, _) ->
                                 schedDays = if (d in schedDays) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
                             },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                         )
                     }
                     Text(loc("DNS policy", "DNS politikası"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ConnectedChoiceButtonGroup(
                         options = NetworkPolicyManager.DnsClientMode.entries,
                         selected = dnsMode,
-                        label = { it.label },
+                        label = { it.shortLabel },
                         enabled = { !isApplying },
                         onSelect = { dnsMode = it },
                     )
@@ -3687,14 +3682,13 @@ internal fun DeviceGroupsSection(
                     )
                     if (knownMacs.isNotEmpty()) {
                         Text(loc("Member devices", "Üye cihazlar"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        ConnectedMultiChoiceButtonGroup(
+                        ExpressiveFlowMultiToggleGroup(
                             options = knownMacs,
                             selected = knownMacs.filter { it.first in selectedMembers }.toSet(),
                             label = { it.second },
                             onToggle = { (mac, _) ->
                                 selectedMembers = if (mac in selectedMembers) selectedMembers - mac else selectedMembers + mac
                             },
-                            scrollable = true,
                         )
                     }
                     val saveGroupAction: () -> Unit = {

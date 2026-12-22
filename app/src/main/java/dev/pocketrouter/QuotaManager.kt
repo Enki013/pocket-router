@@ -62,6 +62,13 @@ enum class QuotaAction(val key: String) {
             WARN -> loc("Warn only", "Yalnızca uyar")
         }
 
+    val shortLabel: String
+        get() = when (this) {
+            BLOCK -> loc("Block", "Kes")
+            THROTTLE -> loc("Throttle", "Yavaşlat")
+            WARN -> loc("Warn", "Uyar")
+        }
+
     companion object {
         fun fromKey(key: String?): QuotaAction = entries.firstOrNull { it.key == key } ?: BLOCK
     }

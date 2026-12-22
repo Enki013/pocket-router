@@ -262,12 +262,12 @@ internal fun GlobalQuotaSection(
                     label = { "$it GB" },
                     onSelect = { quotaText = it.toString() },
                 )
-                ConnectedChoiceButtonGroup(
+                ExpressiveDropdownSelector(
                     options = QuotaPeriod.entries,
                     selected = period,
                     label = { it.label },
+                    labelText = loc("Quota period", "Kota dönemi"),
                     onSelect = { period = it },
-                    scrollable = true,
                 )
                 ExpressiveExpandable(visible = period == QuotaPeriod.CUSTOM, verticalSpacing = 8.dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -290,9 +290,8 @@ internal fun GlobalQuotaSection(
                 ConnectedChoiceButtonGroup(
                     options = QuotaAction.entries,
                     selected = action,
-                    label = { it.label },
+                    label = { it.shortLabel },
                     onSelect = { action = it },
-                    scrollable = true,
                 )
                 ExpressiveExpandable(visible = action == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                     OutlinedTextField(
