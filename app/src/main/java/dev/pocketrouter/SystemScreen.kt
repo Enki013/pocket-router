@@ -318,13 +318,13 @@ private data class SystemCategoryItem(
 private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
     SystemSearchEntry(
         loc("Hotspot network settings & channel scanner", "Hotspot ağ ayarları & kanal tarayıcı"),
-        loc("SSID, band lock, 2.4/5 GHz channel analysis", "SSID, bant zorlama, 2.4/5 GHz kanal analizi"),
+        loc("SSID, band lock & channel scan", "SSID, bant zorlama ve kanal tarama"),
         "hotspot softap ssid channel band 2.4 5 ghz frequency radio scan kanal bant frekans radyo tarama",
         SystemSubScreen.WIFI_GUEST,
     ),
     SystemSearchEntry(
         loc("Captive Portal / Guest Access", "Captive Portal / Misafir Erişim"),
-        loc("Welcome page, approval or voucher codes", "Karşılama sayfası, onay veya voucher kodları"),
+        loc("Welcome page, approval & vouchers", "Karşılama sayfası, onay ve voucher"),
         "captive portal guest voucher code approval login misafir kod onay giris",
         SystemSubScreen.WIFI_GUEST,
     ),
@@ -336,7 +336,7 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
     ),
     SystemSearchEntry(
         loc("WAN internet source", "WAN internet kaynağı"),
-        loc("Cellular, Wi-Fi, USB tethering & automatic failover", "Mobil, Wi-Fi, USB tethering ve otomatik failover"),
+        loc("Cellular, Wi-Fi, USB & failover", "Mobil, Wi-Fi, USB ve failover"),
         "wan internet failover watchdog backup usb wifi cellular mobile yedek mobil",
         SystemSubScreen.INTERNET_ROUTING,
     ),
@@ -366,49 +366,49 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
     ),
     SystemSearchEntry(
         loc("DNS policy", "DNS politikası"),
-        loc("Hotspot DNS redirect and DoT/IPv6 protection", "Hotspot DNS yönlendirme ve DoT/IPv6 koruma"),
+        loc("DNS redirect & DoT/IPv6 protection", "DNS yönlendirme ve DoT/IPv6 koruma"),
         "dns server cloudflare google dot 853 sunucu",
         SystemSubScreen.DNS_SECURITY,
     ),
     SystemSearchEntry(
         loc("Local DNS & AdBlock", "Yerel DNS ve reklam engelleme"),
-        loc("AdBlock categories, DoH/DoT, *.lan records", "AdBlock kategorileri, DoH/DoT, *.lan kayıtları"),
+        loc("AdBlock lists, DoH/DoT & *.lan", "AdBlock listeleri, DoH/DoT, *.lan"),
         "adblock ad block domain filter doh local lan reklam engel filtre yerel",
         SystemSubScreen.DNS_SECURITY,
     ),
     SystemSearchEntry(
         loc("LAN isolation & firewall", "LAN izolasyonu ve güvenlik duvarı"),
-        loc("Client isolation, allowlist, SYN flood, blocked ports", "İstemci izolasyonu, allowlist, SYN flood, port engeli"),
+        loc("Isolation, allowlist & port block", "İzolasyon, allowlist ve port engeli"),
         "firewall isolation allowlist syn flood port block guvenlik duvar izolasyon engel",
         SystemSubScreen.DNS_SECURITY,
     ),
     SystemSearchEntry(
         loc("Unknown devices", "Bilinmeyen cihazlar"),
-        loc("Auto-block new devices joining the network", "Ağa yeni katılan cihazları otomatik engelle"),
+        loc("Auto-block newly joined devices", "Yeni katılan cihazları engelle"),
         "unknown new device auto block mac bilinmeyen yeni cihaz otomatik engel",
         SystemSubScreen.DNS_SECURITY,
     ),
     SystemSearchEntry(
         loc("Built-in WireGuard / OpenVPN", "Dahili WireGuard / OpenVPN"),
-        loc(".conf/.ovpn import, server mode & peers", ".conf/.ovpn içe aktarma, sunucu modu ve eşler"),
+        loc(".conf/.ovpn import, server & peers", ".conf/.ovpn, sunucu modu ve eşler"),
         "wireguard wg openvpn ovpn vpn conf server client sunucu istemci",
         SystemSubScreen.VPN,
     ),
     SystemSearchEntry(
         loc("VPN tunnel routing", "VPN tünel yönlendirme"),
-        loc("Route hotspot traffic via tun0/wg0 with kill-switch", "tun0/wg0 üzerinden hotspot trafiği ve kill-switch"),
+        loc("Route via tun0/wg0 & kill-switch", "tun0/wg0 yönlendirme ve kill-switch"),
         "vpn tunnel kill switch tun0 wg0 bypass tunel",
         SystemSubScreen.VPN,
     ),
     SystemSearchEntry(
         loc("Shared hotspot quota & usage", "Ortak hotspot kotası ve kullanım"),
-        loc("Total speed limit, shared quota, charts, CSV", "Toplam hız sınırı, ortak kota, grafikler, CSV"),
+        loc("Speed cap, shared quota & charts", "Hız sınırı, ortak kota ve grafik"),
         "quota shared speed limit chart csv usage kota ortak hiz siniri grafik kullanim",
         SystemSubScreen.QUOTA_QOS,
     ),
     SystemSearchEntry(
         loc("QoS & priority profiles", "QoS ve öncelik profilleri"),
-        loc("HTB/CAKE traffic shaping and gaming/streaming profiles", "HTB/CAKE trafik şekillendirme ve oyun/yayın profili"),
+        loc("HTB/CAKE shaping & priority modes", "HTB/CAKE şekillendirme ve profiller"),
         "qos htb cake fq_codel priority gaming stream oncelik oyun yayin",
         SystemSubScreen.QUOTA_QOS,
     ),
@@ -420,19 +420,19 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
     ),
     SystemSearchEntry(
         loc("Language", "Dil"),
-        loc("App display language (System, English, Türkçe)", "Uygulama dili (Sistem, English, Türkçe)"),
+        loc("System, English, Türkçe", "Sistem, English, Türkçe"),
         "language locale english turkish system dil ingilizce turkce sistem",
         SystemSubScreen.SYSTEM_TOOLS,
     ),
     SystemSearchEntry(
         loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli"),
-        loc("HTTP/HTTPS, port, auto-start, password", "HTTP/HTTPS, port, otomatik başlatma, parola"),
+        loc("HTTP/HTTPS, port & password", "HTTP/HTTPS, port ve parola"),
         "web panel https tls certificate password port sertifika parola",
         SystemSubScreen.SYSTEM_TOOLS,
     ),
     SystemSearchEntry(
         loc("Event alerts & Webhook", "Olay bildirimleri ve Webhook"),
-        loc("Quota 80%/100%, unknown device, WAN outage", "Kota %80/%100, bilinmeyen cihaz, WAN kesintisi"),
+        loc("Quota, new device & WAN alerts", "Kota, yeni cihaz ve WAN uyarıları"),
         "alert notification webhook warning bildirim uyari",
         SystemSubScreen.SYSTEM_TOOLS,
     ),
@@ -462,13 +462,13 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
     ),
     SystemSearchEntry(
         loc("Live connections (Conntrack)", "Canlı bağlantılar (Conntrack)"),
-        loc("Active IPv4 flows and one-tap disconnect", "Aktif IPv4 akışları ve tek tıkla oturum kesme"),
+        loc("Active IPv4 flows & disconnect", "Aktif IPv4 akışları ve kesme"),
         "conntrack connection flow live session baglanti akis canli oturum",
         SystemSubScreen.CONNECTIONS,
     ),
     SystemSearchEntry(
         loc("System diagnostics & logs", "Sistem tanılama ve günlükler"),
-        loc("Interfaces, neighbor table & action log", "Arayüzler, komşu tablosu ve işlem günlüğü"),
+        loc("Interfaces, neighbors & logs", "Arayüzler, komşular ve günlükler"),
         "log interface neighbor arp diagnostics gunluk arayuz komsu tanilama",
         SystemSubScreen.DIAGNOSTICS,
     ),
@@ -513,10 +513,10 @@ private fun SystemHubScreen(
     val wifiSummary = buildList {
         hotspotInfo?.ssid?.takeIf(String::isNotBlank)?.let { add(it) }
         hotspotInfo?.activeChannel?.takeIf { it > 0 }?.let { ch -> add(loc("CH$ch", "K$ch")) }
-        if (netStatus?.portalActive == true) add(loc("Portal: ${netStatus.portalSessionsCount} sessions", "Portal: ${netStatus.portalSessionsCount} oturum"))
+        if (netStatus?.portalActive == true) add("Portal (${netStatus.portalSessionsCount})")
         else if (netPortal?.enabled == true) add(loc("Portal on", "Portal açık"))
         if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) add(loc("TTL active", "TTL aktif"))
-    }.joinToString(" · ").ifBlank { loc("Hotspot, Captive Portal & TTL", "Hotspot, Captive Portal ve TTL") }
+    }.joinToString(" · ").ifBlank { loc("Hotspot, portal & TTL", "Hotspot, portal ve TTL") }
 
     val internetSummary = buildList {
         when (netWan?.mode) {
@@ -526,8 +526,8 @@ private fun SystemHubScreen(
             NetworkPolicyManager.WanMode.CUSTOM -> add("WAN: ${netWan.interfaceName.ifBlank { loc("Custom", "Özel") }}")
             else -> add(loc("WAN: Auto", "WAN: Otomatik"))
         }
-        if (netStatus?.wanFailoverActive == true) add(loc("Failover active", "Failover aktif"))
-        if (netStatus?.dhcpServerActive == true) add(loc("DHCP: ${netDhcp?.reservations?.size ?: 0} res.", "DHCP: ${netDhcp?.reservations?.size ?: 0} rez."))
+        if (netStatus?.wanFailoverActive == true) add("Failover")
+        if (netStatus?.dhcpServerActive == true) add("DHCP (${netDhcp?.reservations?.size ?: 0})")
         val pfCount = networkState?.portForwards?.count { it.enabled } ?: 0
         val srCount = networkState?.staticRoutes?.count { it.enabled } ?: 0
         if (pfCount > 0) add(loc("$pfCount ports", "$pfCount port"))
@@ -535,13 +535,13 @@ private fun SystemHubScreen(
     }.joinToString(" · ")
 
     val dnsSecSummary = buildList {
-        if (netStatus?.dnsFilterActive == true) add(loc("AdBlock: ${netStatus.dnsFilterRulesCount} rules", "AdBlock: ${netStatus.dnsFilterRulesCount} kural"))
+        if (netStatus?.dnsFilterActive == true) add("AdBlock (${netStatus.dnsFilterRulesCount})")
         else if (netDns?.enabled == true) add("DNS: ${netDns.server}")
         else add(loc("DNS: Default", "DNS: Varsayılan"))
         if (netFw?.clientIsolation == true) add(loc("Isolation", "İzolasyon"))
         if (netFw?.allowlistMode == true) add("Allowlist")
         if (netFw?.synFloodProtection == true) add(loc("SYN guard", "SYN koruma"))
-        if (hiddenClientsBlocked) add(loc("Block new devices", "Yeni cihaz engeli"))
+        if (hiddenClientsBlocked) add(loc("Block unknown", "Yeni cihaz engeli"))
     }.joinToString(" · ")
 
     val vpnSummary = buildList {
@@ -550,22 +550,22 @@ private fun SystemHubScreen(
         else if (netStatus?.wgKernelSupported == true) add(loc("Kernel WG ✓", "Çekirdek WG ✓"))
         if (netStatus?.vpnApplied == true) add(loc("Tunnel: ${netStatus.vpnInterface ?: "?"}", "Tünel: ${netStatus.vpnInterface ?: "?"}"))
         else if (netVpn?.enabled == true) add(loc("Tunnel pending", "Tünel bekliyor"))
-    }.joinToString(" · ").ifBlank { loc("WireGuard, OpenVPN & tunnel routing", "WireGuard, OpenVPN ve tünel yönlendirme") }
+    }.joinToString(" · ").ifBlank { loc("WireGuard, OpenVPN & tunnel", "WireGuard, OpenVPN ve tünel") }
 
     val quotaSummary = buildList {
-        if (globalPolicy?.enabled == true) add(loc("Shared quota on", "Ortak kota açık"))
-        if (globalPolicy != null && (globalPolicy.downMbps > 0L || globalPolicy.upMbps > 0L)) add(loc("Shared speed limit", "Ortak hız sınırı"))
+        if (globalPolicy?.enabled == true) add(loc("Shared quota", "Ortak kota"))
+        if (globalPolicy != null && (globalPolicy.downMbps > 0L || globalPolicy.upMbps > 0L)) add(loc("Speed limit", "Hız sınırı"))
         if (netStatus?.qosApplied == true || netQos?.enabled == true) {
             add("QoS" + (netStatus?.shaperBackend?.let { " ($it)" } ?: ""))
         }
         val groupCount = networkState?.groups?.size ?: 0
         if (groupCount > 0) add(loc("$groupCount groups", "$groupCount grup"))
-    }.joinToString(" · ").ifBlank { loc("Shared quota, HTB/CAKE & device groups", "Ortak kota, HTB/CAKE ve cihaz grupları") }
+    }.joinToString(" · ").ifBlank { loc("Shared quota, QoS & groups", "Ortak kota, QoS ve gruplar") }
 
     val toolsSummary = buildList {
         add(if (webPanelStatus.running) loc("Web Panel on", "Web Panel açık") else loc("Web Panel off", "Web Panel kapalı"))
         if (coreModule?.pocketdRunning == true) add(loc("Core running", "Core çalışıyor"))
-        if (networkState?.alerts?.enabled == true) add(loc("Alerts on", "Bildirim açık"))
+        if (networkState?.alerts?.enabled == true) add(loc("Alerts", "Bildirim"))
     }.joinToString(" · ")
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -582,7 +582,7 @@ private fun SystemHubScreen(
             ExpressiveSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = loc("Search settings (WireGuard, AdBlock, DHCP, Portal…)", "Ayar ara (WireGuard, AdBlock, DHCP, Portal…)"),
+                placeholder = loc("Search settings", "Ayarlarda ara"),
             )
 
             if (trimmedQuery.isNotEmpty()) {
@@ -607,7 +607,7 @@ private fun SystemHubScreen(
                                         entry.subtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
@@ -679,14 +679,14 @@ private fun SystemHubScreen(
                     SystemCategoryItem(
                         icon = Icons.Outlined.Hub,
                         title = loc("Live connections", "Canlı bağlantılar"),
-                        summary = loc("Active Conntrack IPv4 flows", "Aktif Conntrack IPv4 akışları"),
+                        summary = loc("Active IPv4 flows", "Aktif IPv4 akışları"),
                         active = false,
                         target = SystemSubScreen.CONNECTIONS,
                     ),
                     SystemCategoryItem(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
                         title = loc("Diagnostics", "Tanılama"),
-                        summary = loc("Interfaces, neighbors & system log", "Arayüzler, komşular ve sistem günlüğü"),
+                        summary = loc("Interfaces, neighbors & logs", "Arayüzler, komşular ve günlük"),
                         active = false,
                         target = SystemSubScreen.DIAGNOSTICS,
                     ),
@@ -766,7 +766,7 @@ private fun SystemCategoryListItem(
                 summary,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
