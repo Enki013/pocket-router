@@ -2,6 +2,7 @@ package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -946,6 +947,8 @@ EOF
         """.trimIndent()
         val process = try {
             ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             return@withContext RateLimitResult(false, error.localizedMessage ?: loc("Could not restart Core service.", "Core servisi yeniden başlatılamadı."))
         }

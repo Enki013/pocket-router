@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -424,6 +425,8 @@ object HotspotConfigManager {
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty(TOKEN_HEADER, token)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return null
             }
@@ -438,6 +441,8 @@ object HotspotConfigManager {
                 val raw = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
                 val json = raw.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
                 return code to json
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return null
             } finally {
@@ -503,6 +508,8 @@ object HotspotConfigManager {
                     readTimeout = 4000
                     setRequestProperty(TOKEN_HEADER, token)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return@withContext emptyMap()
             }
@@ -529,6 +536,8 @@ object HotspotConfigManager {
                     }
                 }
                 return@withContext result
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return@withContext emptyMap()
             } finally {

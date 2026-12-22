@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -167,6 +168,8 @@ object ConntrackManager {
                     entries = list,
                     error = json.optString("error").takeIf(String::isNotBlank),
                 )
+            } catch (err: CancellationException) {
+                throw err
             } catch (err: Exception) {
                 ConntrackSnapshot(
                     ok = false,
@@ -222,6 +225,8 @@ object ConntrackManager {
                 ?: json?.optString("error")?.takeIf(String::isNotBlank)
                 ?: if (ok) loc("Connection terminated.", "Bağlantı sonlandırıldı.") else loc("Could not terminate connection (HTTP $code).", "Bağlantı sonlandırılamadı (HTTP $code).")
             RateLimitResult(ok, msg)
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"))
         } finally {

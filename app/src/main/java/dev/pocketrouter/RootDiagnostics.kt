@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -217,6 +218,8 @@ object RootDiagnostics {
                 scannedAt = timestamp,
                 error = loc("Could not start su: ${error.localizedMessage ?: "Root manager not found."}", "su başlatılamadı: ${error.localizedMessage ?: "Root yöneticisi bulunamadı."}"),
             )
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             RootScanResult(
                 rootGranted = false,

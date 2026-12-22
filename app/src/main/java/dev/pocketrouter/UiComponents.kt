@@ -57,8 +57,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,7 +67,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -208,12 +205,6 @@ internal fun TrafficSummaryTile(
         }
     }
 }
-
-/** Shifts pull-to-refresh content down in sync with the M3 Expressive loading indicator. */
-internal fun Modifier.pullToRefreshContentOffset(state: PullToRefreshState): Modifier =
-    graphicsLayer {
-        translationY = state.distanceFraction * PullToRefreshDefaults.PositionalThreshold.toPx()
-    }
 
 /** Shared M3 Expressive switch for instant per-client internet access control. */
 @Composable

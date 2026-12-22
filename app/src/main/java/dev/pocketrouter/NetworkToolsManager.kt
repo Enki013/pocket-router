@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -84,6 +85,8 @@ object NetworkToolsManager {
                     }
                 }
             }
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             return@withContext ToolResult(
                 ok = false,
@@ -247,6 +250,8 @@ object NetworkToolsManager {
                 output = output,
                 durationMs = elapsed,
             )
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             val elapsed = System.currentTimeMillis() - startMs
             ToolResult(

@@ -102,7 +102,7 @@ internal fun RouterScreen(
                     enabled = !isScanning,
                     shapes = IconButtonDefaults.shapes(),
                 ) {
-                    if (isScanning) {
+                    if (isScanning && isRouterReady) {
                         LoadingIndicator(modifier = Modifier.size(22.dp))
                     } else {
                         Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara"))

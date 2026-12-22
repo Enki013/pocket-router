@@ -348,11 +348,7 @@ internal fun DevicesScreen(
                             }
                         }
                         IconButton(onClick = onRefreshDevices, enabled = !isRefreshing, shapes = IconButtonDefaults.shapes()) {
-                            if (isRefreshing) {
-                                LoadingIndicator(Modifier.size(20.dp))
-                            } else {
-                                Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh device list", "Cihaz listesini yenile"))
-                            }
+                            Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh device list", "Cihaz listesini yenile"))
                         }
                     },
                     scrollBehavior = scrollBehavior,
@@ -375,7 +371,7 @@ internal fun DevicesScreen(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().pullToRefreshContentOffset(refreshState),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
                     ) {
@@ -1094,11 +1090,7 @@ private fun ClientSettingsScreen(
                     )
                 }
                 IconButton(onClick = { onRefreshUsage(clientLimit) }, enabled = !isReadingUsage, shapes = IconButtonDefaults.shapes()) {
-                    if (isReadingUsage) {
-                        LoadingIndicator(Modifier.size(20.dp))
-                    } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh usage", "Kullanımı yenile"))
-                    }
+                    Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh usage", "Kullanımı yenile"))
                 }
             },
             scrollBehavior = scrollBehavior,
@@ -1122,7 +1114,6 @@ private fun ClientSettingsScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .pullToRefreshContentOffset(refreshState)
                     .verticalScroll(rememberScrollState())
                     .imePadding()
                     .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),

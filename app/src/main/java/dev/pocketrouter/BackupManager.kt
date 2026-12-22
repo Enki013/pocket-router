@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -313,7 +314,10 @@ object BackupManager {
                     stream.write(document.toString(2).toByteArray(Charsets.UTF_8))
                 } ?: return@withContext Result(false, loc("Could not open selected location.", "Seçilen konum açılamadı."))
                 Result(true, loc("Backup saved.", "Yedek kaydedildi."))
-            }.getOrElse { Result(false, it.localizedMessage ?: loc("Could not write backup.", "Yedek yazılamadı.")) }
+            }.getOrElse {
+                if (it is CancellationException) throw it
+                Result(false, it.localizedMessage ?: loc("Could not write backup.", "Yedek yazılamadı."))
+            }
         }
 
     fun defaultFileName(): String {

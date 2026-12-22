@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -180,6 +181,7 @@ private fun PocketRouterApp() {
     var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
     var speedUnit by remember(context) { mutableStateOf(loadSpeedUnit(context)) }
     var isScanning by remember { mutableStateOf(false) }
+    var isUserRefreshingDevices by remember { mutableStateOf(false) }
     var rateLimits by remember(context) { mutableStateOf(loadSavedRateLimits(context)) }
     var isApplyingRateLimit by remember { mutableStateOf(false) }
     val telemetry = remember { LiveTelemetryState() }
@@ -383,6 +385,8 @@ private fun PocketRouterApp() {
                     }
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             showFeedback(error.localizedMessage ?: loc("Could not refresh devices.", "Cihazlar yenilenemedi."), isError = true)
         } finally {
@@ -722,9 +726,18 @@ private fun PocketRouterApp() {
                 onCloseClient = { selectedDeviceClient = null },
                 hotspotClients = hotspotClientsWithNames,
                 scanDone = scanResult != null,
-                isRefreshing = isScanning,
+                isRefreshing = isUserRefreshingDevices,
                 onRefreshDevices = {
-                    if (!isScanning) scope.launch { scanAndRefreshPolicies() }
+                    if (!isScanning && !isUserRefreshingDevices) {
+                        scope.launch {
+                            isUserRefreshingDevices = true
+                            try {
+                                scanAndRefreshPolicies()
+                            } finally {
+                                isUserRefreshingDevices = false
+                            }
+                        }
+                    }
                 },
                 listState = devicesListState,
                 hotspotInterfaceName = scanResult?.hotspotInterfaceName,

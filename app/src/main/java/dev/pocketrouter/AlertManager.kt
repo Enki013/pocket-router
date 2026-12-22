@@ -12,6 +12,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -98,6 +99,8 @@ object AlertManager {
                 }
             }
             AlertsSnapshot(ok = true, entries = list)
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             AlertsSnapshot(false, error = loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}"))
         } finally {
@@ -122,6 +125,8 @@ object AlertManager {
             if (code == 401 && retryAuth) return@withContext clear(retryAuth = false)
             if (code in 200..299) RateLimitResult(true, loc("Alert history cleared.", "Bildirim geçmişi temizlendi."))
             else RateLimitResult(false, loc("Failed to clear alerts (HTTP $code).", "Temizlenemedi (HTTP $code)."))
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}"))
         } finally {
@@ -158,6 +163,8 @@ object AlertManager {
                     ?: json?.optString("error")?.takeIf(String::isNotBlank)
                     ?: if (ok) loc("Test alert sent.", "Test bildirimi gönderildi.") else loc("Test failed (HTTP $code).", "Test başarısız (HTTP $code).")
                 RateLimitResult(ok, msg)
+            } catch (err: CancellationException) {
+                throw err
             } catch (err: Exception) {
                 RateLimitResult(false, loc("Could not send test alert: ${err.localizedMessage ?: "error"}", "Test gönderilemedi: ${err.localizedMessage ?: "hata"}"))
             } finally {

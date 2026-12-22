@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -2281,7 +2282,10 @@ object NetworkPolicyManager {
             } finally {
                 conn.disconnect()
             }
-        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası.")) }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası."))
+        }
     }
 
     suspend fun revokePortalSession(mac: String): RateLimitResult = withContext(Dispatchers.IO) {
@@ -2305,7 +2309,10 @@ object NetworkPolicyManager {
             } finally {
                 conn.disconnect()
             }
-        }.getOrElse { RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası.")) }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            RateLimitResult(false, it.localizedMessage ?: loc("Connection error.", "Bağlantı hatası."))
+        }
     }
 
     suspend fun generateWireGuardKeypair(): Pair<String, String>? = withContext(Dispatchers.IO) {
@@ -2395,6 +2402,7 @@ object NetworkPolicyManager {
                 }
             }
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
             false to loc("No response: ${error.localizedMessage ?: "timeout"}", "Yanıt alınamadı: ${error.localizedMessage ?: "zaman aşımı"}")
         }
     }

@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -108,6 +109,8 @@ object DnsQueryManager {
                 rulesCount = json.optInt("rulesCount", 0),
                 entries = list,
             )
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             DnsQueriesSnapshot(
                 ok = false,
@@ -137,6 +140,8 @@ object DnsQueryManager {
             }
             if (code in 200..299) RateLimitResult(true, loc("DNS query log cleared.", "DNS sorgu günlüğü temizlendi."))
             else RateLimitResult(false, loc("Could not clear query log (HTTP $code).", "Günlük temizlenemedi (HTTP $code)."))
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"))
         } finally {
