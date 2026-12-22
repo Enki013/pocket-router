@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -3056,11 +3056,14 @@ internal fun LiveConnectionsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
-            item(key = "conntrack_filters") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "conntrack_filters", contentType = "filters") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     snapshot?.takeIf { it.ok }?.let { snap ->
                         val summary = loc("${snap.totalCount} active flows", "${snap.totalCount} aktif akış") +
                             if (snap.hotspotInterface.isNotBlank()) " · ${snap.hotspotInterface}" else ""
@@ -3136,78 +3139,70 @@ internal fun LiveConnectionsScreen(
                 }
             }
 
-            items(
+            itemsIndexed(
                 items = filtered,
-                key = { "${it.protocol}-${it.srcIp}:${it.srcPort}-${it.dstIp}:${it.dstPort}" },
-            ) { entry ->
+                key = { _, it -> "${it.protocol}-${it.srcIp}:${it.srcPort}-${it.dstIp}:${it.dstPort}" },
+                contentType = { _, _ -> "conntrack_row" },
+            ) { idx, entry ->
                 val flowKey = "${entry.protocol}-${entry.srcIp}:${entry.srcPort}-${entry.dstIp}:${entry.dstPort}"
                 val devName = deviceNames[entry.clientMac]
                     ?: clients.firstOrNull { it.mac.equals(entry.clientMac, ignoreCase = true) }?.displayName
                     ?: entry.srcIp
                 val service = entry.serviceLabel()
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    "${entry.dstIp}:${entry.dstPort}" + (service?.let { " · $it" } ?: ""),
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "$devName (${entry.srcIp}:${entry.srcPort})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        killingKey = flowKey
-                                        val res = ConntrackManager.kill(entry)
-                                        onFeedback(res.message, !res.success)
-                                        onLogAction(
-                                            loc("Kill connection", "Bağlantı kesme"),
-                                            "${entry.protocol.uppercase()} $devName → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
-                                            res.success,
-                                        )
-                                        killingKey = null
-                                        refreshOnce()
-                                    }
-                                },
-                                enabled = killingKey == null,
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Text(if (killingKey == flowKey) "…" else loc("Kill", "Kes"), color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (entry.state == "ESTABLISHED" || entry.assured) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            ) {
-                                Text(
-                                    "${entry.protocol.uppercase()} · ${entry.state}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (entry.state == "ESTABLISHED" || entry.assured) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
+                val metaLine = "${entry.protocol.uppercase()} · ${entry.state} · " +
+                    if (entry.totalBytes > 0L) "↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}"
+                    else loc("TTL ${entry.ttlSeconds}s", "TTL ${entry.ttlSeconds} sn")
+                SegmentedListItem(
+                    modifier = Modifier.animateItem(),
+                    shapes = ListItemDefaults.segmentedShapes(index = idx, count = filtered.size),
+                    colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    supportingContent = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                if (entry.totalBytes > 0L) "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}"
-                                else loc("TTL ${entry.ttlSeconds}s", "TTL ${entry.ttlSeconds} sn"),
+                                devName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                metaLine,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
+                    },
+                    trailingContent = {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    killingKey = flowKey
+                                    val res = ConntrackManager.kill(entry)
+                                    onFeedback(res.message, !res.success)
+                                    onLogAction(
+                                        loc("Kill connection", "Bağlantı kesme"),
+                                        "${entry.protocol.uppercase()} $devName → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
+                                        res.success,
+                                    )
+                                    killingKey = null
+                                    refreshOnce()
+                                }
+                            },
+                            enabled = killingKey == null,
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(if (killingKey == flowKey) "…" else loc("Kill", "Kes"), color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                ) {
+                    Text(
+                        "${entry.dstIp}:${entry.dstPort}" + (service?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
