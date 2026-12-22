@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -88,6 +91,119 @@ func TestAPIHandlerAuthEnforcement(t *testing.T) {
 	handler.ServeHTTP(recKillUnauth, reqKillUnauth)
 	if recKillUnauth.Code != http.StatusUnauthorized {
 		t.Fatalf("/api/conntrack/kill unauth status = %d, want 401", recKillUnauth.Code)
+	}
+}
+
+func TestParseTetherUpstreamInterfaces(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{
+			name: "single upstream",
+			in:   "  Current upstream interface(s): [ccmni3]\n",
+			want: []string{"ccmni3"},
+		},
+		{
+			name: "multiple with duplicates",
+			in:   "  Current upstream interface(s): [ccmni3, wlan0, ccmni3]\n",
+			want: []string{"ccmni3", "wlan0"},
+		},
+		{
+			name: "empty list",
+			in:   "  Current upstream interface(s): []\n",
+			want: nil,
+		},
+		{
+			name: "invalid interface ignored",
+			in:   "  Current upstream interface(s): [bad;cmd, rmnet0]\n",
+			want: []string{"rmnet0"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseTetherUpstreamInterfaces(tc.in)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseBpfTetherOffloadFilters(t *testing.T) {
+	tcOut := stringsJoin(
+		"filter protocol ipv6 pref 2 bpf chain 0",
+		"filter protocol ipv6 pref 2 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_upstream6_ether:[*fsobj] direct-action not_in_hw id 5",
+		"filter protocol ip pref 3 bpf chain 0",
+		"filter protocol ip pref 3 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_upstream4_ether:[*fsobj] direct-action not_in_hw id 11",
+		"filter protocol ip pref 5 bpf chain 0",
+		"filter protocol ip pref 5 bpf chain 0 handle 0x1 prog_clatd_schedcls_egress:[*fsobj] direct-action not_in_hw id 14",
+		"filter protocol ip pref 3 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_downstream4_rawip:[*fsobj] direct-action not_in_hw id 8",
+		"filter protocol ip pref 10077 u32 chain 0",
+		"  match 000002a5/0000ffff at -16",
+	)
+	want := []bpfOffloadFilter{
+		{Protocol: "ipv6", Pref: "2"},
+		{Protocol: "ip", Pref: "3"},
+	}
+	got := parseBpfTetherOffloadFilters(tcOut)
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+type bpfTestRunner struct {
+	calls   [][]string
+	outputs map[string]string
+}
+
+func (r *bpfTestRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	call := append([]string{name}, args...)
+	r.calls = append(r.calls, call)
+	key := strings.Join(call, " ")
+	if out, ok := r.outputs[key]; ok {
+		return out, nil
+	}
+	return "", nil
+}
+
+func TestDisableBpfTetheringOffload(t *testing.T) {
+	runner := &bpfTestRunner{
+		outputs: map[string]string{
+			"tc filter show dev ap0 ingress": stringsJoin(
+				"filter protocol ipv6 pref 2 bpf chain 0",
+				"filter protocol ipv6 pref 2 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_upstream6_ether:[*fsobj] direct-action",
+				"filter protocol ip pref 3 bpf chain 0",
+				"filter protocol ip pref 3 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_upstream4_ether:[*fsobj] direct-action",
+				"filter protocol ip pref 10077 u32 chain 0",
+			),
+			"tc filter show dev ccmni3 ingress": stringsJoin(
+				"filter protocol ip pref 3 bpf chain 0",
+				"filter protocol ip pref 3 bpf chain 0 handle 0x1 prog_offload_schedcls_tether_downstream4_rawip:[*fsobj] direct-action",
+				"filter protocol ip pref 5 bpf chain 0",
+				"filter protocol ip pref 5 bpf chain 0 handle 0x1 prog_clatd_schedcls_egress:[*fsobj] direct-action",
+			),
+		},
+	}
+	eng := newEngine(t.TempDir(), t.TempDir())
+	eng.runner = runner
+	tetherOut := "  Tether state:\n    ap0 - TetheredState - lastError = 0\n    Current upstream interface(s): [ccmni3]\n"
+	eng.disableBpfTetheringOffload(context.Background(), "ap0", tetherOut)
+
+	wantDels := []string{
+		"tc filter del dev ap0 ingress protocol ipv6 pref 2",
+		"tc filter del dev ap0 ingress protocol ip pref 3",
+		"tc filter del dev ccmni3 ingress protocol ip pref 3",
+	}
+	var gotDels []string
+	for _, c := range runner.calls {
+		if len(c) >= 3 && c[0] == "tc" && c[1] == "filter" && c[2] == "del" {
+			gotDels = append(gotDels, strings.Join(c, " "))
+		}
+	}
+	if !slices.Equal(gotDels, wantDels) {
+		t.Fatalf("delete calls = %v, want %v", gotDels, wantDels)
 	}
 }
 

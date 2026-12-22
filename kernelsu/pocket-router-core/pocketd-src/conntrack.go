@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -361,6 +363,101 @@ func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) 
 		HotspotInterface:  iface,
 		TotalCount:        total,
 		Entries:           entries,
+	}
+}
+
+var (
+	tetherUpstreamIfacesPattern = regexp.MustCompile(`(?m)Current upstream interface\(s\):\s*\[([^\]]*)\]`)
+	bpfTetherOffloadLinePattern = regexp.MustCompile(`(?i)\bprotocol\s+([a-z0-9_]+)\s+pref\s+(\d+)\s+bpf\b`)
+)
+
+type bpfOffloadFilter struct {
+	Protocol string
+	Pref     string
+}
+
+// parseTetherUpstreamInterfaces extracts valid upstream interface names from
+// `dumpsys tethering` output.
+func parseTetherUpstreamInterfaces(tetheringOutput string) []string {
+	match := tetherUpstreamIfacesPattern.FindStringSubmatch(tetheringOutput)
+	if len(match) < 2 {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(match[1], ",") {
+		iface := strings.TrimSpace(part)
+		if iface != "" && ifacePattern.MatchString(iface) && !slices.Contains(out, iface) {
+			out = append(out, iface)
+		}
+	}
+	return out
+}
+
+// parseBpfTetherOffloadFilters returns (protocol, pref) pairs for Android TC BPF
+// tethering offload filters (tether_upstream / tether_downstream) while leaving
+// unrelated bpf and u32 filters untouched.
+func parseBpfTetherOffloadFilters(tcOut string) []bpfOffloadFilter {
+	var out []bpfOffloadFilter
+	var current bpfOffloadFilter
+	for _, rawLine := range strings.Split(tcOut, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "filter ") {
+			if m := bpfTetherOffloadLinePattern.FindStringSubmatch(line); len(m) == 3 {
+				current = bpfOffloadFilter{Protocol: strings.ToLower(m[1]), Pref: m[2]}
+			} else {
+				current = bpfOffloadFilter{}
+				continue
+			}
+		}
+		if current.Protocol == "" {
+			continue
+		}
+		if strings.Contains(lower, "tether_upstream") || strings.Contains(lower, "tether_downstream") {
+			if !slices.Contains(out, current) {
+				out = append(out, current)
+			}
+			current = bpfOffloadFilter{}
+		}
+	}
+	return out
+}
+
+// disableBpfTetheringOffload removes Android TC BPF tethering offload filters
+// from hotspot and upstream ingress hooks so forwarded packets traverse netfilter
+// (keeping /proc/net/nf_conntrack counters and pocketd policing accurate) without
+// changing system settings.
+func (e *Engine) disableBpfTetheringOffload(ctx context.Context, hotspotIface, tetheringOutput string) {
+	if hotspotIface == "" {
+		return
+	}
+	candidates := []string{hotspotIface}
+	upstreams := parseTetherUpstreamInterfaces(tetheringOutput)
+	if len(upstreams) == 0 {
+		if fallback := e.discoverHotspotUpstreamTable(ctx, hotspotIface); fallback != "" && ifacePattern.MatchString(fallback) {
+			upstreams = []string{fallback}
+		}
+	}
+	for _, up := range upstreams {
+		if !slices.Contains(candidates, up) {
+			candidates = append(candidates, up)
+		}
+	}
+	for _, iface := range candidates {
+		out, err := e.run(ctx, "tc", "filter", "show", "dev", iface, "ingress")
+		if err != nil || strings.TrimSpace(out) == "" {
+			continue
+		}
+		for _, f := range parseBpfTetherOffloadFilters(out) {
+			if _, delErr := e.run(ctx, "tc", "filter", "del", "dev", iface, "ingress", "protocol", f.Protocol, "pref", f.Pref); delErr != nil {
+				logf("remove BPF tether offload filter on %s (%s pref %s): %v", iface, f.Protocol, f.Pref, delErr)
+			} else {
+				logf("disabled Android BPF tether offload filter on %s (%s pref %s)", iface, f.Protocol, f.Pref)
+			}
+		}
 	}
 }
 

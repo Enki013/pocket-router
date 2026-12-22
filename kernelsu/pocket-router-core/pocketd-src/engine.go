@@ -141,6 +141,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 		return
 	}
 	hotspotInterface, tetheringOutput := e.discoverHotspotState(ctx)
+	e.disableBpfTetheringOffload(ctx, hotspotInterface, tetheringOutput)
 	e.syncTTL(ctx, hotspotInterface)
 	dt := e.now(ctx)
 	if e.l2Guard != nil {
