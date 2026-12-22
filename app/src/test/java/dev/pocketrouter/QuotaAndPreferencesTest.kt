@@ -68,6 +68,12 @@ class QuotaAndPreferencesTest {
         assertEquals("2.0 KB/s", formatSpeed(2048L))
         assertEquals("1.00 MB/s", formatSpeed(1_048_576L))
 
+        assertEquals("0 B", formatBytes(0L))
+        assertEquals("60 B", formatBytes(60L))
+        assertEquals("1.5 KB", formatBytes(1_536L))
+        assertEquals("5.0 MB", formatBytes(5_242_880L))
+        assertEquals("1.50 GB", formatBytes(1_610_612_736L))
+
         assertEquals(500L, computeRate(2000L, 1000L, 2000L))
         assertEquals(0L, computeRate(500L, 1000L, 1000L))
         assertEquals(1_073_741_824L, quotaBytes("1", "GB"))

@@ -3149,9 +3149,11 @@ internal fun LiveConnectionsScreen(
                     ?: clients.firstOrNull { it.mac.equals(entry.clientMac, ignoreCase = true) }?.displayName
                     ?: entry.srcIp
                 val service = entry.serviceLabel()
-                val metaLine = "${entry.protocol.uppercase()} · ${entry.state} · " +
-                    if (entry.totalBytes > 0L) "↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}"
-                    else loc("TTL ${entry.ttlSeconds}s", "TTL ${entry.ttlSeconds} sn")
+                val trafficLine = if (entry.totalBytes > 0L) {
+                    "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}"
+                } else {
+                    loc("TTL ${entry.ttlSeconds}s", "TTL ${entry.ttlSeconds} sn")
+                }
                 SegmentedListItem(
                     modifier = Modifier.animateItem(),
                     shapes = ListItemDefaults.segmentedShapes(index = idx, count = filtered.size),
@@ -3159,14 +3161,14 @@ internal fun LiveConnectionsScreen(
                     supportingContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                devName,
+                                "$devName · ${entry.protocol.uppercase()} · ${entry.state}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                metaLine,
+                                trafficLine,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

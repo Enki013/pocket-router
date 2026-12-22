@@ -169,10 +169,12 @@ internal fun clearAllSavedRateLimits(context: Context) {
         .apply()
 }
 
-internal fun formatBytes(bytes: Long): String {
-    val megabytes = bytes / (1024.0 * 1024.0)
-    return if (megabytes >= 1024.0) "%.2f GB".format(java.util.Locale.ROOT, megabytes / 1024.0)
-    else "%.1f MB".format(java.util.Locale.ROOT, megabytes)
+internal fun formatBytes(bytes: Long): String = when {
+    bytes <= 0L -> "0 B"
+    bytes < 1024L -> "$bytes B"
+    bytes < 1_048_576L -> "%.1f KB".format(java.util.Locale.ROOT, bytes / 1024.0)
+    bytes < 1_073_741_824L -> "%.1f MB".format(java.util.Locale.ROOT, bytes / 1_048_576.0)
+    else -> "%.2f GB".format(java.util.Locale.ROOT, bytes / 1_073_741_824.0)
 }
 
 internal fun formatSpeed(bytesPerSec: Long): String = when {

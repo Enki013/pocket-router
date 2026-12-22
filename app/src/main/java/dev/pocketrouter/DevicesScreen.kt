@@ -751,14 +751,24 @@ private fun ClientLiveConnectionsCard(
                                 shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
                                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                                 supportingContent = {
-                                    Text(
-                                        "${entry.protocol.uppercase()} · ${entry.state}" +
-                                            if (entry.totalBytes > 0L) " · ↓ ${formatBytes(entry.rxBytes)} ↑ ${formatBytes(entry.txBytes)}" else "",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            "${entry.protocol.uppercase()} · ${entry.state}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (entry.totalBytes > 0L) {
+                                            Text(
+                                                "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 },
                                 trailingContent = {
                                     TextButton(
