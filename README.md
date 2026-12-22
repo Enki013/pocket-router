@@ -12,25 +12,45 @@
 
 ---
 
+## Screenshots
+
+### Android App (Material 3 Expressive)
+
+| Router | Devices | Device Controls | System | DNS & Security |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/android-router.png" width="180" alt="Router tab" /> | <img src="docs/screenshots/android-devices.png" width="180" alt="Devices tab" /> | <img src="docs/screenshots/android-device-detail.png" width="180" alt="Device controls" /> | <img src="docs/screenshots/android-system.png" width="180" alt="System settings" /> | <img src="docs/screenshots/android-dns.png" width="180" alt="DNS and Security" /> |
+
+### Core Web Admin Panel (Offline M3 Expressive · Dark & Light)
+
+| Overview (Dark) | Devices & Side Sheet (Light) |
+| :---: | :---: |
+| <img src="docs/screenshots/web-overview.png" width="460" alt="Web Panel Overview" /> | <img src="docs/screenshots/web-devices.png" width="460" alt="Web Panel Devices and Side Sheet" /> |
+| **DNS & Security (AdBlock)** | **VPN & Routing (WireGuard / WAN Failover)** |
+| <img src="docs/screenshots/web-security.png" width="460" alt="Web Panel DNS and Security" /> | <img src="docs/screenshots/web-routing.png" width="460" alt="Web Panel VPN and Routing" /> |
+
+> Both the Android app and the headless Core Web Admin Panel support live **English / Turkish** localization. Web Panel screenshots above use demo data.
+
+---
+
 ## Architecture Overview
 
 Pocket Router is split into **three cooperative components**:
 
 1. **Android Control App (`app/`)**
-   - Built with **Kotlin**, **Jetpack Compose**, **Material 3 Expressive (`material3:1.5.0`)**, and dynamic theming.
-   - Provides a clean 3-tab interface (**Router**, **Devices**, **System**), real-time traffic and per-client telemetry, QR code sharing (Web Panel URL, WireGuard client `.conf`, guest vouchers), and an optional LAN-only HTTP/HTTPS **Web Admin Panel** (`WebPanelService`).
+   - Built with **Kotlin**, **Jetpack Compose**, **Material 3 Expressive (`material3:1.5.0`)**, dynamic theming, and live **English / Turkish** localization (`AppLocale.kt`).
+   - Provides a clean 3-tab interface (**Router**, **Devices**, **System**), real-time traffic and per-client telemetry, QR code sharing (Web Panel URL, WireGuard client `.conf`, guest vouchers), and controls for the Core-hosted **Web Admin Panel** (`CoreWebPanelManager.kt`).
 2. **Core Daemon (`pocketd`) & Native Helper (`pocket_ttl`)**
    - `pocketd` is a statically linked ARM64 **Go** daemon (`kernelsu/pocket-router-core/pocketd-src/`) exposing a loopback-only control API at `127.0.0.1:47800`.
-   - Enforces all rules continuously in the background (even with the Android UI killed), handles unknown-client detection, webhooks, Conntrack queries, local DNS/AdBlock (`:5354`), Captive Portal (`:8088`), DHCP reservations (`PR_DHCP`), and WireGuard Netlink configuration.
+   - Embeds the offline-first **Web Admin Panel** (works headlessly even without the Android app installed), enforces all rules continuously in the background, handles unknown-client detection, webhooks, Conntrack queries, local DNS/AdBlock (`:5354`), Captive Portal (`:8088`), DHCP reservations (`PR_DHCP`), and WireGuard Netlink configuration.
    - `pocket_ttl` (`app/src/main/cpp/pocket_ttl.c`, built via Android NDK) provides fast IPv4 TTL / IPv6 Hop-Limit manipulation alongside `iptables`/`ip6tables` mangle fallback.
 3. **Universal Root Module (`kernelsu/pocket-router-core/`)**
-   - Flashable ZIP compatible with **KernelSU**, **KernelSU-Next**, **Magisk**, and **APatch** (`customize.sh`, `service.sh`, `action.sh`, `uninstall.sh`, `webroot/`).
-   - Starts `pocketd` on boot, restores saved rules across hotspot toggles and reboots, and preserves all configuration, custom device names, and traffic history under `/data/adb/pocket-router`.
+   - Flashable ZIP compatible with **KernelSU**, **KernelSU-Next**, **Magisk**, and **APatch** (`customize.sh`, `service.sh`, `action.sh`, `open.sh`, `uninstall.sh`, `webroot/`).
+   - Starts `pocketd` on boot, restores saved rules across hotspot toggles and reboots, exposes Web Panel controls & logs in the KernelSU action menu/WebUI, and preserves all configuration, custom device names, and traffic history under `/data/adb/pocket-router`.
 
 ```mermaid
 flowchart TD
     UI["Android App (Compose M3 Expressive)"] -->|"Loopback API (127.0.0.1:47800)"| DAEMON["pocketd (ARM64 Go Core Daemon)"]
-    WEB["LAN Web Admin Panel (HTTP/HTTPS, CSRF)"] -->|"Loopback API"| DAEMON
+    WEB["Core Web Admin Panel (HTTP/HTTPS, CSRF)"] -->|"Embedded Static Assets"| DAEMON
     MODULE["KernelSU / Magisk / APatch Module"] -->|"Boot & Service Lifecycle"| DAEMON
     DAEMON --> FW["iptables / ip6tables (NAT, Filter, Mangle)"]
     DAEMON --> QOS["tc Traffic Shaping (HTB / CAKE / fq_codel)"]
@@ -74,7 +94,7 @@ flowchart TD
 ### Guest Portal, Analytics & Local Web Panel
 - **Captive Portal (`:8088`)** with click-through agreement or **voucher codes** (duration, max uses, QR code sharing, bypass list, and live session revocation).
 - **24-hour hourly** and **30-day daily** stacked traffic charts with touch/scrub inspection and **CSV export**.
-- **4-tab LAN-only Web Admin Panel** (*Overview & Charts*, *Devices*, *Network & Security*, *System & Backup*) featuring HTTP or self-signed **HTTPS/TLS**, password lockout, CSRF protection, session timeout, and QR URL sharing.
+- **8-view headless Core Web Admin Panel** (*Overview*, *Devices*, *Wi-Fi & Guest*, *DNS & Security*, *VPN & Routing*, *QoS & Groups*, *Connections & Tools*, *System*) embedded directly in `pocketd` with offline Material 3 Expressive Light/Dark themes, live **English / Turkish** toggle, HTTP or self-signed **HTTPS/TLS**, first-time setup, password lockout, CSRF protection, session timeout, and QR URL sharing.
 - **Diagnostics & Tools** (ping, traceroute, DNS test, interface/neighbor inspection), **Webhook & local alerts**, **JSON backup/restore**, **local audit log**, and 1-tap **Remove All Rules / Emergency Recovery**.
 
 ---
@@ -168,16 +188,18 @@ pocket-router/
 │           ├── SystemScreen.kt          # Searchable 6-category settings hub & tools
 │           ├── NetworkSections.kt       # DNS/AdBlock, Firewall, QoS, VPN, WAN, DHCP, Portal, Conntrack
 │           ├── QuotaChartSections.kt    # Shared quota/speed cap, 24h/30d charts & CSV export
-│           ├── WebPanelServer.kt        # LAN-only HTTP/HTTPS admin panel (CSP, CSRF, TLS)
+│           ├── AppLocale.kt             # Runtime English / Turkish locale manager
+│           ├── CoreWebPanelManager.kt   # Loopback control client for Core Web Panel
 │           ├── QrCodeGenerator.kt       # Pure-Kotlin ISO/IEC 18004 QR generator
 │           └── UiComponents.kt          # Shared M3 Expressive ButtonGroups, switches, search & dialogs
+├── docs/screenshots/                    # English Android & Web Panel screenshots
 ├── kernelsu/pocket-router-core/         # Universal KernelSU / Magisk / APatch module
 │   ├── customize.sh / service.sh        # Installer & boot lifecycle scripts
-│   ├── action.sh / uninstall.sh         # Manager action & clean uninstall
+│   ├── action.sh / open.sh / uninstall.sh # Manager action menu, Web Panel toggle & uninstall
 │   ├── module.prop                      # Module metadata (v0.8.0)
 │   ├── bin/                             # Compiled ARM64 pocketd & pocket_ttl
-│   ├── webroot/                         # KernelSU WebUI entry
-│   └── pocketd-src/                     # Go daemon source & unit tests
+│   ├── webroot/                         # KernelSU WebUI entry (EN / TR)
+│   └── pocketd-src/                     # Go daemon source, i18n.go, embedded webpanel/ & tests
 └── tools/
     ├── build_core.sh                    # End-to-end Core + ZIP builder
     └── build_pocket_ttl.sh              # NDK build helper for pocket_ttl
