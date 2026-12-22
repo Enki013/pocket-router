@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
@@ -199,6 +201,7 @@ internal fun SystemScreen(
                 onRefreshLogs = onRefreshLogs,
                 onClearAuditLog = onClearAuditLog,
                 onScan = onScan,
+                onFeedback = onFeedback,
                 onBack = { subScreen = SystemSubScreen.MAIN },
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
@@ -1773,6 +1776,7 @@ private fun SystemDiagnosticsScreen(
     onRefreshLogs: () -> Unit,
     onClearAuditLog: () -> Unit,
     onScan: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1894,7 +1898,10 @@ private fun SystemDiagnosticsScreen(
                 }
 
                 FilledTonalButton(
-                    onClick = { copyReport(context, result, ttlState) },
+                    onClick = {
+                        copyReport(context, result, ttlState)
+                        onFeedback(loc("Diagnostic summary copied to clipboard.", "Tanı özeti panoya kopyalandı."), false)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shapes = ButtonDefaults.shapes(),
                 ) {
@@ -1910,16 +1917,34 @@ private fun SystemDiagnosticsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            loc("pocketd.err error log", "pocketd.err hata günlüğü"),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            daemonErrTail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                loc("pocketd.err error log", "pocketd.err hata günlüğü"),
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("pocketd.err", daemonErrTail))
+                                    onFeedback(loc("Error log copied to clipboard.", "Hata günlüğü panoya kopyalandı."), false)
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(loc("Copy", "Kopyala"), maxLines = 1, softWrap = false)
+                            }
+                        }
+                        SelectionContainer {
+                            Text(
+                                daemonErrTail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
                     }
                 }
             }
