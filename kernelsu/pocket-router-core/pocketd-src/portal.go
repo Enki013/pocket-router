@@ -19,12 +19,12 @@ import (
 )
 
 const (
-	localPortalPort     = 8088
-	portalNATChain      = "PR_PORTAL_NAT"
-	portalFwdChain      = "PR_PORTAL_FWD"
-	portalStateFile     = "portal_state.json"
-	maxPortalVouchers   = 64
-	maxPortalBypassMACs = 64
+	localPortalPort      = 8088
+	portalNATChain       = "PR_PORTAL_NAT"
+	portalFwdChain       = "PR_PORTAL_FWD"
+	portalStateFile      = "portal_state.json"
+	maxPortalVouchers    = 64
+	maxPortalBypassMACs  = 64
 	maxPortalFailsPerMin = 10
 )
 

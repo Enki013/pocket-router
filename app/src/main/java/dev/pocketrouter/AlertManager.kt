@@ -72,6 +72,7 @@ object AlertManager {
                 connectTimeout = 3_000
                 readTimeout = 3_000
                 setRequestProperty(TOKEN_HEADER, token)
+                setRequestProperty("X-Lang", AppLocale.locale().language)
             }
             val code = conn.responseCode
             if (code == 401 && retryAuth) return@withContext fetch(retryAuth = false)
@@ -151,6 +152,7 @@ object AlertManager {
                     readTimeout = 6_000
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty(TOKEN_HEADER, token)
+                    setRequestProperty("X-Lang", AppLocale.locale().language)
                     outputStream.use { it.write(payload) }
                 }
                 val code = conn.responseCode
@@ -195,7 +197,7 @@ object AlertManager {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, loc("Router alerts", "Router uyarıları", "路由器告警"), NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = loc("Quota threshold (80%/100%) and WAN failover notifications", "Kota eşiği (%80/%100) ve WAN failover bildirimleri", "配额阈值（80%/100%）和 WAN 故障切换通知")
+                description = loc("Quota threshold (80%/100%) and WAN failover notifications", "Kota eşiği (%80/%100) ve WAN failover bildirimleri", "流量配额阈值（80%/100%）和 WAN 故障转移通知")
             },
         )
         val openIntent = PendingIntent.getActivity(

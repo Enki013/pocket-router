@@ -366,13 +366,14 @@ func (e *Engine) evaluateWANFailover(
 		ws.lastLatencyMs = 0
 		backup := selectBackupWAN(cfg.BackupMode, "", available, defaultUpstream)
 		if !wasFailover && e.alerts != nil {
-			e.alerts.Emit(
+			e.alerts.EmitWithParams(
 				"wan_failover",
 				"warn",
 				"WAN Switched to Backup",
 				fmt.Sprintf("Primary WAN (%s) unavailable; backup: %s", cfg.Mode, backup),
 				backup,
 				"",
+				map[string]string{"reason": "unavailable", "primary": cfg.Mode, "backup": backup},
 			)
 		}
 		return backup, true, false, 0, ws.consecutiveFails
@@ -395,13 +396,14 @@ func (e *Engine) evaluateWANFailover(
 			if ws.failoverActive && ws.consecutiveSuccesses >= 2 {
 				ws.failoverActive = false
 				if e.alerts != nil {
-					e.alerts.Emit(
+					e.alerts.EmitWithParams(
 						"wan_recovered",
 						"info",
 						"Primary WAN Restored",
 						fmt.Sprintf("%s is reachable again (%d ms)", primary, ms),
 						primary,
 						"",
+						map[string]string{"primary": primary, "ms": strconv.FormatInt(ms, 10)},
 					)
 				}
 			}
@@ -421,13 +423,17 @@ func (e *Engine) evaluateWANFailover(
 				ws.failoverActive = true
 				backup := selectBackupWAN(cfg.BackupMode, primary, available, defaultUpstream)
 				if e.alerts != nil {
-					e.alerts.Emit(
+					e.alerts.EmitWithParams(
 						"wan_failover",
 						"warn",
 						"WAN Switched to Backup",
 						fmt.Sprintf("%s did not respond (%d failures); backup: %s", primary, ws.consecutiveFails, backup),
 						primary,
 						"",
+						map[string]string{
+							"reason": "unresponsive", "primary": primary, "backup": backup,
+							"failures": strconv.Itoa(ws.consecutiveFails),
+						},
 					)
 				}
 			}

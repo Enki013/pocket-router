@@ -167,7 +167,8 @@ object UnknownClientManager {
     }
 
     private fun ensureChannel(context: Context, manager: NotificationManager) {
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        // Re-create the channel on every notification so a language change also
+        // updates its localized name and description.
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,

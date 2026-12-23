@@ -2396,7 +2396,7 @@ private fun ClientDnsSection(
                 Text(
                     when {
                         mode == NetworkPolicyManager.DnsClientMode.CUSTOM -> loc("Using custom IPv4 DNS for this device", "Bu cihaz için özel IPv4 DNS kullanılıyor", "此设备正在使用自定义 IPv4 DNS")
-                        mode == NetworkPolicyManager.DnsClientMode.BYPASS -> loc("Bypassing global DNS redirect and guard", "Genel DNS yönlendirmesinden ve korumasından muaf", "正在绕过全局 DNS 重定向与防护")
+                        mode == NetworkPolicyManager.DnsClientMode.BYPASS -> loc("Bypassing global DNS redirect and guard", "Genel DNS yönlendirmesinden ve korumasından muaf", "此设备直接使用自己的 DNS，不受全局 DNS 重定向与保护规则限制")
                         defaultDnsEnabled && defaultDnsServer.isNotBlank() -> loc("Using global DNS ($defaultDnsServer)", "Genel DNS ($defaultDnsServer) uygulanıyor", "正在使用全局 DNS（$defaultDnsServer）")
                         else -> loc("Using default hotspot DNS", "Varsayılan hotspot DNS'i kullanılıyor", "正在使用默认热点 DNS")
                     },

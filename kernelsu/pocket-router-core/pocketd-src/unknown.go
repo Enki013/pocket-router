@@ -275,7 +275,13 @@ func (e *Engine) evaluateUnknownClients(ctx context.Context, hotspotInterface, t
 				msg = fmt.Sprintf("%s (%s) was blocked automatically.", client.MAC, client.IP)
 				sev = "error"
 			}
-			e.alerts.Emit("unknown_client", sev, title, msg, client.MAC, "unknown:"+client.MAC)
+			blocked := "false"
+			if blockedNow {
+				blocked = "true"
+			}
+			e.alerts.EmitWithParams("unknown_client", sev, title, msg, client.MAC, "unknown:"+client.MAC, map[string]string{
+				"mac": client.MAC, "ip": client.IP, "blocked": blocked,
+			})
 		}
 	}
 

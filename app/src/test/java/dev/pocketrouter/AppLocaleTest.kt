@@ -30,6 +30,17 @@ class AppLocaleTest {
     }
 
     @Test
+    fun testDnsBypassLabelUsesPlainWording() {
+        try {
+            AppLocale.overrideForTest(AppLanguage.CHINESE)
+            assertEquals("直连 DNS", NetworkPolicyManager.DnsClientMode.BYPASS.label)
+            assertEquals("直连 DNS", NetworkPolicyManager.DnsClientMode.BYPASS.shortLabel)
+        } finally {
+            AppLocale.overrideForTest(null)
+        }
+    }
+
+    @Test
     fun testLanguageTagsResolveToChinese() {
         assertEquals(AppLanguage.CHINESE, AppLanguage.fromTag("zh"))
         assertEquals(AppLanguage.CHINESE, AppLanguage.fromTag("zh-CN"))

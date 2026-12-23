@@ -56,14 +56,14 @@ object NetworkPolicyManager {
             get() = when (this) {
                 INHERIT -> loc("Follow global", "Genel ayarı izle", "跟随全局")
                 CUSTOM -> loc("Custom DNS", "Özel DNS", "自定义 DNS")
-                BYPASS -> loc("Bypass", "Muaf", "绕过")
+                BYPASS -> loc("Bypass", "Muaf", "直连 DNS")
             }
 
         val shortLabel: String
             get() = when (this) {
                 INHERIT -> loc("Global", "Genel", "全局")
                 CUSTOM -> loc("Custom", "Özel", "自定义")
-                BYPASS -> loc("Bypass", "Muaf", "绕过")
+                BYPASS -> loc("Bypass", "Muaf", "直连 DNS")
             }
 
         companion object {

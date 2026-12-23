@@ -1888,18 +1888,18 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 
 	case method == http.MethodPost && path == "/api/global":
 		var body struct {
-			Enabled      bool    `json:"enabled"`
-			QuotaBytes   *int64  `json:"quotaBytes"`
+			Enabled      bool     `json:"enabled"`
+			QuotaBytes   *int64   `json:"quotaBytes"`
 			QuotaGB      *float64 `json:"quotaGb"`
-			Amount       *int64  `json:"amount"`
-			Unit         string  `json:"unit"`
-			Period       string  `json:"period"`
-			Action       string  `json:"action"`
-			StartDate    string  `json:"startDate"`
-			EndDate      string  `json:"endDate"`
-			DownMbps     int64   `json:"downMbps"`
-			UpMbps       int64   `json:"upMbps"`
-			ThrottleMbps int64   `json:"throttleMbps"`
+			Amount       *int64   `json:"amount"`
+			Unit         string   `json:"unit"`
+			Period       string   `json:"period"`
+			Action       string   `json:"action"`
+			StartDate    string   `json:"startDate"`
+			EndDate      string   `json:"endDate"`
+			DownMbps     int64    `json:"downMbps"`
+			UpMbps       int64    `json:"upMbps"`
+			ThrottleMbps int64    `json:"throttleMbps"`
 		}
 		if !decodeJSONBody(w, r, 4096, &body) {
 			return
@@ -2384,7 +2384,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 	case method == http.MethodGet && path == "/api/alerts":
 		entries := []AlertEvent{}
 		if wm.engine.alerts != nil {
-			entries = wm.engine.alerts.Snapshot()
+			entries = wm.engine.alerts.SnapshotForLang(lang)
 		}
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "entries": entries})
 

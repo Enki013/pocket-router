@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -58,5 +59,32 @@ func TestAlertManagerDedupPersistAndWebhook(t *testing.T) {
 	mgr.Clear()
 	if len(mgr.Snapshot()) != 0 {
 		t.Fatalf("expected cleared alert list")
+	}
+}
+
+func TestAlertLocalization(t *testing.T) {
+	mgr := newAlertManager(t.TempDir())
+	mgr.EmitWithParams("quota_80", "warn", "Device Quota Reached 80%",
+		"Device aa:bb used 80% of its daily quota.", "aa:bb", "k1",
+		map[string]string{"mac": "aa:bb", "period": "daily", "pct": "80"})
+
+	zh := mgr.SnapshotForLang("zh")
+	if len(zh) != 1 || zh[0].Title != "设备流量配额已用到 80%" || !strings.Contains(zh[0].Message, "每日配额") {
+		t.Fatalf("unexpected zh alert: %+v", zh)
+	}
+	tr := mgr.SnapshotForLang("tr")
+	if tr[0].Title != "Cihaz Kotası %80'e Ulaştı" {
+		t.Fatalf("unexpected tr alert title: %q", tr[0].Title)
+	}
+	en := mgr.SnapshotForLang("en")
+	if en[0].Title != "Device Quota Reached 80%" {
+		t.Fatalf("unexpected en alert title: %q", en[0].Title)
+	}
+
+	// Alerts stored before localization metadata existed remain unchanged.
+	mgr.Emit("unknown_client", "warn", "Legacy", "Legacy message", "aa", "k2")
+	legacy := mgr.SnapshotForLang("zh")
+	if legacy[0].Title != "Legacy" || legacy[0].Message != "Legacy message" {
+		t.Fatalf("legacy alert should stay unchanged: %+v", legacy[0])
 	}
 }

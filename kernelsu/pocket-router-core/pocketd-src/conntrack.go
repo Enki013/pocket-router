@@ -28,28 +28,28 @@ const (
 	maxConntrackItems = 250
 
 	// Linux netfilter / ctnetlink constants
-	netlinkNetfilter   = 12
-	nlmsgTypeError     = 0x2
-	nlmsgFlagRequest   = 0x1
-	nlmsgFlagAck       = 0x4
-	nfnlSubsysCT       = 0x1
-	ipctnlMsgCTDelete  = 0x2
-	ctaTupleOrig       = 1
-	ctaTupleIP         = 1
-	ctaTupleProto      = 2
-	ctaIPV4Src         = 1
-	ctaIPV4Dst         = 2
-	ctaProtoNum        = 1
-	ctaProtoSrcPort    = 2
-	ctaProtoDstPort    = 3
-	nlaNestedFlag      = 0x8000
-	nlmsgHeaderLen     = 16
-	nfgenmsgHeaderLen  = 4
-	nlaHeaderLen       = 4
-	afInet             = 2
-	protoICMP          = 1
-	protoTCP           = 6
-	protoUDP           = 17
+	netlinkNetfilter  = 12
+	nlmsgTypeError    = 0x2
+	nlmsgFlagRequest  = 0x1
+	nlmsgFlagAck      = 0x4
+	nfnlSubsysCT      = 0x1
+	ipctnlMsgCTDelete = 0x2
+	ctaTupleOrig      = 1
+	ctaTupleIP        = 1
+	ctaTupleProto     = 2
+	ctaIPV4Src        = 1
+	ctaIPV4Dst        = 2
+	ctaProtoNum       = 1
+	ctaProtoSrcPort   = 2
+	ctaProtoDstPort   = 3
+	nlaNestedFlag     = 0x8000
+	nlmsgHeaderLen    = 16
+	nfgenmsgHeaderLen = 4
+	nlaHeaderLen      = 4
+	afInet            = 2
+	protoICMP         = 1
+	protoTCP          = 6
+	protoUDP          = 17
 )
 
 var errConntrackNotFound = errors.New("connection entry not found")

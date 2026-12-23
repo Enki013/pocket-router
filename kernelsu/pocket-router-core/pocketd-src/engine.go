@@ -66,17 +66,17 @@ func (systemRunner) Run(ctx context.Context, name string, args ...string) (strin
 }
 
 type Engine struct {
-	base          string
-	module        string
-	netDevPath    string
-	runner        commandRunner
-	dnsProxy       *DNSProxy
-	dhcpServer     *DHCPServer
-	portalServer   *PortalServer
-	alerts         *AlertManager
-	l2Guard        *L2Guard
-	webPanel       *WebPanelManager
-	appliedDHCPSub string
+	base              string
+	module            string
+	netDevPath        string
+	runner            commandRunner
+	dnsProxy          *DNSProxy
+	dhcpServer        *DHCPServer
+	portalServer      *PortalServer
+	alerts            *AlertManager
+	l2Guard           *L2Guard
+	webPanel          *WebPanelManager
+	appliedDHCPSub    string
 	wgKernelChecked   bool
 	wgKernelSupported bool
 	wgConfigSig       string
@@ -84,18 +84,18 @@ type Engine struct {
 	ovpnCmd           *exec.Cmd
 	ovpnProfileSig    string
 	wanWatchdog       wanWatchdogState
-	nowFn         func(context.Context) deviceTime
-	globalRateSig string
-	networkHash   string
-	ttlHash       string
-	ttlChecked     bool
-	ttlCaps        ttlCapabilities
-	shaperChecked  bool
-	shaperCaps     shaperCapabilities
-	shaperSig      string
-	htbShapedMACs  map[string]bool
-	v6PrevCounters map[string][2]int64
-	ipv6BlockSig   string
+	nowFn             func(context.Context) deviceTime
+	globalRateSig     string
+	networkHash       string
+	ttlHash           string
+	ttlChecked        bool
+	ttlCaps           ttlCapabilities
+	shaperChecked     bool
+	shaperCaps        shaperCapabilities
+	shaperSig         string
+	htbShapedMACs     map[string]bool
+	v6PrevCounters    map[string][2]int64
+	ipv6BlockSig      string
 	// Helper version is constant unless the binary changes; cache with path/size/mtime
 	// to avoid spawning a subprocess on every tick.
 	helperVersionCached bool
@@ -479,22 +479,24 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 	if profile.Quota > 0 && (profile.Period != "custom" || customQuotaActive) && e.alerts != nil {
 		pct := (used * 100) / profile.Quota
 		if pct >= 100 {
-			e.alerts.Emit(
+			e.alerts.EmitWithParams(
 				"quota_100",
 				"error",
 				"Device Quota Exhausted",
 				fmt.Sprintf("Device %s exhausted its %s quota (%d%%).", profile.MAC, profile.Period, pct),
 				profile.MAC,
 				fmt.Sprintf("quota_100:%s:%s", profile.MAC, nowKey),
+				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.Itoa(pct)},
 			)
 		} else if pct >= 80 {
-			e.alerts.Emit(
+			e.alerts.EmitWithParams(
 				"quota_80",
 				"warn",
 				"Device Quota Reached 80%",
 				fmt.Sprintf("Device %s used %d%% of its %s quota.", profile.MAC, pct, profile.Period),
 				profile.MAC,
 				fmt.Sprintf("quota_80:%s:%s", profile.MAC, nowKey),
+				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.Itoa(pct)},
 			)
 		}
 	}

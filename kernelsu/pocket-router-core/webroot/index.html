@@ -146,35 +146,68 @@ const LANG_KEY = 'pr_core_lang';
 function getLang() {
   try {
     const s = localStorage.getItem(LANG_KEY);
-    if (s === 'tr' || s === 'en') return s;
+    if (s === 'tr' || s === 'en' || s === 'zh') return s;
   } catch (_) {}
-  return (navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en';
+  const nav = (navigator.language || '').toLowerCase();
+  if (nav.startsWith('zh')) return 'zh';
+  if (nav.startsWith('tr')) return 'tr';
+  return 'en';
 }
-function L(en, tr) {
-  return getLang() === 'tr' ? tr : en;
+function L(en, tr, zh) {
+  const lang = getLang();
+  if (lang === 'zh') return zh;
+  if (lang === 'tr') return tr;
+  return en;
 }
 function localeTag() {
-  return getLang() === 'tr' ? 'tr-TR' : 'en-US';
+  const lang = getLang();
+  if (lang === 'zh') return 'zh-CN';
+  if (lang === 'tr') return 'tr-TR';
+  return 'en-US';
 }
 function applyStaticStrings() {
   document.documentElement.lang = getLang();
   const btnLang = document.getElementById('btn-lang');
   if (btnLang) {
-    btnLang.textContent = getLang() === 'tr' ? 'TR / EN' : 'EN / TR';
-    btnLang.title = L('Switch to Turkish', 'İngilizceye geç');
+    const langLabel = L('Switch language', 'Dili değiştir', '切换语言');
+    btnLang.textContent = L('EN', 'TR', '中文');
+    btnLang.title = langLabel;
+    btnLang.setAttribute('aria-label', langLabel);
   }
-  document.getElementById('btn-refresh').textContent = L('Refresh', 'Yenile');
-  document.getElementById('app-title').textContent = L('Android App', 'Android Uygulaması');
-  document.getElementById('web-title').textContent = L('Web Management Panel', 'Web Yönetim Paneli');
-  document.getElementById('web-switch-label').title = L('Toggle web panel', 'Web panelini aç/kapat');
-  document.getElementById('web-open-btn').textContent = L('Open in Browser', 'Tarayıcıda Aç');
-  document.getElementById('log-title').textContent = L('Logs', 'Loglar');
-  document.getElementById('btn-clear-logs').textContent = L('Clear', 'Temizle');
-  document.getElementById('tab-err').textContent = L('Service Log', 'Servis Logu');
-  document.getElementById('tab-audit').textContent = L('Audit Log', 'İşlem Günlüğü');
+  document.getElementById('btn-refresh').textContent = L('Refresh', 'Yenile', '刷新');
+  const hdrSub = document.getElementById('hdr-sub');
+  if (hdrSub) hdrSub.textContent = L('Loading…', 'Yükleniyor…', '加载中…');
+  const statusPills = document.getElementById('status-pills');
+  if (statusPills) statusPills.innerHTML = '<span class="pill">' + L('Checking…', 'Kontrol ediliyor…', '检查中…') + '</span>';
+  document.getElementById('app-title').textContent = L('Android App', 'Android Uygulaması', 'Android 应用');
+  const appSub = document.getElementById('app-sub');
+  if (appSub) appSub.textContent = L('Checking installation status…', 'Kurulum durumu kontrol ediliyor…', '正在检查安装状态…');
+  const appBtn = document.getElementById('app-btn');
+  if (appBtn) appBtn.textContent = L('Loading…', 'Yükleniyor…', '加载中…');
+  document.getElementById('web-title').textContent = L('Web Management Panel', 'Web Yönetim Paneli', 'Web 管理面板');
+  const webSub = document.getElementById('web-sub');
+  if (webSub) webSub.textContent = L('Local console running inside pocketd', 'pocketd içinde çalışan yerel konsol', '运行在 pocketd 内的本地控制台');
+  const webSwitchLabel = L('Toggle web panel', 'Web panelini aç/kapat', '切换 Web 面板');
+  const webSwitch = document.getElementById('web-switch-label');
+  if (webSwitch) {
+    webSwitch.title = webSwitchLabel;
+    webSwitch.setAttribute('aria-label', webSwitchLabel);
+  }
+  const webToggle = document.getElementById('web-toggle');
+  if (webToggle) webToggle.setAttribute('aria-label', webSwitchLabel);
+  document.getElementById('web-open-btn').textContent = L('Open in Browser', 'Tarayıcıda Aç', '在浏览器中打开');
+  document.getElementById('log-title').textContent = L('Logs', 'Loglar', '日志');
+  const logSub = document.getElementById('log-sub');
+  if (logSub) logSub.textContent = L('pocketd service errors and audit history', 'pocketd servis hataları ve işlem geçmişi', 'pocketd 服务错误与审计历史');
+  document.getElementById('btn-clear-logs').textContent = L('Clear', 'Temizle', '清空');
+  document.getElementById('tab-err').textContent = L('Service Log', 'Servis Logu', '服务日志');
+  document.getElementById('tab-audit').textContent = L('Audit Log', 'İşlem Günlüğü', '审计日志');
+  const logView = document.getElementById('log-view');
+  if (logView) logView.innerHTML = '<pre class="log-box">' + L('Loading…', 'Yükleniyor…', '加载中…') + '</pre>';
 }
 function onToggleLang() {
-  const next = getLang() === 'tr' ? 'en' : 'tr';
+  const order = ['en', 'tr', 'zh'];
+  const next = order[(order.indexOf(getLang()) + 1) % order.length];
   try { localStorage.setItem(LANG_KEY, next); } catch (_) {}
   applyStaticStrings();
   renderStatus();
@@ -192,7 +225,7 @@ function toast(text) {
 function execSh(args) {
   return new Promise((resolve, reject) => {
     if (typeof ksu === 'undefined' || !ksu.exec) {
-      reject(new Error(L('This page must be opened inside KernelSU WebUI.', 'Bu sayfa KernelSU WebUI içinden açılmalı.')));
+      reject(new Error(L('This page must be opened inside KernelSU WebUI.', 'Bu sayfa KernelSU WebUI içinden açılmalı.', '此页面必须在 KernelSU WebUI 中打开。')));
       return;
     }
     const name = '__pr_cb_' + (++cbSeq);
@@ -220,18 +253,18 @@ function fmtTime(ms) {
 function renderStatus() {
   const s = state || {};
   const sub = document.getElementById('hdr-sub');
-  sub.textContent = L('Module v', 'Modül v') + (s.coreVersion || '?') + (s.pocketdPid ? ' · PID ' + s.pocketdPid : '');
+  sub.textContent = L('Module v', 'Modül v', '模块 v') + (s.coreVersion || '?') + (s.pocketdPid ? ' · PID ' + s.pocketdPid : '');
 
   const pills = [];
   pills.push(s.pocketdRunning
-    ? '<span class="pill ok">' + L('pocketd: Running', 'pocketd: Çalışıyor') + '</span>'
-    : '<span class="pill err">' + L('pocketd: Stopped', 'pocketd: Kapalı') + '</span>');
+    ? '<span class="pill ok">' + L('pocketd: Running', 'pocketd: Çalışıyor', 'pocketd：运行中') + '</span>'
+    : '<span class="pill err">' + L('pocketd: Stopped', 'pocketd: Kapalı', 'pocketd：已停止') + '</span>');
   pills.push(s.ipAddress
-    ? '<span class="pill pri">' + esc(s.interfaceName || 'Hotspot') + ': ' + esc(s.ipAddress) + '</span>'
-    : '<span class="pill">' + L('Hotspot: Off', 'Hotspot: Kapalı') + '</span>');
+    ? '<span class="pill pri">' + esc(s.interfaceName || L('Hotspot', 'Hotspot', '热点')) + ': ' + esc(s.ipAddress) + '</span>'
+    : '<span class="pill">' + L('Hotspot: Off', 'Hotspot: Kapalı', '热点：关闭') + '</span>');
   pills.push(s.running
-    ? '<span class="pill ok">' + L('Web Panel: On', 'Web Panel: Açık') + '</span>'
-    : '<span class="pill">' + L('Web Panel: Off', 'Web Panel: Kapalı') + '</span>');
+    ? '<span class="pill ok">' + L('Web Panel: On', 'Web Panel: Açık', 'Web 面板：已开启') + '</span>'
+    : '<span class="pill">' + L('Web Panel: Off', 'Web Panel: Kapalı', 'Web 面板：关闭') + '</span>');
   document.getElementById('status-pills').innerHTML = pills.join('');
 
   const appPill = document.getElementById('app-pill');
@@ -239,16 +272,16 @@ function renderStatus() {
   const appBtn = document.getElementById('app-btn');
   if (s.appInstalled) {
     appPill.className = 'pill ok';
-    appPill.textContent = s.appVersion ? 'v' + s.appVersion : L('Installed', 'Kurulu');
-    appSub.textContent = L('Installed on device. You can launch it directly.', 'Cihazda kurulu. Doğrudan başlatabilirsiniz.');
+    appPill.textContent = s.appVersion ? 'v' + s.appVersion : L('Installed', 'Kurulu', '已安装');
+    appSub.textContent = L('Installed on device. You can launch it directly.', 'Cihazda kurulu. Doğrudan başlatabilirsiniz.', '已安装在设备上，可直接启动。');
     appBtn.className = 'full';
-    appBtn.textContent = L('Open App', 'Uygulamayı Aç');
+    appBtn.textContent = L('Open App', 'Uygulamayı Aç', '打开应用');
   } else {
     appPill.className = 'pill warn';
-    appPill.textContent = L('Not installed', 'Kurulu değil');
-    appSub.textContent = L('You can continue with the web panel without the app or download it from the Releases page.', 'İsterseniz uygulama olmadan web paneliyle devam edebilir veya Releases sayfasından indirebilirsiniz.');
+    appPill.textContent = L('Not installed', 'Kurulu değil', '未安装');
+    appSub.textContent = L('You can continue with the web panel without the app or download it from the Releases page.', 'İsterseniz uygulama olmadan web paneliyle devam edebilir veya Releases sayfasından indirebilirsiniz.', '不安装应用也可以继续使用 Web 面板，或从 Releases 页面下载应用。');
     appBtn.className = 'tonal full';
-    appBtn.textContent = L('Download App (Releases)', 'Uygulamayı İndir (Releases)');
+    appBtn.textContent = L('Download App (Releases)', 'Uygulamayı İndir (Releases)', '下载应用（Releases）');
   }
 
   const wt = document.getElementById('web-toggle');
@@ -256,17 +289,17 @@ function renderStatus() {
   wt.disabled = busy;
   const ws = document.getElementById('web-sub');
   const hints = [];
-  hints.push('Port ' + (s.port || 8080));
+  hints.push(L('Port ', 'Port ', '端口 ') + (s.port || 8080));
   hints.push(s.tlsEnabled ? 'HTTPS' : 'HTTP');
-  hints.push(s.passwordConfigured ? L('Password set', 'Parola ayarlı') : L('Password created on first sign-in', 'İlk girişte parola oluşturulur'));
+  hints.push(s.passwordConfigured ? L('Password set', 'Parola ayarlı', '已设置密码') : L('Password created on first sign-in', 'İlk girişte parola oluşturulur', '首次登录时创建密码'));
   ws.textContent = hints.join(' · ');
 
   const urls = document.getElementById('web-urls');
   if (s.running && (s.url || s.localUrl)) {
     urls.style.display = 'flex';
     const lines = [];
-    if (s.url) lines.push('<div><strong>LAN:</strong> ' + esc(s.url) + '</div>');
-    if (s.localUrl) lines.push('<div><strong>' + L('Local', 'Yerel') + ':</strong> ' + esc(s.localUrl) + '</div>');
+    if (s.url) lines.push('<div><strong>' + L('LAN:', 'LAN:', '局域网：') + '</strong> ' + esc(s.url) + '</div>');
+    if (s.localUrl) lines.push('<div><strong>' + L('Local:', 'Yerel:', '本地：') + '</strong> ' + esc(s.localUrl) + '</div>');
     urls.innerHTML = lines.join('');
   } else {
     urls.style.display = 'none';
@@ -280,22 +313,22 @@ function renderLogs() {
   audBtn.classList.toggle('active', logTab === 'audit');
   document.getElementById('log-sub').textContent =
     logTab === 'err'
-      ? 'pocketd.err (' + (logs.errBytes || 0) + ' ' + L('bytes', 'bayt') + ')'
-      : L('Last ' + (logs.auditLog || []).length + ' audit entries', 'Son ' + (logs.auditLog || []).length + ' işlem kaydı');
+      ? 'pocketd.err (' + (logs.errBytes || 0) + ' ' + L('bytes', 'bayt', '字节') + ')'
+      : L('Last ' + (logs.auditLog || []).length + ' audit entries', 'Son ' + (logs.auditLog || []).length + ' işlem kaydı', '最近 ' + (logs.auditLog || []).length + ' 条审计记录');
   const view = document.getElementById('log-view');
   if (logTab === 'err') {
-    view.innerHTML = '<pre class="log-box">' + esc(logs.pocketdErr || L('No errors recorded.', 'Hata kaydı yok.')) + '</pre>';
+    view.innerHTML = '<pre class="log-box">' + esc(logs.pocketdErr || L('No errors recorded.', 'Hata kaydı yok.', '暂无错误记录。')) + '</pre>';
   } else {
     const items = logs.auditLog || [];
     if (!items.length) {
-      view.innerHTML = '<pre class="log-box">' + L('No audit entries yet.', 'Henüz işlem kaydı yok.') + '</pre>';
+      view.innerHTML = '<pre class="log-box">' + L('No audit entries yet.', 'Henüz işlem kaydı yok.', '暂无审计记录。') + '</pre>';
       return;
     }
     view.innerHTML = '<div class="audit-list">' + items.map(ev =>
       '<div class="audit-item"><div><div class="t">' + esc(ev.action) + '</div><div class="d">' +
       esc(ev.detail || '') + (ev.timestampMillis ? ' · ' + esc(fmtTime(ev.timestampMillis)) : '') +
       '</div></div><span class="pill ' + (ev.success === false ? 'err' : (ev.source === 'Web' ? 'warn' : 'ok')) + '">' +
-      esc(ev.source || 'Core') + '</span></div>'
+      esc(ev.source || L('Core', 'Core', '核心')) + '</span></div>'
     ).join('') + '</div>';
   }
 }
@@ -320,7 +353,7 @@ async function loadAll() {
 async function openApp() {
   try {
     const res = await execSh('app');
-    toast(res.stdout || res.stderr || L('OK', 'Tamam'));
+    toast(res.stdout || res.stderr || L('OK', 'Tamam', '成功'));
   } catch (e) { toast(e.message); }
 }
 
@@ -332,9 +365,9 @@ async function toggleWeb(on) {
     const res = await execSh(on ? 'web-on' : 'web-off');
     const parsed = parseJson(res.stdout);
     if (parsed && parsed.ok === false) {
-      toast(parsed.error || L('Operation failed', 'İşlem başarısız'));
+      toast(parsed.error || L('Operation failed', 'İşlem başarısız', '操作失败'));
     } else {
-      toast(on ? L('Web panel started.', 'Web paneli başlatıldı.') : L('Web panel stopped.', 'Web paneli durduruldu.'));
+      toast(on ? L('Web panel started.', 'Web paneli başlatıldı.', 'Web 面板已启动。') : L('Web panel stopped.', 'Web paneli durduruldu.', 'Web 面板已停止。'));
     }
   } catch (e) {
     toast(e.message);
@@ -346,9 +379,9 @@ async function toggleWeb(on) {
 
 async function openWeb() {
   try {
-    toast(L('Opening web panel…', 'Web paneli açılıyor…'));
+    toast(L('Opening web panel…', 'Web paneli açılıyor…', '正在打开 Web 面板…'));
     const res = await execSh('web-open');
-    toast(res.stdout || res.stderr || L('OK', 'Tamam'));
+    toast(res.stdout || res.stderr || L('OK', 'Tamam', '成功'));
     await loadAll();
   } catch (e) { toast(e.message); }
 }
@@ -356,7 +389,7 @@ async function openWeb() {
 async function clearLogs() {
   try {
     await execSh('logs-clear ' + (logTab === 'err' ? 'err' : 'audit'));
-    toast(logTab === 'err' ? L('Service log cleared.', 'Servis logu temizlendi.') : L('Audit log cleared.', 'İşlem günlüğü temizlendi.'));
+    toast(logTab === 'err' ? L('Service log cleared.', 'Servis logu temizlendi.', '服务日志已清除。') : L('Audit log cleared.', 'İşlem günlüğü temizlendi.', '审计日志已清除。'));
     await loadAll();
   } catch (e) { toast(e.message); }
 }

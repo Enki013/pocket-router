@@ -519,7 +519,7 @@ function mountShell() {
         <div class="brand-mark sm">${ico('router')}</div>
         <div class="rail-brand-text" style="min-width:0">
           <div class="rail-brand-title">Pocket Router</div>
-          <div class="rail-brand-sub" id="rail-sub">Hotspot LAN</div>
+          <div class="rail-brand-sub" id="rail-sub">${L('Hotspot LAN', 'Hotspot LAN', '热点局域网')}</div>
         </div>
         <button id="rail-close-btn" class="m3-icon-btn drawer-close-btn" type="button" onclick="toggleDrawer(false)" aria-label="${esc(L('Close menu', 'Menüyü kapat', '关闭菜单'))}">${ico('close')}</button>
       </div>
@@ -733,7 +733,7 @@ function renderOverviewPage(d) {
     <div class="row between">
       <div>
         <div class="m3-section-label" style="opacity:.8">${L('Network Topology', 'Ağ Topolojisi', '网络拓扑')}</div>
-        <div class="m3-title-lg">${esc(hs?.ssid || 'Hotspot')} ${hs?.activeChannel > 0 ? `· ${L('Channel', 'Kanal', '信道')} ${hs.activeChannel}` : ''}</div>
+        <div class="m3-title-lg">${esc(hs?.ssid || L('Hotspot', 'Hotspot', '热点'))} ${hs?.activeChannel > 0 ? `· ${L('Channel', 'Kanal', '信道')} ${hs.activeChannel}` : ''}</div>
       </div>
       <div class="row">
         <button class="m3-btn tonal sm" type="button" onclick="quickVoucherFromOverview()">${ico('ticket', 'ico-sm')} ${L('Guest Code', 'Misafir Kodu', '访客码')}</button>
@@ -807,7 +807,7 @@ function renderOverviewPage(d) {
           <div class="mut sm tnum">${L('Peak', 'Zirve', '峰值')} ↓ ${fmtS(peakDl)} · ↑ ${fmtS(peakUl)}</div>
         </div>
         <div class="m3-connected-group">
-          <button class="m3-cg-btn ${S.liveMode === 'hotspot' ? 'active' : ''}" type="button" onclick="S.liveMode='hotspot';renderPage()">Hotspot</button>
+          <button class="m3-cg-btn ${S.liveMode === 'hotspot' ? 'active' : ''}" type="button" onclick="S.liveMode='hotspot';renderPage()">${L('Hotspot', 'Hotspot', '热点')}</button>
           <button class="m3-cg-btn ${S.liveMode === 'wan' ? 'active' : ''}" type="button" onclick="S.liveMode='wan';renderPage()">WAN</button>
         </div>
       </div>
@@ -871,7 +871,7 @@ function clientBadge(c) {
   if (c.rateLimit) return { text: `${c.rateLimit.downloadMbps}/${c.rateLimit.uploadMbps}M`, cls: 'pri' };
   if (c.quota) return { text: c.quota.exhausted ? L('Quota reached', 'Kota doldu', '配额已用尽') : L('Quota', 'Kota', '配额'), cls: c.quota.exhausted ? 'err' : 'ter' };
   if (c.groupName) return { text: c.groupName.slice(0, 12), cls: '' };
-  if (c.inAllowlist) return { text: 'Allowlist', cls: 'warn' };
+  if (c.inAllowlist) return { text: L('Allowlist', 'Allowlist', '白名单'), cls: 'warn' };
   return null;
 }
 function clientMatches(c) {
@@ -1148,7 +1148,7 @@ function renderSheet() {
         <select id="m_dns_m" style="width:auto" onchange="const s=g('m_dns_s');if(s)s.disabled=this.value!=='custom';">
           <option value="inherit" ${md.mode === 'inherit' ? 'selected' : ''}>${L('Global', 'Genel', '全局')}</option>
           <option value="custom" ${md.mode === 'custom' ? 'selected' : ''}>${L('Custom DNS', 'Özel DNS', '自定义 DNS')}</option>
-          <option value="bypass" ${md.mode === 'bypass' ? 'selected' : ''}>${L('Bypass', 'Muaf', '绕过')}</option>
+          <option value="bypass" ${md.mode === 'bypass' ? 'selected' : ''}>${L('Bypass', 'Muaf', '直连 DNS')}</option>
         </select>
         <input id="m_dns_s" type="text" value="${esc(md.server || '')}" placeholder="${esc(L('e.g. 1.1.1.1', 'Örn: 1.1.1.1', '例如 1.1.1.1'))}" class="grow" ${md.mode !== 'custom' ? 'disabled' : ''}>
         <button class="m3-btn tonal sm" type="button" onclick="act('/api/client/dns',{mac:'${esc(mc.mac)}',mode:g('m_dns_m').value,server:g('m_dns_s').value.trim()},L('Device DNS saved','Cihaz DNS kaydedildi', '设备 DNS 已保存'))">${L('Save', 'Kaydet', '保存')}</button>
@@ -1192,7 +1192,7 @@ function renderSheet() {
       </div>
     </div>
     <div class="sheet-section">
-      <div class="m3-title-md">TTL / Hop-Limit</div>
+      <div class="m3-title-md">${L('TTL / Hop-Limit', 'TTL / Atlama Sınırı', 'TTL / 跳数限制')}</div>
       <div class="grid-2">
         <select id="m_t4m">
           <option value="inherit" ${mto.ipv4Mode === 'inherit' ? 'selected' : ''}>${L('IPv4: Global', 'IPv4: Genel', 'IPv4：全局')}</option>
@@ -1705,7 +1705,7 @@ function renderSecurityPage(d) {
   return `
   <section class="m3-card">
     <div class="m3-card-header">
-      <div><h2 class="m3-title-lg">Hotspot DNS &amp; AdBlock</h2><div class="mut sm">${L('Pick a mode, adjust settings, and apply once with Save', 'Modu seçin, ayarları düzenleyin ve Kaydet ile tek seferde uygulayın', '选择模式、调整设置，然后点击保存一次应用')}</div></div>
+      <div><h2 class="m3-title-lg">${L('Hotspot DNS & AdBlock', 'Hotspot DNS & AdBlock', '热点 DNS 与 AdBlock')}</h2><div class="mut sm">${L('Pick a mode, adjust settings, and apply once with Save', 'Modu seçin, ayarları düzenleyin ve Kaydet ile tek seferde uygulayın', '选择模式、调整设置，然后点击保存一次应用')}</div></div>
       <div class="row" style="gap:6px">
         ${dnsDirty ? `<span class="m3-pill warn">${L('Unsaved', 'Kaydedilmemiş', '未保存')}</span>` : ''}
         <span class="m3-pill ${serverMode === 'default' ? '' : 'ok'}">${serverMode === 'adblock' ? L(`Active: AdBlock · ${ns.dnsFilterRulesCount || 0} rules`, `Aktif: AdBlock · ${ns.dnsFilterRulesCount || 0} kural`, `当前：AdBlock · ${ns.dnsFilterRulesCount || 0} 条规则`) : (serverMode === 'custom' ? L(`Active: Custom DNS · ${esc(net.dns?.server || '')}`, `Aktif: Özel DNS · ${esc(net.dns?.server || '')}`, `当前：自定义 DNS · ${esc(net.dns?.server || '')}`) : L('Active: Default', 'Aktif: Varsayılan', '当前：默认'))}</span>
@@ -1938,7 +1938,7 @@ function renderRoutingPage(d) {
           <option value="auto" ${!wan.mode || wan.mode === 'auto' ? 'selected' : ''}>${L('Auto (Android)', 'Otomatik (Android)', '自动（Android）')}</option>
           <option value="cellular" ${wan.mode === 'cellular' ? 'selected' : ''}>${L('Cellular data', 'Mobil veri', '蜂窝数据')}</option>
           <option value="wifi" ${wan.mode === 'wifi' ? 'selected' : ''}>Wi-Fi</option>
-          <option value="usb" ${wan.mode === 'usb' ? 'selected' : ''}>USB / Ethernet</option>
+          <option value="usb" ${wan.mode === 'usb' ? 'selected' : ''}>${L('USB / Ethernet', 'USB / Ethernet', 'USB / 以太网')}</option>
           <option value="custom" ${wan.mode === 'custom' ? 'selected' : ''}>${L('Custom interface', 'Özel arayüz', '自定义接口')}</option>
         </select>
       </div>
@@ -1968,7 +1968,7 @@ function renderRoutingPage(d) {
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('VPN Tunnel & Kill-Switch', 'VPN Tüneli &amp; Kill-Switch', 'VPN 隧道与 Kill-Switch')}</h2><div class="mut sm">${L('Route hotspot traffic through an active VPN interface', 'Hotspot trafiğini aktif VPN arayüzünden geçir', '通过活动的 VPN 接口路由热点流量')}</div></div>
-      <span class="m3-pill ${ns.vpnApplied ? 'ok' : (ns.vpnKillSwitchActive ? 'err' : '')}">${ns.vpnApplied ? esc(ns.vpnInterface || L('Active', 'Aktif', '已启用')) : (ns.vpnKillSwitchActive ? 'Kill-Switch' : L('Inactive', 'Pasif', '未启用'))}</span>
+      <span class="m3-pill ${ns.vpnApplied ? 'ok' : (ns.vpnKillSwitchActive ? 'err' : '')}">${ns.vpnApplied ? esc(ns.vpnInterface || L('Active', 'Aktif', '已启用')) : (ns.vpnKillSwitchActive ? L('Kill-Switch', 'Kill-Switch', '断网保护') : L('Inactive', 'Pasif', '未启用'))}</span>
     </div>
     <label class="m3-switch-row"><span>${L('Enable VPN routing', 'VPN yönlendirmesini etkinleştir', '启用 VPN 路由')}</span><input id="vpn_en" type="checkbox" ${vpn.enabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
     <div class="grid-2">
@@ -1996,7 +1996,7 @@ function renderRoutingPage(d) {
         <option value="server" ${wg.role === 'server' ? 'selected' : ''}>${L('Server (Remote Access)', 'Sunucu (Uzaktan Erişim)', '服务器（远程访问）')}</option>
       </select>
       <input id="wg_addr" type="text" value="${esc(wg.address || '')}" placeholder="10.66.0.1/24">
-      <input id="wg_port" type="number" min="0" max="65535" value="${wg.listenPort || 51820}" placeholder="UDP Port">
+      <input id="wg_port" type="number" min="0" max="65535" value="${wg.listenPort || 51820}" placeholder="${esc(L('UDP Port', 'UDP Portu', 'UDP 端口'))}">
     </div>
     <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic in client mode', 'İstemci modunda hotspot trafiğini otomatik yönlendir', '客户端模式下自动路由热点流量')}</span><input id="wg_auto" type="checkbox" ${wg.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
     <div class="field"><label for="wg_conf">${L('Import client .conf', 'İstemci .conf içe aktar', '导入客户端 .conf')}</label><textarea id="wg_conf" rows="4" class="mono" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.0.2/24"></textarea></div>
@@ -2021,7 +2021,7 @@ function renderRoutingPage(d) {
     <div class="grid-3">
       <input id="wg_pname" type="text" placeholder="${esc(L('Device name', 'Cihaz adı', '设备名称'))}">
       <input id="wg_pip" type="text" value="10.66.0.2/32" placeholder="${esc(L('Client CIDR', 'İstemci CIDR', '客户端 CIDR'))}">
-      <input id="wg_ep" type="text" placeholder="Endpoint (host:51820)">
+      <input id="wg_ep" type="text" placeholder="${esc(L('Endpoint (host:51820)', 'Uç nokta (host:51820)', '对端地址（主机:51820）'))}">
     </div>
     <div><button class="m3-btn tonal sm" type="button" onclick="addWgPeer()">${L('+ Add Peer & Generate .conf', '+ Eş Ekle &amp; .conf Üret', '+ 添加对等端并生成 .conf')}</button></div>
     ${S.wgOutConf ? `<div class="field"><label>${L('Generated Client Config', 'Üretilen İstemci Yapılandırması', '已生成的客户端配置')}</label><textarea rows="6" readonly class="mono">${esc(S.wgOutConf)}</textarea><button class="m3-btn tonal sm" type="button" onclick="copyText(S.wgOutConf,L('.conf copied','.conf kopyalandı', '.conf 已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button></div>` : ''}
@@ -2042,7 +2042,7 @@ function renderRoutingPage(d) {
       <select id="dh_mode"><option value="reservations" ${dh.mode !== 'full' ? 'selected' : ''}>${L('Reservations only', 'Yalnızca rezervasyonlar', '仅保留地址')}</option><option value="full" ${dh.mode === 'full' ? 'selected' : ''}>${L('Full pool', 'Tam havuz', '完整地址池')}</option></select>
       <input id="dh_ls" type="number" min="300" max="86400" value="${dh.leaseSeconds || 3600}" placeholder="${esc(L('Lease (s)', 'Kira (sn)', '租期（秒）'))}">
       <input id="dh_sub" type="text" value="${esc(dh.customSubnet || '')}" placeholder="192.168.50.1/24">
-      <input id="dh_dns" type="text" value="${esc(dh.dnsServer || '')}" placeholder="DNS IPv4">
+      <input id="dh_dns" type="text" value="${esc(dh.dnsServer || '')}" placeholder="${esc(L('DNS IPv4', 'DNS IPv4', 'DNS（IPv4）'))}">
       <input id="dh_ps" type="text" value="${esc(dh.poolStart || '')}" placeholder="${esc(L('Pool start', 'Havuz başlangıç', '地址池起始'))}">
       <input id="dh_pe" type="text" value="${esc(dh.poolEnd || '')}" placeholder="${esc(L('Pool end', 'Havuz bitiş', '地址池结束'))}">
     </div>
@@ -2326,7 +2326,7 @@ function renderQosPage(d) {
       <input id="grp_name" type="text" placeholder="${esc(L('Group name', 'Grup adı', '分组名称'))}">
       <input id="grp_down" type="number" min="0" max="1000" value="0" placeholder="↓ Mbit/s">
       <input id="grp_up" type="number" min="0" max="1000" value="0" placeholder="↑ Mbit/s">
-      <select id="grp_dns_m"><option value="inherit">${L('DNS: Global', 'DNS: Genel', 'DNS：全局')}</option><option value="custom">${L('DNS: Custom', 'DNS: Özel', 'DNS：自定义')}</option><option value="bypass">${L('DNS: Bypass', 'DNS: Muaf', 'DNS：绕过')}</option></select>
+      <select id="grp_dns_m"><option value="inherit">${L('DNS: Global', 'DNS: Genel', 'DNS：全局')}</option><option value="custom">${L('DNS: Custom', 'DNS: Özel', 'DNS：自定义')}</option><option value="bypass">${L('DNS: Bypass', 'DNS: Muaf', 'DNS：直连')}</option></select>
       <input id="grp_dns_s" type="text" placeholder="${esc(L('Group DNS IPv4', 'Grup DNS IPv4', '分组 DNS IPv4'))}">
       <select id="grp_qos"><option value="normal">${L('QoS: Normal', 'QoS: Normal', 'QoS：普通')}</option><option value="high">${L('QoS: High', 'QoS: Yüksek', 'QoS：高')}</option><option value="low">${L('QoS: Low', 'QoS: Düşük', 'QoS：低')}</option></select>
     </div>
@@ -2449,12 +2449,12 @@ function renderToolsPage(d) {
       <input id="tl_host" type="text" value="${esc(S.toolHost)}" placeholder="${esc(L('Target domain or IP', 'Hedef alan adı veya IP', '目标域名或 IP'))}" class="grow" oninput="S.toolHost=this.value">
       <div class="m3-connected-group">
         <button class="m3-cg-btn" type="button" onclick="runNetTool('ping')" ${S.toolBusy ? 'disabled' : ''}>Ping</button>
-        <button class="m3-cg-btn" type="button" onclick="runNetTool('traceroute')" ${S.toolBusy ? 'disabled' : ''}>Traceroute</button>
+        <button class="m3-cg-btn" type="button" onclick="runNetTool('traceroute')" ${S.toolBusy ? 'disabled' : ''}>${L('Traceroute', 'Traceroute', '路由追踪')}</button>
         <button class="m3-cg-btn" type="button" onclick="runNetTool('dns')" ${S.toolBusy ? 'disabled' : ''}>DNS</button>
       </div>
     </div>
     <div class="row">
-      <input id="tl_mac" type="text" value="${esc(S.toolMac)}" placeholder="Wake-on-LAN MAC" class="grow" oninput="S.toolMac=this.value">
+      <input id="tl_mac" type="text" value="${esc(S.toolMac)}" placeholder="${esc(L('Wake-on-LAN MAC', 'Wake-on-LAN MAC', '网络唤醒 MAC'))}" class="grow" oninput="S.toolMac=this.value">
       <button class="m3-btn tonal sm" type="button" onclick="sendWol('')">${L('Wake (WoL)', 'Uyandır (WoL)', '唤醒（WoL）')}</button>
     </div>
     ${clients.length ? `<div class="row" style="gap:6px">${clients.slice(0, 6).map(c => `<button class="m3-btn outlined sm" type="button" onclick="S.toolMac='${esc(c.mac)}';if(g('tl_mac'))g('tl_mac').value='${esc(c.mac)}'">${esc(c.displayName)}</button>`).join('')}</div>` : ''}
@@ -2474,7 +2474,7 @@ function renderToolsPage(d) {
         <input id="g_v4_val" type="number" min="1" max="255" value="${ttl.ipv4Ttl}" ${ttl.capabilities.ipv4Supported ? '' : 'disabled'}>
       </div>
       <div class="stat-tile" style="gap:8px">
-        <label class="m3-switch-row"><strong>IPv6 Hop-Limit</strong><input id="g_v6_en" type="checkbox" ${ttl.ipv6Enabled ? 'checked' : ''} ${ttl.capabilities.ipv6Supported ? '' : 'disabled'}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+        <label class="m3-switch-row"><strong>${L('IPv6 Hop-Limit', 'IPv6 Atlama Sınırı', 'IPv6 跳数限制')}</strong><input id="g_v6_en" type="checkbox" ${ttl.ipv6Enabled ? 'checked' : ''} ${ttl.capabilities.ipv6Supported ? '' : 'disabled'}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
         <div class="mut sm">${esc(ttl.capabilities.ipv6Reason)}</div>
         <input id="g_v6_val" type="number" min="1" max="255" value="${ttl.ipv6HopLimit}" ${ttl.capabilities.ipv6Supported ? '' : 'disabled'}>
       </div>
@@ -2524,7 +2524,7 @@ async function sendWol(mac) {
     if (!mac) { S.toolRes = r; renderPage(); }
     toast(r.message);
   } catch (e) {
-    if (!mac) { S.toolRes = { ok: false, title: 'Wake-on-LAN', message: e.message, output: '', durationMs: 0 }; renderPage(); }
+    if (!mac) { S.toolRes = { ok: false, title: L('Wake-on-LAN', 'Wake-on-LAN', '网络唤醒'), message: e.message, output: '', durationMs: 0 }; renderPage(); }
     toast(e.message, true);
   }
 }
@@ -2579,14 +2579,14 @@ function renderSystemPage(d) {
       <label class="check-chip"><input id="al_q80" type="checkbox" ${al.notifyQuota80 !== false ? 'checked' : ''}> ${L('Quota 80%', 'Kota %80', '配额 80%')}</label>
       <label class="check-chip"><input id="al_q100" type="checkbox" ${al.notifyQuota100 !== false ? 'checked' : ''}> ${L('Quota 100%', 'Kota %100', '配额 100%')}</label>
       <label class="check-chip"><input id="al_unk" type="checkbox" ${al.notifyUnknownClient !== false ? 'checked' : ''}> ${L('Unknown device', 'Bilinmeyen cihaz', '未知设备')}</label>
-      <label class="check-chip"><input id="al_wan" type="checkbox" ${al.notifyWanFailover !== false ? 'checked' : ''}> WAN failover</label>
+      <label class="check-chip"><input id="al_wan" type="checkbox" ${al.notifyWanFailover !== false ? 'checked' : ''}> ${L('WAN failover', 'WAN failover', 'WAN 故障转移')}</label>
     </div>
     <div class="row">
       <button class="m3-btn sm" type="button" onclick="saveAlerts()">${L('Save', 'Kaydet', '保存')}</button>
       <button class="m3-btn tonal sm" type="button" onclick="loadAlerts()" ${S.alertsBusy ? 'disabled' : ''}>${L('Refresh Alerts', 'Uyarıları Yenile', '刷新提醒')}</button>
       <button class="m3-btn danger sm" type="button" onclick="clearAlerts()">${L('Clear', 'Temizle', '清空')}</button>
     </div>
-    ${S.alertsData?.ok ? `<div class="m3-segmented-list">${(S.alertsData.entries || []).slice(0, 15).map(ev => `<div class="m3-list-item static"><span class="m3-item-body"><span class="m3-item-title">${esc(ev.title)}</span><span class="m3-item-sub">${esc(ev.message)}</span></span><span class="m3-pill ${ev.severity === 'error' ? 'err' : (ev.severity === 'warn' ? 'warn' : 'ok')}">${esc(ev.kind)}</span></div>`).join('') || `<div class="mut sm">${L('No alert events.', 'Uyarı olayı yok.', '暂无提醒事件。')}</div>`}</div>` : ''}
+    ${S.alertsData?.ok ? `<div class="m3-segmented-list">${(S.alertsData.entries || []).slice(0, 15).map(ev => `<div class="m3-list-item static"><span class="m3-item-body"><span class="m3-item-title">${esc(ev.title)}</span><span class="m3-item-sub">${esc(ev.message)}</span></span><span class="m3-pill ${ev.severity === 'error' ? 'err' : (ev.severity === 'warn' ? 'warn' : 'ok')}">${esc(alertKindLabel(ev.kind))}</span></div>`).join('') || `<div class="mut sm">${L('No alert events.', 'Uyarı olayı yok.', '暂无提醒事件。')}</div>`}</div>` : ''}
   </section>
 
   <section class="grid-2">
@@ -2628,6 +2628,20 @@ function renderSystemPage(d) {
       </div>`).join('') || `<div class="mut sm">${L('No audit entries yet.', 'Henüz işlem kaydı yok.', '暂无审计记录。')}</div>`}
     </div>
   </section>`;
+}
+
+function alertKindLabel(kind) {
+  switch (kind) {
+    case 'quota_80': return L('Quota 80%', 'Kota %80', '配额 80%');
+    case 'quota_100': return L('Quota 100%', 'Kota %100', '配额 100%');
+    case 'global_quota_80': return L('Shared quota 80%', 'Ortak kota %80', '共享配额 80%');
+    case 'global_quota_100': return L('Shared quota 100%', 'Ortak kota %100', '共享配额 100%');
+    case 'unknown_client': return L('Unknown device', 'Bilinmeyen cihaz', '未知设备');
+    case 'wan_failover': return L('WAN failover', 'WAN failover', 'WAN 故障转移');
+    case 'wan_recovered': return L('WAN recovered', 'WAN kurtarıldı', 'WAN 已恢复');
+    case 'test': return L('Test', 'Test', '测试');
+    default: return kind || '';
+  }
 }
 
 async function loadAlerts() {

@@ -542,7 +542,7 @@ internal fun HotspotDnsSection(
                                         loc(
                                             "Prevents devices from bypassing redirection with Private DNS. Exempt devices are unaffected.",
                                             "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
-                                            "防止设备通过 Private DNS 绕过重定向。豁免设备不受影响。",
+                                            "防止设备通过 Private DNS 绕过重定向。设为“直连 DNS”的设备不受影响。",
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -649,7 +649,7 @@ internal fun HotspotDnsSection(
                                         loc(
                                             "Prevents devices from bypassing the filter with Private DNS. Exempt devices are unaffected.",
                                             "Cihazların özel DNS ile filtreyi atlamasını önler. Muaf cihazlar etkilenmez.",
-                                            "防止设备通过 Private DNS 绕过过滤。豁免设备不受影响。",
+                                            "防止设备通过 Private DNS 绕过过滤。设为“直连 DNS”的设备不受影响。",
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3568,7 +3568,7 @@ internal fun DeviceGroupsSection(
                         if (group.downMbps > 0 || group.upMbps > 0) add("↓${group.downMbps}/↑${group.upMbps} Mbit/s")
                         if (group.schedule.enabled) add("${group.schedule.startTime}–${group.schedule.endTime} ${if (group.schedule.mode == "block") loc("block", "engel", "阻断") else "${group.schedule.throttleMbps} Mbit/s"}")
                         if (group.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) add("DNS ${group.dnsServer}")
-                        if (group.dnsMode == NetworkPolicyManager.DnsClientMode.BYPASS) add(loc("DNS exempt", "DNS muaf", "DNS 豁免"))
+                        if (group.dnsMode == NetworkPolicyManager.DnsClientMode.BYPASS) add(loc("DNS exempt", "DNS muaf", "DNS 直连"))
                         if (group.qosPriority != NetworkPolicyManager.QosPriority.NORMAL) add("QoS ${group.qosPriority.label}")
                     }.joinToString(" · ").ifBlank { loc("Default profile", "Varsayılan profil", "默认配置") }
                     Card(
