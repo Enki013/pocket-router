@@ -486,7 +486,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 				fmt.Sprintf("Device %s exhausted its %s quota (%d%%).", profile.MAC, profile.Period, pct),
 				profile.MAC,
 				fmt.Sprintf("quota_100:%s:%s", profile.MAC, nowKey),
-				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.Itoa(pct)},
+				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.FormatInt(pct, 10)},
 			)
 		} else if pct >= 80 {
 			e.alerts.EmitWithParams(
@@ -496,7 +496,7 @@ func (e *Engine) processProfile(ctx context.Context, path, hotspotInterface stri
 				fmt.Sprintf("Device %s used %d%% of its %s quota.", profile.MAC, pct, profile.Period),
 				profile.MAC,
 				fmt.Sprintf("quota_80:%s:%s", profile.MAC, nowKey),
-				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.Itoa(pct)},
+				map[string]string{"mac": profile.MAC, "period": profile.Period, "pct": strconv.FormatInt(pct, 10)},
 			)
 		}
 	}

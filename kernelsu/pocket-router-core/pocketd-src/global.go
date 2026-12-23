@@ -477,7 +477,7 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 				fmt.Sprintf("Shared %s quota limit reached (%d%%).", policy.Period, pct),
 				"global",
 				fmt.Sprintf("global_quota_100:%s", key),
-				map[string]string{"period": policy.Period, "pct": strconv.Itoa(pct)},
+				map[string]string{"period": policy.Period, "pct": strconv.FormatInt(pct, 10)},
 			)
 		} else if pct >= 80 {
 			e.alerts.EmitWithParams(
@@ -487,7 +487,7 @@ func (e *Engine) evaluateGlobalPolicy(ctx context.Context, hotspotInterface stri
 				fmt.Sprintf("%d%% of the shared %s quota has been used.", pct, policy.Period),
 				"global",
 				fmt.Sprintf("global_quota_80:%s", key),
-				map[string]string{"period": policy.Period, "pct": strconv.Itoa(pct)},
+				map[string]string{"period": policy.Period, "pct": strconv.FormatInt(pct, 10)},
 			)
 		}
 	}
