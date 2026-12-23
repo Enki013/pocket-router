@@ -14,11 +14,13 @@ import java.util.Locale
 enum class AppLanguage(val tag: String) {
     SYSTEM(""),
     ENGLISH("en"),
-    TURKISH("tr");
+    TURKISH("tr"),
+    CHINESE("zh-CN");
 
     companion object {
         fun fromTag(tag: String?): AppLanguage = when {
             tag.isNullOrBlank() -> SYSTEM
+            tag.lowercase(Locale.ROOT).startsWith("zh") -> CHINESE
             tag.lowercase(Locale.ROOT).startsWith("tr") -> TURKISH
             tag.lowercase(Locale.ROOT).startsWith("en") -> ENGLISH
             else -> SYSTEM
@@ -84,17 +86,33 @@ object AppLocale {
 
     fun isTurkish(): Boolean = when (testOverride ?: currentLanguage) {
         AppLanguage.TURKISH -> true
-        AppLanguage.ENGLISH -> false
+        AppLanguage.ENGLISH, AppLanguage.CHINESE -> false
         AppLanguage.SYSTEM -> Locale.getDefault().language.equals("tr", ignoreCase = true)
     }
 
-    fun locale(): Locale = if (isTurkish()) Locale.forLanguageTag("tr-TR") else Locale.US
+    fun isChinese(): Boolean = when (testOverride ?: currentLanguage) {
+        AppLanguage.CHINESE -> true
+        AppLanguage.ENGLISH, AppLanguage.TURKISH -> false
+        AppLanguage.SYSTEM -> Locale.getDefault().language.equals("zh", ignoreCase = true)
+    }
+
+    fun locale(): Locale = when {
+        isChinese() -> Locale.forLanguageTag("zh-CN")
+        isTurkish() -> Locale.forLanguageTag("tr-TR")
+        else -> Locale.US
+    }
 
     fun applyContext(base: Context): Context {
         val prefs = base.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val language = AppLanguage.fromTag(prefs.getString(KEY_LANGUAGE, ""))
         if (language == AppLanguage.SYSTEM) return base
-        val targetLocale = Locale.forLanguageTag(if (language == AppLanguage.TURKISH) "tr-TR" else "en-US")
+        val targetLocale = Locale.forLanguageTag(
+            when (language) {
+                AppLanguage.CHINESE -> "zh-CN"
+                AppLanguage.TURKISH -> "tr-TR"
+                else -> "en-US"
+            }
+        )
         Locale.setDefault(targetLocale)
         val config = Configuration(base.resources.configuration)
         config.setLocale(targetLocale)
@@ -107,4 +125,8 @@ object AppLocale {
     }
 }
 
-internal fun loc(en: String, tr: String): String = if (AppLocale.isTurkish()) tr else en
+internal fun loc(en: String, tr: String, zh: String): String = when {
+    AppLocale.isChinese() -> zh
+    AppLocale.isTurkish() -> tr
+    else -> en
+}

@@ -75,8 +75,10 @@ type portalFailBucket struct {
 const (
 	defaultPortalTitleEN   = "Guest Wi-Fi Access"
 	defaultPortalTitleTR   = "Misafir Wi-Fi Erişimi"
+	defaultPortalTitleZH   = "访客 Wi-Fi 接入"
 	defaultPortalMessageEN = "Accept the terms or enter your access code to continue."
 	defaultPortalMessageTR = "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin."
+	defaultPortalMessageZH = "请接受条款或输入访问码以继续。"
 )
 
 func defaultPortalConfig() PortalConfig {
@@ -622,18 +624,18 @@ func (ps *PortalServer) redirectToPortal(w http.ResponseWriter, r *http.Request)
 func (ps *PortalServer) handlePortalAuth(w http.ResponseWriter, r *http.Request, ip, mac string, now time.Time) {
 	lang := reqLang(r)
 	if !ps.allowAuthAttempt(ip, now) {
-		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Too many failed attempts. Please wait 1 minute.", "Çok fazla hatalı deneme yapıldı. Lütfen 1 dakika bekleyin."), http.StatusTooManyRequests)
+		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Too many failed attempts. Please wait 1 minute.", "Çok fazla hatalı deneme yapıldı. Lütfen 1 dakika bekleyin.", "失败尝试次数过多，请等待 1 分钟。"), http.StatusTooManyRequests)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Invalid form data.", "Geçersiz form verisi."), http.StatusBadRequest)
+		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Invalid form data.", "Geçersiz form verisi.", "表单数据无效。"), http.StatusBadRequest)
 		return
 	}
 	if v := strings.TrimSpace(r.FormValue("lang")); v != "" {
 		lang = normalizeLang(v)
 	}
 	if !macPattern.MatchString(mac) {
-		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Device MAC address could not be verified yet. Please try again in a few seconds.", "Cihaz MAC adresi henüz doğrulanamadı. Lütfen birkaç saniye sonra tekrar deneyin."), http.StatusBadRequest)
+		ps.renderPortalPage(w, lang, ip, mac, trMsg(lang, "Device MAC address could not be verified yet. Please try again in a few seconds.", "Cihaz MAC adresi henüz doğrulanamadı. Lütfen birkaç saniye sonra tekrar deneyin.", "还不能验证设备 MAC 地址，请几秒后重试。"), http.StatusBadRequest)
 		return
 	}
 	action := strings.ToLower(strings.TrimSpace(r.FormValue("action")))
@@ -653,9 +655,9 @@ func (ps *PortalServer) handlePortalAuth(w http.ResponseWriter, r *http.Request,
 			if strings.EqualFold(v.Code, code) {
 				found = true
 				if !v.Enabled {
-					authErr = trMsg(lang, "This access code is disabled.", "Bu erişim kodu devre dışı.")
+					authErr = trMsg(lang, "This access code is disabled.", "Bu erişim kodu devre dışı.", "此访问码已停用。")
 				} else if ps.voucherUses[v.Code] >= v.MaxUses {
-					authErr = trMsg(lang, "This access code has reached its usage limit.", "Bu erişim kodunun kullanım hakkı dolmuş.")
+					authErr = trMsg(lang, "This access code has reached its usage limit.", "Bu erişim kodunun kullanım hakkı dolmuş.", "此访问码已达到使用次数上限。")
 				} else {
 					grantDur = v.DurationMinutes
 					grantCode = v.Code
@@ -665,10 +667,10 @@ func (ps *PortalServer) handlePortalAuth(w http.ResponseWriter, r *http.Request,
 			}
 		}
 		if !found {
-			authErr = trMsg(lang, "Invalid access code.", "Geçersiz erişim kodu.")
+			authErr = trMsg(lang, "Invalid access code.", "Geçersiz erişim kodu.", "访问码无效。")
 		}
 	} else {
-		authErr = trMsg(lang, "Choose a valid access method to continue.", "Devam etmek için geçerli bir erişim yöntemi seçin.")
+		authErr = trMsg(lang, "Choose a valid access method to continue.", "Devam etmek için geçerli bir erişim yöntemi seçin.", "请选择一种有效的上网方式以继续。")
 	}
 
 	if authErr == "" {
@@ -694,18 +696,18 @@ func (ps *PortalServer) handlePortalAuth(w http.ResponseWriter, r *http.Request,
 
 func localizePortalCopy(lang, rawTitle, rawMsg string) (title, msg string) {
 	title = rawTitle
-	if title == "" || title == defaultPortalTitleEN || title == defaultPortalTitleTR {
-		title = trMsg(lang, defaultPortalTitleEN, defaultPortalTitleTR)
+	if title == "" || title == defaultPortalTitleEN || title == defaultPortalTitleTR || title == defaultPortalTitleZH {
+		title = trMsg(lang, defaultPortalTitleEN, defaultPortalTitleTR, defaultPortalTitleZH)
 	}
 	msg = rawMsg
-	if msg == "" || msg == defaultPortalMessageEN || msg == defaultPortalMessageTR {
-		msg = trMsg(lang, defaultPortalMessageEN, defaultPortalMessageTR)
+	if msg == "" || msg == defaultPortalMessageEN || msg == defaultPortalMessageTR || msg == defaultPortalMessageZH {
+		msg = trMsg(lang, defaultPortalMessageEN, defaultPortalMessageTR, defaultPortalMessageZH)
 	}
 	return title, msg
 }
 
 func (ps *PortalServer) renderPortalPage(w http.ResponseWriter, lang, ip, mac, errMsg string, status int) {
-	if lang != "tr" {
+	if lang != "tr" && lang != "zh" {
 		lang = "en"
 	}
 	ps.mu.Lock()
@@ -725,27 +727,30 @@ func (ps *PortalServer) renderPortalPage(w http.ResponseWriter, lang, ip, mac, e
 	if cfg.Mode == "voucher" || cfg.Mode == "both" {
 		forms.WriteString(`<form method="POST" action="` + authAction + `" class="form">`)
 		forms.WriteString(`<input type="hidden" name="lang" value="` + lang + `">`)
-		forms.WriteString(`<label for="code">` + html.EscapeString(trMsg(lang, "Guest access code", "Misafir erişim kodu")) + `</label>`)
+		forms.WriteString(`<label for="code">` + html.EscapeString(trMsg(lang, "Guest access code", "Misafir erişim kodu", "访客访问码")) + `</label>`)
 		forms.WriteString(`<input id="code" name="code" placeholder="XXXX-XXXX" autocomplete="off" required>`)
-		forms.WriteString(`<button type="submit">` + html.EscapeString(trMsg(lang, "Connect with code", "Kod ile bağlan")) + `</button></form>`)
+		forms.WriteString(`<button type="submit">` + html.EscapeString(trMsg(lang, "Connect with code", "Kod ile bağlan", "使用访问码连接")) + `</button></form>`)
 	}
 	if cfg.Mode == "clickthrough" || cfg.Mode == "both" {
 		forms.WriteString(`<form method="POST" action="` + authAction + `" class="form">`)
 		forms.WriteString(`<input type="hidden" name="lang" value="` + lang + `">`)
 		forms.WriteString(`<input type="hidden" name="action" value="accept">`)
-		forms.WriteString(`<button type="submit" class="sec">` + html.EscapeString(trMsg(lang, "Accept terms and connect", "Koşulları kabul et ve bağlan")) + `</button></form>`)
+		forms.WriteString(`<button type="submit" class="sec">` + html.EscapeString(trMsg(lang, "Accept terms and connect", "Koşulları kabul et ve bağlan", "接受条款并连接")) + `</button></form>`)
 	}
 	idLine := html.EscapeString(ip)
 	if mac != "" {
 		idLine += " · " + html.EscapeString(mac)
 	}
-	enCls, trCls := "", ""
-	if lang == "tr" {
+	enCls, trCls, zhCls := "", "", ""
+	switch lang {
+	case "tr":
 		trCls = ` class="active"`
-	} else {
+	case "zh":
+		zhCls = ` class="active"`
+	default:
 		enCls = ` class="active"`
 	}
-	langSwitch := `<nav class="lang-switch" aria-label="Language"><a href="/portal?lang=en"` + enCls + `>EN</a><span>|</span><a href="/portal?lang=tr"` + trCls + `>TR</a></nav>`
+	langSwitch := `<nav class="lang-switch" aria-label="Language"><a href="/portal?lang=en"` + enCls + `>EN</a><span>|</span><a href="/portal?lang=tr"` + trCls + `>TR</a><span>|</span><a href="/portal?lang=zh"` + zhCls + `>中文</a></nav>`
 	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<title>` + html.EscapeString(title) + `</title>` +
 		`<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f4f6f9;color:#111827;margin:0;padding:24px;display:flex;min-height:100vh;align-items:center;justify-content:center;box-sizing:border-box}` +
@@ -764,17 +769,18 @@ func (ps *PortalServer) renderPortalPage(w http.ResponseWriter, lang, ip, mac, e
 }
 
 func (ps *PortalServer) renderSuccessPage(w http.ResponseWriter, lang string, durationMinutes int) {
-	if lang != "tr" {
+	if lang != "tr" && lang != "zh" {
 		lang = "en"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	heading := trMsg(lang, "Connected", "Bağlandı")
-	durText := trMsg(lang, "Your internet access has been approved.", "İnternet erişiminiz onaylandı.")
+	heading := trMsg(lang, "Connected", "Bağlandı", "已连接")
+	durText := trMsg(lang, "Your internet access has been approved.", "İnternet erişiminiz onaylandı.", "你的上网权限已获批准。")
 	if durationMinutes > 0 {
 		durText = trMsg(lang,
 			fmt.Sprintf("Your internet access is open for %d minutes.", durationMinutes),
 			fmt.Sprintf("İnternet erişiminiz %d dakika boyunca açıldı.", durationMinutes),
+			fmt.Sprintf("你的上网权限已开放 %d 分钟。", durationMinutes),
 		)
 	}
 	page := `<!doctype html><html lang="` + lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +

@@ -30,9 +30,9 @@ object HotspotConfigManager {
     @Immutable
     data class HotspotInfo(
         val ssid: String? = null,
-        val bandLabel: String = loc("Unknown", "Bilinmiyor"),
+        val bandLabel: String = loc("Unknown", "Bilinmiyor", "未知"),
         val channel: Int = 0,
-        val securityLabel: String = loc("Unknown", "Bilinmiyor"),
+        val securityLabel: String = loc("Unknown", "Bilinmiyor", "未知"),
         val hiddenSsid: Boolean = false,
         val maxClients: Int = 0,
         val apClientIsolation: Boolean = false,
@@ -284,16 +284,16 @@ object HotspotConfigManager {
             2 -> "5 GHz"
             3 -> "2.4 + 5 GHz"
             4 -> "6 GHz"
-            else -> loc("Auto", "Otomatik")
+            else -> loc("Auto", "Otomatik", "自动")
         }
         val channel = Regex("<int name=\"Channel\" value=\"(\\d+)\"").find(xmlOut)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         val securityValue = Regex("<int name=\"SecurityType\" value=\"(\\d+)\"").find(xmlOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val securityLabel = when (securityValue) {
-            0 -> loc("Open", "Açık")
+            0 -> loc("Open", "Açık", "开放")
             1 -> "WPA2-PSK"
-            2 -> loc("WPA3-SAE Transition", "WPA3-SAE Geçiş")
+            2 -> loc("WPA3-SAE Transition", "WPA3-SAE Geçiş", "WPA3-SAE 过渡")
             3 -> "WPA3-SAE"
-            else -> loc("Unknown", "Bilinmiyor")
+            else -> loc("Unknown", "Bilinmiyor", "未知")
         }
         val hiddenSsid = Regex("<boolean name=\"HiddenSSID\" value=\"true\"").containsMatchIn(xmlOut)
         val maxClients = Regex("<int name=\"MaxNumberOfClients\" value=\"(\\d+)\"").find(xmlOut)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
@@ -301,9 +301,9 @@ object HotspotConfigManager {
         val wifi6Enabled = Regex("<boolean name=\"80211axEnabled\" value=\"true\"").containsMatchIn(xmlOut)
 
         val features = buildList {
-            if ("wifi_softap_acs_supported" in featOut) add(loc("Auto channel", "Otomatik kanal"))
+            if ("wifi_softap_acs_supported" in featOut) add(loc("Auto channel", "Otomatik kanal", "自动信道"))
             if ("wifi_softap_wpa3_sae_supported" in featOut) add("WPA3-SAE")
-            if ("wifi_softap_bridged_ap_supported" in featOut) add(loc("Dual-band bridge", "Çift bant köprü"))
+            if ("wifi_softap_bridged_ap_supported" in featOut) add(loc("Dual-band bridge", "Çift bant köprü", "双频桥接"))
             if ("wifi_softap_mlo_supported" in featOut) add("MLO")
         }
 
@@ -354,7 +354,7 @@ object HotspotConfigManager {
         val cmd = if (band == null) {
             "/system/bin/cmd wifi force-softap-band disabled"
         } else {
-            if (band !in setOf(2, 5, 6)) return@withContext RateLimitResult(false, loc("Invalid band selection (2, 5, or 6).", "Geçersiz bant seçimi (2, 5 veya 6)."))
+            if (band !in setOf(2, 5, 6)) return@withContext RateLimitResult(false, loc("Invalid band selection (2, 5, or 6).", "Geçersiz bant seçimi (2, 5 veya 6).", "频段选择无效（2、5 或 6）。"))
             "/system/bin/cmd wifi force-softap-band enabled $band"
         }
         val out = runRootOutput("$cmd 2>&1 && echo __OK__")
@@ -363,28 +363,30 @@ object HotspotConfigManager {
                 loc(
                     "Band override cleared (Auto). Takes effect after restarting the hotspot.",
                     "Bant zorlaması kaldırıldı (Otomatik). Değişiklik hotspot yeniden açıldığında geçerli olur.",
+                    "已清除频段强制（自动）。重启热点后生效。",
                 )
             } else {
                 loc(
                     "Hotspot band set to $band GHz. Takes effect after toggling the hotspot.",
                     "Hotspot bandı ${band} GHz olarak ayarlandı. Hotspot kapatılıp açıldığında geçerli olur.",
+                    "热点频段已设为 $band GHz。开关热点后生效。",
                 )
             }
             RateLimitResult(true, msg)
         } else {
-            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: loc("Could not set band.", "Bant ayarlanamadı."))
+            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: loc("Could not set band.", "Bant ayarlanamadı.", "无法设置频段。"))
         }
     }
 
     suspend fun setForcedChannel(freqMhz: Int?, bandwidthMhz: Int = 0): RateLimitResult = withContext(Dispatchers.IO) {
         if (bandwidthMhz !in validBandwidths) {
-            return@withContext RateLimitResult(false, loc("Invalid channel width: $bandwidthMhz MHz", "Geçersiz kanal genişliği: $bandwidthMhz MHz"))
+            return@withContext RateLimitResult(false, loc("Invalid channel width: $bandwidthMhz MHz", "Geçersiz kanal genişliği: $bandwidthMhz MHz", "信道宽度无效：$bandwidthMhz MHz"))
         }
         val cmd = if (freqMhz == null) {
             "/system/bin/cmd wifi force-softap-channel disabled"
         } else {
             if (freqMhz !in 2412..7115) {
-                return@withContext RateLimitResult(false, loc("Invalid frequency: $freqMhz MHz", "Geçersiz frekans: $freqMhz MHz"))
+                return@withContext RateLimitResult(false, loc("Invalid frequency: $freqMhz MHz", "Geçersiz frekans: $freqMhz MHz", "频率无效：$freqMhz MHz"))
             }
             val bwArg = if (bandwidthMhz > 0) " -w $bandwidthMhz" else ""
             "/system/bin/cmd wifi force-softap-channel enabled $freqMhz$bwArg"
@@ -395,6 +397,7 @@ object HotspotConfigManager {
                 loc(
                     "Channel override cleared (Auto). Takes effect after restarting the hotspot.",
                     "Kanal zorlaması kaldırıldı (Otomatik). Değişiklik hotspot yeniden açıldığında geçerli olur.",
+                    "已清除信道强制（自动）。重启热点后生效。",
                 )
             } else {
                 val (ch, band) = freqToChannel(freqMhz)
@@ -402,11 +405,12 @@ object HotspotConfigManager {
                 loc(
                     "Channel $ch ($freqMhz MHz, $band$bwText) forced. Takes effect after toggling the hotspot.",
                     "Kanal $ch ($freqMhz MHz, $band$bwText) zorlandı. Hotspot kapatılıp açıldığında geçerli olur.",
+                    "已强制信道 $ch（$freqMhz MHz，$band$bwText）。开关热点后生效。",
                 )
             }
             RateLimitResult(true, msg)
         } else {
-            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: loc("Could not set channel.", "Kanal ayarlanamadı."))
+            RateLimitResult(false, out?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(140) ?: loc("Could not set channel.", "Kanal ayarlanamadı.", "无法设置信道。"))
         }
     }
 
@@ -458,10 +462,10 @@ object HotspotConfigManager {
         durationSeconds: Int = 60,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         val iface = interfaceName?.trim()?.takeIf { validIfaceRegex.matches(it) }
-            ?: return@withContext RateLimitResult(false, loc("No active hotspot interface found.", "Aktif hotspot arayüzü bulunamadı."))
+            ?: return@withContext RateLimitResult(false, loc("No active hotspot interface found.", "Aktif hotspot arayüzü bulunamadı.", "未找到活动热点接口。"))
         val mac = macAddress.lowercase().trim()
         if (!macRegex.matches(mac)) {
-            return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
+            return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi.", "MAC 地址无效。"))
         }
         val clampedDuration = durationSeconds.coerceIn(10, 86400)
         val payload = JSONObject()
@@ -477,6 +481,7 @@ object HotspotConfigManager {
                         loc(
                             "Client $mac kicked from Wi-Fi for ${clampedDuration}s (L2 Deauth Guard).",
                             "$mac istemcisi $clampedDuration sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).",
+                            "客户端 $mac 已从 Wi-Fi 踢出 ${clampedDuration} 秒（L2 Deauth 保护）。",
                         )
                     }
                 return@withContext RateLimitResult(true, message)
@@ -491,10 +496,10 @@ object HotspotConfigManager {
             "/system/bin/iw dev '$iface' station del '$mac' subtype 0xC reason-code 5 2>&1 || /system/bin/iw dev '$iface' station del '$mac' 2>&1",
         )
         if (ok) {
-            RateLimitResult(true, loc("Sent one-shot L2 Deauth to $mac (pocketd stopped).", "$mac cihazına tek seferlik L2 Deauth gönderildi (pocketd kapalı)."))
+            RateLimitResult(true, loc("Sent one-shot L2 Deauth to $mac (pocketd stopped).", "$mac cihazına tek seferlik L2 Deauth gönderildi (pocketd kapalı).", "已向 $mac 发送一次性 L2 Deauth（pocketd 已停止）。"))
         } else {
             val detail = output.lineSequence().lastOrNull { it.isNotBlank() }?.take(140)
-            RateLimitResult(false, detail ?: loc("Could not kick client.", "İstemci çıkarılamadı."))
+            RateLimitResult(false, detail ?: loc("Could not kick client.", "İstemci çıkarılamadı.", "无法踢出客户端。"))
         }
     }
 
@@ -550,16 +555,16 @@ object HotspotConfigManager {
     suspend fun cancelKickClientL2(macAddress: String): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase().trim()
         if (!macRegex.matches(mac)) {
-            return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi."))
+            return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi.", "MAC 地址无效。"))
         }
         val daemonResponse = postPocketdKick(JSONObject().put("mac", mac).put("cancel", true))
-            ?: return@withContext RateLimitResult(false, loc("Could not reach pocketd service.", "pocketd servisine ulaşılamadı."))
+            ?: return@withContext RateLimitResult(false, loc("Could not reach pocketd service.", "pocketd servisine ulaşılamadı.", "无法连接 pocketd 服务。"))
         val (code, json) = daemonResponse
         if (code in 200..299 && json?.optBoolean("ok", false) == true) {
-            val message = json.optString("message").ifBlank { loc("L2 kick guard removed.", "L2 uzaklaştırma koruması kaldırıldı.") }
+            val message = json.optString("message").ifBlank { loc("L2 kick guard removed.", "L2 uzaklaştırma koruması kaldırıldı.", "已移除 L2 踢出保护。") }
             RateLimitResult(true, message)
         } else {
-            val err = json?.optString("error")?.takeIf { it.isNotBlank() } ?: loc("Could not remove L2 kick guard.", "L2 uzaklaştırma kaldırılamadı.")
+            val err = json?.optString("error")?.takeIf { it.isNotBlank() } ?: loc("Could not remove L2 kick guard.", "L2 uzaklaştırma kaldırılamadı.", "无法移除 L2 踢出保护。")
             RateLimitResult(false, err)
         }
     }
@@ -590,13 +595,13 @@ object HotspotConfigManager {
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
         if (!process.waitFor(10, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            false to loc("Root command timed out.", "Root komutu zaman aşımına uğradı.")
+            false to loc("Root command timed out.", "Root komutu zaman aşımına uğradı.", "Root 命令超时。")
         } else {
             val text = process.inputStream.bufferedReader().use { it.readText() }
             (process.exitValue() == 0) to text
         }
     } catch (e: Exception) {
-        false to (e.message ?: loc("Could not run root command.", "Root komutu çalıştırılamadı."))
+        false to (e.message ?: loc("Could not run root command.", "Root komutu çalıştırılamadı.", "无法执行 Root 命令。"))
     }
 
     private fun runRootOutput(script: String): String? {

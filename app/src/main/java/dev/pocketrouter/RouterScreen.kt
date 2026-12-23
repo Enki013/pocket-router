@@ -105,7 +105,7 @@ internal fun RouterScreen(
                     if (isScanning && isRouterReady) {
                         LoadingIndicator(modifier = Modifier.size(22.dp))
                     } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara"))
+                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara", "重新扫描"))
                     }
                 }
             },
@@ -129,27 +129,27 @@ internal fun RouterScreen(
                 HeroCard(result = result, isScanning = isScanning, onScan = onScan)
                 Spacer(Modifier.height(18.dp))
 
-                Text(loc("Initial checks", "İlk kontroller"), style = MaterialTheme.typography.titleLargeEmphasized)
+                Text(loc("Initial checks", "İlk kontroller", "初始检查"), style = MaterialTheme.typography.titleLargeEmphasized)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StatusTile(
-                        title = loc("Root access", "Root erişimi"),
+                        title = loc("Root access", "Root erişimi", "Root 权限"),
                         value = when {
-                            isScanning -> loc("Checking", "Kontrol ediliyor")
-                            result == null -> loc("Pending", "Bekliyor")
-                            result.rootGranted -> loc("Granted", "Açık")
-                            else -> loc("Unavailable", "Yok")
+                            isScanning -> loc("Checking", "Kontrol ediliyor", "检查中")
+                            result == null -> loc("Pending", "Bekliyor", "等待中")
+                            result.rootGranted -> loc("Granted", "Açık", "已授权")
+                            else -> loc("Unavailable", "Yok", "不可用")
                         },
                         icon = Icons.Outlined.Security,
                         positive = result?.rootGranted == true,
                         modifier = Modifier.weight(1f),
                     )
                     StatusTile(
-                        title = loc("Hotspot interface", "Hotspot arayüzü"),
+                        title = loc("Hotspot interface", "Hotspot arayüzü", "热点接口"),
                         value = when {
-                            isScanning -> loc("Scanning", "Taranıyor")
-                            result == null -> loc("Pending", "Bekliyor")
-                            result.hotspotInterfaceName == null -> loc("Not found", "Bulunamadı")
+                            isScanning -> loc("Scanning", "Taranıyor", "扫描中")
+                            result == null -> loc("Pending", "Bekliyor", "等待中")
+                            result.hotspotInterfaceName == null -> loc("Not found", "Bulunamadı", "未找到")
                             else -> result.hotspotInterfaceName
                         },
                         icon = Icons.Outlined.WifiTethering,
@@ -200,7 +200,7 @@ internal fun RouterScreen(
                         ) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    loc("Local web panel active", "Yerel web paneli etkin"),
+                                    loc("Local web panel active", "Yerel web paneli etkin", "本地 Web 面板运行中"),
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
@@ -208,6 +208,7 @@ internal fun RouterScreen(
                                     loc(
                                         "$panelUrl (${webPanelStatus.interfaceName ?: "LAN"} only)",
                                         "$panelUrl (yalnızca ${webPanelStatus.interfaceName ?: "LAN"})",
+                                        "$panelUrl（仅限 ${webPanelStatus.interfaceName ?: "LAN"}）",
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
@@ -219,14 +220,14 @@ internal fun RouterScreen(
                             ) {
                                 Icon(
                                     Icons.Outlined.QrCode2,
-                                    contentDescription = loc("Web panel QR code", "Web paneli QR kodu"),
+                                    contentDescription = loc("Web panel QR code", "Web paneli QR kodu", "Web 面板二维码"),
                                 )
                             }
                             FilledTonalButton(
                                 onClick = { onCopyWebUrl(panelUrl) },
                                 shapes = ButtonDefaults.shapes(),
                             ) {
-                                Text(loc("Copy", "Kopyala"))
+                                Text(loc("Copy", "Kopyala", "复制"))
                             }
                         }
                     }
@@ -238,7 +239,7 @@ internal fun RouterScreen(
     }
     qrUrl?.let { url ->
         QrCodeDialog(
-            title = loc("Web Panel QR", "Web Paneli QR"),
+            title = loc("Web Panel QR", "Web Paneli QR", "Web 面板二维码"),
             payload = url,
             subtitle = url,
             onCopy = { onCopyWebUrl(url) },
@@ -259,13 +260,13 @@ private fun CompactRouterStatusCard(
     val title = hotspotInfo?.ssid?.takeIf(String::isNotBlank) ?: "Hotspot ($iface)"
     val radioPart = when {
         hotspotInfo != null && hotspotInfo.activeFreqMhz > 0 ->
-            "${loc("Ch", "K")}${hotspotInfo.activeChannel} · ${hotspotInfo.activeBandwidthLabel.ifBlank { hotspotInfo.bandLabel }}"
+            "${loc("Ch", "K", "信道")}${hotspotInfo.activeChannel} · ${hotspotInfo.activeBandwidthLabel.ifBlank { hotspotInfo.bandLabel }}"
         hotspotInfo != null -> hotspotInfo.bandLabel
         else -> null
     }
     val metaLine = listOfNotNull(
         radioPart,
-        loc("$onlineClientCount connected devices", "$onlineClientCount bağlı cihaz"),
+        loc("$onlineClientCount connected devices", "$onlineClientCount bağlı cihaz", "$onlineClientCount 台已连接设备"),
     ).joinToString(" · ")
     Card(
         onClick = onClick,
@@ -280,7 +281,7 @@ private fun CompactRouterStatusCard(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    loc("Hotspot active · $iface", "Hotspot aktif · $iface"),
+                    loc("Hotspot active · $iface", "Hotspot aktif · $iface", "热点运行中 · $iface"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
@@ -314,11 +315,11 @@ private fun CompactRouterStatusCard(
 private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () -> Unit) {
     val motionScheme = MaterialTheme.motionScheme
     val headlineText = when {
-        isScanning -> loc("Inspecting phone…", "Telefonu inceliyorum…")
-        result == null -> loc("Let's inspect the device first", "Önce cihazı tanıyalım")
-        result.rootGranted && result.interfaces.isNotEmpty() -> loc("Initial checks complete", "İlk kontroller tamam")
-        result.rootGranted -> loc("Root ready, waiting for interface", "Root var, arayüz bekleniyor")
-        else -> loc("Root permission required", "Root izni gerekli")
+        isScanning -> loc("Inspecting phone…", "Telefonu inceliyorum…", "正在检查手机…")
+        result == null -> loc("Let's inspect the device first", "Önce cihazı tanıyalım", "先检查一下设备吧")
+        result.rootGranted && result.interfaces.isNotEmpty() -> loc("Initial checks complete", "İlk kontroller tamam", "初始检查完成")
+        result.rootGranted -> loc("Root ready, waiting for interface", "Root var, arayüz bekleniyor", "Root 已就绪，等待接口")
+        else -> loc("Root permission required", "Root izni gerekli", "需要 Root 权限")
     }
     Card(
         modifier = Modifier.fillMaxWidth().animateContentSize(animationSpec = motionScheme.defaultSpatialSpec()),
@@ -328,7 +329,7 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
         Column(Modifier.padding(22.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(loc("Router readiness", "Router hazırlığı"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(loc("Router readiness", "Router hazırlığı", "路由器就绪状态"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     Spacer(Modifier.height(5.dp))
                     AnimatedContent(
                         targetState = headlineText,
@@ -349,8 +350,8 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                result?.let { loc("Last scan ${it.scannedAt}", "Son tarama ${it.scannedAt}") }
-                    ?: loc("Start a read-only check with your root manager.", "Root yöneticisiyle salt-okuma kontrolü başlat."),
+                result?.let { loc("Last scan ${it.scannedAt}", "Son tarama ${it.scannedAt}", "上次扫描 ${it.scannedAt}") }
+                    ?: loc("Start a read-only check with your root manager.", "Root yöneticisiyle salt-okuma kontrolü başlat.", "使用 Root 管理器启动只读检查。"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .82f),
             )
@@ -366,11 +367,11 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
                         color = LocalContentColor.current,
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text(loc("Scanning", "Taranıyor"))
+                    Text(loc("Scanning", "Taranıyor", "扫描中"))
                 } else {
                     Icon(Icons.Outlined.Refresh, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (result == null) loc("Root & network scan", "Root & ağ taraması") else loc("Rescan", "Yeniden tara"))
+                    Text(if (result == null) loc("Root & network scan", "Root & ağ taraması", "Root 与网络扫描") else loc("Rescan", "Yeniden tara", "重新扫描"))
                 }
             }
         }
@@ -411,12 +412,12 @@ private fun LiveTrafficSection(
     val liveHotspotRate = telemetry.liveHotspotRate
     val liveWanRate = telemetry.liveWanRate
     Spacer(Modifier.height(18.dp))
-    Text(loc("Live traffic", "Canlı trafik"), style = MaterialTheme.typography.titleLargeEmphasized)
+    Text(loc("Live traffic", "Canlı trafik", "实时流量"), style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (liveHotspotCounters != null) {
             TrafficSummaryTile(
-                title = "Hotspot (${result.hotspotInterfaceName ?: "LAN"})",
+                title = loc("Hotspot", "Hotspot", "热点") + " (${result.hotspotInterfaceName ?: "LAN"})",
                 rate = liveHotspotRate,
                 counters = liveHotspotCounters,
                 modifier = Modifier.weight(1f),
@@ -424,7 +425,7 @@ private fun LiveTrafficSection(
         }
         if (liveWanCounters != null) {
             TrafficSummaryTile(
-                title = "WAN (${result.upstreamInterfaceName ?: loc("Mobile", "Mobil")})",
+                title = "WAN (${result.upstreamInterfaceName ?: loc("Mobile", "Mobil", "移动网络")})",
                 rate = liveWanRate,
                 counters = liveWanCounters,
                 modifier = Modifier.weight(1f),
@@ -471,7 +472,7 @@ private fun GlobalQuotaCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    loc("Shared quota (${globalPolicy.period.label})", "Ortak kota (${globalPolicy.period.label})"),
+                    loc("Shared quota (${globalPolicy.period.label})", "Ortak kota (${globalPolicy.period.label})", "共享配额（${globalPolicy.period.label}）"),
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     color = contentColor,
                 )
@@ -490,6 +491,7 @@ private fun GlobalQuotaCard(
                 loc(
                     "Remaining: ${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · Action: ${globalPolicy.action.label}",
                     "Kalan: ${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · Eylem: ${globalPolicy.action.label}",
+                    "剩余：${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · 操作：${globalPolicy.action.label}",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = contentColor.copy(alpha = 0.8f),
@@ -524,36 +526,36 @@ private fun ProtectionSummarySection(
         netFw?.allowlistMode == true
     val dnsSummary = buildList {
         if (netStatus?.dnsFilterActive == true) {
-            add(loc("AdBlock · ${netStatus.dnsFilterRulesCount} rules", "AdBlock · ${netStatus.dnsFilterRulesCount} kural"))
+            add(loc("AdBlock · ${netStatus.dnsFilterRulesCount} rules", "AdBlock · ${netStatus.dnsFilterRulesCount} kural", "AdBlock · ${netStatus.dnsFilterRulesCount} 条规则"))
         } else if (netDns?.enabled == true && (netStatus?.dnsApplied == true || netDns.server.isNotBlank())) {
-            add(loc("Custom DNS (${netDns.server.ifBlank { "active" }})", "Özel DNS (${netDns.server.ifBlank { "etkin" }})"))
+            add(loc("Custom DNS (${netDns.server.ifBlank { "active" }})", "Özel DNS (${netDns.server.ifBlank { "etkin" }})", "自定义 DNS（${netDns.server.ifBlank { "已启用" }}）"))
         } else if (netStatus?.dnsApplied == true) {
-            add(loc("Per-device DNS", "Cihaz bazlı DNS"))
+            add(loc("Per-device DNS", "Cihaz bazlı DNS", "按设备 DNS"))
         }
-        if (netStatus?.isolationApplied == true || netFw?.clientIsolation == true) add(loc("Isolation", "İzolasyon"))
+        if (netStatus?.isolationApplied == true || netFw?.clientIsolation == true) add(loc("Isolation", "İzolasyon", "隔离"))
         if (netFw?.allowlistMode == true) add("Allowlist")
-    }.joinToString(" · ").ifBlank { loc("Default DNS · Standard protection", "Varsayılan DNS · Standart koruma") }
+    }.joinToString(" · ").ifBlank { loc("Default DNS · Standard protection", "Varsayılan DNS · Standart koruma", "默认 DNS · 标准防护") }
 
     val vpnActive = netStatus?.wgActive == true || netStatus?.vpnApplied == true
     val vpnSummary = buildList {
         if (netStatus?.wgActive == true) {
             add("WireGuard (${netStatus.wgInterface ?: "wgpr0"})")
         } else if (netWg?.enabled == true) {
-            add(loc("WireGuard pending", "WireGuard bekliyor"))
+            add(loc("WireGuard pending", "WireGuard bekliyor", "WireGuard 待生效"))
         }
         if (netStatus?.vpnApplied == true) {
-            add(loc("Tunnel (${netStatus.vpnInterface ?: "active"})", "Tünel (${netStatus.vpnInterface ?: "aktif"})"))
+            add(loc("Tunnel (${netStatus.vpnInterface ?: "active"})", "Tünel (${netStatus.vpnInterface ?: "aktif"})", "隧道（${netStatus.vpnInterface ?: "已启用"}）"))
         } else if (netVpn?.enabled == true) {
-            add(loc("Tunnel pending", "Tünel bekliyor"))
+            add(loc("Tunnel pending", "Tünel bekliyor", "隧道待生效"))
         }
     }.joinToString(" · ").ifBlank {
-        if (netStatus?.wgKernelSupported == true) loc("Off · Kernel WireGuard ready", "Kapalı · Çekirdek WireGuard hazır") else loc("Off", "Kapalı")
+        if (netStatus?.wgKernelSupported == true) loc("Off · Kernel WireGuard ready", "Kapalı · Çekirdek WireGuard hazır", "已关闭 · 内核 WireGuard 就绪") else loc("Off", "Kapalı", "已关闭")
     }
 
     val rows = listOf(
         RouterStatusRow(
             icon = Icons.Outlined.Shield,
-            title = loc("DNS & Protection", "DNS & Koruma"),
+            title = loc("DNS & Protection", "DNS & Koruma", "DNS 与防护"),
             summary = dnsSummary,
             active = dnsActive,
             destination = SystemSubScreen.DNS_SECURITY,
@@ -567,7 +569,7 @@ private fun ProtectionSummarySection(
         ),
     )
 
-    Text(loc("Network protection", "Ağ koruması"), style = MaterialTheme.typography.titleLargeEmphasized)
+    Text(loc("Network protection", "Ağ koruması", "网络防护"), style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         rows.forEachIndexed { index, row ->
@@ -625,9 +627,9 @@ private fun QuickActionsSection(
     onToggleWebPanel: (Boolean) -> Unit,
     onQuickVoucher: () -> Unit,
 ) {
-    Text(loc("Quick actions", "Hızlı işlemler"), style = MaterialTheme.typography.titleLargeEmphasized)
+    Text(loc("Quick actions", "Hızlı işlemler", "快捷操作"), style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
-    val webPanelLabel = if (!webPasswordConfigured && !webPanelRunning) loc("Setup Panel", "Panel Kur") else loc("Web Panel", "Web Paneli")
+    val webPanelLabel = if (!webPasswordConfigured && !webPanelRunning) loc("Setup Panel", "Panel Kur", "设置面板") else loc("Web Panel", "Web Paneli", "Web 面板")
     ExpressiveButtonGroup {
         customItem(
             buttonGroupContent = {
@@ -650,7 +652,7 @@ private fun QuickActionsSection(
             },
             menuContent = { state ->
                 DropdownMenuItem(
-                    text = { Text(if (webPanelRunning) loc("Stop Web Panel", "Web Paneli Kapat") else webPanelLabel) },
+                    text = { Text(if (webPanelRunning) loc("Stop Web Panel", "Web Paneli Kapat", "停止 Web 面板") else webPanelLabel) },
                     onClick = {
                         state.dismiss()
                         onToggleWebPanel(!webPanelRunning)
@@ -670,12 +672,12 @@ private fun QuickActionsSection(
                 ) {
                     Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(loc("Guest Code", "Misafir Kodu"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    Text(loc("Guest Code", "Misafir Kodu", "访客码"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             },
             menuContent = { state ->
                 DropdownMenuItem(
-                    text = { Text(loc("Generate Guest Code", "Misafir Kodu Üret")) },
+                    text = { Text(loc("Generate Guest Code", "Misafir Kodu Üret", "生成访客码")) },
                     enabled = !isApplyingNetwork,
                     onClick = {
                         state.dismiss()

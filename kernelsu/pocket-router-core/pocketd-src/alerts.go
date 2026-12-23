@@ -273,18 +273,18 @@ func (m *AlertManager) TestWebhook(ctx context.Context, rawURL string, lang ...s
 		m.mu.Unlock()
 	}
 	if url == "" {
-		return fmt.Errorf("%s", trMsg(l, "webhook URL is required", "webhook URL girilmedi"))
+		return fmt.Errorf("%s", trMsg(l, "webhook URL is required", "webhook URL girilmedi", "必须填写 webhook URL"))
 	}
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return fmt.Errorf("%s", trMsg(l, "webhook URL must start with http:// or https://", "webhook URL http:// veya https:// ile başlamalı"))
+		return fmt.Errorf("%s", trMsg(l, "webhook URL must start with http:// or https://", "webhook URL http:// veya https:// ile başlamalı", "webhook URL 必须以 http:// 或 https:// 开头"))
 	}
 	ev := AlertEvent{
 		ID:              fmt.Sprintf("%d-test", time.Now().UnixMilli()),
 		TimestampMillis: time.Now().UnixMilli(),
 		Kind:            "test",
 		Severity:        "info",
-		Title:           trMsg(l, "Test Alert", "Test Bildirimi"),
-		Message:         trMsg(l, "Pocket Router webhook connection verified successfully.", "Pocket Router webhook bağlantısı başarıyla doğrulandı."),
+		Title:           trMsg(l, "Test Alert", "Test Bildirimi", "测试告警"),
+		Message:         trMsg(l, "Pocket Router webhook connection verified successfully.", "Pocket Router webhook bağlantısı başarıyla doğrulandı.", "Pocket Router webhook 连接验证成功。"),
 		Subject:         "webhook",
 	}
 	return m.postWebhookPayload(ctx, url, ev)

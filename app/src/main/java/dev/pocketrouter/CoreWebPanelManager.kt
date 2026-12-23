@@ -66,8 +66,8 @@ object CoreWebPanelManager {
             if (invalidateSessions) put("invalidateSessions", true)
         }
         val (code, json) = request("POST", "/api/webpanel/config", payload)
-            ?: return@withContext (false to WebPanelStatus(error = loc("Could not reach pocketd service. Make sure the Core module is running.", "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol.")))
-        val status = json?.let(::parseStatus) ?: WebPanelStatus(error = loc("Could not read response (HTTP $code).", "Yanıt okunamadı (HTTP $code)."))
+            ?: return@withContext (false to WebPanelStatus(error = loc("Could not reach pocketd service. Make sure the Core module is running.", "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol.", "无法连接 pocketd 服务。请确保 Core 模块正在运行。")))
+        val status = json?.let(::parseStatus) ?: WebPanelStatus(error = loc("Could not read response (HTTP $code).", "Yanıt okunamadı (HTTP $code).", "无法读取响应（HTTP $code）。"))
         (code in 200..299 && (json?.optBoolean("ok", false) == true)) to status
     }
 

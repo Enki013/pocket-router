@@ -69,22 +69,22 @@ object GlobalPolicyManager {
         upMbps: Int = 0,
         throttleMbps: Int = 1,
     ): RateLimitResult = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext RateLimitResult(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
+        if (!moduleReady()) return@withContext RateLimitResult(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı.", "未找到 Pocket Router Core 模块。"))
         if (downMbps !in 0..1000 || upMbps !in 0..1000) {
-            return@withContext RateLimitResult(false, loc("Shared speed limit must be between 0 and 1000 Mbit/s.", "Ortak hız sınırı 0–1000 Mbit/s arasında olmalı."))
+            return@withContext RateLimitResult(false, loc("Shared speed limit must be between 0 and 1000 Mbit/s.", "Ortak hız sınırı 0–1000 Mbit/s arasında olmalı.", "共享限速必须在 0 到 1000 Mbit/s 之间。"))
         }
         if (throttleMbps !in 1..1000) {
-            return@withContext RateLimitResult(false, loc("Post-quota speed must be between 1 and 1000 Mbit/s.", "Kota sonrası hız 1–1000 Mbit/s arasında olmalı."))
+            return@withContext RateLimitResult(false, loc("Post-quota speed must be between 1 and 1000 Mbit/s.", "Kota sonrası hız 1–1000 Mbit/s arasında olmalı.", "配额用尽后的速率必须在 1 到 1000 Mbit/s 之间。"))
         }
         if (enabled) {
             if (quotaBytes !in MIN_QUOTA_BYTES..MAX_QUOTA_BYTES) {
-                return@withContext RateLimitResult(false, loc("Shared quota must be between 1 MB and 1000 GB.", "Ortak kota 1 MB ile 1000 GB arasında olmalı."))
+                return@withContext RateLimitResult(false, loc("Shared quota must be between 1 MB and 1000 GB.", "Ortak kota 1 MB ile 1000 GB arasında olmalı.", "共享配额必须在 1 MB 到 1000 GB 之间。"))
             }
             if (period == QuotaPeriod.CUSTOM) {
                 val start = runCatching { LocalDate.parse(startDate) }.getOrNull()
                 val end = runCatching { LocalDate.parse(endDate) }.getOrNull()
                 if (start == null || end == null || start.isAfter(end)) {
-                    return@withContext RateLimitResult(false, loc("Select valid start and end dates for the custom shared quota.", "Özel ortak kota için geçerli başlangıç ve bitiş tarihleri seç."))
+                    return@withContext RateLimitResult(false, loc("Select valid start and end dates for the custom shared quota.", "Özel ortak kota için geçerli başlangıç ve bitiş tarihleri seç.", "请为自定义共享配额选择有效的开始和结束日期。"))
                 }
             }
         }
@@ -111,8 +111,8 @@ object GlobalPolicyManager {
             """.trimIndent(),
         )
         when {
-            output?.contains("__GLOBAL_SAVED__") == true -> RateLimitResult(true, loc("Shared quota updated.", "Ortak kota güncellendi."))
-            else -> RateLimitResult(false, loc("Could not save shared quota.", "Ortak kota kaydedilemedi."))
+            output?.contains("__GLOBAL_SAVED__") == true -> RateLimitResult(true, loc("Shared quota updated.", "Ortak kota güncellendi.", "共享配额已更新。"))
+            else -> RateLimitResult(false, loc("Could not save shared quota.", "Ortak kota kaydedilemedi.", "无法保存共享配额。"))
         }
     }
 

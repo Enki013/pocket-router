@@ -19,7 +19,7 @@ object PolicyCleanupManager {
         context: Context,
         hotspotInterfaceName: String?,
         nativeLibraryDir: String,
-        source: String = loc("App", "Uygulama"),
+        source: String = loc("App", "Uygulama", "应用"),
     ): RateLimitResult = withContext(Dispatchers.IO) {
         clearAllSavedRateLimits(context)
         UnknownClientManager.setBlockEnabled(context, false)
@@ -44,6 +44,7 @@ object PolicyCleanupManager {
                 loc(
                     "Could not run root command. Rules on the device could not be cleared.",
                     "Root komutu çalıştırılamadı. Cihazdaki kurallar temizlenemedi.",
+                    "无法运行 root 命令，设备上的规则未能清除。",
                 ),
             )
             output.contains("__ALL_POLICIES_CLEARED__") -> {
@@ -53,6 +54,7 @@ object PolicyCleanupManager {
                         loc(
                             "All rules removed; device names, web password, and usage history were preserved.",
                             "Tüm kurallar kaldırıldı; cihaz adları, web parolası ve kullanım geçmişi korundu.",
+                            "已移除所有规则；设备名称、Web 密码和用量历史均已保留。",
                         ),
                     )
                 } else {
@@ -61,6 +63,7 @@ object PolicyCleanupManager {
                         loc(
                             "Policy and network rules cleared (TTL note: ${ttlDisable.first.message}).",
                             "Politika ve ağ kuralları temizlendi (TTL notu: ${ttlDisable.first.message}).",
+                            "策略和网络规则已清除（TTL 说明：${ttlDisable.first.message}）。",
                         ),
                     )
                 }
@@ -68,10 +71,10 @@ object PolicyCleanupManager {
             else -> RateLimitResult(
                 false,
                 output.lineSequence().lastOrNull { it.isNotBlank() }?.take(180)
-                    ?: loc("An error occurred while clearing rules.", "Kurallar temizlenirken hata oluştu."),
+                    ?: loc("An error occurred while clearing rules.", "Kurallar temizlenirken hata oluştu.", "清除规则时发生错误。"),
             )
         }
-        AuditLogManager.record(context, source, loc("Remove all rules", "Tüm kuralları kaldır"), result.message, result.success)
+        AuditLogManager.record(context, source, loc("Remove all rules", "Tüm kuralları kaldır", "移除所有规则"), result.message, result.success)
         result
     }
 

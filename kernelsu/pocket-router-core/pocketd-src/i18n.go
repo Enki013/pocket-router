@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// reqLang resolves the preferred UI language ("en" or "tr") from an HTTP request.
+// reqLang resolves the preferred UI language ("en", "tr", or "zh") from an HTTP request.
 // Precedence: X-Lang header > ?lang= query param > Accept-Language header > "en".
 func reqLang(r *http.Request) string {
 	if r == nil {
@@ -26,16 +26,24 @@ func reqLang(r *http.Request) string {
 }
 
 func normalizeLang(raw string) string {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "tr") {
+	lang := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lang, "zh") {
+		return "zh"
+	}
+	if strings.HasPrefix(lang, "tr") {
 		return "tr"
 	}
 	return "en"
 }
 
-// trMsg returns the Turkish string when lang is "tr", otherwise the English string.
-func trMsg(lang, en, tr string) string {
-	if lang == "tr" {
+// trMsg returns the localized string for lang ("zh", "tr", otherwise English).
+func trMsg(lang, en, tr, zh string) string {
+	switch lang {
+	case "zh":
+		return zh
+	case "tr":
 		return tr
+	default:
+		return en
 	}
-	return en
 }

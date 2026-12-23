@@ -35,8 +35,8 @@ object AuditLogManager {
         detail: String,
         success: Boolean = true,
     ) {
-        val cleanSource = source.trim().take(20).ifEmpty { loc("App", "Uygulama") }
-        val cleanAction = action.trim().take(80).ifEmpty { loc("Action", "İşlem") }
+        val cleanSource = source.trim().take(20).ifEmpty { loc("App", "Uygulama", "应用") }
+        val cleanAction = action.trim().take(80).ifEmpty { loc("Action", "İşlem", "操作") }
         val cleanDetail = detail.trim().take(240)
         synchronized(lock) {
             runCatching {
@@ -77,7 +77,7 @@ object AuditLogManager {
                 entries.add(
                     AuditEntry(
                         timestampMillis = obj.optLong("ts", 0L),
-                        source = obj.optString("source", loc("App", "Uygulama")),
+                        source = obj.optString("source", loc("App", "Uygulama", "应用")),
                         action = obj.optString("action", ""),
                         detail = obj.optString("detail", ""),
                         success = obj.optBoolean("success", true),

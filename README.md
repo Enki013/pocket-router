@@ -28,7 +28,7 @@
 | **DNS & Security (AdBlock)** | **VPN & Routing (WireGuard / WAN Failover)** |
 | <img src="docs/screenshots/web-security.png" width="460" alt="Web Panel DNS and Security" /> | <img src="docs/screenshots/web-routing.png" width="460" alt="Web Panel VPN and Routing" /> |
 
-> Both the Android app and the headless Core Web Admin Panel support live **English / Turkish** localization. Web Panel screenshots above use demo data.
+> Both the Android app and the headless Core Web Admin Panel support live **English / Turkish / Simplified Chinese** localization. Web Panel screenshots above use demo data.
 
 ---
 
@@ -37,7 +37,7 @@
 Pocket Router is split into **three cooperative components**:
 
 1. **Android Control App (`app/`)**
-   - Built with **Kotlin**, **Jetpack Compose**, **Material 3 Expressive (`material3:1.5.0`)**, dynamic theming, and live **English / Turkish** localization (`AppLocale.kt`).
+   - Built with **Kotlin**, **Jetpack Compose**, **Material 3 Expressive (`material3:1.5.0`)**, dynamic theming, and live **English / Turkish / Simplified Chinese** localization (`AppLocale.kt`).
    - Provides a clean 3-tab interface (**Router**, **Devices**, **System**), real-time traffic and per-client telemetry, QR code sharing (Web Panel URL, WireGuard client `.conf`, guest vouchers), and controls for the Core-hosted **Web Admin Panel** (`CoreWebPanelManager.kt`).
 2. **Core Daemon (`pocketd`) & Native Helper (`pocket_ttl`)**
    - `pocketd` is a statically linked ARM64 **Go** daemon (`kernelsu/pocket-router-core/pocketd-src/`) exposing a loopback-only control API at `127.0.0.1:47800`.
@@ -94,7 +94,7 @@ flowchart TD
 ### Guest Portal, Analytics & Local Web Panel
 - **Captive Portal (`:8088`)** with click-through agreement or **voucher codes** (duration, max uses, QR code sharing, bypass list, and live session revocation).
 - **24-hour hourly** and **30-day daily** stacked traffic charts with touch/scrub inspection and **CSV export**.
-- **8-view headless Core Web Admin Panel** (*Overview*, *Devices*, *Wi-Fi & Guest*, *DNS & Security*, *VPN & Routing*, *QoS & Groups*, *Connections & Tools*, *System*) embedded directly in `pocketd` with offline Material 3 Expressive Light/Dark themes, live **English / Turkish** toggle, HTTP or self-signed **HTTPS/TLS**, first-time setup, password lockout, CSRF protection, session timeout, and QR URL sharing.
+- **8-view headless Core Web Admin Panel** (*Overview*, *Devices*, *Wi-Fi & Guest*, *DNS & Security*, *VPN & Routing*, *QoS & Groups*, *Connections & Tools*, *System*) embedded directly in `pocketd` with offline Material 3 Expressive Light/Dark themes, live **English / Turkish / Simplified Chinese** toggle, HTTP or self-signed **HTTPS/TLS**, first-time setup, password lockout, CSRF protection, session timeout, and QR URL sharing.
 - **Diagnostics & Tools** (ping, traceroute, DNS test, interface/neighbor inspection), **Webhook & local alerts**, **JSON backup/restore**, **local audit log**, and 1-tap **Remove All Rules / Emergency Recovery**.
 
 ---
@@ -188,7 +188,7 @@ pocket-router/
 │           ├── SystemScreen.kt          # Searchable 6-category settings hub & tools
 │           ├── NetworkSections.kt       # DNS/AdBlock, Firewall, QoS, VPN, WAN, DHCP, Portal, Conntrack
 │           ├── QuotaChartSections.kt    # Shared quota/speed cap, 24h/30d charts & CSV export
-│           ├── AppLocale.kt             # Runtime English / Turkish locale manager
+│           ├── AppLocale.kt             # Runtime English / Turkish / Simplified Chinese locale manager
 │           ├── CoreWebPanelManager.kt   # Loopback control client for Core Web Panel
 │           ├── QrCodeGenerator.kt       # Pure-Kotlin ISO/IEC 18004 QR generator
 │           └── UiComponents.kt          # Shared M3 Expressive ButtonGroups, switches, search & dialogs

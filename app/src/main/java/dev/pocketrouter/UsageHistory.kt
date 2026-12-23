@@ -66,14 +66,14 @@ object UsageHistory {
         deviceNames: Map<String, String> = emptyMap(),
     ): String {
         val builder = StringBuilder()
-        builder.append(loc("scope,key,download_bytes,upload_bytes,total_bytes\n", "kapsam,anahtar,indirme_bayt,yukleme_bayt,toplam_bayt\n"))
-        val hourlyScope = loc("hourly,", "saatlik,")
+        builder.append(loc("scope,key,download_bytes,upload_bytes,total_bytes\n", "kapsam,anahtar,indirme_bayt,yukleme_bayt,toplam_bayt\n", "范围,键,下载字节,上传字节,总字节\n"))
+        val hourlyScope = loc("hourly,", "saatlik,", "每小时,")
         snapshot.hourly.forEach { bucket ->
             builder.append(hourlyScope).append(csvField(bucket.key)).append(',')
                 .append(bucket.downloadBytes).append(',').append(bucket.uploadBytes).append(',')
                 .append(bucket.totalBytes).append('\n')
         }
-        val dailyScope = loc("daily,", "gunluk,")
+        val dailyScope = loc("daily,", "gunluk,", "每日,")
         snapshot.daily.forEach { bucket ->
             builder.append(dailyScope).append(csvField(bucket.key)).append(',')
                 .append(bucket.downloadBytes).append(',').append(bucket.uploadBytes).append(',')
@@ -81,7 +81,7 @@ object UsageHistory {
         }
         if (clientStates.isNotEmpty()) {
             builder.append('\n')
-            builder.append(loc("mac,name,download_bytes,upload_bytes,total_bytes,quota_bytes,quota_period,status\n", "mac,ad,indirme_bayt,yukleme_bayt,toplam_bayt,kota_bayt,kota_donemi,durum\n"))
+            builder.append(loc("mac,name,download_bytes,upload_bytes,total_bytes,quota_bytes,quota_period,status\n", "mac,ad,indirme_bayt,yukleme_bayt,toplam_bayt,kota_bayt,kota_donemi,durum\n", "mac,名称,下载字节,上传字节,总字节,配额字节,配额周期,状态\n"))
             clientStates.values.sortedBy { it.macAddress }.forEach { state ->
                 val mac = state.macAddress.orEmpty()
                 builder.append(csvField(mac)).append(',')
@@ -97,7 +97,7 @@ object UsageHistory {
         return builder.toString()
     }
 
-    fun defaultFileName(prefix: String = loc("pocket-router-usage", "pocket-router-kullanim")): String {
+    fun defaultFileName(prefix: String = loc("pocket-router-usage", "pocket-router-kullanim", "pocket-router-用量")): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())
         return "$prefix-$stamp.csv"
     }

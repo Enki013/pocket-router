@@ -30,7 +30,7 @@ object BackupManager {
      * (`.state`) and shared quota usage are omitted and restart from zero on restore.
      */
     suspend fun export(context: Context, includeCounters: Boolean): Result = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
+        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı.", "未找到 Pocket Router Core 模块。"))
         val listing = runRootOutput(
             """
             for f in '$CLIENTS'/*.conf; do
@@ -58,7 +58,7 @@ object BackupManager {
             echo
             echo __DONE__
             """.trimIndent(),
-        ) ?: return@withContext Result(false, loc("Could not run root command.", "Root komutu çalıştırılamadı."))
+        ) ?: return@withContext Result(false, loc("Could not run root command.", "Root komutu çalıştırılamadı.", "无法运行 root 命令。"))
 
         val doc = JSONObject().put("version", VERSION)
             .put("includeCounters", includeCounters)
@@ -115,7 +115,7 @@ object BackupManager {
                 if (!state.isDefault) doc.put("networkPolicy", state.toConfigJson())
             }
         }
-        Result(true, loc("Backup created.", "Yedek oluşturuldu."), doc)
+        Result(true, loc("Backup created.", "Yedek oluşturuldu.", "备份已创建。"), doc)
     }
 
     /**
@@ -130,9 +130,9 @@ object BackupManager {
      * - App-side speed limit preferences are synced with restored profiles.
      */
     suspend fun restore(context: Context, document: JSONObject): Result = withContext(Dispatchers.IO) {
-        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı."))
+        if (!moduleReady()) return@withContext Result(false, loc("Pocket Router Core module not found.", "Pocket Router Core modülü bulunamadı.", "未找到 Pocket Router Core 模块。"))
         if (document.optInt("version", 0) != VERSION) {
-            return@withContext Result(false, loc("Unsupported backup version.", "Desteklenmeyen yedek sürümü."))
+            return@withContext Result(false, loc("Unsupported backup version.", "Desteklenmeyen yedek sürümü.", "不支持的备份版本。"))
         }
         val clients = document.optJSONArray("clients") ?: JSONArray()
         val restored = mutableListOf<Triple<String, String, JSONObject>>()
@@ -140,20 +140,20 @@ object BackupManager {
             val entry = clients.optJSONObject(index) ?: continue
             val mac = entry.optString("mac").lowercase()
             val config = entry.optString("config").trim()
-            if (!macPattern.matches(mac)) return@withContext Result(false, loc("Invalid MAC: $mac", "Geçersiz MAC: $mac"))
-            if (config.split('|').size !in 7..12) return@withContext Result(false, loc("Invalid profile format for $mac.", "$mac için profil biçimi geçersiz."))
+            if (!macPattern.matches(mac)) return@withContext Result(false, loc("Invalid MAC: $mac", "Geçersiz MAC: $mac", "无效的 MAC：$mac"))
+            if (config.split('|').size !in 7..12) return@withContext Result(false, loc("Invalid profile format for $mac.", "$mac için profil biçimi geçersiz.", "$mac 的配置格式无效。"))
             if (config.split('|').getOrNull(2)?.lowercase() != mac) {
-                return@withContext Result(false, loc("Profile MAC address mismatch for $mac.", "$mac için profil MAC adresi eşleşmiyor."))
+                return@withContext Result(false, loc("Profile MAC address mismatch for $mac.", "$mac için profil MAC adresi eşleşmiyor.", "$mac 的配置 MAC 地址不匹配。"))
             }
             val state = entry.optString("state").trim()
             if (!safeLine.matches(config) || !safeLine.matches(state)) {
-                return@withContext Result(false, loc("Profile for $mac contains invalid characters.", "$mac için profil geçersiz karakter içeriyor."))
+                return@withContext Result(false, loc("Profile for $mac contains invalid characters.", "$mac için profil geçersiz karakter içeriyor.", "$mac 的配置包含无效字符。"))
             }
             restored += Triple(mac, config, entry)
         }
         val names = document.optJSONObject("deviceNames") ?: JSONObject()
         names.keys().forEach { mac ->
-            if (!macPattern.matches(mac.lowercase())) return@withContext Result(false, loc("Invalid device name key: $mac", "Geçersiz cihaz adı anahtarı: $mac"))
+            if (!macPattern.matches(mac.lowercase())) return@withContext Result(false, loc("Invalid device name key: $mac", "Geçersiz cihaz adı anahtarı: $mac", "无效的设备名称键：$mac"))
         }
         val ttlClients = document.optJSONArray("ttlClients")
         if (ttlClients != null) {
@@ -162,14 +162,14 @@ object BackupManager {
                 if (row.isEmpty()) continue
                 val fields = row.split('|')
                 if (fields.size != 5 || !macPattern.matches(fields[0]) || !safeLine.matches(row)) {
-                    return@withContext Result(false, loc("Invalid TTL client entry.", "Geçersiz TTL istemci satırı."))
+                    return@withContext Result(false, loc("Invalid TTL client entry.", "Geçersiz TTL istemci satırı.", "无效的 TTL 客户端条目。"))
                 }
             }
         }
 
         for (key in listOf("globalPolicy", "globalState", "ttlConfig")) {
             if (!safeLine.matches(document.optString(key).trim())) {
-                return@withContext Result(false, loc("Invalid $key field in backup.", "Yedekteki $key alanı geçersiz."))
+                return@withContext Result(false, loc("Invalid $key field in backup.", "Yedekteki $key alanı geçersiz.", "备份中的 $key 字段无效。"))
             }
         }
 
@@ -182,7 +182,7 @@ object BackupManager {
             done
             echo __DONE__
             """.trimIndent(),
-        ) ?: return@withContext Result(false, loc("Could not read existing profiles.", "Mevcut profiller okunamadı."))
+        ) ?: return@withContext Result(false, loc("Could not read existing profiles.", "Mevcut profiller okunamadı.", "无法读取现有配置。"))
         val disabledProfiles = currentListing.lineSequence().mapNotNull { line ->
             val parts = line.split('\t')
             val mac = parts.getOrNull(0)?.lowercase() ?: return@mapNotNull null
@@ -242,9 +242,9 @@ object BackupManager {
         script.append("echo __RESTORE_DONE__\n")
 
         val output = runRootOutput(script.toString())
-            ?: return@withContext Result(false, loc("Could not run restore command.", "Geri yükleme komutu çalıştırılamadı."))
+            ?: return@withContext Result(false, loc("Could not run restore command.", "Geri yükleme komutu çalıştırılamadı.", "无法运行恢复命令。"))
         if ("__RESTORE_DONE__" !in output) {
-            return@withContext Result(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: loc("Restore failed.", "Geri yükleme başarısız."))
+            return@withContext Result(false, output.lineSequence().lastOrNull(String::isNotBlank) ?: loc("Restore failed.", "Geri yükleme başarısız.", "恢复失败。"))
         }
 
         // App speed preferences must match the restored profiles; otherwise
@@ -271,7 +271,7 @@ object BackupManager {
             UnknownClientManager.setBlockEnabled(context, document.optBoolean("unknownClientBlock", false))
         }
         UnknownClientManager.syncDaemonPolicy(context, restoredMacs + restoredNames.keys)
-        Result(true, loc("${restored.size} device profiles restored.", "${restored.size} cihaz profili geri yüklendi."))
+        Result(true, loc("${restored.size} device profiles restored.", "${restored.size} cihaz profili geri yüklendi.", "已恢复 ${restored.size} 个设备配置。"))
     }
 
     private fun moduleReady(): Boolean = runRootOutput("[ -f '$MODULE/service.sh' ] && echo yes")?.contains("yes") == true
@@ -312,16 +312,16 @@ object BackupManager {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { stream ->
                     stream.write(document.toString(2).toByteArray(Charsets.UTF_8))
-                } ?: return@withContext Result(false, loc("Could not open selected location.", "Seçilen konum açılamadı."))
-                Result(true, loc("Backup saved.", "Yedek kaydedildi."))
+                } ?: return@withContext Result(false, loc("Could not open selected location.", "Seçilen konum açılamadı.", "无法打开所选位置。"))
+                Result(true, loc("Backup saved.", "Yedek kaydedildi.", "备份已保存。"))
             }.getOrElse {
                 if (it is CancellationException) throw it
-                Result(false, it.localizedMessage ?: loc("Could not write backup.", "Yedek yazılamadı."))
+                Result(false, it.localizedMessage ?: loc("Could not write backup.", "Yedek yazılamadı.", "无法写入备份。"))
             }
         }
 
     fun defaultFileName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.ROOT).format(java.util.Date())
-        return loc("pocket-router-backup-$stamp.json", "pocket-router-yedek-$stamp.json")
+        return loc("pocket-router-backup-$stamp.json", "pocket-router-yedek-$stamp.json", "pocket-router-备份-$stamp.json")
     }
 }

@@ -59,11 +59,11 @@ data class WifiStationInfo(
     val connectedSeconds: Long? = null,
 ) {
     fun signalLabel(): String = when {
-        signalDbm == null -> loc("Unknown", "Bilinmiyor")
-        signalDbm >= -55 -> loc("Excellent", "Çok iyi")
-        signalDbm >= -67 -> loc("Good", "İyi")
-        signalDbm >= -75 -> loc("Fair", "Orta")
-        else -> loc("Weak", "Zayıf")
+        signalDbm == null -> loc("Unknown", "Bilinmiyor", "未知")
+        signalDbm >= -55 -> loc("Excellent", "Çok iyi", "极好")
+        signalDbm >= -67 -> loc("Good", "İyi", "良好")
+        signalDbm >= -75 -> loc("Fair", "Orta", "一般")
+        else -> loc("Weak", "Zayıf", "较弱")
     }
 
     fun formatDuration(): String? {
@@ -72,9 +72,9 @@ data class WifiStationInfo(
         val minutes = (sec % 3600L) / 60L
         val remSec = sec % 60L
         return when {
-            hours > 0L -> loc("${hours}h ${minutes}m", "${hours}s ${minutes}dk")
-            minutes > 0L -> loc("${minutes}m ${remSec}s", "${minutes}dk ${remSec}sn")
-            else -> loc("${remSec}s", "${remSec}sn")
+            hours > 0L -> loc("${hours}h ${minutes}m", "${hours}s ${minutes}dk", "${hours}小时 ${minutes}分钟")
+            minutes > 0L -> loc("${minutes}m ${remSec}s", "${minutes}dk ${remSec}sn", "${minutes}分钟 ${remSec}秒")
+            else -> loc("${remSec}s", "${remSec}sn", "${remSec}秒")
         }
     }
 
@@ -179,7 +179,7 @@ object RootDiagnostics {
                     neighbors = emptyList(),
                     hotspotClients = emptyList(),
                     scannedAt = timestamp,
-                    error = loc("Root command timed out.", "Root komutu zaman aşımına uğradı."),
+                    error = loc("Root command timed out.", "Root komutu zaman aşımına uğradı.", "root 命令超时。"),
                 )
             }
 
@@ -204,7 +204,7 @@ object RootDiagnostics {
                 ),
                 wifiStations = parseWifiStations(sections["WIFI_STATIONS"].orEmpty()),
                 scannedAt = timestamp,
-                error = if (rootGranted) null else loc("Root permission denied or su command failed.", "Root izni verilmedi veya su komutu başarısız oldu."),
+                error = if (rootGranted) null else loc("Root permission denied or su command failed.", "Root izni verilmedi veya su komutu başarısız oldu.", "root 权限被拒绝或 su 命令失败。"),
                 coreModule = if (rootGranted) parseCoreModule(sections["ROOT_ENV"].orEmpty()) else null,
             )
         } catch (error: IOException) {
@@ -216,7 +216,7 @@ object RootDiagnostics {
                 neighbors = emptyList(),
                 hotspotClients = emptyList(),
                 scannedAt = timestamp,
-                error = loc("Could not start su: ${error.localizedMessage ?: "Root manager not found."}", "su başlatılamadı: ${error.localizedMessage ?: "Root yöneticisi bulunamadı."}"),
+                error = loc("Could not start su: ${error.localizedMessage ?: "Root manager not found."}", "su başlatılamadı: ${error.localizedMessage ?: "Root yöneticisi bulunamadı."}", "无法启动 su：${error.localizedMessage ?: "未找到 root 管理器。"}"),
             )
         } catch (error: CancellationException) {
             throw error
@@ -229,7 +229,7 @@ object RootDiagnostics {
                 neighbors = emptyList(),
                 hotspotClients = emptyList(),
                 scannedAt = timestamp,
-                error = error.localizedMessage ?: loc("Scan could not be completed.", "Tarama tamamlanamadı."),
+                error = error.localizedMessage ?: loc("Scan could not be completed.", "Tarama tamamlanamadı.", "扫描未能完成。"),
             )
         }
     }
@@ -254,8 +254,8 @@ object RootDiagnostics {
         .filter(String::isNotEmpty)
         .mapNotNull { line ->
             when {
-                line.endsWith(": missing") -> line.removeSuffix(": missing") to loc("Missing", "Yok")
-                line.startsWith("/") -> line.substringAfterLast('/').let { it to loc("Available", "Var") }
+                line.endsWith(": missing") -> line.removeSuffix(": missing") to loc("Missing", "Yok", "缺失")
+                line.startsWith("/") -> line.substringAfterLast('/').let { it to loc("Available", "Var", "可用") }
                 else -> null
             }
         }
@@ -388,7 +388,7 @@ object RootDiagnostics {
                 if (ver.isNotBlank()) "Magisk $ver" else "Magisk"
             }
             suVer.isNotBlank() -> suVer
-            else -> loc("Unknown", "Bilinmiyor")
+            else -> loc("Unknown", "Bilinmiyor", "未知")
         }
         val pocketdPid = values["POCKETD_PID"]?.toIntOrNull()?.takeIf { it > 0 }
         val ttlPid = values["TTL_PID"]?.toIntOrNull()?.takeIf { it > 0 }
