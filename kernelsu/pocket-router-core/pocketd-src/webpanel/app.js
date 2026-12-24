@@ -2645,8 +2645,9 @@ function saveAlerts() {
     },
   }, L('Alert settings saved', 'Bildirim ayarları kaydedildi'));
 }
-function clearAllPolicies() {
-  if (!confirm(L('Clear all device speed/quota/block and network rules?', 'Tüm cihaz hız/kota/engel ve ağ kuralları temizlensin mi?'))) return;
+async function clearAllPolicies() {
+  const ok = await confirmDialog(L('Clear all device speed/quota/block and network rules?', 'Tüm cihaz hız/kota/engel ve ağ kuralları temizlensin mi?'), L('Clear rules', 'Kuralları temizle'));
+  if (!ok) return;
   act('/api/policies/clear-all', {}, L('All rules removed', 'Tüm kurallar kaldırıldı'));
 }
 function restoreBackup() {
@@ -2659,6 +2660,141 @@ function restoreBackup() {
   };
   reader.readAsText(file);
 }
+
+/* M3 confirm dialog */
+function confirmDialog(message, okLabel) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'm3-dialog';
+    d.innerHTML = `<form method="dialog" class="col">
+      <h2 class="m3-title-lg">${esc(message)}</h2>
+      <div class="dialog-actions">
+        <button class="m3-btn text" value="" autofocus>${L('Cancel', 'Vazgeç')}</button>
+        <button class="m3-btn danger" value="ok">${esc(okLabel)}</button>
+      </div></form>`;
+    d.addEventListener('keydown', e => e.stopPropagation());
+    d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'ok'); });
+    document.body.appendChild(d);
+    d.showModal();
+  });
+}
+
+/* M3 Expressive menu for every <select>. The native element keeps the value,
+   focus and change events; only its popup is replaced. */
+let selMenu = null; // { select, el, index }
+
+function closeSelectMenu() {
+  if (!selMenu) return;
+  selMenu.select.removeAttribute('aria-expanded');
+  selMenu.el.remove();
+  selMenu = null;
+}
+function highlightOption(i) {
+  const items = selMenu.el.children;
+  items[selMenu.index]?.classList.remove('focus');
+  selMenu.index = i;
+  items[i]?.classList.add('focus');
+  items[i]?.scrollIntoView({ block: 'nearest' });
+}
+function stepOption(from, dir) {
+  const opts = selMenu.select.options;
+  for (let i = from + dir; i >= 0 && i < opts.length; i += dir) {
+    if (!opts[i].disabled) return i;
+  }
+  return selMenu.index;
+}
+function chooseOption(i) {
+  const s = selMenu.select;
+  const opt = s.options[i];
+  if (!opt || opt.disabled) return;
+  const changed = s.selectedIndex !== i;
+  closeSelectMenu();
+  if (!changed) return;
+  s.selectedIndex = i;
+  s.dispatchEvent(new Event('input', { bubbles: true }));
+  s.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function openSelectMenu(select) {
+  closeSelectMenu();
+  if (select.disabled) return;
+  select.focus();
+  const el = document.createElement('div');
+  el.className = 'm3-menu';
+  el.setAttribute('role', 'listbox');
+  Array.from(select.options).forEach((opt, i) => {
+    const item = document.createElement('div');
+    item.className = 'm3-menu-item';
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(i === select.selectedIndex));
+    if (opt.disabled) item.setAttribute('aria-disabled', 'true');
+    item.textContent = opt.textContent;
+    item.addEventListener('click', () => chooseOption(i));
+    el.appendChild(item);
+  });
+  el.addEventListener('mousedown', e => e.preventDefault()); // keep focus on the select
+  document.body.appendChild(el);
+
+  const r = select.getBoundingClientRect();
+  const below = window.innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const up = below < Math.min(el.scrollHeight, 240) && above > below;
+  el.style.minWidth = `${r.width}px`;
+  el.style.maxWidth = `${window.innerWidth - 16}px`;
+  el.style.maxHeight = `${Math.min(up ? above : below, 320)}px`;
+  el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8))}px`;
+  if (up) el.style.bottom = `${window.innerHeight - r.top + 4}px`;
+  else el.style.top = `${r.bottom + 4}px`;
+  el.style.transformOrigin = up ? 'bottom' : 'top';
+
+  select.setAttribute('aria-expanded', 'true');
+  selMenu = { select, el, index: -1 };
+  highlightOption(Math.max(0, select.selectedIndex));
+}
+
+document.addEventListener('mousedown', e => {
+  const select = e.target.closest?.('select');
+  if (select && e.button === 0) {
+    e.preventDefault();
+    if (selMenu?.select === select) closeSelectMenu();
+    else openSelectMenu(select);
+  } else if (selMenu && !selMenu.el.contains(e.target)) {
+    closeSelectMenu();
+  }
+}, true);
+// Touch: cancel the tap so phones don't open their native picker (swipes still scroll).
+let selTouch = null;
+document.addEventListener('touchstart', e => { selTouch = [e.touches[0].clientX, e.touches[0].clientY]; }, { passive: true, capture: true });
+document.addEventListener('touchend', e => {
+  const select = e.target.closest?.('select');
+  const p = e.changedTouches[0];
+  if (!select || !selTouch || Math.hypot(p.clientX - selTouch[0], p.clientY - selTouch[1]) > 10) return;
+  e.preventDefault();
+  if (selMenu?.select === select) closeSelectMenu();
+  else openSelectMenu(select);
+}, { passive: false, capture: true });
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t.tagName !== 'SELECT') return;
+  if (selMenu?.select !== t) {
+    if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openSelectMenu(t); }
+    return;
+  }
+  if (e.key === 'Tab') { closeSelectMenu(); return; }
+  e.preventDefault();
+  e.stopPropagation(); // Escape closes the menu, not the sheet behind it
+  const i = selMenu.index;
+  if (e.key === 'Escape') closeSelectMenu();
+  else if (e.key === 'Enter' || e.key === ' ') chooseOption(i);
+  else if (e.key === 'ArrowDown') highlightOption(stepOption(i, 1));
+  else if (e.key === 'ArrowUp') highlightOption(stepOption(i, -1));
+  else if (e.key === 'Home') highlightOption(stepOption(-1, 1));
+  else if (e.key === 'End') highlightOption(stepOption(t.options.length, -1));
+}, true);
+document.addEventListener('focusout', e => { if (selMenu?.select === e.target) closeSelectMenu(); });
+window.addEventListener('resize', closeSelectMenu);
+window.addEventListener('scroll', e => { if (selMenu && !selMenu.el.contains(e.target)) closeSelectMenu(); }, true);
+new MutationObserver(() => { if (selMenu && !selMenu.select.isConnected) closeSelectMenu(); })
+  .observe(document.body, { childList: true, subtree: true });
 
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
