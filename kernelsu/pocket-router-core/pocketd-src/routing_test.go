@@ -155,7 +155,7 @@ func TestSyncStaticRoutesInfersHotspotDevForLANGateway(t *testing.T) {
 	if err != nil || applied != 1 {
 		t.Fatalf("unexpected external gateway result: applied=%d err=%v", applied, err)
 	}
-	if got := runner.routeTable["192"]; strings.Contains(got, "dev ap0") {
-		t.Fatalf("must not force dev ap0 for external gateway, got: %q", got)
+	if got := runner.routeTable["192"]; !strings.HasPrefix(got, "203.0.113.0/24 via 192.0.2.1") || strings.Contains(got, " dev ") {
+		t.Fatalf("expected external gateway route without dev, got: %q", got)
 	}
 }

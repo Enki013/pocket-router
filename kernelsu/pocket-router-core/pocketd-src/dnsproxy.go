@@ -157,14 +157,16 @@ type dnsFilterSnapshot struct {
 
 // DNSProxy is a UDP + TCP RFC 1035 DNS proxy and domain blocker on 0.0.0.0:5354.
 type DNSProxy struct {
-	mu         sync.RWMutex
-	snap       dnsFilterSnapshot
-	udpConn    *net.UDPConn
-	tcpLn      net.Listener
-	boundIP    string
-	boundIface string
-	port       int
-	running    bool
+	mu           sync.RWMutex
+	snap         dnsFilterSnapshot
+	udpConn      *net.UDPConn
+	tcpLn        net.Listener
+	boundIP      string
+	boundIface   string
+	boundIfIndex int
+	port         int
+	ifaceIndexFn func(string) int
+	running      bool
 	cacheMu  sync.Mutex
 	cache    map[string]dnsCacheEntry
 	logMu    sync.Mutex
@@ -385,6 +387,24 @@ func compileDNSSnapshot(cfg DNSFilterConfig, fallbackServer, hotspotIP string, i
 	}
 }
 
+func lookupInterfaceIndex(iface string) int {
+	if iface == "" {
+		return 0
+	}
+	ni, err := net.InterfaceByName(iface)
+	if err != nil {
+		return 0
+	}
+	return ni.Index
+}
+
+func (p *DNSProxy) lookupIfIndex(iface string) int {
+	if p.ifaceIndexFn != nil {
+		return p.ifaceIndexFn(iface)
+	}
+	return lookupInterfaceIndex(iface)
+}
+
 func (p *DNSProxy) listenPort() int {
 	if p.port > 0 {
 		return p.port
@@ -409,9 +429,10 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 		return false, snap.rulesCount, nil
 	}
 	bindIface := strings.TrimSpace(hotspotIface)
-	if !p.running || p.boundIP != bindIP || p.boundIface != bindIface {
+	curIfIndex := p.lookupIfIndex(bindIface)
+	if !p.running || p.boundIP != bindIP || p.boundIface != bindIface || p.boundIfIndex != curIfIndex {
 		p.stopLocked()
-		if startErr := p.startLocked(bindIface, bindIP); startErr != nil {
+		if startErr := p.startLocked(bindIface, bindIP, curIfIndex); startErr != nil {
 			p.mu.Unlock()
 			return false, snap.rulesCount, startErr
 		}
@@ -437,7 +458,7 @@ func (p *DNSProxy) Stop() {
 	p.stopLocked()
 }
 
-func (p *DNSProxy) startLocked(iface, bindIP string) error {
+func (p *DNSProxy) startLocked(iface, bindIP string, ifIndex int) error {
 	addr := net.JoinHostPort(bindIP, strconv.Itoa(p.listenPort()))
 	lc := net.ListenConfig{Control: dnsSocketControl(iface)}
 	pc, err := lc.ListenPacket(context.Background(), "udp4", addr)
@@ -458,6 +479,7 @@ func (p *DNSProxy) startLocked(iface, bindIP string) error {
 	p.tcpLn = tcpLn
 	p.boundIP = bindIP
 	p.boundIface = iface
+	p.boundIfIndex = ifIndex
 	p.running = true
 
 	go p.serveUDP(udpConn)
@@ -476,6 +498,7 @@ func (p *DNSProxy) stopLocked() {
 	}
 	p.boundIP = ""
 	p.boundIface = ""
+	p.boundIfIndex = 0
 	p.running = false
 }
 
