@@ -1,6 +1,6 @@
 id=pocket_router_core
 name=Pocket Router Core
-version=0.8.0
-versionCode=17
+version=0.8.1
+versionCode=18
 author=Pocket Router
 description=Go-managed headless router daemon with built-in Web Panel, per-device MAC speed/quota/blocking, L2 Deauth Guard, DNS/firewall, and TTL policies (KernelSU/Magisk/APatch)
