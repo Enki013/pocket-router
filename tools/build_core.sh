@@ -61,10 +61,15 @@ else
     "$REPO_ROOT/tools/build_pocket_ttl.sh" --abi arm64-v8a
 fi
 cp "$JNI_ARM64" "$MODULE_DIR/bin/pocket_ttl"
+
+step "Building pocket_tether.dex"
+"$REPO_ROOT/tools/build_pocket_tether.sh"
+
 chmod 755 "$MODULE_DIR/bin/pocketd" "$MODULE_DIR/bin/pocket_ttl" \
     "$MODULE_DIR/service.sh" "$MODULE_DIR/pocketd.sh" \
     "$MODULE_DIR/action.sh" "$MODULE_DIR/uninstall.sh" \
     "$MODULE_DIR/open.sh" "$MODULE_DIR/META-INF/com/google/android/update-binary"
+chmod 644 "$MODULE_DIR/bin/pocket_tether.dex"
 
 # Version check: confirm the helper binary exposes the expected usage line.
 if command -v strings >/dev/null 2>&1; then
@@ -80,7 +85,7 @@ if [ "$PACKAGE" -eq 1 ]; then
     rm -f "$ZIP_PATH"
     ( cd "$MODULE_DIR" && zip -q -r -X "$ZIP_PATH" \
         META-INF module.prop service.sh customize.sh action.sh uninstall.sh open.sh pocketd.sh \
-        bin webroot pocketd-src )
+        bin webroot pocketd-src tether-src )
     printf '%s\n' "-> $ZIP_PATH"
     if command -v md5sum >/dev/null 2>&1; then
         md5sum "$ZIP_PATH"

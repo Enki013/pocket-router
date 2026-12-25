@@ -108,8 +108,14 @@ type Engine struct {
 	helperVersionPath   string
 	helperVersionSize   int64
 	helperVersionMod    time.Time
-	ttlHelperMu         sync.Mutex
-	ttlHelperStop       *atomic.Bool
+	ttlHelperMu               sync.Mutex
+	ttlHelperStop             *atomic.Bool
+	bootIDPath                string
+	hotspotCtrlMu             sync.Mutex
+	runTetherHelperFn         func(ctx context.Context, action string) error
+	hotspotBootBackoffs       []time.Duration
+	hotspotBootPollInterval   time.Duration
+	hotspotVerifyPollInterval time.Duration
 }
 
 func newEngine(base, module string) *Engine {

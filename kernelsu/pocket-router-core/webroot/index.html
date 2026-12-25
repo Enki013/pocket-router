@@ -118,6 +118,29 @@ pre.log-box{
     </div>
   </section>
 
+  <section class="card" id="hs-card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title" id="hs-title">Hotspot</h2>
+        <div class="muted" id="hs-sub">Checking hotspot status…</div>
+      </div>
+      <span class="pill" id="hs-pill">—</span>
+    </div>
+    <div class="row-between">
+      <div>
+        <div style="font-weight:600;font-size:14px" id="hs-auto-title">Auto-start on boot</div>
+        <div class="muted" id="hs-auto-sub">Starts Wi-Fi tethering once after reboot</div>
+      </div>
+      <label class="switch" id="hs-auto-label" title="Auto-start hotspot on boot">
+        <input id="hs-auto-toggle" type="checkbox" onchange="toggleHotspotAutoStart(this.checked)">
+        <span class="track"><span class="thumb"></span></span>
+      </label>
+    </div>
+    <div class="row">
+      <button id="hs-power-btn" class="tonal full" type="button" onclick="toggleHotspotPower()">Start Hotspot</button>
+    </div>
+  </section>
+
   <section class="card">
     <div class="card-head">
       <div>
@@ -196,6 +219,17 @@ function applyStaticStrings() {
   const webToggle = document.getElementById('web-toggle');
   if (webToggle) webToggle.setAttribute('aria-label', webSwitchLabel);
   document.getElementById('web-open-btn').textContent = L('Open in Browser', 'Tarayıcıda Aç', '在浏览器中打开');
+  document.getElementById('hs-title').textContent = L('Hotspot', 'Hotspot', '热点');
+  document.getElementById('hs-auto-title').textContent = L('Auto-start on boot', 'Açılışta otomatik başlat', '开机自动启动');
+  document.getElementById('hs-auto-sub').textContent = L('Starts Wi-Fi tethering once after reboot', 'Yeniden başlatmadan sonra Wi-Fi paylaşımını bir kez açar', '重启后自动开启一次 Wi-Fi 热点');
+  const hsAutoLabelText = L('Auto-start hotspot on boot', 'Açılışta hotspot\'u otomatik başlat', '开机自动启动热点');
+  const hsAutoLabel = document.getElementById('hs-auto-label');
+  if (hsAutoLabel) {
+    hsAutoLabel.title = hsAutoLabelText;
+    hsAutoLabel.setAttribute('aria-label', hsAutoLabelText);
+  }
+  const hsAutoToggle = document.getElementById('hs-auto-toggle');
+  if (hsAutoToggle) hsAutoToggle.setAttribute('aria-label', hsAutoLabelText);
   document.getElementById('log-title').textContent = L('Logs', 'Loglar', '日志');
   const logSub = document.getElementById('log-sub');
   if (logSub) logSub.textContent = L('pocketd service errors and audit history', 'pocketd servis hataları ve işlem geçmişi', 'pocketd 服务错误与审计历史');
@@ -304,6 +338,30 @@ function renderStatus() {
   } else {
     urls.style.display = 'none';
   }
+
+  const hsOn = !!s.ipAddress;
+  const hsPill = document.getElementById('hs-pill');
+  const hsSub = document.getElementById('hs-sub');
+  const hsAutoToggle = document.getElementById('hs-auto-toggle');
+  const hsPowerBtn = document.getElementById('hs-power-btn');
+  if (hsPill && hsSub && hsAutoToggle && hsPowerBtn) {
+    hsPill.className = 'pill ' + (hsOn ? 'ok' : '');
+    hsPill.textContent = hsOn ? L('Active', 'Aktif', '已开启') : L('Off', 'Kapalı', '已关闭');
+    if (hsOn) {
+      hsSub.textContent = (s.interfaceName || 'ap0') + ' · ' + s.ipAddress;
+    } else if (s.hotspotHelperAvailable === false) {
+      hsSub.textContent = L('Tether helper missing (pocket_tether.dex)', 'Tether yardımcısı eksik (pocket_tether.dex)', '缺少热点助手（pocket_tether.dex）');
+    } else if (s.hotspotBootResult === 'failed') {
+      hsSub.textContent = L('Last boot auto-start failed', 'Son açılışta otomatik başlatma başarısız oldu', '上次开机自启失败');
+    } else {
+      hsSub.textContent = L('Wi-Fi tethering is currently off', 'Wi-Fi paylaşımı şu an kapalı', 'Wi-Fi 热点当前已关闭');
+    }
+    hsAutoToggle.checked = !!s.autoStartHotspot;
+    hsAutoToggle.disabled = busy;
+    hsPowerBtn.disabled = busy || s.hotspotHelperAvailable === false;
+    hsPowerBtn.className = (hsOn ? 'danger' : 'tonal') + ' full';
+    hsPowerBtn.textContent = hsOn ? L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点') : L('Start Hotspot', 'Hotspot\'u Başlat', '开启热点');
+  }
 }
 
 function renderLogs() {
@@ -384,6 +442,48 @@ async function openWeb() {
     toast(res.stdout || res.stderr || L('OK', 'Tamam', '成功'));
     await loadAll();
   } catch (e) { toast(e.message); }
+}
+
+async function toggleHotspotAutoStart(on) {
+  if (busy) return;
+  busy = true;
+  renderStatus();
+  try {
+    const res = await execSh(on ? 'hotspot-autostart-on' : 'hotspot-autostart-off');
+    const parsed = parseJson(res.stdout);
+    if (parsed && parsed.ok === false) {
+      toast(parsed.error || L('Operation failed', 'İşlem başarısız', '操作失败'));
+    } else {
+      toast(on ? L('Auto-start hotspot on boot enabled.', 'Açılışta otomatik hotspot başlatma açıldı.', '已启用开机自动开启热点。') : L('Auto-start hotspot on boot disabled.', 'Açılışta otomatik hotspot başlatma kapatıldı.', '已停用开机自动开启热点。'));
+    }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    busy = false;
+    await loadAll();
+  }
+}
+
+async function toggleHotspotPower() {
+  if (busy) return;
+  const turnOff = !!(state && state.ipAddress);
+  busy = true;
+  renderStatus();
+  try {
+    toast(turnOff ? L('Stopping hotspot…', 'Hotspot kapatılıyor…', '正在关闭热点…') : L('Starting hotspot…', 'Hotspot başlatılıyor…', '正在开启热点…'));
+    const res = await execSh(turnOff ? 'hotspot-off' : 'hotspot-on');
+    const parsed = parseJson(res.stdout);
+    if (parsed && parsed.ok === false) {
+      toast(parsed.error || L('Operation failed', 'İşlem başarısız', '操作失败'));
+    } else {
+      toast(turnOff ? L('Hotspot stopped.', 'Hotspot kapatıldı.', '热点已关闭。') : L('Hotspot started.', 'Hotspot başlatıldı.', '热点已开启。'));
+    }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    busy = false;
+    await loadAll();
+  }
 }
 
 async function clearLogs() {

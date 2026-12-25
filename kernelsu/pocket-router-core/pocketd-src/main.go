@@ -20,7 +20,7 @@ func main() {
 	flag.Parse()
 
 	if *ctl != "" {
-		os.Exit(runCtlCommand(*base, *ctl))
+		os.Exit(runCtlCommand(*base, *module, *ctl))
 	}
 
 	if err := os.MkdirAll(filepath.Join(*base, "clients"), 0700); err != nil {
@@ -58,6 +58,7 @@ func main() {
 			logf("webpanel auto-start: %v", err)
 		}
 	}
+	go engine.runBootHotspotAutoStart(ctx)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {

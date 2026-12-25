@@ -35,6 +35,7 @@ chmod 700 /data/adb/pocket-router
 
 set_perm "$MODPATH/bin/pocketd" 0 0 0755
 set_perm "$MODPATH/bin/pocket_ttl" 0 0 0755
+set_perm "$MODPATH/bin/pocket_tether.dex" 0 0 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/pocketd.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
