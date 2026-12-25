@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -247,12 +248,13 @@ func buildPortalFwdRules(authorizedMACs []string, useReject bool) (v4Rules, v6Ru
 	return v4Rules, v6Rules
 }
 
-// PortalServer is a lightweight captive portal HTTP server listening on 0.0.0.0:8088.
+// PortalServer is a lightweight captive portal HTTP server bound to the hotspot LAN IP on port 8088.
 type PortalServer struct {
 	mu          sync.Mutex
 	base        string
 	cfg         PortalConfig
 	hotspotIP   string
+	boundAddr   string
 	ipToMAC     map[string]string
 	sessions    map[string]PortalSession
 	voucherUses map[string]int
@@ -350,16 +352,22 @@ func (ps *PortalServer) Sync(cfg PortalConfig, hotspotIP string, ipToMAC map[str
 	if ps.pruneExpiredLocked(ps.nowFn().Unix()) {
 		ps.saveStateLocked()
 	}
-	if !cfg.Enabled {
+	ip := strings.TrimSpace(hotspotIP)
+	if !cfg.Enabled || ip == "" {
 		ps.stopLocked()
 		return false, nil
 	}
-	if ps.server != nil {
+	wantAddr := net.JoinHostPort(ip, strconv.Itoa(localPortalPort))
+	if ps.server != nil && ps.boundAddr == wantAddr {
 		return true, nil
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", localPortalPort))
+	ln, err := net.Listen("tcp", wantAddr)
 	if err != nil {
-		return false, err
+		// Keep the previous active listener alive if the replacement bind fails.
+		return ps.server != nil, err
+	}
+	if ps.server != nil {
+		ps.stopLocked()
 	}
 	srv := &http.Server{
 		Handler:           ps.Handler(),
@@ -369,8 +377,9 @@ func (ps *PortalServer) Sync(cfg PortalConfig, hotspotIP string, ipToMAC map[str
 	}
 	ps.listener = ln
 	ps.server = srv
+	ps.boundAddr = wantAddr
 	go func() {
-		if serveErr := srv.Serve(ln); serveErr != nil && serveErr != http.ErrServerClosed {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, net.ErrClosed) {
 			logf("portal server stopped: %v", serveErr)
 		}
 	}()
@@ -388,6 +397,7 @@ func (ps *PortalServer) stopLocked() {
 		_ = ps.listener.Close()
 		ps.listener = nil
 	}
+	ps.boundAddr = ""
 }
 
 func (ps *PortalServer) Stop() {

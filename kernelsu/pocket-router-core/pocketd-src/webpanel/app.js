@@ -324,6 +324,7 @@ function recordLiveSample(d) {
   if (S.liveHistory.length > 60) S.liveHistory.shift();
 }
 function hasFocusedFormControl() {
+  if (selMenu) return true;
   const el = document.activeElement;
   if (!el) return false;
   const tag = el.tagName;
@@ -604,7 +605,10 @@ function updateChrome() {
     logoutBtn.setAttribute('aria-label', L('Sign out', 'Çıkış', '退出登录'));
   }
   const railSub = g('rail-sub');
-  if (railSub) railSub.textContent = hs?.ssid ? `${hs.ssid} · ${d.hotspotInterface}` : `${d.hotspotInterface} · ${d.hotspotIp}`;
+  if (railSub) {
+    const railParts = hs?.ssid ? [hs.ssid, d.hotspotInterface] : [d.hotspotInterface, d.hotspotIp];
+    railSub.textContent = railParts.filter(Boolean).join(' · ') || L('Hotspot inactive', 'Hotspot pasif', '热点未启用');
+  }
   const railNav = g('rail-nav');
   if (railNav) {
     railNav.innerHTML = navItems.map(n => `
@@ -628,7 +632,10 @@ function updateChrome() {
   const titleEl = g('topbar-title');
   if (titleEl) titleEl.textContent = activeNav.label;
   const subEl = g('topbar-sub');
-  if (subEl) subEl.textContent = `${hs?.ssid ? hs.ssid + ' · ' : ''}${d.hotspotInterface} (${d.hotspotIp}) · ${L('Last scan', 'Son tarama', '上次扫描')} ${d.scannedAt}`;
+  if (subEl) {
+    const hsLabel = [d.hotspotInterface, d.hotspotIp ? `(${d.hotspotIp})` : ''].filter(Boolean).join(' ');
+    subEl.textContent = [hs?.ssid, hsLabel, d.scannedAt ? `${L('Last scan', 'Son tarama', '上次扫描')} ${d.scannedAt}` : ''].filter(Boolean).join(' · ');
+  }
   const tlsEl = g('topbar-tls');
   if (tlsEl) tlsEl.innerHTML = S.auth?.tlsEnabled ? `<a class="m3-pill ok" href="/cert.pem" style="text-decoration:none" title="${esc(L('Download public TLS certificate', 'Açık TLS sertifikasını indir', '下载公共 TLS 证书'))}">HTTPS</a>` : '';
   const bnav = g('bottom-nav');
@@ -757,7 +764,7 @@ function renderOverviewPage(d) {
         <span class="topo-icon">${ico('router')}</span>
         <span class="topo-meta">
           <span class="topo-title" style="display:block">Pocket Router</span>
-          <span class="topo-sub tnum" style="display:block">${esc(d.hotspotIp)} · ${esc(hs?.securityLabel || 'SoftAP')}</span>
+          <span class="topo-sub tnum" style="display:block">${esc([d.hotspotIp, hs?.securityLabel || 'SoftAP'].filter(Boolean).join(' · '))}</span>
         </span>
       </button>
       <div class="topo-link ${counts.online > 0 ? 'active' : ''}"></div>
@@ -1412,7 +1419,13 @@ function setSpeedUnit(u) {
 /* ==================== PAGE 3: WI-FI & GUEST ==================== */
 function renderWifiPage(d) {
   const hs = d.hotspot || {};
-  const pt = d.network?.portal || { enabled: false, mode: 'clickthrough', title: L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入'), message: '', sessionMinutes: 60, vouchers: [], bypassMacs: [] };
+  const PORTAL_DEFAULT_TITLES = new Set(['Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入']);
+  const PORTAL_DEFAULT_MSGS = new Set(['Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '请接受条款或输入访问码以继续。']);
+  const defaultPortalTitle = L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入');
+  const defaultPortalMsg = L('Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '请接受条款或输入访问码以继续。');
+  const pt = d.network?.portal || { enabled: false, mode: 'clickthrough', title: defaultPortalTitle, message: '', sessionMinutes: 60, vouchers: [], bypassMacs: [] };
+  const ptTitleDisplay = (!pt.title || PORTAL_DEFAULT_TITLES.has(pt.title)) ? defaultPortalTitle : pt.title;
+  const ptMsgDisplay = (!pt.message || PORTAL_DEFAULT_MSGS.has(pt.message)) ? defaultPortalMsg : pt.message;
   const ns = d.network?.status || {};
   const clients = d.clients || [];
   const scanHtml = (() => {
@@ -1457,7 +1470,7 @@ function renderWifiPage(d) {
         <button class="m3-cg-btn ${S.radioBandDraft === 2 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=2;renderPage()">2.4 GHz</button>
         <button class="m3-cg-btn ${S.radioBandDraft === 5 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=5;renderPage()">5 GHz</button>
       </div>
-      <select id="hs_bw" style="width:130px" onchange="S.radioBwDraft=+this.value||0">
+      <select id="hs_bw" style="width:auto;min-width:150px" onchange="S.radioBwDraft=+this.value||0">
         <option value="0" ${S.radioBwDraft === 0 ? 'selected' : ''}>${L('Width: Auto', 'Genişlik: Oto', '带宽：自动')}</option>
         <option value="20" ${S.radioBwDraft === 20 ? 'selected' : ''}>20 MHz</option>
         <option value="40" ${S.radioBwDraft === 40 ? 'selected' : ''}>40 MHz</option>
@@ -1489,9 +1502,9 @@ function renderWifiPage(d) {
         </select>
       </div>
       <div class="field"><label for="pt_dur">${L('Session Duration (min)', 'Oturum Süresi (dk)', '会话时长（分钟）')}</label><input id="pt_dur" type="number" min="5" max="43200" value="${pt.sessionMinutes || 60}"></div>
-      <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(pt.title || L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入'))}"></div>
+      <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(ptTitleDisplay)}" placeholder="${esc(defaultPortalTitle)}"></div>
     </div>
-    <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(pt.message || '')}" placeholder="${esc(L('Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '请接受条款或输入访问码以继续。'))}"></div>
+    <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(ptMsgDisplay)}" placeholder="${esc(defaultPortalMsg)}"></div>
     <div><button class="m3-btn" type="button" onclick="savePortal()">${L('Save Portal Settings', 'Portal Ayarlarını Kaydet', '保存门户设置')}</button></div>
     <div class="divider"></div>
     <div class="row between"><h3 class="m3-title-md">${L('Voucher Codes', 'Erişim Kodları', '兑换码')} (${(pt.vouchers || []).length})</h3></div>

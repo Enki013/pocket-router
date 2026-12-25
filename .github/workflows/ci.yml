@@ -35,8 +35,10 @@ jobs:
           go-version: "stable"
           cache-dependency-path: kernelsu/pocket-router-core/pocketd-src/go.mod
 
-      - name: Run Go unit tests
-        run: go -C kernelsu/pocket-router-core/pocketd-src test -v ./...
+      - name: Vet and run Go unit tests
+        run: |
+          go -C kernelsu/pocket-router-core/pocketd-src vet ./...
+          go -C kernelsu/pocket-router-core/pocketd-src test -race -v ./...
 
       - name: Verify ARM64 cross-compile
         run: |

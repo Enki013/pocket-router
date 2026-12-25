@@ -1,4 +1,5 @@
 #!/system/bin/sh
+umask 077
 MODDIR=${0%/*}
 BASE=/data/adb/pocket-router
 PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH"

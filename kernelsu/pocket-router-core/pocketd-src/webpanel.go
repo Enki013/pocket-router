@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/big"
@@ -620,7 +621,7 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 		wm.boundTLS = wm.cfg.TLSEnabled
 		wm.lastError = ""
 		go func(s *http.Server, l net.Listener) {
-			if err := s.Serve(l); err != nil && err != http.ErrServerClosed {
+			if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 				logf("webpanel local listener error: %v", err)
 			}
 		}(srv, localLn)
@@ -669,7 +670,7 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 					wm.lastError = ""
 				}
 				go func(s *http.Server, l net.Listener) {
-					if err := s.Serve(l); err != nil && err != http.ErrServerClosed {
+					if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 						logf("webpanel hotspot listener error: %v", err)
 					}
 				}(wm.server, hsLn)
