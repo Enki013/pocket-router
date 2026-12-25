@@ -689,7 +689,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
 		e.setActiveWANInterface("")
-		if e.dnsProxy != nil && !cfg.DNS.Filter.Enabled {
+		if e.dnsProxy != nil {
 			e.dnsProxy.Stop()
 		}
 		if e.dhcpServer != nil && !cfg.DHCP.Enabled {
@@ -698,9 +698,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if e.portalServer != nil && !cfg.Portal.Enabled {
 			e.portalServer.Stop()
 		}
+		e.networkHash = ""
 		if !wantDNS && !wantGuard && !wantFwdV4 && !wantFwdV6 && !wantInput && !wantQoS && !wantVPN && !wantWAN && !wantPF && !wantSR && !cfg.WireGuard.Enabled && !cfg.OpenVPN.Enabled && !cfg.Portal.Enabled {
 			e.clearAllNetworkChains(ctx)
-			e.networkHash = ""
 		}
 		if len(earlyErrs) > 0 {
 			status.LastError = strings.Join(earlyErrs, "; ")
@@ -712,7 +712,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	cidr := ""
 	hotspotIP := ""
 	var hotspotNet *net.IPNet
-	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled {
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled || wantSR {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
 				if strings.Contains(field, "/") {
@@ -793,8 +793,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		shaperSigParts = append(shaperSigParts, fmt.Sprintf("%s=%d", st.MAC, st.DownMbps))
 	}
 	sort.Strings(shaperSigParts)
+	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIP, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, hotspotIP, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
 	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
@@ -826,9 +827,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var errs []string
 	errs = append(errs, earlyErrs...)
 
-	// 0) Yerel DNS proxy / reklam engelleyici (0.0.0.0:5354)
+	// 0) Local DNS proxy / ad-blocker (bound strictly to hotspotIP:5354 + SO_BINDTODEVICE)
+	var dnsProxyErr error
 	if e.dnsProxy != nil {
-		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotIP, ipToMAC)
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, hotspotIP, ipToMAC)
+		dnsProxyErr = dnsErr
 		if dnsErr != nil {
 			errs = append(errs, "DNSProxy: "+dnsErr.Error())
 		} else {
@@ -985,11 +988,23 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				)
 			}
 		}
-		if cfg.DNS.Filter.Enabled {
+		if cfg.DNS.Filter.Enabled && status.DNSFilterActive {
 			p := strconv.Itoa(localDNSPort)
 			rules = append(rules,
 				[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
 				[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
+			)
+		} else if cfg.DNS.Filter.Enabled {
+			fallback := cfg.DNS.Server
+			if fallback == "" {
+				fallback = defaultDNSUpstream
+			}
+			if dnsProxyErr == nil {
+				errs = append(errs, "DNSProxy: inactive; falling back to upstream DNS "+fallback)
+			}
+			rules = append(rules,
+				[]string{"-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", fallback + ":53"},
+				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", fallback + ":53"},
 			)
 		} else if cfg.DNS.Enabled && cfg.DNS.Server != "" {
 			rules = append(rules,
@@ -997,10 +1012,14 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
 			)
 		}
-		if err := e.ensureChainRules(ctx, "iptables", "nat", dnsNATChain, "PREROUTING", hotspotInterface, rules); err != nil {
-			errs = append(errs, "PR_DNS: "+err.Error())
+		if len(rules) > 0 {
+			if err := e.ensureChainRules(ctx, "iptables", "nat", dnsNATChain, "PREROUTING", hotspotInterface, rules); err != nil {
+				errs = append(errs, "PR_DNS: "+err.Error())
+			} else {
+				status.DNSApplied = true
+			}
 		} else {
-			status.DNSApplied = true
+			e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
 		}
 	} else {
 		e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
@@ -1099,7 +1118,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
 			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
 		}
-		if cfg.DNS.Filter.Enabled {
+		if status.DNSFilterActive {
 			dp := strconv.Itoa(localDNSPort)
 			v4Rules = append(v4Rules,
 				[]string{"-p", "udp", "--dport", dp, "-j", "ACCEPT"},
@@ -1217,7 +1236,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.PortForwardsApplied = pfApplied
 	}
 
-	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, cfg.StaticRoutes)
+	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, hotspotNet, cfg.StaticRoutes)
 	if srErr != nil {
 		errs = append(errs, srErr.Error())
 	} else {
