@@ -563,11 +563,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 		e.webPanel.InvalidateScanCache()
 		e.webPanel.BumpMutation()
 	}
-	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		e.runOnce(bgCtx)
-	}()
+	e.triggerAsyncReconcile(10 * time.Second)
 
 	if action == "start" {
 		if reached && active {
@@ -765,11 +761,7 @@ func (e *Engine) runBootHotspotAutoStart(parentCtx context.Context) {
 				e.webPanel.InvalidateScanCache()
 				e.webPanel.BumpMutation()
 			}
-			go func() {
-				bgCtx, bgCancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer bgCancel()
-				e.runOnce(bgCtx)
-			}()
+			e.triggerAsyncReconcile(10 * time.Second)
 			return
 		}
 		if obsErr != nil {

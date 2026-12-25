@@ -120,6 +120,7 @@ type Engine struct {
 	hotspotVerifyPollInterval time.Duration
 	hotspotBootCancelMu       sync.Mutex
 	hotspotBootCancel         context.CancelFunc
+	bgTasks                   sync.WaitGroup
 }
 
 func newEngine(base, module string) *Engine {
@@ -168,6 +169,23 @@ func (e *Engine) getActiveWANInterface() string {
 	e.capsMu.RLock()
 	defer e.capsMu.RUnlock()
 	return e.activeWANIface
+}
+
+func (e *Engine) triggerAsyncReconcile(timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	e.bgTasks.Add(1)
+	go func() {
+		defer e.bgTasks.Done()
+		bgCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		e.runOnce(bgCtx)
+	}()
+}
+
+func (e *Engine) waitBackgroundTasks() {
+	e.bgTasks.Wait()
 }
 
 func (e *Engine) runOnce(ctx context.Context) {

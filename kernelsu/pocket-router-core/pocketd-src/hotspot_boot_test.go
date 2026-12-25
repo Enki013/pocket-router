@@ -90,6 +90,7 @@ func newTestHotspotEngine(t *testing.T, bootID string) (*Engine, *fakeHotspotRun
 	e.hotspotBootBackoffs = []time.Duration{0, time.Millisecond, time.Millisecond}
 	e.hotspotBootPollInterval = time.Millisecond
 	e.hotspotVerifyPollInterval = time.Millisecond
+	t.Cleanup(func() { e.waitBackgroundTasks() })
 	return e, runner
 }
 

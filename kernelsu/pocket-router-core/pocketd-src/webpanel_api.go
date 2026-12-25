@@ -1544,11 +1544,7 @@ func quotaActionLabel(a string, lang ...string) string {
 
 func (wm *WebPanelManager) triggerApply() {
 	wm.BumpMutation()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		wm.engine.runOnce(ctx)
-	}()
+	wm.engine.triggerAsyncReconcile(15 * time.Second)
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
