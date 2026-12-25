@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,11 +157,14 @@ type dnsFilterSnapshot struct {
 
 // DNSProxy is a UDP + TCP RFC 1035 DNS proxy and domain blocker on 0.0.0.0:5354.
 type DNSProxy struct {
-	mu       sync.RWMutex
-	snap     dnsFilterSnapshot
-	udpConn  *net.UDPConn
-	tcpLn    net.Listener
-	running  bool
+	mu         sync.RWMutex
+	snap       dnsFilterSnapshot
+	udpConn    *net.UDPConn
+	tcpLn      net.Listener
+	boundIP    string
+	boundIface string
+	port       int
+	running    bool
 	cacheMu  sync.Mutex
 	cache    map[string]dnsCacheEntry
 	logMu    sync.Mutex
@@ -380,17 +385,33 @@ func compileDNSSnapshot(cfg DNSFilterConfig, fallbackServer, hotspotIP string, i
 	}
 }
 
-func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIP string, ipToMAC map[string]string) (running bool, rulesCount int, err error) {
-	snap := compileDNSSnapshot(cfg, fallbackServer, hotspotIP, ipToMAC)
+func (p *DNSProxy) listenPort() int {
+	if p.port > 0 {
+		return p.port
+	}
+	return localDNSPort
+}
+
+func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotspotIP string, ipToMAC map[string]string) (running bool, rulesCount int, err error) {
+	parsedIP := net.ParseIP(strings.TrimSpace(hotspotIP))
+	bindIP := ""
+	if parsedIP != nil {
+		if v4 := parsedIP.To4(); v4 != nil {
+			bindIP = v4.String()
+		}
+	}
+	snap := compileDNSSnapshot(cfg, fallbackServer, bindIP, ipToMAC)
 	p.mu.Lock()
 	p.snap = snap
-	if !cfg.Enabled {
+	if !cfg.Enabled || bindIP == "" {
 		p.stopLocked()
 		p.mu.Unlock()
 		return false, snap.rulesCount, nil
 	}
-	if !p.running {
-		if startErr := p.startLocked(); startErr != nil {
+	bindIface := strings.TrimSpace(hotspotIface)
+	if !p.running || p.boundIP != bindIP || p.boundIface != bindIface {
+		p.stopLocked()
+		if startErr := p.startLocked(bindIface, bindIP); startErr != nil {
 			p.mu.Unlock()
 			return false, snap.rulesCount, startErr
 		}
@@ -416,23 +437,27 @@ func (p *DNSProxy) Stop() {
 	p.stopLocked()
 }
 
-func (p *DNSProxy) startLocked() error {
-	addr := fmt.Sprintf("0.0.0.0:%d", localDNSPort)
-	udpAddr, err := net.ResolveUDPAddr("udp4", addr)
-	if err != nil {
-		return err
-	}
-	udpConn, err := net.ListenUDP("udp4", udpAddr)
+func (p *DNSProxy) startLocked(iface, bindIP string) error {
+	addr := net.JoinHostPort(bindIP, strconv.Itoa(p.listenPort()))
+	lc := net.ListenConfig{Control: dnsSocketControl(iface)}
+	pc, err := lc.ListenPacket(context.Background(), "udp4", addr)
 	if err != nil {
 		return fmt.Errorf("listen DNS UDP %s: %w", addr, err)
 	}
-	tcpLn, err := net.Listen("tcp4", addr)
+	udpConn, ok := pc.(*net.UDPConn)
+	if !ok {
+		_ = pc.Close()
+		return fmt.Errorf("unexpected packet conn type for %s", addr)
+	}
+	tcpLn, err := lc.Listen(context.Background(), "tcp4", addr)
 	if err != nil {
 		_ = udpConn.Close()
 		return fmt.Errorf("listen DNS TCP %s: %w", addr, err)
 	}
 	p.udpConn = udpConn
 	p.tcpLn = tcpLn
+	p.boundIP = bindIP
+	p.boundIface = iface
 	p.running = true
 
 	go p.serveUDP(udpConn)
@@ -449,6 +474,8 @@ func (p *DNSProxy) stopLocked() {
 		_ = p.tcpLn.Close()
 		p.tcpLn = nil
 	}
+	p.boundIP = ""
+	p.boundIface = ""
 	p.running = false
 }
 

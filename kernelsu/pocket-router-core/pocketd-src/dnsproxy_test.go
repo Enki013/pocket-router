@@ -7,8 +7,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func buildTestDNSQuery(id uint16, domain string, qtype uint16) []byte {
@@ -112,6 +114,8 @@ func TestSyncNetworkPolicyDNSFilterRedirectAndInputGuard(t *testing.T) {
 	base := t.TempDir()
 	cfg := NetworkConfig{
 		DNS: DNSConfig{
+			Enabled: true,
+			Server:  "1.1.1.1",
 			Enforce: true,
 			Filter: DNSFilterConfig{
 				Enabled:       true,
@@ -135,16 +139,19 @@ func TestSyncNetworkPolicyDNSFilterRedirectAndInputGuard(t *testing.T) {
 	runner := newStatefulNetRunner("50: ap0    inet 10.65.176.16/24 brd 10.65.176.255 scope global ap0")
 	engine := newEngine(base, t.TempDir())
 	engine.runner = runner
-	engine.dnsProxy = nil // verify only iptables rules without attempting to bind a port
+	engine.dnsProxy = nil // when dnsProxy is inactive, PR_DNS must fall back to upstream DNAT instead of blackholing to :5354
 	engine.syncNetworkPolicy(context.Background(), "ap0")
 
 	dnsRules := strings.Join(runner.tables["iptables:nat"][dnsNATChain], "\n")
-	if !strings.Contains(dnsRules, "-j REDIRECT --to-ports 5354") {
-		t.Fatalf("expected PR_DNS REDIRECT to 5354, got: %s", dnsRules)
+	if strings.Contains(dnsRules, "--to-ports 5354") {
+		t.Fatalf("must not redirect to :5354 when dnsProxy is inactive, got: %s", dnsRules)
+	}
+	if !strings.Contains(dnsRules, "-j DNAT --to-destination 1.1.1.1:53") {
+		t.Fatalf("expected fallback DNAT to 1.1.1.1:53 when dnsProxy is inactive, got: %s", dnsRules)
 	}
 	inputRules := strings.Join(runner.tables["iptables:filter"][lanInputChain], "\n")
-	if !strings.Contains(inputRules, "--dport 5354 -j ACCEPT") {
-		t.Fatalf("expected PR_LAN_INPUT to allow redirected port 5354, got: %s", inputRules)
+	if strings.Contains(inputRules, "--dport 5354 -j ACCEPT") {
+		t.Fatalf("must not open port 5354 in PR_LAN_INPUT when dnsProxy is inactive, got: %s", inputRules)
 	}
 	rawStatus, err := os.ReadFile(filepath.Join(base, "network.status.json"))
 	if err != nil {
@@ -154,7 +161,75 @@ func TestSyncNetworkPolicyDNSFilterRedirectAndInputGuard(t *testing.T) {
 	if err := json.Unmarshal(rawStatus, &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.DNSApplied || !st.DNSEnforceApplied || !st.RouterGuardApplied || st.LastError != "" {
+	if !st.DNSApplied || !st.DNSEnforceApplied || !st.RouterGuardApplied || st.DNSFilterActive || st.LastError != "" {
 		t.Fatalf("unexpected network status: %+v", st)
+	}
+}
+
+func TestDNSProxySyncBindsSpecificIPAndAnswersUDP(t *testing.T) {
+	probe, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.LocalAddr().(*net.UDPAddr).Port
+	_ = probe.Close()
+
+	p := newDNSProxy()
+	p.port = port
+	defer p.Stop()
+
+	cfg, err := normalizeDNSFilterConfig(DNSFilterConfig{
+		Enabled:       true,
+		UpstreamMode:  "udp",
+		CustomBlock:   []string{"ads.example.test"},
+		AutoRouterLan: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty hotspotIP must NOT bind 0.0.0.0.
+	running, _, err := p.Sync(cfg, "1.1.1.1", "ap0", "", nil)
+	if err != nil || running {
+		t.Fatalf("expected dnsProxy not to run without hotspotIP: running=%v err=%v", running, err)
+	}
+
+	// Valid hotspotIP binds strictly to that IP and answers UDP queries.
+	running, _, err = p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", map[string]string{"127.0.0.1": "aa:bb:cc:dd:ee:ff"})
+	if err != nil || !running {
+		t.Fatalf("expected dnsProxy running on 127.0.0.1:%d: running=%v err=%v", port, running, err)
+	}
+	if got := p.udpConn.LocalAddr().String(); got != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
+		t.Fatalf("expected strict IP bind, got %s", got)
+	}
+
+	conn, err := net.DialTimeout("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	if _, err := conn.Write(buildTestDNSQuery(0x2222, "router.lan", 1)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !net.IP(buf[n-4 : n]).Equal(net.ParseIP("127.0.0.1").To4()) {
+		t.Fatalf("router.lan expected 127.0.0.1, got %v", net.IP(buf[n-4:n]))
+	}
+
+	if _, err := conn.Write(buildTestDNSQuery(0x3333, "ads.example.test", 1)); err != nil {
+		t.Fatal(err)
+	}
+	n, err = conn.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !net.IP(buf[n-4 : n]).Equal(net.IPv4zero) {
+		t.Fatalf("ads.example.test expected 0.0.0.0, got %v", net.IP(buf[n-4:n]))
 	}
 }

@@ -401,7 +401,7 @@ func (e *Engine) clearStaticRoutes(ctx context.Context) {
 	_, _ = e.run(ctx, "ip", "-6", "route", "flush", "table", staticRouteTable)
 }
 
-func (e *Engine) syncStaticRoutes(ctx context.Context, hotspotIface string, rules []StaticRouteRule) (int, error) {
+func (e *Engine) syncStaticRoutes(ctx context.Context, hotspotIface string, hotspotNet *net.IPNet, rules []StaticRouteRule) (int, error) {
 	e.clearStaticRoutes(ctx)
 	appliedV4 := 0
 	appliedV6 := 0
@@ -419,6 +419,10 @@ func (e *Engine) syncStaticRoutes(ctx context.Context, hotspotIface string, rule
 		}
 		if r.Interface != "" {
 			args = append(args, "dev", r.Interface)
+		} else if fam == "-4" && r.Gateway != "" && hotspotNet != nil && hotspotIface != "" {
+			if gw := net.ParseIP(r.Gateway); gw != nil && hotspotNet.Contains(gw) {
+				args = append(args, "dev", hotspotIface)
+			}
 		}
 		args = append(args, "table", staticRouteTable)
 		if _, err := e.run(ctx, "ip", args...); err != nil {

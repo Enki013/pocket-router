@@ -712,7 +712,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	cidr := ""
 	hotspotIP := ""
 	var hotspotNet *net.IPNet
-	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled {
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled || wantSR {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
 				if strings.Contains(field, "/") {
@@ -826,9 +826,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var errs []string
 	errs = append(errs, earlyErrs...)
 
-	// 0) Yerel DNS proxy / reklam engelleyici (0.0.0.0:5354)
+	// 0) Local DNS proxy / ad-blocker (bound strictly to hotspotIP:5354 + SO_BINDTODEVICE)
 	if e.dnsProxy != nil {
-		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotIP, ipToMAC)
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, hotspotIP, ipToMAC)
 		if dnsErr != nil {
 			errs = append(errs, "DNSProxy: "+dnsErr.Error())
 		} else {
@@ -985,7 +985,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				)
 			}
 		}
-		if cfg.DNS.Filter.Enabled {
+		if cfg.DNS.Filter.Enabled && status.DNSFilterActive {
 			p := strconv.Itoa(localDNSPort)
 			rules = append(rules,
 				[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
@@ -997,10 +997,14 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
 			)
 		}
-		if err := e.ensureChainRules(ctx, "iptables", "nat", dnsNATChain, "PREROUTING", hotspotInterface, rules); err != nil {
-			errs = append(errs, "PR_DNS: "+err.Error())
+		if len(rules) > 0 {
+			if err := e.ensureChainRules(ctx, "iptables", "nat", dnsNATChain, "PREROUTING", hotspotInterface, rules); err != nil {
+				errs = append(errs, "PR_DNS: "+err.Error())
+			} else {
+				status.DNSApplied = true
+			}
 		} else {
-			status.DNSApplied = true
+			e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
 		}
 	} else {
 		e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
@@ -1099,7 +1103,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
 			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
 		}
-		if cfg.DNS.Filter.Enabled {
+		if status.DNSFilterActive {
 			dp := strconv.Itoa(localDNSPort)
 			v4Rules = append(v4Rules,
 				[]string{"-p", "udp", "--dport", dp, "-j", "ACCEPT"},
@@ -1217,7 +1221,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.PortForwardsApplied = pfApplied
 	}
 
-	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, cfg.StaticRoutes)
+	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, hotspotNet, cfg.StaticRoutes)
 	if srErr != nil {
 		errs = append(errs, srErr.Error())
 	} else {

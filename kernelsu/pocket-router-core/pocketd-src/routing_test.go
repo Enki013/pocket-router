@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,5 +127,35 @@ func TestSyncRoutingPortForwardsStaticRoutesAndTeardown(t *testing.T) {
 	}
 	if _, ok := runner.routeTable["192"]; ok {
 		t.Fatal("table 192 must be flushed on teardown")
+	}
+}
+
+func TestSyncStaticRoutesInfersHotspotDevForLANGateway(t *testing.T) {
+	runner := newRoutingNetRunner()
+	engine := newEngine(t.TempDir(), t.TempDir())
+	engine.runner = runner
+
+	_, hsNet, err := net.ParseCIDR("10.47.223.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := engine.syncStaticRoutes(context.Background(), "ap0", hsNet, []StaticRouteRule{
+		{Enabled: true, Destination: "198.51.100.0/24", Gateway: "10.47.223.2"},
+	})
+	if err != nil || applied != 1 {
+		t.Fatalf("unexpected LAN gateway result: applied=%d err=%v", applied, err)
+	}
+	if got := runner.routeTable["192"]; !strings.Contains(got, "198.51.100.0/24 via 10.47.223.2 dev ap0") {
+		t.Fatalf("expected inferred dev ap0 for LAN gateway, got: %q", got)
+	}
+
+	applied, err = engine.syncStaticRoutes(context.Background(), "ap0", hsNet, []StaticRouteRule{
+		{Enabled: true, Destination: "203.0.113.0/24", Gateway: "192.0.2.1"},
+	})
+	if err != nil || applied != 1 {
+		t.Fatalf("unexpected external gateway result: applied=%d err=%v", applied, err)
+	}
+	if got := runner.routeTable["192"]; strings.Contains(got, "dev ap0") {
+		t.Fatalf("must not force dev ap0 for external gateway, got: %q", got)
 	}
 }
