@@ -107,7 +107,8 @@ type Engine struct {
 	helperVersionPath   string
 	helperVersionSize   int64
 	helperVersionMod    time.Time
-	ttlStoppingPID      atomic.Int64
+	ttlHelperMu         sync.Mutex
+	ttlHelperStop       *atomic.Bool
 }
 
 func newEngine(base, module string) *Engine {
@@ -149,6 +150,9 @@ func (e *Engine) getTTLCaps() ttlCapabilities {
 func (e *Engine) runOnce(ctx context.Context) {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	if err := os.MkdirAll(filepath.Join(e.base, "clients"), 0700); err != nil {
 		logf("create clients directory: %v", err)
 		return

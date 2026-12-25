@@ -774,7 +774,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
 	status.PortalSessionsCount = len(portalSessions)
 	status.PortalSessions = portalSessions
-	wantPortal := cfg.Portal.Enabled
+	wantPortal := cfg.Portal.Enabled && hotspotIP != ""
 
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	wantWANFwd := wantWAN && (wanTarget != "" || !cfg.WAN.FallbackToAuto)
@@ -784,7 +784,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	}
 	sort.Strings(shaperSigParts)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIP, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
 	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortal) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
@@ -899,27 +899,30 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		portalActive, pErr := e.portalServer.Sync(cfg.Portal, hotspotIP, ipToMAC)
 		if pErr != nil {
 			errs = append(errs, "Portal: "+pErr.Error())
-		} else {
-			status.PortalActive = portalActive
-			if portalActive {
-				status.PortalPort = localPortalPort
-			}
+		}
+		status.PortalActive = portalActive
+		if portalActive {
+			status.PortalPort = localPortalPort
 			natRules := buildPortalNATRules(hotspotIP, portalAuthMACs)
 			if err := e.ensureChainRules(ctx, "iptables", "nat", portalNATChain, "PREROUTING", hotspotInterface, natRules); err != nil {
 				errs = append(errs, "PR_PORTAL_NAT: "+err.Error())
 			}
-			v4Fwd, v6Fwd := buildPortalFwdRules(portalAuthMACs, true)
-			if err := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Fwd); err != nil {
-				v4Drop, _ := buildPortalFwdRules(portalAuthMACs, false)
-				if err2 := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Drop); err2 != nil {
-					errs = append(errs, "PR_PORTAL_FWD v4: "+err2.Error())
-				}
+		} else {
+			// Do not redirect tcp/80 to a closed port while the portal listener is unavailable.
+			e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
+		}
+		// Always keep guest forwarding restrictions active while portal is enabled.
+		v4Fwd, v6Fwd := buildPortalFwdRules(portalAuthMACs, true)
+		if err := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Fwd); err != nil {
+			v4Drop, _ := buildPortalFwdRules(portalAuthMACs, false)
+			if err2 := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Drop); err2 != nil {
+				errs = append(errs, "PR_PORTAL_FWD v4: "+err2.Error())
 			}
-			if err := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Fwd); err != nil {
-				_, v6Drop := buildPortalFwdRules(portalAuthMACs, false)
-				if err2 := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Drop); err2 != nil {
-					logf("PR_PORTAL_FWD v6: %v", err2)
-				}
+		}
+		if err := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Fwd); err != nil {
+			_, v6Drop := buildPortalFwdRules(portalAuthMACs, false)
+			if err2 := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Drop); err2 != nil {
+				logf("PR_PORTAL_FWD v6: %v", err2)
 			}
 		}
 	} else {

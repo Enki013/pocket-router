@@ -361,12 +361,13 @@ func (ps *PortalServer) Sync(cfg PortalConfig, hotspotIP string, ipToMAC map[str
 	if ps.server != nil && ps.boundAddr == wantAddr {
 		return true, nil
 	}
-	if ps.server != nil {
-		ps.stopLocked()
-	}
 	ln, err := net.Listen("tcp", wantAddr)
 	if err != nil {
-		return false, err
+		// Keep the previous active listener alive if the replacement bind fails.
+		return ps.server != nil, err
+	}
+	if ps.server != nil {
+		ps.stopLocked()
 	}
 	srv := &http.Server{
 		Handler:           ps.Handler(),

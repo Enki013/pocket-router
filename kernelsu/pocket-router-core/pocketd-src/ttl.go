@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -407,7 +408,7 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 	if pid, currentQueues, ok := readTTLHelper(pidPath); ok && equalInts(currentQueues, effective) {
 		return queueFamilies(effective)
 	} else if ok {
-		e.ttlStoppingPID.Store(int64(pid))
+		e.markTTLHelperStopping()
 		if process, findErr := os.FindProcess(pid); findErr == nil {
 			_ = process.Kill()
 		}
@@ -424,12 +425,15 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 		logf("start NFQUEUE TTL helper: %v", err)
 		return helperQueuesStatus{}
 	}
-	childPID := int64(cmd.Process.Pid)
-	go func() {
-		if err := cmd.Wait(); err != nil && e.ttlStoppingPID.Load() != childPID {
+	stopFlag := &atomic.Bool{}
+	e.ttlHelperMu.Lock()
+	e.ttlHelperStop = stopFlag
+	e.ttlHelperMu.Unlock()
+	go func(stopped *atomic.Bool) {
+		if err := cmd.Wait(); err != nil && !stopped.Load() {
 			logf("NFQUEUE TTL helper exited: %v", err)
 		}
-	}()
+	}(stopFlag)
 	return queueFamilies(effective)
 }
 
@@ -511,10 +515,19 @@ func helperVersion(helper string) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(string(output)))
 }
 
+func (e *Engine) markTTLHelperStopping() {
+	e.ttlHelperMu.Lock()
+	if e.ttlHelperStop != nil {
+		e.ttlHelperStop.Store(true)
+		e.ttlHelperStop = nil
+	}
+	e.ttlHelperMu.Unlock()
+}
+
 func (e *Engine) stopTTLHelper() {
 	pidPath := filepath.Join(e.base, "ttl.pid")
 	if pid, _, ok := readTTLHelper(pidPath); ok {
-		e.ttlStoppingPID.Store(int64(pid))
+		e.markTTLHelperStopping()
 		if process, err := os.FindProcess(pid); err == nil {
 			_ = process.Kill()
 		}
