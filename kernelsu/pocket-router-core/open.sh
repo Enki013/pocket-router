@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Usage: open.sh status | app | web-on | web-off | web-open | web | logs | logs-clear [err|audit|all]
+# Usage: open.sh status | app | web-on | web-off | web-open | web | hotspot-autostart-on | hotspot-autostart-off | hotspot-on | hotspot-off | logs | logs-clear [err|audit|all]
 MODDIR=${0%/*}
 BASE=/data/adb/pocket-router
 BIN="$MODDIR/bin/pocketd"
@@ -20,17 +20,19 @@ msg() {
 }
 
 ensure_pocketd() {
-  if [ -n "$(pidof pocketd 2>/dev/null || true)" ]; then
+  if "$BIN" -base "$BASE" -module "$MODDIR" -ctl health >/dev/null 2>&1; then
     return 0
   fi
   if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
     return 1
   fi
-  /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
+  if [ -z "$(pidof pocketd 2>/dev/null || true)" ]; then
+    /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
+  fi
   TRY=0
-  while [ "$TRY" -lt 10 ]; do
+  while [ "$TRY" -lt 20 ]; do
     sleep 0.3
-    [ -n "$(pidof pocketd 2>/dev/null || true)" ] && return 0
+    "$BIN" -base "$BASE" -module "$MODDIR" -ctl health >/dev/null 2>&1 && return 0
     TRY=$((TRY + 1))
   done
   return 1
@@ -123,6 +125,24 @@ cmd_web_open() {
   msg "Opening $URL…" "$URL açılıyor…"
 }
 
+cmd_hotspot_autostart() {
+  ACTION="$1"
+  "$BIN" -base "$BASE" -module "$MODDIR" -ctl "hotspot-autostart-$ACTION"
+}
+
+cmd_hotspot_toggle() {
+  ACTION="$1"
+  if ! ensure_pocketd; then
+    if is_tr; then
+      echo '{"ok":false,"error":"pocketd başlatılamadı (modül devre dışı olabilir)."}'
+    else
+      echo '{"ok":false,"error":"Could not start pocketd (module may be disabled)."}'
+    fi
+    return 1
+  fi
+  "$BIN" -base "$BASE" -module "$MODDIR" -ctl "hotspot-$ACTION"
+}
+
 cmd_logs() {
   "$BIN" -base "$BASE" -module "$MODDIR" -ctl logs
 }
@@ -141,7 +161,11 @@ case "${1:-status}" in
   web-on) cmd_web_on ;;
   web-off) cmd_web_off ;;
   web-open|web) cmd_web_open ;;
+  hotspot-autostart-on) cmd_hotspot_autostart on ;;
+  hotspot-autostart-off) cmd_hotspot_autostart off ;;
+  hotspot-on) cmd_hotspot_toggle start ;;
+  hotspot-off) cmd_hotspot_toggle stop ;;
   logs) cmd_logs ;;
   logs-clear) cmd_logs_clear "${2:-all}" ;;
-  *) msg "Usage: $0 status|app|web-on|web-off|web-open|logs|logs-clear [err|audit|all]" "Kullanım: $0 status|app|web-on|web-off|web-open|logs|logs-clear [err|audit|all]"; exit 2 ;;
+  *) msg "Usage: $0 status|app|web-on|web-off|web-open|hotspot-autostart-on|hotspot-autostart-off|hotspot-on|hotspot-off|logs|logs-clear [err|audit|all]" "Kullanım: $0 status|app|web-on|web-off|web-open|hotspot-autostart-on|hotspot-autostart-off|hotspot-on|hotspot-off|logs|logs-clear [err|audit|all]"; exit 2 ;;
 esac

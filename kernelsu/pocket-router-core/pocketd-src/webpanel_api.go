@@ -1333,6 +1333,7 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 		"usageHistory":       map[string]any{"hourly": hourly, "daily": daily},
 		"network":            netOut,
 		"hotspot":            localizeHotspotInfo(hsInfo, l),
+		"hotspotBoot":        wm.engine.hotspotBootSnapshot(),
 		"unknownClientBlock": unkPol.BlockUnknown,
 		"unknownEvents":      nonNilSlice(unkEv.Recent),
 		"coreModule":         wm.readCoreModuleMap(),
@@ -2420,6 +2421,39 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 	case method == http.MethodPost && path == "/api/hotspot/radio":
 		wm.handleHotspotRadio(w, r)
 
+	case method == http.MethodPost && path == "/api/hotspot/autostart":
+		var req HotspotBootConfigRequest
+		if !decodeJSONBody(w, r, 4096, &req) {
+			return
+		}
+		snap, err := wm.engine.updateHotspotBootConfig(req, "Web", lang)
+		if err != nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		msg := trMsg(lang, "Hotspot boot auto-start disabled.", "Hotspot açılışta otomatik başlatma kapatıldı.", "热点开机自启已停用。")
+		if snap.AutoStartOnBoot {
+			msg = trMsg(lang, fmt.Sprintf("Hotspot will auto-start on boot (delay %ds).", snap.DelaySeconds), fmt.Sprintf("Hotspot açılışta otomatik başlatılacak (gecikme %d sn).", snap.DelaySeconds), fmt.Sprintf("热点将在开机后自动启动（延迟 %d 秒）。", snap.DelaySeconds))
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"autoStartOnBoot": snap.AutoStartOnBoot,
+			"delaySeconds":    snap.DelaySeconds,
+			"helperAvailable": snap.HelperAvailable,
+			"lastBoot":        snap.LastBoot,
+			"message":         msg,
+		})
+
+	case method == http.MethodPost && path == "/api/hotspot/toggle":
+		var body struct {
+			Action string `json:"action"`
+		}
+		if !decodeJSONBody(w, r, 4096, &body) {
+			return
+		}
+		code, resp := wm.engine.executeHotspotToggle(ctx, body.Action, "Web", lang)
+		writeAPIJSON(w, code, resp)
+
 	case method == http.MethodPost && path == "/api/tools/ping":
 		var body struct {
 			Host  string `json:"host"`
@@ -2840,6 +2874,7 @@ func (wm *WebPanelManager) handleBackupExport(w http.ResponseWriter, r *http.Req
 	if nc, err := loadNetworkConfig(base); err == nil {
 		doc["networkPolicy"] = nc
 	}
+	doc["hotspotAutoStart"] = loadHotspotBootConfig(base)
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
@@ -2867,8 +2902,9 @@ func (wm *WebPanelManager) handleBackupRestore(w http.ResponseWriter, r *http.Re
 		GlobalPolicy       string            `json:"globalPolicy"`
 		GlobalState        string            `json:"globalState"`
 		TTLConfig          string            `json:"ttlConfig"`
-		TTLClients         []string          `json:"ttlClients"`
-		NetworkPolicy      *NetworkConfig    `json:"networkPolicy"`
+		TTLClients         []string           `json:"ttlClients"`
+		NetworkPolicy      *NetworkConfig     `json:"networkPolicy"`
+		HotspotAutoStart   *HotspotBootConfig `json:"hotspotAutoStart"`
 	}
 	if !decodeJSONBody(w, r, 524288, &doc) {
 		return
@@ -2927,6 +2963,12 @@ func (wm *WebPanelManager) handleBackupRestore(w http.ResponseWriter, r *http.Re
 		np.Firewall.WebPanelPort = wm.ActivePort()
 		if err := writeNetworkConfig(base, np); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	if doc.HotspotAutoStart != nil {
+		if _, err := wm.engine.saveHotspotBootConfig(*doc.HotspotAutoStart, "Web", lang); err != nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 	}

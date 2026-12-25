@@ -25,12 +25,64 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 		if !requireAuth(w, r) {
 			return
 		}
-		hsIf, _ := engine.discoverHotspotState(r.Context())
+		hsIf, _, obsErr := engine.discoverWifiHotspotState(r.Context())
+		if obsErr != nil {
+			hsIf, _ = engine.discoverHotspotState(r.Context())
+		}
 		if engine.webPanel == nil {
 			writeAPIJSON(w, http.StatusOK, WebPanelStatusSnapshot{OK: false, Error: "webpanel unavailable"})
 			return
 		}
 		writeAPIJSON(w, http.StatusOK, engine.webPanel.Status(hsIf))
+	})
+
+	mux.HandleFunc("/api/hotspot/autostart", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAuth(w, r) {
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeAPIJSON(w, http.StatusOK, engine.hotspotBootSnapshot())
+		case http.MethodPost:
+			var req HotspotBootConfigRequest
+			if !decodeJSONBody(w, r, 4096, &req) {
+				return
+			}
+			snap, err := engine.updateHotspotBootConfig(req, "Core", reqLang(r))
+			if err != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			writeAPIJSON(w, http.StatusOK, map[string]any{
+				"ok":              true,
+				"autoStartOnBoot": snap.AutoStartOnBoot,
+				"delaySeconds":    snap.DelaySeconds,
+				"helperAvailable": snap.HelperAvailable,
+				"lastBoot":        snap.LastBoot,
+			})
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/api/hotspot/toggle", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		var body struct {
+			Action string `json:"action"`
+		}
+		if !decodeJSONBody(w, r, 4096, &body) {
+			return
+		}
+		code, resp := engine.executeHotspotToggle(r.Context(), body.Action, "Core", reqLang(r))
+		writeAPIJSON(w, code, resp)
 	})
 
 	mux.HandleFunc("/api/webpanel/config", func(w http.ResponseWriter, r *http.Request) {
@@ -194,10 +246,17 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 
 // runCtlCommand executes local CLI actions against the running pocketd loopback API
 // (falling back to reading persisted files directly if pocketd is offline).
-func runCtlCommand(base, cmd string) int {
+func runCtlCommand(base, module, cmd string) int {
 	tokenBytes, _ := os.ReadFile(filepath.Join(base, "api.token"))
 	token := strings.TrimSpace(string(tokenBytes))
-	client := &http.Client{Timeout: 4 * time.Second}
+	clientTimeout := 4 * time.Second
+	switch cmd {
+	case "health":
+		clientTimeout = time.Second
+	case "hotspot-start", "hotspot-stop":
+		clientTimeout = 25 * time.Second
+	}
+	client := &http.Client{Timeout: clientTimeout}
 
 	call := func(method, path string, payload any) (int, []byte, error) {
 		var bodyReader io.Reader
@@ -233,6 +292,13 @@ func runCtlCommand(base, cmd string) int {
 	}
 
 	switch cmd {
+	case "health":
+		code, _, err := call(http.MethodGet, "/api/health", nil)
+		if err == nil && code == http.StatusOK {
+			return 0
+		}
+		return 1
+
 	case "status":
 		code, data, err := call(http.MethodGet, "/api/webpanel/status", nil)
 		if err == nil && code == http.StatusOK {
@@ -241,21 +307,30 @@ func runCtlCommand(base, cmd string) int {
 		}
 		// Offline fallback from persisted config
 		cfg := loadWebPanelConfig(base)
+		hsCfg := loadHotspotBootConfig(base)
+		hsBootResult := ""
+		if st := loadHotspotBootState(base); st != nil {
+			hsBootResult = st.Result
+		}
 		scheme := "http"
 		if cfg.TLSEnabled {
 			scheme = "https"
 		}
 		ep := findHotspotLanEndpoint("")
 		snap := WebPanelStatusSnapshot{
-			OK:                 false,
-			Running:            false,
-			Enabled:            cfg.Enabled,
-			AutoStart:          cfg.AutoStart,
-			Port:               cfg.Port,
-			TLSEnabled:         cfg.TLSEnabled,
-			PasswordConfigured: cfg.hasPassword(),
-			LocalURL:           fmt.Sprintf("%s://127.0.0.1:%d", scheme, cfg.Port),
-			Error:              "pocketd is not running",
+			OK:                     false,
+			Running:                false,
+			Enabled:                cfg.Enabled,
+			AutoStart:              cfg.AutoStart,
+			AutoStartHotspot:       hsCfg.AutoStartOnBoot,
+			HotspotActive:          ep != nil,
+			HotspotHelperAvailable: hotspotHelperExists(module),
+			HotspotBootResult:      hsBootResult,
+			Port:                   cfg.Port,
+			TLSEnabled:             cfg.TLSEnabled,
+			PasswordConfigured:     cfg.hasPassword(),
+			LocalURL:               fmt.Sprintf("%s://127.0.0.1:%d", scheme, cfg.Port),
+			Error:                  "pocketd is not running",
 		}
 		if ep != nil {
 			snap.InterfaceName = ep.InterfaceName
@@ -343,6 +418,44 @@ func runCtlCommand(base, cmd string) int {
 		}
 		printJSON(map[string]any{"ok": true, "message": "Loglar temizlendi."})
 		return 0
+
+	case "hotspot-autostart-on", "hotspot-autostart-off":
+		on := cmd == "hotspot-autostart-on"
+		req := HotspotBootConfigRequest{AutoStartOnBoot: &on}
+		code, data, err := call(http.MethodPost, "/api/hotspot/autostart", req)
+		if err != nil {
+			snap, saveErr := updateHotspotBootConfigOffline(base, module, defaultBootIDPath, req)
+			if saveErr != nil {
+				printJSON(map[string]any{"ok": false, "error": saveErr.Error()})
+				return 1
+			}
+			printJSON(map[string]any{
+				"ok":              true,
+				"autoStartOnBoot": snap.AutoStartOnBoot,
+				"delaySeconds":    snap.DelaySeconds,
+				"helperAvailable": snap.HelperAvailable,
+				"lastBoot":        snap.LastBoot,
+			})
+			return 0
+		}
+		fmt.Println(strings.TrimSpace(string(data)))
+		if code >= 200 && code < 300 {
+			return 0
+		}
+		return 1
+
+	case "hotspot-start", "hotspot-stop":
+		action := strings.TrimPrefix(cmd, "hotspot-")
+		code, data, err := call(http.MethodPost, "/api/hotspot/toggle", map[string]string{"action": action})
+		if err != nil {
+			printJSON(map[string]any{"ok": false, "error": "pocketd unreachable: " + err.Error()})
+			return 1
+		}
+		fmt.Println(strings.TrimSpace(string(data)))
+		if code >= 200 && code < 300 {
+			return 0
+		}
+		return 1
 
 	default:
 		printJSON(map[string]any{"ok": false, "error": "Unknown ctl command: " + cmd})

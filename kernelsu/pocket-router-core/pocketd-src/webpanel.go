@@ -394,20 +394,24 @@ type loginAttempt struct {
 
 // WebPanelStatusSnapshot is returned over the loopback control API and -ctl CLI.
 type WebPanelStatusSnapshot struct {
-	OK                 bool   `json:"ok"`
-	Running            bool   `json:"running"`
-	Enabled            bool   `json:"enabled"`
-	AutoStart          bool   `json:"autoStart"`
-	Port               int    `json:"port"`
-	TLSEnabled         bool   `json:"tlsEnabled"`
-	PasswordConfigured bool   `json:"passwordConfigured"`
-	URL                string `json:"url,omitempty"`
-	LocalURL           string `json:"localUrl,omitempty"`
-	InterfaceName      string `json:"interfaceName,omitempty"`
-	IPAddress          string `json:"ipAddress,omitempty"`
-	CertFingerprint    string `json:"certFingerprint,omitempty"`
-	Error              string `json:"error,omitempty"`
-	MutationRevision   int64  `json:"mutationRevision"`
+	OK                     bool   `json:"ok"`
+	Running                bool   `json:"running"`
+	Enabled                bool   `json:"enabled"`
+	AutoStart              bool   `json:"autoStart"`
+	AutoStartHotspot       bool   `json:"autoStartHotspot"`
+	HotspotActive          bool   `json:"hotspotActive"`
+	HotspotHelperAvailable bool   `json:"hotspotHelperAvailable"`
+	HotspotBootResult      string `json:"hotspotBootResult,omitempty"`
+	Port                   int    `json:"port"`
+	TLSEnabled             bool   `json:"tlsEnabled"`
+	PasswordConfigured     bool   `json:"passwordConfigured"`
+	URL                    string `json:"url,omitempty"`
+	LocalURL               string `json:"localUrl,omitempty"`
+	InterfaceName          string `json:"interfaceName,omitempty"`
+	IPAddress              string `json:"ipAddress,omitempty"`
+	CertFingerprint        string `json:"certFingerprint,omitempty"`
+	Error                  string `json:"error,omitempty"`
+	MutationRevision       int64  `json:"mutationRevision"`
 }
 
 // WebPanelConfigRequest updates persisted Web Panel settings via loopback API.
@@ -506,6 +510,12 @@ func (wm *WebPanelManager) ActivePort() int {
 
 func (wm *WebPanelManager) BumpMutation() {
 	wm.mutationRev.Add(1)
+}
+
+func (wm *WebPanelManager) InvalidateScanCache() {
+	wm.rateMu.Lock()
+	wm.lastClientsAt = time.Time{}
+	wm.rateMu.Unlock()
 }
 
 func (wm *WebPanelManager) InvalidateSessions() {
@@ -809,18 +819,27 @@ func (wm *WebPanelManager) Status(hotspotIface string) WebPanelStatusSnapshot {
 	} else {
 		fp = readWebPanelCertFingerprint(wm.engine.base)
 	}
+	hsBoot := wm.engine.hotspotBootSnapshot()
+	hsBootResult := ""
+	if hsBoot.LastBoot != nil {
+		hsBootResult = hsBoot.LastBoot.Result
+	}
 	snap := WebPanelStatusSnapshot{
-		OK:                 true,
-		Running:            running,
-		Enabled:            wm.cfg.Enabled,
-		AutoStart:          wm.cfg.AutoStart,
-		Port:               wm.cfg.Port,
-		TLSEnabled:         wm.cfg.TLSEnabled,
-		PasswordConfigured: cfgHasPassword(wm.cfg),
-		LocalURL:           fmt.Sprintf("%s://127.0.0.1:%d", scheme, wm.cfg.Port),
-		CertFingerprint:    fp,
-		Error:              wm.lastError,
-		MutationRevision:   wm.mutationRev.Load(),
+		OK:                     true,
+		Running:                running,
+		Enabled:                wm.cfg.Enabled,
+		AutoStart:              wm.cfg.AutoStart,
+		AutoStartHotspot:       hsBoot.AutoStartOnBoot,
+		HotspotActive:          hotspotIface != "" || ep != nil,
+		HotspotHelperAvailable: hsBoot.HelperAvailable,
+		HotspotBootResult:      hsBootResult,
+		Port:                   wm.cfg.Port,
+		TLSEnabled:             wm.cfg.TLSEnabled,
+		PasswordConfigured:     cfgHasPassword(wm.cfg),
+		LocalURL:               fmt.Sprintf("%s://127.0.0.1:%d", scheme, wm.cfg.Port),
+		CertFingerprint:        fp,
+		Error:                  wm.lastError,
+		MutationRevision:       wm.mutationRev.Load(),
 	}
 	if ep != nil {
 		snap.InterfaceName = ep.InterfaceName
