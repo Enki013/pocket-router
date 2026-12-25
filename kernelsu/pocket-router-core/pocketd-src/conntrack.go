@@ -28,28 +28,28 @@ const (
 	maxConntrackItems = 250
 
 	// Linux netfilter / ctnetlink constants
-	netlinkNetfilter   = 12
-	nlmsgTypeError     = 0x2
-	nlmsgFlagRequest   = 0x1
-	nlmsgFlagAck       = 0x4
-	nfnlSubsysCT       = 0x1
-	ipctnlMsgCTDelete  = 0x2
-	ctaTupleOrig       = 1
-	ctaTupleIP         = 1
-	ctaTupleProto      = 2
-	ctaIPV4Src         = 1
-	ctaIPV4Dst         = 2
-	ctaProtoNum        = 1
-	ctaProtoSrcPort    = 2
-	ctaProtoDstPort    = 3
-	nlaNestedFlag      = 0x8000
-	nlmsgHeaderLen     = 16
-	nfgenmsgHeaderLen  = 4
-	nlaHeaderLen       = 4
-	afInet             = 2
-	protoICMP          = 1
-	protoTCP           = 6
-	protoUDP           = 17
+	netlinkNetfilter  = 12
+	nlmsgTypeError    = 0x2
+	nlmsgFlagRequest  = 0x1
+	nlmsgFlagAck      = 0x4
+	nfnlSubsysCT      = 0x1
+	ipctnlMsgCTDelete = 0x2
+	ctaTupleOrig      = 1
+	ctaTupleIP        = 1
+	ctaTupleProto     = 2
+	ctaIPV4Src        = 1
+	ctaIPV4Dst        = 2
+	ctaProtoNum       = 1
+	ctaProtoSrcPort   = 2
+	ctaProtoDstPort   = 3
+	nlaNestedFlag     = 0x8000
+	nlmsgHeaderLen    = 16
+	nfgenmsgHeaderLen = 4
+	nlaHeaderLen      = 4
+	afInet            = 2
+	protoICMP         = 1
+	protoTCP          = 6
+	protoUDP          = 17
 )
 
 var errConntrackNotFound = errors.New("connection entry not found")
@@ -600,13 +600,13 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		}
 		if err := killConntrackEntry(protoNum, srcIP, dstIP, uint16(req.SrcPort), uint16(req.DstPort)); err != nil {
 			if errors.Is(err, errConntrackNotFound) {
-				writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "notFound": true, "message": trMsg(reqLang(r), "Connection already closed.", "Bağlantı zaten kapandı.")})
+				writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "notFound": true, "message": trMsg(reqLang(r), "Connection already closed.", "Bağlantı zaten kapandı.", "连接已关闭。")})
 				return
 			}
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Connection terminated.", "Bağlantı sonlandırıldı.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Connection terminated.", "Bağlantı sonlandırıldı.", "连接已终止。")})
 	})
 
 	mux.HandleFunc("/api/dns/queries", func(w http.ResponseWriter, r *http.Request) {
@@ -637,7 +637,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if engine.dnsProxy != nil {
 			engine.dnsProxy.ClearQueries()
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.", "DNS 查询日志已清除。")})
 	})
 
 	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
@@ -670,7 +670,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if engine.alerts != nil {
 			engine.alerts.Clear()
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Alert history cleared.", "Bildirim geçmişi temizlendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "Alert history cleared.", "Bildirim geçmişi temizlendi.", "告警历史已清除。")})
 	})
 
 	mux.HandleFunc("/api/alerts/test", func(w http.ResponseWriter, r *http.Request) {
@@ -695,7 +695,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Test webhook alert sent.", "Test webhook bildirimi gönderildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Test webhook alert sent.", "Test webhook bildirimi gönderildi.", "测试 webhook 告警已发送。")})
 	})
 
 	mux.HandleFunc("/api/dhcp/leases", func(w http.ResponseWriter, r *http.Request) {
@@ -827,9 +827,9 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 				cancelled = engine.l2Guard.Cancel(mac)
 			}
 			lang := reqLang(r)
-			msg := trMsg(lang, "No active L2 kick entry found.", "Aktif L2 uzaklaştırma kaydı bulunamadı.")
+			msg := trMsg(lang, "No active L2 kick entry found.", "Aktif L2 uzaklaştırma kaydı bulunamadı.", "未找到有效的 L2 踢除记录。")
 			if cancelled {
-				msg = trMsg(lang, "L2 deauth guard lifted for client.", "İstemcinin L2 uzaklaştırma koruması kaldırıldı.")
+				msg = trMsg(lang, "L2 deauth guard lifted for client.", "İstemcinin L2 uzaklaştırma koruması kaldırıldı.", "已解除该客户端的 L2 去认证保护。")
 			}
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled, "message": msg})
 			return
@@ -843,7 +843,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
-			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": mac, "message": trMsg(reqLang(r), "Client disconnected from Wi-Fi (L2 Deauth).", "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth).")})
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": mac, "message": trMsg(reqLang(r), "Client disconnected from Wi-Fi (L2 Deauth).", "İstemci Wi-Fi'dan çıkarıldı (L2 Deauth).", "客户端已从 Wi-Fi 断开（L2 去认证）。")})
 			return
 		}
 		entry, err := engine.l2Guard.Kick(r.Context(), iface, mac, body.DurationSeconds)
@@ -860,6 +860,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			"message": trMsg(reqLang(r),
 				fmt.Sprintf("Client kept off Wi-Fi for %ds (L2 Deauth Guard).", entry.RemainingSeconds),
 				fmt.Sprintf("İstemci %d sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).", entry.RemainingSeconds),
+				fmt.Sprintf("客户端已禁止连接 Wi-Fi %d 秒（L2 去认证保护）。", entry.RemainingSeconds),
 			),
 		})
 	})

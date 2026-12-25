@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,16 +60,17 @@ func normalizeAlertConfig(cfg AlertConfig) (AlertConfig, error) {
 
 // AlertEvent records a quota, WAN, or new-device alert entry.
 type AlertEvent struct {
-	ID              string `json:"id"`
-	TimestampMillis int64  `json:"timestampMillis"`
-	Kind            string `json:"kind"`     // "quota_80" | "quota_100" | "global_quota_80" | "global_quota_100" | "unknown_client" | "wan_failover" | "wan_recovered"
-	Severity        string `json:"severity"` // "info" | "warn" | "error"
-	Title           string `json:"title"`
-	Message         string `json:"message"`
-	Subject         string `json:"subject,omitempty"`
-	DedupKey        string `json:"-"`
-	WebhookSent     bool   `json:"webhookSent"`
-	WebhookError    string `json:"webhookError,omitempty"`
+	ID              string            `json:"id"`
+	TimestampMillis int64             `json:"timestampMillis"`
+	Kind            string            `json:"kind"`     // "quota_80" | "quota_100" | "global_quota_80" | "global_quota_100" | "unknown_client" | "wan_failover" | "wan_recovered"
+	Severity        string            `json:"severity"` // "info" | "warn" | "error"
+	Title           string            `json:"title"`
+	Message         string            `json:"message"`
+	Subject         string            `json:"subject,omitempty"`
+	Params          map[string]string `json:"params,omitempty"`
+	DedupKey        string            `json:"-"`
+	WebhookSent     bool              `json:"webhookSent"`
+	WebhookError    string            `json:"webhookError,omitempty"`
 }
 
 type alertsDiskFile struct {
@@ -170,6 +172,12 @@ func (m *AlertManager) kindEnabledLocked(kind string) bool {
 }
 
 func (m *AlertManager) Emit(kind, severity, title, message, subject, dedupKey string) {
+	m.EmitWithParams(kind, severity, title, message, subject, dedupKey, nil)
+}
+
+// EmitWithParams stores an alert together with structured parameters used to
+// render localized titles and messages when the alert feed is requested.
+func (m *AlertManager) EmitWithParams(kind, severity, title, message, subject, dedupKey string, params map[string]string) {
 	nowMs := time.Now().UnixMilli()
 	m.mu.Lock()
 	if !m.kindEnabledLocked(kind) {
@@ -183,6 +191,13 @@ func (m *AlertManager) Emit(kind, severity, title, message, subject, dedupKey st
 	if dedupKey != "" {
 		m.dedup[dedupKey] = true
 	}
+	var copiedParams map[string]string
+	if len(params) > 0 {
+		copiedParams = make(map[string]string, len(params))
+		for k, v := range params {
+			copiedParams[k] = v
+		}
+	}
 	ev := AlertEvent{
 		ID:              fmt.Sprintf("%d-%s", nowMs, kind),
 		TimestampMillis: nowMs,
@@ -191,6 +206,7 @@ func (m *AlertManager) Emit(kind, severity, title, message, subject, dedupKey st
 		Title:           title,
 		Message:         message,
 		Subject:         subject,
+		Params:          copiedParams,
 		DedupKey:        dedupKey,
 	}
 	m.entries = append([]AlertEvent{ev}, m.entries...)
@@ -273,18 +289,18 @@ func (m *AlertManager) TestWebhook(ctx context.Context, rawURL string, lang ...s
 		m.mu.Unlock()
 	}
 	if url == "" {
-		return fmt.Errorf("%s", trMsg(l, "webhook URL is required", "webhook URL girilmedi"))
+		return fmt.Errorf("%s", trMsg(l, "webhook URL is required", "webhook URL girilmedi", "必须填写 webhook URL"))
 	}
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return fmt.Errorf("%s", trMsg(l, "webhook URL must start with http:// or https://", "webhook URL http:// veya https:// ile başlamalı"))
+		return fmt.Errorf("%s", trMsg(l, "webhook URL must start with http:// or https://", "webhook URL http:// veya https:// ile başlamalı", "webhook URL 必须以 http:// 或 https:// 开头"))
 	}
 	ev := AlertEvent{
 		ID:              fmt.Sprintf("%d-test", time.Now().UnixMilli()),
 		TimestampMillis: time.Now().UnixMilli(),
 		Kind:            "test",
 		Severity:        "info",
-		Title:           trMsg(l, "Test Alert", "Test Bildirimi"),
-		Message:         trMsg(l, "Pocket Router webhook connection verified successfully.", "Pocket Router webhook bağlantısı başarıyla doğrulandı."),
+		Title:           trMsg(l, "Test Alert", "Test Bildirimi", "测试告警"),
+		Message:         trMsg(l, "Pocket Router webhook connection verified successfully.", "Pocket Router webhook bağlantısı başarıyla doğrulandı.", "Pocket Router webhook 连接验证成功。"),
 		Subject:         "webhook",
 	}
 	return m.postWebhookPayload(ctx, url, ev)
@@ -296,6 +312,113 @@ func (m *AlertManager) Snapshot() []AlertEvent {
 	out := make([]AlertEvent, len(m.entries))
 	copy(out, m.entries)
 	return out
+}
+
+// SnapshotForLang returns localized copies of the stored alerts. Stored
+// title/message remain the English originals used for webhook delivery.
+func (m *AlertManager) SnapshotForLang(lang string) []AlertEvent {
+	out := m.Snapshot()
+	for i := range out {
+		out[i] = localizeAlertEvent(out[i], lang)
+	}
+	return out
+}
+
+func alertParamInt(params map[string]string, key string) int {
+	n, _ := strconv.Atoi(params[key])
+	return n
+}
+
+func alertPeriodLabel(period, lang string) string {
+	switch period {
+	case "daily":
+		return trMsg(lang, "daily", "Günlük", "每日")
+	case "weekly":
+		return trMsg(lang, "weekly", "Haftalık", "每周")
+	case "monthly":
+		return trMsg(lang, "monthly", "Aylık", "每月")
+	case "custom":
+		return trMsg(lang, "custom", "Özel", "自定义")
+	case "total":
+		return trMsg(lang, "total", "Toplam", "总计")
+	default:
+		return period
+	}
+}
+
+func localizeAlertEvent(ev AlertEvent, lang string) AlertEvent {
+	if lang != "tr" && lang != "zh" {
+		return ev
+	}
+	p := ev.Params
+	if len(p) == 0 {
+		return ev
+	}
+	switch ev.Kind {
+	case "quota_100":
+		pct := alertParamInt(p, "pct")
+		ev.Title = trMsg(lang, ev.Title, "Cihaz Kotası Tükendi", "设备流量配额已用尽")
+		ev.Message = trMsg(lang, ev.Message,
+			fmt.Sprintf("Cihaz %s, %s kotasını tüketti (%%%d).", p["mac"], alertPeriodLabel(p["period"], lang), pct),
+			fmt.Sprintf("设备 %s 的%s配额已用尽（已使用 %d%%）。", p["mac"], alertPeriodLabel(p["period"], lang), pct),
+		)
+	case "quota_80":
+		pct := alertParamInt(p, "pct")
+		ev.Title = trMsg(lang, ev.Title, "Cihaz Kotası %80'e Ulaştı", "设备流量配额已用到 80%")
+		ev.Message = trMsg(lang, ev.Message,
+			fmt.Sprintf("Cihaz %s, %s kotasının %%%d'ini kullandı.", p["mac"], alertPeriodLabel(p["period"], lang), pct),
+			fmt.Sprintf("设备 %s 已使用%s配额的 %d%%。", p["mac"], alertPeriodLabel(p["period"], lang), pct),
+		)
+	case "global_quota_100":
+		pct := alertParamInt(p, "pct")
+		ev.Title = trMsg(lang, ev.Title, "Paylaşılan Hotspot Kotası Tükendi", "共享热点配额已用尽")
+		ev.Message = trMsg(lang, ev.Message,
+			fmt.Sprintf("Paylaşılan %s kotası sınırına ulaşıldı (%%%d).", alertPeriodLabel(p["period"], lang), pct),
+			fmt.Sprintf("共享%s配额已达到上限（%d%%）。", alertPeriodLabel(p["period"], lang), pct),
+		)
+	case "global_quota_80":
+		pct := alertParamInt(p, "pct")
+		ev.Title = trMsg(lang, ev.Title, "Paylaşılan Hotspot Kotası %80'e Ulaştı", "共享热点配额已用到 80%")
+		ev.Message = trMsg(lang, ev.Message,
+			fmt.Sprintf("Paylaşılan %s kotasının %%%d'i kullanıldı.", alertPeriodLabel(p["period"], lang), pct),
+			fmt.Sprintf("共享%s配额已使用 %d%%。", alertPeriodLabel(p["period"], lang), pct),
+		)
+	case "unknown_client":
+		mac, ip := p["mac"], p["ip"]
+		if p["blocked"] == "true" {
+			ev.Title = trMsg(lang, ev.Title, "Bilinmeyen Cihaz Otomatik Engellendi", "未知设备已自动阻止")
+			ev.Message = trMsg(lang, ev.Message,
+				fmt.Sprintf("%s (%s) otomatik olarak engellendi.", mac, ip),
+				fmt.Sprintf("%s（%s）已被自动阻止。", mac, ip),
+			)
+		} else {
+			ev.Title = trMsg(lang, ev.Title, "Yeni Bilinmeyen Cihaz Bağlandı", "发现新的未知设备")
+			ev.Message = trMsg(lang, ev.Message,
+				fmt.Sprintf("%s (%s) hotspot ağına katıldı.", mac, ip),
+				fmt.Sprintf("%s（%s）已连接到热点网络。", mac, ip),
+			)
+		}
+	case "wan_failover":
+		ev.Title = trMsg(lang, ev.Title, "WAN Yedeğe Geçti", "WAN 已切换到备用线路")
+		if p["reason"] == "unresponsive" {
+			ev.Message = trMsg(lang, ev.Message,
+				fmt.Sprintf("%s yanıt vermedi (%d başarısız deneme); yedek: %s", p["primary"], alertParamInt(p, "failures"), p["backup"]),
+				fmt.Sprintf("%s 无响应（连续失败 %d 次），已切换到备用线路：%s", p["primary"], alertParamInt(p, "failures"), p["backup"]),
+			)
+		} else {
+			ev.Message = trMsg(lang, ev.Message,
+				fmt.Sprintf("Birincil WAN (%s) kullanılamıyor; yedek: %s", p["primary"], p["backup"]),
+				fmt.Sprintf("主 WAN（%s）不可用，已切换到备用线路：%s", p["primary"], p["backup"]),
+			)
+		}
+	case "wan_recovered":
+		ev.Title = trMsg(lang, ev.Title, "Birincil WAN Geri Döndü", "主 WAN 已恢复")
+		ev.Message = trMsg(lang, ev.Message,
+			fmt.Sprintf("%s tekrar erişilebilir (%d ms)", p["primary"], alertParamInt(p, "ms")),
+			fmt.Sprintf("%s 已恢复连接（%d ms）", p["primary"], alertParamInt(p, "ms")),
+		)
+	}
+	return ev
 }
 
 func (m *AlertManager) Clear() {

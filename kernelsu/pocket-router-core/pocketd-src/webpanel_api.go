@@ -100,7 +100,7 @@ func saveDeviceName(base, mac, name string, lang ...string) error {
 	}
 	mac = strings.ToLower(strings.TrimSpace(mac))
 	if !macPattern.MatchString(mac) {
-		return fmt.Errorf("%s", trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi."))
+		return fmt.Errorf("%s", trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。"))
 	}
 	sharedStoreMu.Lock()
 	defer sharedStoreMu.Unlock()
@@ -428,14 +428,14 @@ func parseWifiStationDump(raw string, lang ...string) map[string]map[string]any 
 		m := map[string]any{}
 		if hasSig {
 			m["signalDbm"] = sig
-			label := trMsg(l, "Weak", "Zayıf")
+			label := trMsg(l, "Weak", "Zayıf", "弱")
 			switch {
 			case sig >= -55:
-				label = trMsg(l, "Excellent", "Mükemmel")
+				label = trMsg(l, "Excellent", "Mükemmel", "极佳")
 			case sig >= -67:
-				label = trMsg(l, "Good", "İyi")
+				label = trMsg(l, "Good", "İyi", "良好")
 			case sig >= -78:
-				label = trMsg(l, "Fair", "Orta")
+				label = trMsg(l, "Fair", "Orta", "一般")
 			}
 			m["signalLabel"] = label
 		}
@@ -519,17 +519,17 @@ func formatDurationShort(sec int64, lang ...string) string {
 		l = lang[0]
 	}
 	if sec < 60 {
-		return trMsg(l, fmt.Sprintf("%ds", sec), fmt.Sprintf("%d sn", sec))
+		return trMsg(l, fmt.Sprintf("%ds", sec), fmt.Sprintf("%d sn", sec), fmt.Sprintf("%d 秒", sec))
 	}
 	if sec < 3600 {
-		return trMsg(l, fmt.Sprintf("%dm", sec/60), fmt.Sprintf("%d dk", sec/60))
+		return trMsg(l, fmt.Sprintf("%dm", sec/60), fmt.Sprintf("%d dk", sec/60), fmt.Sprintf("%d 分钟", sec/60))
 	}
 	h := sec / 3600
 	m := (sec % 3600) / 60
 	if m == 0 {
-		return trMsg(l, fmt.Sprintf("%dh", h), fmt.Sprintf("%d sa", h))
+		return trMsg(l, fmt.Sprintf("%dh", h), fmt.Sprintf("%d sa", h), fmt.Sprintf("%d 小时", h))
 	}
-	return trMsg(l, fmt.Sprintf("%dh %dm", h, m), fmt.Sprintf("%d sa %d dk", h, m))
+	return trMsg(l, fmt.Sprintf("%dh %dm", h, m), fmt.Sprintf("%d sa %d dk", h, m), fmt.Sprintf("%d 小时 %d 分钟", h, m))
 }
 
 func (wm *WebPanelManager) refreshScan(ctx context.Context, force bool) (string, string, []discoveredClient, map[string]map[string]any) {
@@ -615,7 +615,7 @@ func readSoftAPInfo(ctx context.Context, e *Engine, iface string) map[string]any
 		}
 	}
 
-	bandLabel := trMsg("en", "Auto", "Otomatik")
+	bandLabel := trMsg("en", "Auto", "Otomatik", "自动")
 	if m := regexp.MustCompile(`<int name="Band" value="(\d+)"`).FindStringSubmatch(xmlOut); len(m) == 2 {
 		switch m[1] {
 		case "1":
@@ -632,15 +632,15 @@ func readSoftAPInfo(ctx context.Context, e *Engine, iface string) map[string]any
 	if m := regexp.MustCompile(`<int name="Channel" value="(\d+)"`).FindStringSubmatch(xmlOut); len(m) == 2 {
 		channel, _ = strconv.Atoi(m[1])
 	}
-	securityLabel := trMsg("en", "Unknown", "Bilinmiyor")
+	securityLabel := trMsg("en", "Unknown", "Bilinmiyor", "未知")
 	if m := regexp.MustCompile(`<int name="SecurityType" value="(\d+)"`).FindStringSubmatch(xmlOut); len(m) == 2 {
 		switch m[1] {
 		case "0":
-			securityLabel = trMsg("en", "Open", "Açık")
+			securityLabel = trMsg("en", "Open", "Açık", "开放")
 		case "1":
 			securityLabel = "WPA2-PSK"
 		case "2":
-			securityLabel = trMsg("en", "WPA3-SAE Transition", "WPA3-SAE Geçiş")
+			securityLabel = trMsg("en", "WPA3-SAE Transition", "WPA3-SAE Geçiş", "WPA3-SAE 过渡模式")
 		case "3":
 			securityLabel = "WPA3-SAE"
 		}
@@ -655,13 +655,13 @@ func readSoftAPInfo(ctx context.Context, e *Engine, iface string) map[string]any
 
 	features := []string{}
 	if strings.Contains(featOut, "wifi_softap_acs_supported") {
-		features = append(features, trMsg("en", "Auto channel", "Otomatik kanal"))
+		features = append(features, trMsg("en", "Auto channel", "Otomatik kanal", "自动信道"))
 	}
 	if strings.Contains(featOut, "wifi_softap_wpa3_sae_supported") {
 		features = append(features, "WPA3-SAE")
 	}
 	if strings.Contains(featOut, "wifi_softap_bridged_ap_supported") {
-		features = append(features, trMsg("en", "Dual-band bridge", "Çift bant köprü"))
+		features = append(features, trMsg("en", "Dual-band bridge", "Çift bant köprü", "双频桥接"))
 	}
 	if strings.Contains(featOut, "wifi_softap_mlo_supported") {
 		features = append(features, "MLO")
@@ -866,7 +866,7 @@ func (wm *WebPanelManager) ensureProfileForMAC(mac, address, iface string, reqPr
 	}
 	mac = strings.ToLower(strings.TrimSpace(mac))
 	if !macPattern.MatchString(mac) {
-		return Profile{}, fmt.Errorf("%s", trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi."))
+		return Profile{}, fmt.Errorf("%s", trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。"))
 	}
 	path := filepath.Join(wm.engine.base, "clients", mac+".conf")
 	if raw, err := os.ReadFile(path); err == nil {
@@ -1159,14 +1159,14 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 				staCopy[k] = v
 			}
 			if sig, ok := staCopy["signalDbm"].(int); ok {
-				label := trMsg(l, "Weak", "Zayıf")
+				label := trMsg(l, "Weak", "Zayıf", "弱")
 				switch {
 				case sig >= -55:
-					label = trMsg(l, "Excellent", "Mükemmel")
+					label = trMsg(l, "Excellent", "Mükemmel", "极佳")
 				case sig >= -67:
-					label = trMsg(l, "Good", "İyi")
+					label = trMsg(l, "Good", "İyi", "良好")
 				case sig >= -78:
-					label = trMsg(l, "Fair", "Orta")
+					label = trMsg(l, "Fair", "Orta", "一般")
 				}
 				staCopy["signalLabel"] = label
 			}
@@ -1357,32 +1357,50 @@ func localizeHotspotInfo(hs map[string]any, lang string) map[string]any {
 	if hs == nil {
 		return nil
 	}
-	if lang != "tr" {
+	if lang != "tr" && lang != "zh" {
 		return hs
+	}
+	labels := map[string]string{
+		"Auto":                "Otomatik",
+		"Unknown":             "Bilinmiyor",
+		"Open":                "Açık",
+		"WPA3-SAE Transition": "WPA3-SAE Geçiş",
+		"Auto channel":        "Otomatik kanal",
+		"Dual-band bridge":    "Çift bant köprü",
+	}
+	if lang == "zh" {
+		labels = map[string]string{
+			"Auto":                "自动",
+			"Unknown":             "未知",
+			"Open":                "开放",
+			"WPA3-SAE Transition": "WPA3-SAE 过渡模式",
+			"Auto channel":        "自动信道",
+			"Dual-band bridge":    "双频桥接",
+		}
 	}
 	out := make(map[string]any, len(hs))
 	for k, v := range hs {
 		out[k] = v
 	}
 	if out["bandLabel"] == "Auto" {
-		out["bandLabel"] = "Otomatik"
+		out["bandLabel"] = labels["Auto"]
 	}
 	switch out["securityLabel"] {
 	case "Unknown":
-		out["securityLabel"] = "Bilinmiyor"
+		out["securityLabel"] = labels["Unknown"]
 	case "Open":
-		out["securityLabel"] = "Açık"
+		out["securityLabel"] = labels["Open"]
 	case "WPA3-SAE Transition":
-		out["securityLabel"] = "WPA3-SAE Geçiş"
+		out["securityLabel"] = labels["WPA3-SAE Transition"]
 	}
 	if feats, ok := out["supportedFeatures"].([]string); ok {
 		translated := make([]string, len(feats))
 		for i, f := range feats {
 			switch f {
 			case "Auto channel":
-				translated[i] = "Otomatik kanal"
+				translated[i] = labels["Auto channel"]
 			case "Dual-band bridge":
-				translated[i] = "Çift bant köprü"
+				translated[i] = labels["Dual-band bridge"]
 			default:
 				translated[i] = f
 			}
@@ -1399,15 +1417,15 @@ func quotaPeriodLabel(p string, lang ...string) string {
 	}
 	switch p {
 	case "daily":
-		return trMsg(l, "Daily", "Günlük")
+		return trMsg(l, "Daily", "Günlük", "每日")
 	case "weekly":
-		return trMsg(l, "Weekly", "Haftalık")
+		return trMsg(l, "Weekly", "Haftalık", "每周")
 	case "monthly":
-		return trMsg(l, "Monthly", "Aylık")
+		return trMsg(l, "Monthly", "Aylık", "每月")
 	case "custom":
-		return trMsg(l, "Custom dates", "Özel tarih")
+		return trMsg(l, "Custom dates", "Özel tarih", "自定义日期")
 	default:
-		return trMsg(l, "Total", "Toplam")
+		return trMsg(l, "Total", "Toplam", "总计")
 	}
 }
 
@@ -1418,11 +1436,11 @@ func quotaActionLabel(a string, lang ...string) string {
 	}
 	switch a {
 	case "throttle":
-		return trMsg(l, "Throttle speed", "Hızı düşür")
+		return trMsg(l, "Throttle speed", "Hızı düşür", "限速")
 	case "warn":
-		return trMsg(l, "Warn only", "Yalnızca uyar")
+		return trMsg(l, "Warn only", "Yalnızca uyar", "仅警告")
 	default:
-		return trMsg(l, "Block internet", "İnterneti kes")
+		return trMsg(l, "Block internet", "İnterneti kes", "禁止上网")
 	}
 }
 
@@ -1437,7 +1455,7 @@ func (wm *WebPanelManager) triggerApply() {
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(dst); err != nil {
-		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(reqLang(r), "Invalid request.", "Geçersiz istek.")})
+		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(reqLang(r), "Invalid request.", "Geçersiz istek.", "请求无效。")})
 		return false
 	}
 	return true
@@ -1468,7 +1486,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		wm.mu.Lock()
 		if wm.cfg.hasPassword() && !verifyWebPanelPassword(wm.cfg, body.CurrentPassword) {
 			wm.mu.Unlock()
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Current password is incorrect.", "Mevcut parola hatalı.")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Current password is incorrect.", "Mevcut parola hatalı.", "当前密码不正确。")})
 			return
 		}
 		salt, hash, err := hashWebPanelPassword(body.NewPassword, lang)
@@ -1485,9 +1503,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Web panel password", "Web paneli parolası"), trMsg(lang, "Password updated.", "Parola güncellendi."), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Web panel password", "Web paneli parolası", "Web 面板密码"), trMsg(lang, "Password updated.", "Parola güncellendi.", "密码已更新。"), true)
 		wm.BumpMutation()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Web panel password updated.", "Web paneli parolası güncellendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Web panel password updated.", "Web paneli parolası güncellendi.", "Web 面板密码已更新。")})
 
 	case method == http.MethodPost && path == "/api/client/name":
 		var body struct {
@@ -1525,9 +1543,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		msg := trMsg(lang, "Device unblocked.", "Cihaz engeli kaldırıldı.")
+		msg := trMsg(lang, "Device unblocked.", "Cihaz engeli kaldırıldı.", "设备已解除封禁。")
 		if body.Blocked {
-			msg = trMsg(lang, "Device blocked.", "Cihaz engellendi.")
+			msg = trMsg(lang, "Device blocked.", "Cihaz engellendi.", "设备已封禁。")
 		}
 		wm.engine.recordAudit("Web", msg, p.MAC, true)
 		wm.triggerApply()
@@ -1545,16 +1563,16 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		}
 		mac := strings.ToLower(strings.TrimSpace(body.MAC))
 		if !macPattern.MatchString(mac) {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid MAC address.", "Geçersiz MAC adresi.")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。")})
 			return
 		}
 		if body.Cancel {
 			cancelled := wm.engine.l2Guard != nil && wm.engine.l2Guard.Cancel(mac)
-			msg := trMsg(lang, "No active L2 kick entry found.", "Aktif L2 uzaklaştırma kaydı bulunamadı.")
+			msg := trMsg(lang, "No active L2 kick entry found.", "Aktif L2 uzaklaştırma kaydı bulunamadı.", "未找到有效的 L2 踢除记录。")
 			if cancelled {
-				msg = trMsg(lang, "L2 deauth guard lifted for client.", "İstemcinin L2 uzaklaştırma koruması kaldırıldı.")
+				msg = trMsg(lang, "L2 deauth guard lifted for client.", "İstemcinin L2 uzaklaştırma koruması kaldırıldı.", "已解除该客户端的 L2 去认证保护。")
 			}
-			wm.engine.recordAudit("Web", trMsg(lang, "L2 kick cancelled", "L2 uzaklaştırma kaldırıldı"), mac, true)
+			wm.engine.recordAudit("Web", trMsg(lang, "L2 kick cancelled", "L2 uzaklaştırma kaldırıldı", "已取消 L2 踢除"), mac, true)
 			wm.BumpMutation()
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled, "message": msg})
 			return
@@ -1571,8 +1589,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		msg := trMsg(lang,
 			fmt.Sprintf("Client kept off Wi-Fi for %ds (L2 Deauth Guard).", entry.RemainingSeconds),
 			fmt.Sprintf("İstemci %d sn boyunca Wi-Fi'dan uzaklaştırıldı (L2 Deauth Guard).", entry.RemainingSeconds),
+			fmt.Sprintf("客户端已禁止连接 Wi-Fi %d 秒（L2 去认证保护）。", entry.RemainingSeconds),
 		)
-		wm.engine.recordAudit("Web", trMsg(lang, "Kick from Wi-Fi (L2)", "Wi-Fi'dan at (L2)"), mac+" · "+msg, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Kick from Wi-Fi (L2)", "Wi-Fi'dan at (L2)", "从 Wi-Fi 踢除（L2）"), mac+" · "+msg, true)
 		wm.BumpMutation()
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "mac": entry.MAC, "untilEpoch": entry.UntilEpoch, "remainingSeconds": entry.RemainingSeconds, "message": msg})
 
@@ -1623,11 +1642,11 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		msg := trMsg(lang, "Timed block removed.", "Süreli engel kaldırıldı.")
+		msg := trMsg(lang, "Timed block removed.", "Süreli engel kaldırıldı.", "已解除定时封禁。")
 		if until > 0 {
-			msg = trMsg(lang, "Timed block applied.", "Süreli engel uygulandı.")
+			msg = trMsg(lang, "Timed block applied.", "Süreli engel uygulandı.", "已应用定时封禁。")
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Timed block", "Süreli engelleme"), p.MAC+" · "+msg, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Timed block", "Süreli engelleme", "定时封禁"), p.MAC+" · "+msg, true)
 		wm.triggerApply()
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blockUntilEpoch": until, "message": msg})
 
@@ -1667,9 +1686,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Schedule", "Zaman planı"), p.MAC, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Schedule", "Zaman planı", "计划"), p.MAC, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Schedule saved.", "Zaman planı kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Schedule saved.", "Zaman planı kaydedildi.", "计划已保存。")})
 
 	case method == http.MethodPost && path == "/api/client/speed":
 		var body struct {
@@ -1694,7 +1713,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			p.UpMbps = 0
 		} else {
 			if body.DownloadMbps < 0 || body.DownloadMbps > 1000 || body.UploadMbps < 0 || body.UploadMbps > 1000 {
-				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Speed limit must be between 0 and 1000 Mbit/s.", "Hız sınırı 0–1000 Mbit/s arasında olmalı.")})
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Speed limit must be between 0 and 1000 Mbit/s.", "Hız sınırı 0–1000 Mbit/s arasında olmalı.", "限速必须在 0 到 1000 Mbit/s 之间。")})
 				return
 			}
 			p.DownMbps = body.DownloadMbps
@@ -1704,11 +1723,11 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		msg := trMsg(lang, "Speed limit applied.", "Hız sınırı uygulandı.")
+		msg := trMsg(lang, "Speed limit applied.", "Hız sınırı uygulandı.", "限速已应用。")
 		if body.Remove || (p.DownMbps == 0 && p.UpMbps == 0) {
-			msg = trMsg(lang, "Speed limit removed.", "Hız sınırı kaldırıldı.")
+			msg = trMsg(lang, "Speed limit removed.", "Hız sınırı kaldırıldı.", "限速已移除。")
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Speed limit", "Hız sınırı"), p.MAC+" · "+msg, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Speed limit", "Hız sınırı", "限速"), p.MAC+" · "+msg, true)
 		wm.triggerApply()
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 
@@ -1735,7 +1754,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		msg := trMsg(lang, "Quota saved.", "Kota kaydedildi.")
+		msg := trMsg(lang, "Quota saved.", "Kota kaydedildi.", "配额已保存。")
 		switch body.Op {
 		case "remove":
 			p.Quota = 0
@@ -1743,7 +1762,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			p.Action = "block"
 			p.PeriodStartDate = ""
 			p.PeriodEndDate = ""
-			msg = trMsg(lang, "Quota removed.", "Kota kaldırıldı.")
+			msg = trMsg(lang, "Quota removed.", "Kota kaldırıldı.", "配额已移除。")
 		case "reset":
 			stPath := filepath.Join(base, "clients", p.MAC+".state")
 			if data, err := os.ReadFile(stPath); err == nil {
@@ -1752,7 +1771,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 				st.Status = "active"
 				_ = atomicWrite(stPath, st.line()+"\n", 0600)
 			}
-			msg = trMsg(lang, "Period usage reset.", "Dönem kullanımı sıfırlandı.")
+			msg = trMsg(lang, "Period usage reset.", "Dönem kullanımı sıfırlandı.", "周期用量已重置。")
 		default:
 			mult := int64(1073741824)
 			if strings.ToUpper(body.Unit) == "MB" {
@@ -1760,7 +1779,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			}
 			bytes := body.Amount * mult
 			if body.Amount <= 0 || bytes < 1048576 || bytes > 1073741824000 {
-				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Quota amount must be between 1 MB and 1000 GB.", "Kota miktarı 1 MB ile 1000 GB arasında olmalı.")})
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Quota amount must be between 1 MB and 1000 GB.", "Kota miktarı 1 MB ile 1000 GB arasında olmalı.", "配额必须在 1 MB 到 1000 GB 之间。")})
 				return
 			}
 			p.Quota = bytes
@@ -1783,7 +1802,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device quota", "Cihaz kotası"), p.MAC+" · "+msg, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device quota", "Cihaz kotası", "设备配额"), p.MAC+" · "+msg, true)
 		wm.triggerApply()
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 
@@ -1806,7 +1825,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			IPv6Hop:  req.IPv6HopLimit,
 		}
 		if !macPattern.MatchString(body.MAC) || !validTTLMode(body.IPv4Mode) || !validTTLMode(body.IPv6Mode) {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid TTL rule.", "Geçersiz TTL kuralı.")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid TTL rule.", "Geçersiz TTL kuralı.", "无效的 TTL 规则。")})
 			return
 		}
 		if body.IPv4TTL < 1 || body.IPv4TTL > 255 {
@@ -1826,9 +1845,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 		wm.invalidateTTLCache()
-		wm.engine.recordAudit("Web", trMsg(lang, "Device TTL", "Cihaz TTL"), body.MAC, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device TTL", "Cihaz TTL", "设备 TTL"), body.MAC, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Device TTL rule saved.", "Cihaz TTL kuralı kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Device TTL rule saved.", "Cihaz TTL kuralı kaydedildi.", "设备 TTL 规则已保存。")})
 
 	case method == http.MethodPost && path == "/api/ttl/global":
 		var body struct {
@@ -1863,24 +1882,24 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 		wm.invalidateTTLCache()
-		wm.engine.recordAudit("Web", trMsg(lang, "Global TTL", "Genel TTL"), fmt.Sprintf("v4=%s(%d) v6=%s(%d)", v4, body.IPv4TTL, v6, body.IPv6HopLimit), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Global TTL", "Genel TTL", "全局 TTL"), fmt.Sprintf("v4=%s(%d) v6=%s(%d)", v4, body.IPv4TTL, v6, body.IPv6HopLimit), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Global TTL settings saved.", "Genel TTL ayarları kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Global TTL settings saved.", "Genel TTL ayarları kaydedildi.", "全局 TTL 设置已保存。")})
 
 	case method == http.MethodPost && path == "/api/global":
 		var body struct {
-			Enabled      bool    `json:"enabled"`
-			QuotaBytes   *int64  `json:"quotaBytes"`
+			Enabled      bool     `json:"enabled"`
+			QuotaBytes   *int64   `json:"quotaBytes"`
 			QuotaGB      *float64 `json:"quotaGb"`
-			Amount       *int64  `json:"amount"`
-			Unit         string  `json:"unit"`
-			Period       string  `json:"period"`
-			Action       string  `json:"action"`
-			StartDate    string  `json:"startDate"`
-			EndDate      string  `json:"endDate"`
-			DownMbps     int64   `json:"downMbps"`
-			UpMbps       int64   `json:"upMbps"`
-			ThrottleMbps int64   `json:"throttleMbps"`
+			Amount       *int64   `json:"amount"`
+			Unit         string   `json:"unit"`
+			Period       string   `json:"period"`
+			Action       string   `json:"action"`
+			StartDate    string   `json:"startDate"`
+			EndDate      string   `json:"endDate"`
+			DownMbps     int64    `json:"downMbps"`
+			UpMbps       int64    `json:"upMbps"`
+			ThrottleMbps int64    `json:"throttleMbps"`
 		}
 		if !decodeJSONBody(w, r, 4096, &body) {
 			return
@@ -1926,9 +1945,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Shared policy", "Ortak politika"), gp.line(), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Shared policy", "Ortak politika", "共享策略"), gp.line(), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Shared policy saved.", "Ortak politika kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Shared policy saved.", "Ortak politika kaydedildi.", "共享策略已保存。")})
 
 	case method == http.MethodPost && path == "/api/client/dns":
 		var body DNSClientRule
@@ -1951,9 +1970,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device DNS", "Cihaz DNS"), body.MAC+" · "+body.Mode, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device DNS", "Cihaz DNS", "设备 DNS"), body.MAC+" · "+body.Mode, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Device DNS saved.", "Cihaz DNS kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Device DNS saved.", "Cihaz DNS kaydedildi.", "设备 DNS 已保存。")})
 
 	case method == http.MethodPost && path == "/api/client/qos":
 		var body struct {
@@ -1979,9 +1998,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device QoS", "Cihaz QoS"), mac+" · "+body.Priority, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device QoS", "Cihaz QoS", "设备 QoS"), mac+" · "+body.Priority, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Priority saved.", "Öncelik kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Priority saved.", "Öncelik kaydedildi.", "优先级已保存。")})
 
 	case method == http.MethodPost && path == "/api/client/vpn":
 		var body struct {
@@ -2007,9 +2026,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device VPN", "Cihaz VPN"), mac+" · "+body.Action, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device VPN", "Cihaz VPN", "设备 VPN"), mac+" · "+body.Action, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "VPN policy saved.", "VPN politikası kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "VPN policy saved.", "VPN politikası kaydedildi.", "VPN 策略已保存。")})
 
 	case method == http.MethodPost && path == "/api/client/group":
 		var body struct {
@@ -2037,9 +2056,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device group", "Cihaz grubu"), mac+" -> "+body.GroupID, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device group", "Cihaz grubu", "设备分组"), mac+" -> "+body.GroupID, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Group updated.", "Grup güncellendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Group updated.", "Grup güncellendi.", "分组已更新。")})
 
 	case method == http.MethodPost && path == "/api/client/firewall":
 		var raw map[string]json.RawMessage
@@ -2078,9 +2097,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Firewall", "Güvenlik duvarı"), trMsg(lang, "Updated", "Güncellendi"), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Firewall", "Güvenlik duvarı", "防火墙"), trMsg(lang, "Updated", "Güncellendi", "已更新"), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Firewall updated.", "Güvenlik duvarı güncellendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Firewall updated.", "Güvenlik duvarı güncellendi.", "防火墙已更新。")})
 
 	case method == http.MethodPost && path == "/api/network":
 		wm.handleNetworkUpdate(w, r)
@@ -2098,9 +2117,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Port forwarding", "Port yönlendirme"), trMsg(lang, fmt.Sprintf("%d rules", len(body.Rules)), fmt.Sprintf("%d kural", len(body.Rules))), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Port forwarding", "Port yönlendirme", "端口转发"), trMsg(lang, fmt.Sprintf("%d rules", len(body.Rules)), fmt.Sprintf("%d kural", len(body.Rules)), fmt.Sprintf("%d 条规则", len(body.Rules))), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Port forwarding saved.", "Port yönlendirme kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Port forwarding saved.", "Port yönlendirme kaydedildi.", "端口转发已保存。")})
 
 	case method == http.MethodPost && path == "/api/network/static-routes":
 		var body struct {
@@ -2115,9 +2134,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Static routes", "Statik rotalar"), trMsg(lang, fmt.Sprintf("%d routes", len(body.Rules)), fmt.Sprintf("%d rota", len(body.Rules))), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Static routes", "Statik rotalar", "静态路由"), trMsg(lang, fmt.Sprintf("%d routes", len(body.Rules)), fmt.Sprintf("%d rota", len(body.Rules)), fmt.Sprintf("%d 条路由", len(body.Rules))), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Static routes saved.", "Statik rotalar kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Static routes saved.", "Statik rotalar kaydedildi.", "静态路由已保存。")})
 
 	case method == http.MethodPost && path == "/api/network/groups":
 		var body struct {
@@ -2132,9 +2151,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Device groups", "Cihaz grupları"), trMsg(lang, fmt.Sprintf("%d groups", len(body.Groups)), fmt.Sprintf("%d grup", len(body.Groups))), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Device groups", "Cihaz grupları", "设备分组"), trMsg(lang, fmt.Sprintf("%d groups", len(body.Groups)), fmt.Sprintf("%d grup", len(body.Groups)), fmt.Sprintf("%d 个分组", len(body.Groups))), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Groups saved.", "Gruplar kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Groups saved.", "Gruplar kaydedildi.", "分组已保存。")})
 
 	case method == http.MethodPost && path == "/api/network/dhcp":
 		var raw map[string]json.RawMessage
@@ -2156,9 +2175,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "DHCP settings", "DHCP ayarları"), trMsg(lang, fmt.Sprintf("%d res.", len(target.Reservations)), fmt.Sprintf("%d rez.", len(target.Reservations))), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "DHCP settings", "DHCP ayarları", "DHCP 设置"), trMsg(lang, fmt.Sprintf("%d res.", len(target.Reservations)), fmt.Sprintf("%d rez.", len(target.Reservations)), fmt.Sprintf("%d 条保留", len(target.Reservations))), true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DHCP settings saved.", "DHCP ayarları kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DHCP settings saved.", "DHCP ayarları kaydedildi.", "DHCP 设置已保存。")})
 
 	case method == http.MethodPost && path == "/api/vpn/wg/keygen":
 		priv, pub, err := generateWGKeypair()
@@ -2207,7 +2226,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		}
 		wm.engine.recordAudit("Web", "WireGuard VPN", netCfg.WireGuard.Role, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "WireGuard settings saved.", "WireGuard ayarları kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "WireGuard settings saved.", "WireGuard ayarları kaydedildi.", "WireGuard 设置已保存。")})
 
 	case method == http.MethodPost && path == "/api/network/openvpn":
 		var body struct {
@@ -2244,9 +2263,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "OpenVPN profile", "OpenVPN profili"), ov.ProfileName, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "OpenVPN profile", "OpenVPN profili", "OpenVPN 配置"), ov.ProfileName, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "OpenVPN settings saved.", "OpenVPN ayarları kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "OpenVPN settings saved.", "OpenVPN ayarları kaydedildi.", "OpenVPN 设置已保存。")})
 
 	case method == http.MethodPost && path == "/api/network/portal":
 		var raw map[string]json.RawMessage
@@ -2270,7 +2289,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		}
 		wm.engine.recordAudit("Web", "Captive Portal", pt.Mode, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Portal settings saved.", "Portal ayarları kaydedildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Portal settings saved.", "Portal ayarları kaydedildi.", "认证门户设置已保存。")})
 
 	case method == http.MethodPost && path == "/api/portal/session/grant":
 		var body struct {
@@ -2286,9 +2305,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Grant portal session", "Portal oturum aç"), body.MAC, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Grant portal session", "Portal oturum aç", "授予认证门户会话"), body.MAC, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "session": sess, "message": trMsg(lang, "Portal session granted.", "Portal oturumu açıldı.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "session": sess, "message": trMsg(lang, "Portal session granted.", "Portal oturumu açıldı.", "认证门户会话已开启。")})
 
 	case method == http.MethodPost && path == "/api/portal/session/revoke":
 		var body struct {
@@ -2298,9 +2317,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 		revoked := wm.engine.portalServer != nil && wm.engine.portalServer.RevokeSession(body.MAC)
-		wm.engine.recordAudit("Web", trMsg(lang, "Revoke portal session", "Portal oturum kes"), body.MAC, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Revoke portal session", "Portal oturum kes", "撤销认证门户会话"), body.MAC, true)
 		wm.triggerApply()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": revoked, "message": trMsg(lang, "Portal session closed.", "Portal oturumu kapatıldı.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": revoked, "message": trMsg(lang, "Portal session closed.", "Portal oturumu kapatıldı.", "认证门户会话已关闭。")})
 
 	case method == http.MethodGet && path == "/api/conntrack":
 		resp := wm.engine.listConntrack(ctx, r.URL.Query().Get("mac"), r.URL.Query().Get("ip"))
@@ -2323,16 +2342,16 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		srcIP := net.ParseIP(strings.TrimSpace(req.SrcIP))
 		dstIP := net.ParseIP(strings.TrimSpace(req.DstIP))
 		if srcIP == nil || srcIP.To4() == nil || dstIP == nil || dstIP.To4() == nil {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid IPv4 address.", "Geçersiz IPv4 adresi.")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid IPv4 address.", "Geçersiz IPv4 adresi.", "无效的 IPv4 地址。")})
 			return
 		}
 		if err := killConntrackEntry(protoNum, srcIP, dstIP, uint16(req.SrcPort), uint16(req.DstPort)); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Connection killed", "Bağlantı kesme"), fmt.Sprintf("%s %s:%d -> %s:%d", strings.ToUpper(req.Protocol), req.SrcIP, req.SrcPort, req.DstIP, req.DstPort), true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Connection killed", "Bağlantı kesme", "连接已终止"), fmt.Sprintf("%s %s:%d -> %s:%d", strings.ToUpper(req.Protocol), req.SrcIP, req.SrcPort, req.DstIP, req.DstPort), true)
 		wm.BumpMutation()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Connection terminated.", "Bağlantı sonlandırıldı.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Connection terminated.", "Bağlantı sonlandırıldı.", "连接已终止。")})
 
 	case method == http.MethodGet && path == "/api/dns/queries":
 		if wm.engine.dnsProxy == nil {
@@ -2345,8 +2364,8 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		if wm.engine.dnsProxy != nil {
 			wm.engine.dnsProxy.ClearQueries()
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "DNS query log", "DNS sorgu günlüğü"), trMsg(lang, "Cleared", "Temizlendi"), true)
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.")})
+		wm.engine.recordAudit("Web", trMsg(lang, "DNS query log", "DNS sorgu günlüğü", "DNS 查询日志"), trMsg(lang, "Cleared", "Temizlendi", "已清除"), true)
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.", "DNS 查询日志已清除。")})
 
 	case method == http.MethodPost && path == "/api/dns/test":
 		var body struct {
@@ -2365,7 +2384,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 	case method == http.MethodGet && path == "/api/alerts":
 		entries := []AlertEvent{}
 		if wm.engine.alerts != nil {
-			entries = wm.engine.alerts.Snapshot()
+			entries = wm.engine.alerts.SnapshotForLang(lang)
 		}
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "entries": entries})
 
@@ -2373,7 +2392,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		if wm.engine.alerts != nil {
 			wm.engine.alerts.Clear()
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Alert history cleared.", "Bildirim geçmişi temizlendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Alert history cleared.", "Bildirim geçmişi temizlendi.", "告警历史已清除。")})
 
 	case method == http.MethodPost && path == "/api/alerts/test":
 		var body struct {
@@ -2388,7 +2407,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Test webhook alert sent.", "Test webhook bildirimi gönderildi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Test webhook alert sent.", "Test webhook bildirimi gönderildi.", "测试 webhook 告警已发送。")})
 
 	case method == http.MethodPost && path == "/api/hotspot/scan":
 		resp := wm.engine.scanSoftAPChannels(ctx)
@@ -2460,11 +2479,11 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		if data, err := json.Marshal(pol); err == nil {
 			_ = atomicWrite(unknownPolicyPath(base), string(data)+"\n", 0600)
 		}
-		msg := trMsg(lang, "Auto-block for unknown devices disabled.", "Bilinmeyen cihazları otomatik engelleme kapatıldı.")
+		msg := trMsg(lang, "Auto-block for unknown devices disabled.", "Bilinmeyen cihazları otomatik engelleme kapatıldı.", "未知设备自动封禁已停用。")
 		if body.Enabled {
-			msg = trMsg(lang, "Auto-block for unknown devices enabled.", "Bilinmeyen cihazları otomatik engelleme açıldı.")
+			msg = trMsg(lang, "Auto-block for unknown devices enabled.", "Bilinmeyen cihazları otomatik engelleme açıldı.", "未知设备自动封禁已启用。")
 		}
-		wm.engine.recordAudit("Web", trMsg(lang, "Unknown device policy", "Bilinmeyen cihaz politikası"), msg, true)
+		wm.engine.recordAudit("Web", trMsg(lang, "Unknown device policy", "Bilinmeyen cihaz politikası", "未知设备策略"), msg, true)
 		wm.triggerApply()
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": body.Enabled, "message": msg})
 
@@ -2478,8 +2497,8 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		wm.handleBackupRestore(w, r)
 
 	case method == http.MethodPost && path == "/api/core/restart":
-		wm.engine.recordAudit("Web", trMsg(lang, "Core service restart", "Core servis yeniden başlatma"), trMsg(lang, "Restart requested.", "Yeniden başlatma istendi."), true)
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Restarting pocketd…", "pocketd yeniden başlatılıyor…")})
+		wm.engine.recordAudit("Web", trMsg(lang, "Core service restart", "Core servis yeniden başlatma", "Core 服务重启"), trMsg(lang, "Restart requested.", "Yeniden başlatma istendi.", "已请求重启。"), true)
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Restarting pocketd…", "pocketd yeniden başlatılıyor…", "正在重启 pocketd…")})
 		go func() {
 			time.Sleep(250 * time.Millisecond)
 			os.Exit(0)
@@ -2491,10 +2510,10 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 	case method == http.MethodPost && path == "/api/audit/clear":
 		clearAuditLog(base)
 		wm.BumpMutation()
-		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Local action log cleared.", "Yerel işlem günlüğü temizlendi.")})
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Local action log cleared.", "Yerel işlem günlüğü temizlendi.", "本地操作日志已清除。")})
 
 	default:
-		writeAPIJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": trMsg(lang, "Unknown API path.", "Bilinmeyen API yolu.")})
+		writeAPIJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": trMsg(lang, "Unknown API path.", "Bilinmeyen API yolu.", "未知 API 路径。")})
 	}
 }
 
@@ -2545,7 +2564,7 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 				for _, tok := range strings.FieldsFunc(portStr, func(r rune) bool { return r == ',' || r == ' ' || r == ';' || r == '\t' || r == '\n' }) {
 					p, convErr := strconv.Atoi(strings.TrimSpace(tok))
 					if convErr != nil || p < 1 || p > 65535 {
-						writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid port number: "+tok, "Geçersiz port numarası: "+tok)})
+						writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid port number: "+tok, "Geçersiz port numarası: "+tok, "无效的端口号："+tok)})
 						return
 					}
 					if !seen[p] {
@@ -2556,7 +2575,7 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 				sort.Ints(ports)
 				parsedPorts = ports
 			} else {
-				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid blocked ports list.", "Engellenen port listesi geçersiz.")})
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid blocked ports list.", "Engellenen port listesi geçersiz.", "无效的已封禁端口列表。")})
 				return
 			}
 			delete(probe, "blockedPorts")
@@ -2615,9 +2634,9 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	wm.engine.recordAudit("Web", trMsg(lang, "Network policy", "Ağ politikası"), trMsg(lang, "Saved", "Kaydedildi"), true)
+	wm.engine.recordAudit("Web", trMsg(lang, "Network policy", "Ağ politikası", "网络策略"), trMsg(lang, "Saved", "Kaydedildi", "已保存"), true)
 	wm.triggerApply()
-	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Network settings saved.", "Ağ ayarları kaydedildi.")})
+	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Network settings saved.", "Ağ ayarları kaydedildi.", "网络设置已保存。")})
 }
 
 func (wm *WebPanelManager) handleHotspotRadio(w http.ResponseWriter, r *http.Request) {
@@ -2638,14 +2657,14 @@ func (wm *WebPanelManager) handleHotspotRadio(w http.ResponseWriter, r *http.Req
 		} else if *band == 2 || *band == 5 || *band == 6 {
 			args = []string{"wifi", "force-softap-band", "enabled", strconv.Itoa(*band)}
 		} else {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid band (2, 5, or 6).", "Geçersiz bant (2, 5 veya 6).")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid band (2, 5, or 6).", "Geçersiz bant (2, 5 veya 6).", "无效的频段（2、5 或 6）。")})
 			return
 		}
 		if out, err := wm.engine.run(ctx, "/system/bin/cmd", args...); err != nil {
 			allOK = false
 			msgs = append(msgs, strings.TrimSpace(out))
 		} else {
-			msgs = append(msgs, trMsg(lang, "Band setting applied. Takes effect when hotspot restarts.", "Bant ayarı uygulandı. Hotspot yeniden açıldığında devreye girer."))
+			msgs = append(msgs, trMsg(lang, "Band setting applied. Takes effect when hotspot restarts.", "Bant ayarı uygulandı. Hotspot yeniden açıldığında devreye girer.", "频段设置已应用，热点重启后生效。"))
 		}
 	}
 	if v, has := raw["freqMhz"]; has {
@@ -2664,24 +2683,24 @@ func (wm *WebPanelManager) handleHotspotRadio(w http.ResponseWriter, r *http.Req
 				args = append(args, "-w", strconv.Itoa(bw))
 			}
 		} else {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid frequency.", "Geçersiz frekans.")})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid frequency.", "Geçersiz frekans.", "无效的频率。")})
 			return
 		}
 		if out, err := wm.engine.run(ctx, "/system/bin/cmd", args...); err != nil {
 			allOK = false
 			msgs = append(msgs, strings.TrimSpace(out))
 		} else {
-			msgs = append(msgs, trMsg(lang, "Channel setting applied. Takes effect when hotspot restarts.", "Kanal ayarı uygulandı. Hotspot yeniden açıldığında devreye girer."))
+			msgs = append(msgs, trMsg(lang, "Channel setting applied. Takes effect when hotspot restarts.", "Kanal ayarı uygulandı. Hotspot yeniden açıldığında devreye girer.", "信道设置已应用，热点重启后生效。"))
 		}
 	}
 	summary := strings.TrimSpace(strings.Join(msgs, " "))
 	if summary == "" {
-		summary = trMsg(lang, "No changes specified.", "Değişiklik belirtilmedi.")
+		summary = trMsg(lang, "No changes specified.", "Değişiklik belirtilmedi.", "未指定任何更改。")
 	}
 	wm.rateMu.Lock()
 	wm.lastHSInfoAt = time.Time{}
 	wm.rateMu.Unlock()
-	wm.engine.recordAudit("Web", trMsg(lang, "Hotspot radio", "Hotspot radyo"), summary, allOK)
+	wm.engine.recordAudit("Web", trMsg(lang, "Hotspot radio", "Hotspot radyo", "热点射频"), summary, allOK)
 	wm.BumpMutation()
 	code := http.StatusOK
 	if !allOK {
@@ -2706,6 +2725,14 @@ func (wm *WebPanelManager) handleUsageCSV(w http.ResponseWriter, r *http.Request
 		for _, b := range uh.Daily {
 			_ = cw.Write([]string{"gunluk", b.Key, strconv.FormatInt(b.Download, 10), strconv.FormatInt(b.Upload, 10), strconv.FormatInt(b.Download+b.Upload, 10)})
 		}
+	} else if lang == "zh" {
+		_ = cw.Write([]string{"范围", "键", "下载字节", "上传字节", "总字节"})
+		for _, b := range uh.Hourly {
+			_ = cw.Write([]string{"每小时", b.Key, strconv.FormatInt(b.Download, 10), strconv.FormatInt(b.Upload, 10), strconv.FormatInt(b.Download+b.Upload, 10)})
+		}
+		for _, b := range uh.Daily {
+			_ = cw.Write([]string{"每日", b.Key, strconv.FormatInt(b.Download, 10), strconv.FormatInt(b.Upload, 10), strconv.FormatInt(b.Download+b.Upload, 10)})
+		}
 	} else {
 		_ = cw.Write([]string{"scope", "key", "download_bytes", "upload_bytes", "total_bytes"})
 		for _, b := range uh.Hourly {
@@ -2719,6 +2746,8 @@ func (wm *WebPanelManager) handleUsageCSV(w http.ResponseWriter, r *http.Request
 		_ = cw.Write([]string{})
 		if lang == "tr" {
 			_ = cw.Write([]string{"mac", "ad", "indirme_bayt", "yukleme_bayt", "toplam_bayt"})
+		} else if lang == "zh" {
+			_ = cw.Write([]string{"mac", "名称", "下载字节", "上传字节", "总字节"})
 		} else {
 			_ = cw.Write([]string{"mac", "name", "download_bytes", "upload_bytes", "total_bytes"})
 		}
@@ -2737,7 +2766,7 @@ func (wm *WebPanelManager) handleUsageCSV(w http.ResponseWriter, r *http.Request
 		}
 	}
 	cw.Flush()
-	fname := trMsg(lang, "pocket-router-usage-", "pocket-router-kullanim-") + time.Now().Format("20060102-1504") + ".csv"
+	fname := trMsg(lang, "pocket-router-usage-", "pocket-router-kullanim-", "pocket-router-usage-") + time.Now().Format("20060102-1504") + ".csv"
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fname+`"`)
 	w.WriteHeader(http.StatusOK)
@@ -2816,7 +2845,7 @@ func (wm *WebPanelManager) handleBackupExport(w http.ResponseWriter, r *http.Req
 		writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	fname := trMsg(reqLang(r), "pocket-router-backup-", "pocket-router-yedek-") + time.Now().Format("20060102-1504") + ".json"
+	fname := trMsg(reqLang(r), "pocket-router-backup-", "pocket-router-yedek-", "pocket-router-backup-") + time.Now().Format("20060102-1504") + ".json"
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fname+`"`)
 	w.WriteHeader(http.StatusOK)
@@ -2845,13 +2874,13 @@ func (wm *WebPanelManager) handleBackupRestore(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if doc.Version != backupVersion {
-		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Unsupported backup version.", "Desteklenmeyen yedek sürümü.")})
+		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Unsupported backup version.", "Desteklenmeyen yedek sürümü.", "不支持的备份版本。")})
 		return
 	}
 	for _, c := range doc.Clients {
 		mac := strings.ToLower(strings.TrimSpace(c.MAC))
 		if !macPattern.MatchString(mac) || !validSafeLine.MatchString(c.Config) {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid client profile: "+c.MAC, "Geçersiz istemci profili: "+c.MAC)})
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid client profile: "+c.MAC, "Geçersiz istemci profili: "+c.MAC, "无效的客户端配置："+c.MAC)})
 			return
 		}
 		if _, err := parseProfile(c.Config); err != nil {
@@ -2902,9 +2931,9 @@ func (wm *WebPanelManager) handleBackupRestore(w http.ResponseWriter, r *http.Re
 		}
 	}
 	wm.invalidateTTLCache()
-	wm.engine.recordAudit("Web", trMsg(lang, "Restore backup", "Yedek geri yükle"), trMsg(lang, fmt.Sprintf("%d devices", len(doc.Clients)), fmt.Sprintf("%d cihaz", len(doc.Clients))), true)
+	wm.engine.recordAudit("Web", trMsg(lang, "Restore backup", "Yedek geri yükle", "恢复备份"), trMsg(lang, fmt.Sprintf("%d devices", len(doc.Clients)), fmt.Sprintf("%d cihaz", len(doc.Clients)), fmt.Sprintf("%d 台设备", len(doc.Clients))), true)
 	wm.triggerApply()
-	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Backup restored.", "Yedek geri yüklendi.")})
+	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Backup restored.", "Yedek geri yüklendi.", "备份已恢复。")})
 }
 
 func (wm *WebPanelManager) handleClearAllPolicies(w http.ResponseWriter, r *http.Request, _ context.Context) {
@@ -2932,9 +2961,9 @@ func (wm *WebPanelManager) handleClearAllPolicies(w http.ResponseWriter, r *http
 	_ = os.Remove(filepath.Join(base, "ttl.conf"))
 	_ = os.Remove(filepath.Join(base, "ttl_clients.conf"))
 	wm.invalidateTTLCache()
-	wm.engine.recordAudit("Web", trMsg(lang, "All rules cleared", "Tüm kurallar kaldırıldı"), trMsg(lang, "Emergency recovery executed.", "Acil kurtarma çalıştırıldı."), true)
+	wm.engine.recordAudit("Web", trMsg(lang, "All rules cleared", "Tüm kurallar kaldırıldı", "所有规则已清除"), trMsg(lang, "Emergency recovery executed.", "Acil kurtarma çalıştırıldı.", "已执行紧急恢复。"), true)
 	wm.triggerApply()
-	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "All speed, quota, block, and network rules cleared.", "Tüm hız/kota/engel ve ağ kuralları temizlendi.")})
+	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "All speed, quota, block, and network rules cleared.", "Tüm hız/kota/engel ve ağ kuralları temizlendi.", "所有限速、配额、封禁和网络规则已清除。")})
 }
 
 func probeDNSServer(server string, lang ...string) (bool, string) {
@@ -2944,7 +2973,7 @@ func probeDNSServer(server string, lang ...string) (bool, string) {
 	}
 	srv, ok := validDNSIPv4(server)
 	if !ok {
-		return false, trMsg(l, "Invalid IPv4 DNS address.", "Geçersiz IPv4 DNS adresi.")
+		return false, trMsg(l, "Invalid IPv4 DNS address.", "Geçersiz IPv4 DNS adresi.", "无效的 IPv4 DNS 地址。")
 	}
 	start := time.Now()
 	var idBytes [2]byte
@@ -2956,20 +2985,20 @@ func probeDNSServer(server string, lang ...string) (bool, string) {
 	pkt = append(pkt, 0x00, 0x01, 0x00, 0x01)
 	conn, err := net.DialTimeout("udp", srv+":53", 2*time.Second)
 	if err != nil {
-		return false, trMsg(l, fmt.Sprintf("%s unreachable: %v", srv, err), fmt.Sprintf("%s ulaşılamadı: %v", srv, err))
+		return false, trMsg(l, fmt.Sprintf("%s unreachable: %v", srv, err), fmt.Sprintf("%s ulaşılamadı: %v", srv, err), fmt.Sprintf("%s 不可达：%v", srv, err))
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 	if _, err := conn.Write(pkt); err != nil {
-		return false, trMsg(l, fmt.Sprintf("Failed to send query to %s: %v", srv, err), fmt.Sprintf("%s sorgu gönderilemedi: %v", srv, err))
+		return false, trMsg(l, fmt.Sprintf("Failed to send query to %s: %v", srv, err), fmt.Sprintf("%s sorgu gönderilemedi: %v", srv, err), fmt.Sprintf("向 %s 发送查询失败：%v", srv, err))
 	}
 	resp := make([]byte, 512)
 	n, err := conn.Read(resp)
 	if err != nil || n < 12 {
-		return false, trMsg(l, fmt.Sprintf("%s did not respond.", srv), fmt.Sprintf("%s yanıt vermedi.", srv))
+		return false, trMsg(l, fmt.Sprintf("%s did not respond.", srv), fmt.Sprintf("%s yanıt vermedi.", srv), fmt.Sprintf("%s 未响应。", srv))
 	}
 	ms := time.Since(start).Milliseconds()
-	return true, trMsg(l, fmt.Sprintf("%s responded (%d ms).", srv, ms), fmt.Sprintf("%s yanıt verdi (%d ms).", srv, ms))
+	return true, trMsg(l, fmt.Sprintf("%s responded (%d ms).", srv, ms), fmt.Sprintf("%s yanıt verdi (%d ms).", srv, ms), fmt.Sprintf("%s 已响应（%d ms）。", srv, ms))
 }
 
 func runToolPing(ctx context.Context, host string, count int, lang ...string) map[string]any {
@@ -2980,7 +3009,7 @@ func runToolPing(ctx context.Context, host string, count int, lang ...string) ma
 	start := time.Now()
 	target := strings.TrimSpace(host)
 	if target == "" || strings.HasPrefix(target, "-") || !validHostPattern.MatchString(target) {
-		return map[string]any{"ok": false, "title": "Ping", "message": trMsg(l, "Invalid hostname or IP.", "Geçersiz alan adı veya IP."), "output": "", "durationMs": 0}
+		return map[string]any{"ok": false, "title": "Ping", "message": trMsg(l, "Invalid hostname or IP.", "Geçersiz alan adı veya IP.", "无效的主机名或 IP。"), "output": "", "durationMs": 0}
 	}
 	if count < 1 || count > 5 {
 		count = 4
@@ -2990,9 +3019,9 @@ func runToolPing(ctx context.Context, host string, count int, lang ...string) ma
 	out, err := exec.CommandContext(tctx, "ping", "-c", strconv.Itoa(count), "-W", "2", target).CombinedOutput()
 	ms := time.Since(start).Milliseconds()
 	text := strings.TrimSpace(string(out))
-	summary := trMsg(l, fmt.Sprintf("%s is reachable (%d ms).", target, ms), fmt.Sprintf("%s erişilebilir (%d ms).", target, ms))
+	summary := trMsg(l, fmt.Sprintf("%s is reachable (%d ms).", target, ms), fmt.Sprintf("%s erişilebilir (%d ms).", target, ms), fmt.Sprintf("%s 可达（%d ms）。", target, ms))
 	if err != nil {
-		summary = trMsg(l, fmt.Sprintf("%s did not respond.", target), fmt.Sprintf("%s yanıt vermedi.", target))
+		summary = trMsg(l, fmt.Sprintf("%s did not respond.", target), fmt.Sprintf("%s yanıt vermedi.", target), fmt.Sprintf("%s 未响应。", target))
 	}
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "packet loss") || strings.Contains(line, "rtt ") || strings.Contains(line, "min/avg") {
@@ -3010,7 +3039,7 @@ func runToolTraceroute(ctx context.Context, host string, maxHops int, lang ...st
 	start := time.Now()
 	target := strings.TrimSpace(host)
 	if target == "" || strings.HasPrefix(target, "-") || !validHostPattern.MatchString(target) {
-		return map[string]any{"ok": false, "title": "Traceroute", "message": trMsg(l, "Invalid hostname or IP.", "Geçersiz alan adı veya IP."), "output": "", "durationMs": 0}
+		return map[string]any{"ok": false, "title": "Traceroute", "message": trMsg(l, "Invalid hostname or IP.", "Geçersiz alan adı veya IP.", "无效的主机名或 IP。"), "output": "", "durationMs": 0}
 	}
 	if maxHops < 1 || maxHops > 20 {
 		maxHops = 12
@@ -3020,7 +3049,7 @@ func runToolTraceroute(ctx context.Context, host string, maxHops int, lang ...st
 		defer cancel()
 		out, runErr := exec.CommandContext(tctx, path, "-n", "-m", strconv.Itoa(maxHops), "-w", "2", target).CombinedOutput()
 		ms := time.Since(start).Milliseconds()
-		return map[string]any{"ok": runErr == nil, "title": "Traceroute (" + target + ")", "message": trMsg(l, fmt.Sprintf("Completed (%d ms).", ms), fmt.Sprintf("Tamamlandı (%d ms).", ms)), "output": strings.TrimSpace(string(out)), "durationMs": ms}
+		return map[string]any{"ok": runErr == nil, "title": "Traceroute (" + target + ")", "message": trMsg(l, fmt.Sprintf("Completed (%d ms).", ms), fmt.Sprintf("Tamamlandı (%d ms).", ms), fmt.Sprintf("已完成（%d ms）。", ms)), "output": strings.TrimSpace(string(out)), "durationMs": ms}
 	}
 	reHop := regexp.MustCompile(`From\s+([0-9a-fA-F.:]+)`)
 	lines := []string{}
@@ -3032,7 +3061,7 @@ func runToolTraceroute(ctx context.Context, host string, maxHops int, lang ...st
 		cancel()
 		s := string(out)
 		if runErr == nil {
-			lines = append(lines, trMsg(l, fmt.Sprintf("%2d  %s (target)", ttl, target), fmt.Sprintf("%2d  %s (hedef)", ttl, target)))
+			lines = append(lines, trMsg(l, fmt.Sprintf("%2d  %s (target)", ttl, target), fmt.Sprintf("%2d  %s (hedef)", ttl, target), fmt.Sprintf("%2d  %s（目标）", ttl, target)))
 			reached = true
 			break
 		}
@@ -3048,9 +3077,9 @@ func runToolTraceroute(ctx context.Context, host string, maxHops int, lang ...st
 		}
 	}
 	ms := time.Since(start).Milliseconds()
-	summary := trMsg(l, fmt.Sprintf("%d hops probed.", len(lines)), fmt.Sprintf("%d sıçrama denendi.", len(lines)))
+	summary := trMsg(l, fmt.Sprintf("%d hops probed.", len(lines)), fmt.Sprintf("%d sıçrama denendi.", len(lines)), fmt.Sprintf("已探测 %d 跳。", len(lines)))
 	if reached {
-		summary = trMsg(l, fmt.Sprintf("Reached target in %d hops.", len(lines)), fmt.Sprintf("%d sıçramada hedefe ulaşıldı.", len(lines)))
+		summary = trMsg(l, fmt.Sprintf("Reached target in %d hops.", len(lines)), fmt.Sprintf("%d sıçramada hedefe ulaşıldı.", len(lines)), fmt.Sprintf("经过 %d 跳到达目标。", len(lines)))
 	}
 	return map[string]any{"ok": len(lines) > 0, "title": "Traceroute (" + target + ")", "message": summary, "output": strings.Join(lines, "\n"), "durationMs": ms}
 }
@@ -3063,7 +3092,7 @@ func runToolDNS(ctx context.Context, host string, lang ...string) map[string]any
 	start := time.Now()
 	target := strings.TrimSpace(host)
 	if target == "" || strings.HasPrefix(target, "-") || !validHostPattern.MatchString(target) {
-		return map[string]any{"ok": false, "title": trMsg(l, "DNS Lookup", "DNS Sorgusu"), "message": trMsg(l, "Invalid hostname.", "Geçersiz alan adı."), "output": "", "durationMs": 0}
+		return map[string]any{"ok": false, "title": trMsg(l, "DNS Lookup", "DNS Sorgusu", "DNS 查询"), "message": trMsg(l, "Invalid hostname.", "Geçersiz alan adı.", "无效的主机名。"), "output": "", "durationMs": 0}
 	}
 	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -3081,15 +3110,15 @@ func runToolDNS(ctx context.Context, host string, lang ...string) map[string]any
 		}
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s: %s\n", trMsg(l, "Query", "Sorgu"), target)
+	fmt.Fprintf(&sb, "%s: %s\n", trMsg(l, "Query", "Sorgu", "查询"), target)
 	if len(v4) > 0 {
 		fmt.Fprintf(&sb, "IPv4 (A): %s\n", strings.Join(v4, ", "))
 	}
 	if len(v6) > 0 {
 		fmt.Fprintf(&sb, "IPv6 (AAAA): %s\n", strings.Join(v6, ", "))
 	}
-	fmt.Fprintf(&sb, "%s: %d ms", trMsg(l, "Duration", "Süre"), ms)
-	return map[string]any{"ok": len(addrs) > 0, "title": "DNS (" + target + ")", "message": trMsg(l, fmt.Sprintf("%d records found (%d ms).", len(addrs), ms), fmt.Sprintf("%d kayıt bulundu (%d ms).", len(addrs), ms)), "output": sb.String(), "durationMs": ms}
+	fmt.Fprintf(&sb, "%s: %d ms", trMsg(l, "Duration", "Süre", "耗时"), ms)
+	return map[string]any{"ok": len(addrs) > 0, "title": "DNS (" + target + ")", "message": trMsg(l, fmt.Sprintf("%d records found (%d ms).", len(addrs), ms), fmt.Sprintf("%d kayıt bulundu (%d ms).", len(addrs), ms), fmt.Sprintf("找到 %d 条记录（%d ms）。", len(addrs), ms)), "output": sb.String(), "durationMs": ms}
 }
 
 func runToolWOL(mac, iface string, lang ...string) map[string]any {
@@ -3100,11 +3129,11 @@ func runToolWOL(mac, iface string, lang ...string) map[string]any {
 	start := time.Now()
 	mac = strings.ToLower(strings.TrimSpace(mac))
 	if !macPattern.MatchString(mac) {
-		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi."), "output": "", "durationMs": 0}
+		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。"), "output": "", "durationMs": 0}
 	}
 	macBytes, err := hex.DecodeString(strings.ReplaceAll(mac, ":", ""))
 	if err != nil || len(macBytes) != 6 {
-		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Failed to parse MAC address.", "MAC çözümlenemedi."), "output": "", "durationMs": 0}
+		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Failed to parse MAC address.", "MAC çözümlenemedi.", "无法解析 MAC 地址。"), "output": "", "durationMs": 0}
 	}
 	pkt := make([]byte, 102)
 	for i := 0; i < 6; i++ {
@@ -3143,13 +3172,13 @@ func runToolWOL(mac, iface string, lang ...string) map[string]any {
 	}
 	ms := time.Since(start).Milliseconds()
 	if len(sent) == 0 {
-		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Failed to send magic packet.", "Magic packet gönderilemedi."), "output": "", "durationMs": ms}
+		return map[string]any{"ok": false, "title": "Wake-on-LAN", "message": trMsg(l, "Failed to send magic packet.", "Magic packet gönderilemedi.", "发送 Magic packet 失败。"), "output": "", "durationMs": ms}
 	}
 	return map[string]any{
 		"ok":         true,
 		"title":      "Wake-on-LAN",
-		"message":    trMsg(l, fmt.Sprintf("Wake-on-LAN packet sent for %s.", mac), mac+" için Wake-on-LAN paketi gönderildi."),
-		"output":     trMsg(l, "Sent: ", "Gönderildi: ") + strings.Join(sent, ", "),
+		"message":    trMsg(l, fmt.Sprintf("Wake-on-LAN packet sent for %s.", mac), mac+" için Wake-on-LAN paketi gönderildi.", fmt.Sprintf("已向 %s 发送 Wake-on-LAN 数据包。", mac)),
+		"output":     trMsg(l, "Sent: ", "Gönderildi: ", "已发送：") + strings.Join(sent, ", "),
 		"durationMs": ms,
 	}
 }

@@ -111,6 +111,7 @@ object ConntrackManager {
                     error = loc(
                         "Could not read pocketd API token. Check that the Core service is up to date.",
                         "pocketd API anahtarı okunamadı. Core servisi güncel mi kontrol et.",
+                        "无法读取 pocketd API 令牌。请检查 Core 服务是否为最新版本。",
                     ),
                 )
             val query = clientMac?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
@@ -136,7 +137,7 @@ object ConntrackManager {
                     return@withContext ConntrackSnapshot(
                         ok = false,
                         error = json?.optString("error")?.takeIf(String::isNotBlank)
-                            ?: loc("Failed to load connection list (HTTP $code).", "Bağlantı listesi alınamadı (HTTP $code)."),
+                            ?: loc("Failed to load connection list (HTTP $code).", "Bağlantı listesi alınamadı (HTTP $code).", "加载连接列表失败（HTTP $code）。"),
                     )
                 }
                 val list = mutableListOf<LiveConnection>()
@@ -176,6 +177,7 @@ object ConntrackManager {
                     error = loc(
                         "Could not reach pocketd: ${err.localizedMessage ?: "service may be stopped"}",
                         "pocketd erişilemedi: ${err.localizedMessage ?: "servis kapalı olabilir"}",
+                        "无法连接 pocketd：${err.localizedMessage ?: "服务可能已停止"}",
                     ),
                 )
             } finally {
@@ -192,7 +194,7 @@ object ConntrackManager {
         retryAuth: Boolean = true,
     ): RateLimitResult = withContext(Dispatchers.IO) {
         val token = readToken(forceRefresh = !retryAuth)
-            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
+            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı.", "无法读取 pocketd API 令牌。"))
         val payload = JSONObject()
             .put("protocol", protocol.lowercase())
             .put("srcIp", srcIp.trim())
@@ -223,12 +225,12 @@ object ConntrackManager {
             val ok = code in 200..299 && (json?.optBoolean("ok", false) == true)
             val msg = json?.optString("message")?.takeIf(String::isNotBlank)
                 ?: json?.optString("error")?.takeIf(String::isNotBlank)
-                ?: if (ok) loc("Connection terminated.", "Bağlantı sonlandırıldı.") else loc("Could not terminate connection (HTTP $code).", "Bağlantı sonlandırılamadı (HTTP $code).")
+                ?: if (ok) loc("Connection terminated.", "Bağlantı sonlandırıldı.", "连接已终止。") else loc("Could not terminate connection (HTTP $code).", "Bağlantı sonlandırılamadı (HTTP $code).", "无法终止连接（HTTP $code）。")
             RateLimitResult(ok, msg)
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}"))
+            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "connection error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "bağlantı hatası"}", "无法连接 pocketd：${err.localizedMessage ?: "连接错误"}"))
         } finally {
             conn?.disconnect()
         }

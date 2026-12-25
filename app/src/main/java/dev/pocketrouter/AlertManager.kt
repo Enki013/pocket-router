@@ -64,7 +64,7 @@ object AlertManager {
 
     suspend fun fetch(retryAuth: Boolean = true): AlertsSnapshot = withContext(Dispatchers.IO) {
         val token = ConntrackManager.readToken(forceRefresh = !retryAuth)
-            ?: return@withContext AlertsSnapshot(false, error = loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
+            ?: return@withContext AlertsSnapshot(false, error = loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı.", "无法读取 pocketd API 令牌。"))
         var conn: HttpURLConnection? = null
         try {
             conn = (URL("$BASE_URL/api/alerts").openConnection() as HttpURLConnection).apply {
@@ -72,6 +72,7 @@ object AlertManager {
                 connectTimeout = 3_000
                 readTimeout = 3_000
                 setRequestProperty(TOKEN_HEADER, token)
+                setRequestProperty("X-Lang", AppLocale.locale().language)
             }
             val code = conn.responseCode
             if (code == 401 && retryAuth) return@withContext fetch(retryAuth = false)
@@ -79,7 +80,7 @@ object AlertManager {
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
             if (code !in 200..299 || json == null) {
-                return@withContext AlertsSnapshot(false, error = loc("Failed to load alerts (HTTP $code).", "Bildirimler alınamadı (HTTP $code)."))
+                return@withContext AlertsSnapshot(false, error = loc("Failed to load alerts (HTTP $code).", "Bildirimler alınamadı (HTTP $code).", "加载告警失败（HTTP $code）。"))
             }
             val list = mutableListOf<AlertEvent>()
             json.optJSONArray("entries")?.let { arr ->
@@ -102,7 +103,7 @@ object AlertManager {
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            AlertsSnapshot(false, error = loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}"))
+            AlertsSnapshot(false, error = loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}", "无法连接 pocketd：${err.localizedMessage ?: "错误"}"))
         } finally {
             conn?.disconnect()
         }
@@ -110,7 +111,7 @@ object AlertManager {
 
     suspend fun clear(retryAuth: Boolean = true): RateLimitResult = withContext(Dispatchers.IO) {
         val token = ConntrackManager.readToken(forceRefresh = !retryAuth)
-            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
+            ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı.", "无法读取 pocketd API 令牌。"))
         var conn: HttpURLConnection? = null
         try {
             conn = (URL("$BASE_URL/api/alerts/clear").openConnection() as HttpURLConnection).apply {
@@ -123,12 +124,12 @@ object AlertManager {
             }
             val code = conn.responseCode
             if (code == 401 && retryAuth) return@withContext clear(retryAuth = false)
-            if (code in 200..299) RateLimitResult(true, loc("Alert history cleared.", "Bildirim geçmişi temizlendi."))
-            else RateLimitResult(false, loc("Failed to clear alerts (HTTP $code).", "Temizlenemedi (HTTP $code)."))
+            if (code in 200..299) RateLimitResult(true, loc("Alert history cleared.", "Bildirim geçmişi temizlendi.", "告警历史已清除。"))
+            else RateLimitResult(false, loc("Failed to clear alerts (HTTP $code).", "Temizlenemedi (HTTP $code).", "清除告警失败（HTTP $code）。"))
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}"))
+            RateLimitResult(false, loc("Could not reach pocketd: ${err.localizedMessage ?: "error"}", "pocketd erişilemedi: ${err.localizedMessage ?: "hata"}", "无法连接 pocketd：${err.localizedMessage ?: "错误"}"))
         } finally {
             conn?.disconnect()
         }
@@ -137,7 +138,7 @@ object AlertManager {
     suspend fun testWebhook(webhookUrl: String, retryAuth: Boolean = true): RateLimitResult =
         withContext(Dispatchers.IO) {
             val token = ConntrackManager.readToken(forceRefresh = !retryAuth)
-                ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı."))
+                ?: return@withContext RateLimitResult(false, loc("Could not read pocketd API token.", "pocketd API anahtarı okunamadı.", "无法读取 pocketd API 令牌。"))
             val payload = JSONObject()
                 .put("webhookUrl", webhookUrl.trim())
                 .toString()
@@ -151,6 +152,7 @@ object AlertManager {
                     readTimeout = 6_000
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty(TOKEN_HEADER, token)
+                    setRequestProperty("X-Lang", AppLocale.locale().language)
                     outputStream.use { it.write(payload) }
                 }
                 val code = conn.responseCode
@@ -161,12 +163,12 @@ object AlertManager {
                 val ok = code in 200..299 && json?.optBoolean("ok", false) == true
                 val msg = json?.optString("message")?.takeIf(String::isNotBlank)
                     ?: json?.optString("error")?.takeIf(String::isNotBlank)
-                    ?: if (ok) loc("Test alert sent.", "Test bildirimi gönderildi.") else loc("Test failed (HTTP $code).", "Test başarısız (HTTP $code).")
+                    ?: if (ok) loc("Test alert sent.", "Test bildirimi gönderildi.", "测试告警已发送。") else loc("Test failed (HTTP $code).", "Test başarısız (HTTP $code).", "测试失败（HTTP $code）。")
                 RateLimitResult(ok, msg)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
-                RateLimitResult(false, loc("Could not send test alert: ${err.localizedMessage ?: "error"}", "Test gönderilemedi: ${err.localizedMessage ?: "hata"}"))
+                RateLimitResult(false, loc("Could not send test alert: ${err.localizedMessage ?: "error"}", "Test gönderilemedi: ${err.localizedMessage ?: "hata"}", "无法发送测试告警：${err.localizedMessage ?: "错误"}"))
             } finally {
                 conn?.disconnect()
             }
@@ -194,8 +196,8 @@ object AlertManager {
         }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, loc("Router alerts", "Router uyarıları"), NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = loc("Quota threshold (80%/100%) and WAN failover notifications", "Kota eşiği (%80/%100) ve WAN failover bildirimleri")
+            NotificationChannel(CHANNEL_ID, loc("Router alerts", "Router uyarıları", "路由器告警"), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = loc("Quota threshold (80%/100%) and WAN failover notifications", "Kota eşiği (%80/%100) ve WAN failover bildirimleri", "流量配额阈值（80%/100%）和 WAN 故障转移通知")
             },
         )
         val openIntent = PendingIntent.getActivity(

@@ -135,10 +135,10 @@ func hashWebPanelPassword(password string, lang ...string) (saltB64, hashB64 str
 		l = lang[0]
 	}
 	if len(password) < 6 {
-		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at least 6 characters.", "Parola en az 6 karakter olmalı."))
+		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at least 6 characters.", "Parola en az 6 karakter olmalı.", "密码至少需要 6 个字符。"))
 	}
 	if len(password) > 128 {
-		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at most 128 characters.", "Parola en fazla 128 karakter olabilir."))
+		return "", "", fmt.Errorf("%s", trMsg(l, "Password must be at most 128 characters.", "Parola en fazla 128 karakter olabilir.", "密码最多 128 个字符。"))
 	}
 	salt := make([]byte, webPanelSaltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -978,13 +978,13 @@ func (wm *WebPanelManager) handler() http.Handler {
 				Password string `json:"password"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid request.", "Geçersiz istek.")})
+				writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid request.", "Geçersiz istek.", "请求无效。")})
 				return
 			}
 			wm.mu.Lock()
 			if wm.cfg.hasPassword() {
 				wm.mu.Unlock()
-				writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "Admin password is already set.", "Yönetici parolası zaten ayarlandı.")})
+				writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "Admin password is already set.", "Yönetici parolası zaten ayarlandı.", "管理员密码已设置。")})
 				return
 			}
 			salt, hash, err := hashWebPanelPassword(body.Password, lang)
@@ -1003,7 +1003,7 @@ func (wm *WebPanelManager) handler() http.Handler {
 			tlsOn := wm.cfg.TLSEnabled
 			wm.mu.Unlock()
 			csrf := wm.issueSessionCookie(w, tlsOn)
-			wm.engine.recordAudit("Web", trMsg(lang, "Initial password setup", "İlk parola kurulumu"), trMsg(lang, "Admin password created.", "Yönetici parolası oluşturuldu."), true)
+			wm.engine.recordAudit("Web", trMsg(lang, "Initial password setup", "İlk parola kurulumu", "初始密码设置"), trMsg(lang, "Admin password created.", "Yönetici parolası oluşturuldu.", "管理员密码已创建。"), true)
 			wm.BumpMutation()
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "csrfToken": csrf})
 			return
@@ -1035,11 +1035,11 @@ func (wm *WebPanelManager) handler() http.Handler {
 		lang := reqLang(r)
 		sess := wm.resolveSession(r)
 		if sess == nil {
-			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Session required.", "Oturum gerekli.")})
+			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Session required.", "Oturum gerekli.", "需要登录会话。")})
 			return
 		}
 		if method == http.MethodPost && !wm.validCSRF(sess, r.Header.Get("X-CSRF-Token")) {
-			writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "CSRF verification failed.", "CSRF doğrulaması başarısız.")})
+			writeAPIJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": trMsg(lang, "CSRF verification failed.", "CSRF doğrulaması başarısız.", "CSRF 验证失败。")})
 			return
 		}
 
@@ -1073,14 +1073,14 @@ func (wm *WebPanelManager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if now.Before(att.LockedUntil) {
 		waitSec := int(att.LockedUntil.Sub(now).Seconds()) + 1
 		wm.mu.Unlock()
-		writeAPIJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": trMsg(lang, fmt.Sprintf("Too many failed attempts. Wait %ds.", waitSec), fmt.Sprintf("Çok fazla hatalı deneme. %d sn bekle.", waitSec))})
+		writeAPIJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": trMsg(lang, fmt.Sprintf("Too many failed attempts. Wait %ds.", waitSec), fmt.Sprintf("Çok fazla hatalı deneme. %d sn bekle.", waitSec), fmt.Sprintf("失败次数过多，请等待 %d 秒。", waitSec))})
 		return
 	}
 	cfg := wm.cfg
 	wm.mu.Unlock()
 
 	if !cfg.hasPassword() {
-		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Create an admin password first.", "Önce yönetici parolası oluştur.")})
+		writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Create an admin password first.", "Önce yönetici parolası oluştur.", "请先创建管理员密码。")})
 		return
 	}
 	var body struct {
@@ -1095,7 +1095,7 @@ func (wm *WebPanelManager) handleLogin(w http.ResponseWriter, r *http.Request) {
 			att.Failures = 0
 		}
 		wm.mu.Unlock()
-		writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Incorrect password.", "Parola hatalı.")})
+		writeAPIJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": trMsg(lang, "Incorrect password.", "Parola hatalı.", "密码错误。")})
 		return
 	}
 	wm.mu.Lock()

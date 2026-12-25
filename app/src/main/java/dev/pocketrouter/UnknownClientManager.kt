@@ -135,7 +135,7 @@ object UnknownClientManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val blockPolicy = isBlockEnabled(context)
-        val title = if (clients.size == 1) loc("New device connected", "Yeni cihaz bağlandı") else loc("${clients.size} new devices connected", "${clients.size} yeni cihaz bağlandı")
+        val title = if (clients.size == 1) loc("New device connected", "Yeni cihaz bağlandı", "新设备已连接") else loc("${clients.size} new devices connected", "${clients.size} yeni cihaz bağlandı", "${clients.size} 台新设备已连接")
         val description = clients.joinToString(", ") { client ->
             client.displayName?.takeIf(String::isNotBlank) ?: client.address
         }
@@ -143,11 +143,13 @@ object UnknownClientManager {
             loc(
                 "$description · Access blocked by unknown device policy.",
                 "$description · Bilinmeyen cihaz politikası gereği erişim engellendi.",
+                "$description · 已被未知设备策略阻止访问。",
             )
         } else {
             loc(
                 "$description · Review or block it from the Devices tab.",
                 "$description · Cihazlar sekmesinden inceleyip engelleyebilirsin.",
+                "$description · 请在设备标签页中查看或阻止。",
             )
         }
         if (!manager.areNotificationsEnabled()) return
@@ -165,14 +167,15 @@ object UnknownClientManager {
     }
 
     private fun ensureChannel(context: Context, manager: NotificationManager) {
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        // Re-create the channel on every notification so a language change also
+        // updates its localized name and description.
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                loc("Unknown devices", "Bilinmeyen cihazlar"),
+                loc("Unknown devices", "Bilinmeyen cihazlar", "未知设备"),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = loc("Notifies when a new device connects to the hotspot network.", "Hotspot ağına yeni bir cihaz bağlandığında bildirir.")
+                description = loc("Notifies when a new device connects to the hotspot network.", "Hotspot ağına yeni bir cihaz bağlandığında bildirir.", "有新设备连接热点网络时通知。")
             },
         )
     }

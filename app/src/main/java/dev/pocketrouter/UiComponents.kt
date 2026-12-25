@@ -149,35 +149,37 @@ internal fun copyReport(context: Context, result: RootScanResult, ttlState: TtlS
             loc(
                 "Pocket Router v$versionName diagnostic summary (${result.scannedAt})",
                 "Pocket Router v$versionName tanı özeti (${result.scannedAt})",
+                "Pocket Router v$versionName 诊断摘要（${result.scannedAt}）",
             ),
         )
-        appendLine("Root: ${if (result.rootGranted) loc("granted", "verildi") else loc("none", "yok")}")
-        appendLine(loc("Tools", "Araçlar") + ": ${result.tools.entries.joinToString { "${it.key}=${it.value}" }}")
-        appendLine(loc("Interfaces", "Arayüzler") + ": ${result.interfaces.joinToString { "${it.name}(${it.addresses.joinToString()})" }}")
-        appendLine(loc("Hotspot interface", "Hotspot arayüzü") + ": ${result.hotspotInterfaceName ?: loc("unknown", "bilinmiyor")}")
+        appendLine("Root: ${if (result.rootGranted) loc("granted", "verildi", "已授予") else loc("none", "yok", "无")}")
+        appendLine(loc("Tools", "Araçlar", "工具") + ": ${result.tools.entries.joinToString { "${it.key}=${it.value}" }}")
+        appendLine(loc("Interfaces", "Arayüzler", "接口") + ": ${result.interfaces.joinToString { "${it.name}(${it.addresses.joinToString()})" }}")
+        appendLine(loc("Hotspot interface", "Hotspot arayüzü", "热点接口") + ": ${result.hotspotInterfaceName ?: loc("unknown", "bilinmiyor", "未知")}")
         ttlState?.capabilities?.let { caps ->
             appendLine(
-                loc("IPv4 TTL support", "IPv4 TTL desteği") + ": " +
-                    if (caps.ipv4Supported) loc("Yes", "Var") else "${loc("No", "Yok")} (${caps.ipv4Reason})",
+                loc("IPv4 TTL support", "IPv4 TTL desteği", "IPv4 TTL 支持") + ": " +
+                    if (caps.ipv4Supported) loc("Yes", "Var", "是") else "${loc("No", "Yok", "否")} (${caps.ipv4Reason})",
             )
             appendLine(
-                loc("IPv6 Hop-Limit support", "IPv6 Hop-Limit desteği") + ": " +
-                    if (caps.ipv6Supported) loc("Yes", "Var") else "${loc("No", "Yok")} (${caps.ipv6Reason})",
+                loc("IPv6 Hop-Limit support", "IPv6 Hop-Limit desteği", "IPv6 Hop-Limit 支持") + ": " +
+                    if (caps.ipv6Supported) loc("Yes", "Var", "是") else "${loc("No", "Yok", "否")} (${caps.ipv6Reason})",
             )
         }
-        appendLine(loc("IPv4 neighbor count", "IPv4 komşu sayısı") + ": ${result.neighbors.size}")
-        appendLine(loc("Verified connected hotspot clients", "Doğrulanmış bağlı hotspot istemcisi") + ": ${result.hotspotClients.count { it.isPresenceKnown && it.isOnline }}")
-        appendLine(loc("Known offline devices", "Bilinen çevrimdışı cihaz") + ": ${result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }}")
-        result.error?.let { appendLine(loc("Error", "Hata") + ": $it") }
+        appendLine(loc("IPv4 neighbor count", "IPv4 komşu sayısı", "IPv4 邻居数") + ": ${result.neighbors.size}")
+        appendLine(loc("Verified connected hotspot clients", "Doğrulanmış bağlı hotspot istemcisi", "已验证连接的热点客户端") + ": ${result.hotspotClients.count { it.isPresenceKnown && it.isOnline }}")
+        appendLine(loc("Known offline devices", "Bilinen çevrimdışı cihaz", "已知离线设备") + ": ${result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }}")
+        result.error?.let { appendLine(loc("Error", "Hata", "错误") + ": $it") }
         appendLine(
             loc(
                 "This summary contains scan data; speed limit status is shown on the device card.",
                 "Bu özet tarama verilerini içerir; hız sınırı durumu cihaz kartında gösterilir.",
+                "此摘要包含扫描数据；限速状态显示在设备卡片上。",
             ),
         )
     }
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router diagnostic summary", "Pocket Router tanı özeti"), report))
+    clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router diagnostic summary", "Pocket Router tanı özeti", "Pocket Router 诊断摘要"), report))
 }
 
 @Composable
@@ -234,7 +236,7 @@ internal fun InternetAccessSwitch(
         thumbContent = {
             Icon(
                 imageVector = if (allowed) Icons.Outlined.Check else Icons.Outlined.Close,
-                contentDescription = if (allowed) loc("Internet access enabled", "İnternet erişimi açık") else loc("Internet access blocked", "İnternet erişimi engelli"),
+                contentDescription = if (allowed) loc("Internet access enabled", "İnternet erişimi açık", "互联网访问已启用") else loc("Internet access blocked", "İnternet erişimi engelli", "互联网访问已阻止"),
                 modifier = Modifier.size(SwitchDefaults.IconSize),
             )
         },
@@ -285,7 +287,7 @@ internal fun ExpressiveSearchField(
         trailingIcon = {
             if (value.isNotEmpty()) {
                 IconButton(onClick = { onValueChange("") }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(Icons.Outlined.Close, contentDescription = loc("Clear search", "Aramayı temizle"))
+                    Icon(Icons.Outlined.Close, contentDescription = loc("Clear search", "Aramayı temizle", "清除搜索"))
                 }
             }
         },
@@ -725,7 +727,7 @@ internal fun QrCodeDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            loc("Data exceeds QR code capacity; share by copying the text.", "Veri QR kodu kapasitesini aşıyor; metni kopyalayarak paylaş."),
+                            loc("Data exceeds QR code capacity; share by copying the text.", "Veri QR kodu kapasitesini aşıyor; metni kopyalayarak paylaş.", "数据超出二维码容量；请复制文本进行分享。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(12.dp),
@@ -747,15 +749,15 @@ internal fun QrCodeDialog(
                     onClick = onCopy,
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Text(loc("Copy", "Kopyala"))
+                    Text(loc("Copy", "Kopyala", "复制"))
                 }
             } else {
-                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(loc("Close", "Kapat")) }
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(loc("Close", "Kapat", "关闭")) }
             }
         },
         dismissButton = {
             if (onCopy != null) {
-                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(loc("Close", "Kapat")) }
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(loc("Close", "Kapat", "关闭")) }
             }
         },
     )
@@ -765,7 +767,7 @@ internal fun QrCodeDialog(
 @Composable
 internal fun UnsavedChangesBanner(
     visible: Boolean,
-    text: String = loc("You have unsaved changes — don't forget to apply.", "Kaydedilmemiş değişiklikler var — uygulamayı unutma."),
+    text: String = loc("You have unsaved changes — don't forget to apply.", "Kaydedilmemiş değişiklikler var — uygulamayı unutma.", "有未保存的更改——别忘了应用。"),
     modifier: Modifier = Modifier,
 ) {
     ExpressiveExpandable(
