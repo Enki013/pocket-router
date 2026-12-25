@@ -1,6 +1,6 @@
 # Pocket Router
 
-![版本](https://img.shields.io/badge/version-0.8.1-6750A4)
+![版本](https://img.shields.io/badge/version-0.8.2-6750A4)
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive%201.5.0-4285F4?logo=jetpackcompose&logoColor=white)
 ![Go](https://img.shields.io/badge/Core%20Daemon-Go%201.22%2B%20(ARM64)-00ADD8?logo=go&logoColor=white)
@@ -196,7 +196,7 @@ pocket-router/
 ├── kernelsu/pocket-router-core/         # 通用 KernelSU / Magisk / APatch 模块
 │   ├── customize.sh / service.sh        # 安装与开机生命周期脚本
 │   ├── action.sh / open.sh / uninstall.sh # 管理器操作菜单、Web 面板开关与卸载
-│   ├── module.prop                      # 模块元数据（v0.8.1）
+│   ├── module.prop                      # 模块元数据（v0.8.2）
 │   ├── bin/                             # 编译好的 ARM64 pocketd 与 pocket_ttl
 │   ├── webroot/                         # KernelSU WebUI 入口（EN / TR）
 │   └── pocketd-src/                     # Go 守护进程源码、i18n.go、内嵌 webpanel/ 与测试

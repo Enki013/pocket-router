@@ -1,6 +1,6 @@
 # Pocket Router
 
-![Version](https://img.shields.io/badge/version-0.8.1-6750A4)
+![Version](https://img.shields.io/badge/version-0.8.2-6750A4)
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive%201.5.0-4285F4?logo=jetpackcompose&logoColor=white)
 ![Go](https://img.shields.io/badge/Core%20Daemon-Go%201.22%2B%20(ARM64)-00ADD8?logo=go&logoColor=white)
@@ -196,7 +196,7 @@ pocket-router/
 ├── kernelsu/pocket-router-core/         # Universal KernelSU / Magisk / APatch module
 │   ├── customize.sh / service.sh        # Installer & boot lifecycle scripts
 │   ├── action.sh / open.sh / uninstall.sh # Manager action menu, Web Panel toggle & uninstall
-│   ├── module.prop                      # Module metadata (v0.8.1)
+│   ├── module.prop                      # Module metadata (v0.8.2)
 │   ├── bin/                             # Compiled ARM64 pocketd & pocket_ttl
 │   ├── webroot/                         # KernelSU WebUI entry (EN / TR)
 │   └── pocketd-src/                     # Go daemon source, i18n.go, embedded webpanel/ & tests
