@@ -203,6 +203,9 @@ private fun PocketRouterApp() {
     var daemonEvents by remember { mutableStateOf<List<UnknownClientManager.DaemonUnknownEvent>>(emptyList()) }
     var daemonErrTail by remember { mutableStateOf("") }
     var webPanelStatus by remember { mutableStateOf(WebPanelStatus()) }
+    var hotspotBootStatus by remember { mutableStateOf<HotspotBootStatus?>(null) }
+    var isUpdatingHotspotBoot by remember { mutableStateOf(false) }
+    var isTogglingHotspot by remember { mutableStateOf(false) }
     var lastWebMutationRevision by remember { mutableStateOf(0L) }
     val webPasswordConfigured = webPanelStatus.passwordConfigured
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -435,10 +438,14 @@ private fun PocketRouterApp() {
             while (true) {
                 CoreWebPanelManager.fetchStatus()?.let { st ->
                     webPanelStatus = st
+                    if (hotspotBootStatus == null) {
+                        CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
+                    }
                     if (lastWebMutationRevision == 0L) {
                         lastWebMutationRevision = st.mutationRevision
                     } else if (st.mutationRevision != lastWebMutationRevision) {
                         lastWebMutationRevision = st.mutationRevision
+                        CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
                         CoreWebPanelManager.fetchDeviceNames()?.let { remoteNames ->
                             deviceNames = remoteNames
                             saveDeviceNames(context, remoteNames)
@@ -471,6 +478,9 @@ private fun PocketRouterApp() {
                     GlobalPolicyManager.read()?.let { globalPolicyState = it }
                     UsageHistory.read()?.let { usageHistorySnapshot = it }
                     NetworkPolicyManager.read()?.let { networkState = it }
+                    if (!isUpdatingHotspotBoot && !isTogglingHotspot) {
+                        CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
+                    }
                 }
                 delay(3000L)
             }
@@ -1202,6 +1212,61 @@ private fun PocketRouterApp() {
                 isApplyingTtl = isApplyingTtl,
                 webPanelStatus = webPanelStatus,
                 webPasswordConfigured = webPasswordConfigured,
+                hotspotBootStatus = hotspotBootStatus,
+                isUpdatingHotspotBoot = isUpdatingHotspotBoot,
+                isTogglingHotspot = isTogglingHotspot,
+                onSaveHotspotBoot = { enabled, delaySeconds ->
+                    if (!isUpdatingHotspotBoot) scope.launch {
+                        isUpdatingHotspotBoot = true
+                        val (ok, st) = CoreWebPanelManager.updateHotspotBootConfig(
+                            autoStartOnBoot = enabled,
+                            delaySeconds = delaySeconds,
+                        )
+                        if (ok) {
+                            hotspotBootStatus = st
+                            showFeedback(
+                                if (enabled) loc(
+                                    "Boot auto-start enabled (${st.delaySeconds}s delay).",
+                                    "Açılışta hotspot başlatma açıldı (${st.delaySeconds} sn gecikme).",
+                                    "已启用开机自动启动热点（延迟 ${st.delaySeconds} 秒）。",
+                                ) else loc(
+                                    "Boot auto-start disabled.",
+                                    "Açılışta hotspot başlatma kapatıldı.",
+                                    "已停用开机自动启动热点。",
+                                ),
+                            )
+                            CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
+                        } else {
+                            showFeedback(
+                                st.error ?: loc(
+                                    "Could not update hotspot boot setting.",
+                                    "Hotspot açılış ayarı güncellenemedi.",
+                                    "无法更新热点开机自启设置。",
+                                ),
+                                isError = true,
+                            )
+                        }
+                        isUpdatingHotspotBoot = false
+                    }
+                },
+                onToggleHotspot = { action ->
+                    if (!isTogglingHotspot) scope.launch {
+                        isTogglingHotspot = true
+                        val res = CoreWebPanelManager.toggleHotspot(action)
+                        val msg = res.message ?: res.error ?: if (res.ok) {
+                            if (action == "start") loc("Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
+                            else loc("Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
+                        } else {
+                            loc("Hotspot action failed.", "Hotspot işlemi başarısız.", "热点操作失败。")
+                        }
+                        showFeedback(msg, isError = !res.ok)
+                        CoreWebPanelManager.fetchStatus()?.let { webPanelStatus = it }
+                        CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
+                        CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
+                        scanResult = RootDiagnostics.scan()
+                        isTogglingHotspot = false
+                    }
+                },
                 onSaveWebPassword = { password ->
                     val ok = password.length in 6..128
                     if (!ok) {

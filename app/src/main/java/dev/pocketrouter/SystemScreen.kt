@@ -102,6 +102,11 @@ internal fun SystemScreen(
     isApplyingTtl: Boolean,
     webPanelStatus: WebPanelStatus,
     webPasswordConfigured: Boolean,
+    hotspotBootStatus: HotspotBootStatus?,
+    isUpdatingHotspotBoot: Boolean,
+    isTogglingHotspot: Boolean,
+    onSaveHotspotBoot: (Boolean, Int) -> Unit,
+    onToggleHotspot: (String) -> Unit,
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onToggleWebAutoStart: (Boolean) -> Unit,
@@ -216,6 +221,7 @@ internal fun SystemScreen(
             SystemSubScreen.MAIN -> SystemHubScreen(
                 ttlState = ttlState,
                 webPanelStatus = webPanelStatus,
+                hotspotBootStatus = hotspotBootStatus,
                 hiddenClientsBlocked = hiddenClientsBlocked,
                 globalPolicy = globalPolicy,
                 networkState = networkState,
@@ -236,6 +242,11 @@ internal fun SystemScreen(
                 isApplyingTtl = isApplyingTtl,
                 webPanelStatus = webPanelStatus,
                 webPasswordConfigured = webPasswordConfigured,
+                hotspotBootStatus = hotspotBootStatus,
+                isUpdatingHotspotBoot = isUpdatingHotspotBoot,
+                isTogglingHotspot = isTogglingHotspot,
+                onSaveHotspotBoot = onSaveHotspotBoot,
+                onToggleHotspot = onToggleHotspot,
                 onSaveWebPassword = onSaveWebPassword,
                 onToggleWebPanel = onToggleWebPanel,
                 onToggleWebAutoStart = onToggleWebAutoStart,
@@ -428,6 +439,12 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
         SystemSubScreen.SYSTEM_TOOLS,
     ),
     SystemSearchEntry(
+        loc("Hotspot Control & Boot Auto-Start", "Hotspot Kontrolü & Açılışta Başlatma", "热点控制与开机自启"),
+        loc("Start/stop Wi-Fi hotspot and boot auto-start", "Hotspot aç/kapa ve açılışta başlatma", "启停热点与开机自启"),
+        "hotspot boot auto start tether autostart delay acilis otomatik baslat gecikme",
+        SystemSubScreen.SYSTEM_TOOLS,
+    ),
+    SystemSearchEntry(
         loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli", "本地 Web 管理面板"),
         loc("HTTP/HTTPS, port & password", "HTTP/HTTPS, port ve parola", "HTTP/HTTPS、端口与密码"),
         "web panel https tls certificate password port sertifika parola",
@@ -482,6 +499,7 @@ private fun systemSearchEntries(): List<SystemSearchEntry> = listOf(
 private fun SystemHubScreen(
     ttlState: TtlState?,
     webPanelStatus: WebPanelStatus,
+    hotspotBootStatus: HotspotBootStatus?,
     hiddenClientsBlocked: Boolean,
     globalPolicy: GlobalPolicyManager.State?,
     networkState: NetworkPolicyManager.NetworkState?,
@@ -566,6 +584,7 @@ private fun SystemHubScreen(
     }.joinToString(" · ").ifBlank { loc("Shared quota, QoS & groups", "Ortak kota, QoS ve gruplar", "共享配额、QoS 与分组") }
 
     val toolsSummary = buildList {
+        if (hotspotBootStatus?.autoStartOnBoot == true) add(loc("Hotspot boot auto-start", "Açılışta hotspot", "开机自启热点"))
         add(if (webPanelStatus.running) loc("Web Panel on", "Web Panel açık", "Web 面板已开启") else loc("Web Panel off", "Web Panel kapalı", "Web 面板已关闭"))
         if (coreModule?.pocketdRunning == true) add(loc("Core running", "Core çalışıyor", "Core 运行中"))
         if (networkState?.alerts?.enabled == true) add(loc("Alerts", "Bildirim", "告警"))
@@ -673,7 +692,7 @@ private fun SystemHubScreen(
                         icon = Icons.Outlined.Build,
                         title = loc("System & Tools", "Sistem & Araçlar", "系统与工具"),
                         summary = toolsSummary,
-                        active = webPanelStatus.running,
+                        active = webPanelStatus.running || hotspotBootStatus?.autoStartOnBoot == true,
                         target = SystemSubScreen.SYSTEM_TOOLS,
                     ),
                 )
@@ -798,6 +817,11 @@ private fun SystemCategoryScreen(
     isApplyingTtl: Boolean,
     webPanelStatus: WebPanelStatus,
     webPasswordConfigured: Boolean,
+    hotspotBootStatus: HotspotBootStatus?,
+    isUpdatingHotspotBoot: Boolean,
+    isTogglingHotspot: Boolean,
+    onSaveHotspotBoot: (Boolean, Int) -> Unit,
+    onToggleHotspot: (String) -> Unit,
     onSaveWebPassword: (String) -> Boolean,
     onToggleWebPanel: (Boolean, Int) -> Unit,
     onToggleWebAutoStart: (Boolean) -> Unit,
@@ -1332,6 +1356,17 @@ private fun SystemCategoryScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(18.dp))
+                    SectionLabel(loc("Hotspot Control & Boot Auto-Start", "Hotspot Kontrolü & Açılışta Başlatma", "热点控制与开机自启"))
+                    HotspotBootControlSection(
+                        status = hotspotBootStatus,
+                        hotspotActive = webPanelStatus.hotspotActive || !hotspotInterfaceName.isNullOrBlank(),
+                        hotspotInterfaceName = webPanelStatus.interfaceName ?: hotspotInterfaceName,
+                        isUpdating = isUpdatingHotspotBoot,
+                        isToggling = isTogglingHotspot,
+                        onSave = onSaveHotspotBoot,
+                        onToggle = onToggleHotspot,
+                    )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli", "本地 Web 管理面板"))
                     Card(
@@ -2077,6 +2112,239 @@ private fun SystemDiagnosticsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+private fun hotspotLastBootText(lastBoot: HotspotLastBootState?): String? {
+    val result = lastBoot?.result?.takeIf(String::isNotBlank) ?: return null
+    val ifaceSuffix = lastBoot.interfaceName?.let { " ($it)" }.orEmpty()
+    val ifaceSuffixZh = lastBoot.interfaceName?.let { "（$it）" }.orEmpty()
+    val attemptsEn = if (lastBoot.attempts > 0) " · ${lastBoot.attempts} try" else ""
+    val attemptsTr = if (lastBoot.attempts > 0) " · ${lastBoot.attempts} deneme" else ""
+    val attemptsZh = if (lastBoot.attempts > 0) " · 第 ${lastBoot.attempts} 次尝试" else ""
+    val errSuffix = lastBoot.lastError?.let { " ($it)" }.orEmpty()
+    val errSuffixZh = lastBoot.lastError?.let { "（$it）" }.orEmpty()
+    return when (result) {
+        "started" -> loc(
+            "Last boot: started$ifaceSuffix$attemptsEn",
+            "Son açılış: başlatıldı$ifaceSuffix$attemptsTr",
+            "上次开机：已启动$ifaceSuffixZh$attemptsZh",
+        )
+        "already_on" -> loc(
+            "Last boot: already active$ifaceSuffix",
+            "Son açılış: zaten açıktı$ifaceSuffix",
+            "上次开机：已处于开启状态$ifaceSuffixZh",
+        )
+        "enabled_post_boot" -> loc(
+            "Armed for next reboot (already enabled this boot).",
+            "Sonraki yeniden başlatma için hazırlandı (bu açılışta tetiklenmeyecek).",
+            "已为下次重启做好准备（本次开机不会触发）。",
+        )
+        "manual_stop" -> loc(
+            "Paused for this boot after manual stop.",
+            "Manuel kapatma nedeniyle bu açılış için duraklatıldı.",
+            "手动关闭后本次开机已暂停自启。",
+        )
+        "failed" -> loc(
+            "Last boot: failed$errSuffix",
+            "Son açılış: başarısız$errSuffix",
+            "上次开机：失败$errSuffixZh",
+        )
+        else -> null
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HotspotBootControlSection(
+    status: HotspotBootStatus?,
+    hotspotActive: Boolean,
+    hotspotInterfaceName: String?,
+    isUpdating: Boolean,
+    isToggling: Boolean,
+    onSave: (Boolean, Int) -> Unit,
+    onToggle: (String) -> Unit,
+) {
+    var delayDraft by remember(status?.delaySeconds) {
+        mutableStateOf((status?.delaySeconds ?: CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY).toString())
+    }
+    var showStopConfirm by remember { mutableStateOf(false) }
+    val parsedDelay = delayDraft.toIntOrNull()?.coerceIn(0, CoreWebPanelManager.MAX_HOTSPOT_BOOT_DELAY)
+        ?: status?.delaySeconds
+        ?: CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY
+    val helperAvailable = status?.helperAvailable == true
+    val controlsReady = status != null && !isUpdating && !isToggling
+    val lastBootText = hotspotLastBootText(status?.lastBoot)
+
+    Card(
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    loc(
+                        "Core-only Wi-Fi tethering trigger; runs once after reboot without the Android app.",
+                        "Yalnızca Core üzerinden Wi-Fi paylaşımı tetikleyici; Android uygulaması olmadan açılışta bir kez çalışır.",
+                        "仅通过 Core 触发 Wi-Fi 热点；无需 Android 应用，在重启后自动启动一次。",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (hotspotActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Text(
+                        if (hotspotActive) {
+                            hotspotInterfaceName?.takeIf(String::isNotBlank)?.let {
+                                loc("Active · $it", "Aktif · $it", "已开启 · $it")
+                            } ?: loc("Active", "Aktif", "已开启")
+                        } else {
+                            loc("Inactive", "Kapalı", "未开启")
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (hotspotActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            if (status == null) {
+                Text(
+                    loc(
+                        "Waiting for Core service (pocketd) status…",
+                        "Core servisi (pocketd) durumu bekleniyor…",
+                        "正在等待 Core 服务（pocketd）状态…",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            loc("Auto-start hotspot on boot", "Açılışta hotspot'u otomatik başlat", "开机自动启动热点"),
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                        )
+                    }
+                    Switch(
+                        checked = status.autoStartOnBoot,
+                        onCheckedChange = { enabled -> onSave(enabled, parsedDelay) },
+                        enabled = controlsReady,
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = delayDraft,
+                        onValueChange = { delayDraft = it.filter(Char::isDigit).take(3) },
+                        label = { Text(loc("Boot delay (s)", "Açılış gecikmesi (sn)", "开机延迟（秒）")) },
+                        singleLine = true,
+                        enabled = controlsReady,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = { onSave(status.autoStartOnBoot, parsedDelay) },
+                        enabled = controlsReady,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(if (isUpdating) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save", "Kaydet", "保存"))
+                    }
+                }
+
+                if (!helperAvailable) {
+                    Text(
+                        loc(
+                            "Tether helper missing: pocket_tether.dex",
+                            "Tether yardımcısı eksik: pocket_tether.dex",
+                            "缺少热点助手：pocket_tether.dex",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                if (hotspotActive) {
+                    Button(
+                        onClick = { showStopConfirm = true },
+                        enabled = helperAvailable && !isToggling && !isUpdating,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (isToggling) loc("Stopping…", "Kapatılıyor…", "正在关闭…") else loc("Stop Hotspot", "Hotspot'u Kapat", "关闭热点"))
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { onToggle("start") },
+                        enabled = helperAvailable && !isToggling && !isUpdating,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (isToggling) loc("Starting…", "Başlatılıyor…", "正在开启…") else loc("Start Hotspot", "Hotspot'u Başlat", "开启热点"))
+                    }
+                }
+
+                lastBootText?.let { text ->
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status.lastBoot?.result == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showStopConfirm) {
+        AlertDialog(
+            onDismissRequest = { showStopConfirm = false },
+            title = { Text(loc("Stop Hotspot", "Hotspot'u Kapat", "关闭热点")) },
+            text = {
+                Text(
+                    loc(
+                        "Stop the hotspot? Devices connected over Wi-Fi will disconnect.",
+                        "Hotspot kapatılsın mı? Wi-Fi ile bağlı cihazların bağlantısı kesilir.",
+                        "确定关闭热点吗？通过 Wi-Fi 连接的设备将会断开。",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showStopConfirm = false
+                        onToggle("stop")
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Stop", "Kapat", "关闭")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopConfirm = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
 }
 

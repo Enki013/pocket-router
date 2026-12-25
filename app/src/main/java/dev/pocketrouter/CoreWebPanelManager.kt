@@ -24,6 +24,38 @@ data class WebPanelStatus(
     val certFingerprint: String? = null,
     val error: String? = null,
     val mutationRevision: Long = 0L,
+    val hotspotActive: Boolean = false,
+)
+
+@Immutable
+data class HotspotLastBootState(
+    val bootId: String = "",
+    val done: Boolean = false,
+    val result: String = "",
+    val attempts: Int = 0,
+    val interfaceName: String? = null,
+    val lastError: String? = null,
+    val timestampMillis: Long = 0L,
+)
+
+@Immutable
+data class HotspotBootStatus(
+    val autoStartOnBoot: Boolean = false,
+    val delaySeconds: Int = CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY,
+    val helperAvailable: Boolean = false,
+    val lastBoot: HotspotLastBootState? = null,
+    val error: String? = null,
+)
+
+@Immutable
+data class HotspotToggleResult(
+    val ok: Boolean,
+    val action: String,
+    val active: Boolean = false,
+    val pending: Boolean = false,
+    val interfaceName: String? = null,
+    val message: String? = null,
+    val error: String? = null,
 )
 
 /**
@@ -36,6 +68,8 @@ object CoreWebPanelManager {
     private const val LEGACY_PREFS = "pocket_router_web_panel"
     private const val MIGRATION_FLAG = "migrated_to_core_v1"
     const val DEFAULT_PORT = 8080
+    const val DEFAULT_HOTSPOT_BOOT_DELAY = 8
+    const val MAX_HOTSPOT_BOOT_DELAY = 120
 
     suspend fun fetchStatus(): WebPanelStatus? = withContext(Dispatchers.IO) {
         val (code, json) = request("GET", "/api/webpanel/status", null) ?: return@withContext null
@@ -162,7 +196,41 @@ object CoreWebPanelManager {
         code in 200..299 && (json?.optBoolean("ok", false) == true)
     }
 
-    private fun parseStatus(json: JSONObject): WebPanelStatus = WebPanelStatus(
+    suspend fun fetchHotspotBootStatus(): HotspotBootStatus? = withContext(Dispatchers.IO) {
+        val (code, json) = request("GET", "/api/hotspot/autostart", null) ?: return@withContext null
+        if (code !in 200..299 || json == null) return@withContext null
+        parseHotspotBootStatus(json)
+    }
+
+    suspend fun updateHotspotBootConfig(
+        autoStartOnBoot: Boolean? = null,
+        delaySeconds: Int? = null,
+    ): Pair<Boolean, HotspotBootStatus> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            autoStartOnBoot?.let { put("autoStartOnBoot", it) }
+            delaySeconds?.let { put("delaySeconds", it.coerceIn(0, MAX_HOTSPOT_BOOT_DELAY)) }
+        }
+        val (code, json) = request("POST", "/api/hotspot/autostart", payload)
+            ?: return@withContext (false to HotspotBootStatus(error = loc("Could not reach pocketd service. Make sure the Core module is running.", "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol.", "无法连接 pocketd 服务。请确保 Core 模块正在运行。")))
+        val status = json?.let(::parseHotspotBootStatus)
+            ?: HotspotBootStatus(error = loc("Could not read response (HTTP $code).", "Yanıt okunamadı (HTTP $code).", "无法读取响应（HTTP $code）。"))
+        val ok = code in 200..299 && (json?.optBoolean("ok", false) == true)
+        ok to status
+    }
+
+    suspend fun toggleHotspot(action: String): HotspotToggleResult = withContext(Dispatchers.IO) {
+        val normalized = action.trim().lowercase()
+        val payload = JSONObject().put("action", normalized)
+        val (code, json) = request("POST", "/api/hotspot/toggle", payload, readTimeoutMs = 20_000)
+            ?: return@withContext HotspotToggleResult(
+                ok = false,
+                action = normalized,
+                error = loc("Could not reach pocketd service. Make sure the Core module is running.", "pocketd servisine erişilemedi. Core modülünün çalıştığından emin ol.", "无法连接 pocketd 服务。请确保 Core 模块正在运行。"),
+            )
+        parseHotspotToggleResult(normalized, code, json)
+    }
+
+    internal fun parseStatus(json: JSONObject): WebPanelStatus = WebPanelStatus(
         running = json.optBoolean("running", false),
         enabled = json.optBoolean("enabled", false),
         autoStart = json.optBoolean("autoStart", false),
@@ -176,17 +244,64 @@ object CoreWebPanelManager {
         certFingerprint = json.optString("certFingerprint").takeIf(String::isNotBlank),
         error = json.optString("error").takeIf(String::isNotBlank),
         mutationRevision = json.optLong("mutationRevision", 0L),
+        hotspotActive = json.optBoolean("hotspotActive", false),
     )
 
-    private fun request(method: String, path: String, payload: JSONObject?): Pair<Int, JSONObject?>? {
+    internal fun parseHotspotBootStatus(json: JSONObject): HotspotBootStatus {
+        val lastObj = json.optJSONObject("lastBoot")
+        val lastBoot = lastObj?.let {
+            HotspotLastBootState(
+                bootId = it.optString("bootId"),
+                done = it.optBoolean("done", false),
+                result = it.optString("result"),
+                attempts = it.optInt("attempts", 0),
+                interfaceName = it.optString("interface").takeIf(String::isNotBlank),
+                lastError = it.optString("lastError").takeIf(String::isNotBlank),
+                timestampMillis = it.optLong("timestampMillis", 0L),
+            )
+        }
+        return HotspotBootStatus(
+            autoStartOnBoot = json.optBoolean("autoStartOnBoot", false),
+            delaySeconds = json.optInt("delaySeconds", DEFAULT_HOTSPOT_BOOT_DELAY).coerceIn(0, MAX_HOTSPOT_BOOT_DELAY),
+            helperAvailable = json.optBoolean("helperAvailable", false),
+            lastBoot = lastBoot,
+            error = json.optString("error").takeIf(String::isNotBlank),
+        )
+    }
+
+    internal fun parseHotspotToggleResult(action: String, code: Int, json: JSONObject?): HotspotToggleResult =
+        HotspotToggleResult(
+            ok = code in 200..299 && (json?.optBoolean("ok", false) == true),
+            action = json?.optString("action")?.takeIf(String::isNotBlank) ?: action,
+            active = json?.optBoolean("active", false) == true,
+            pending = json?.optBoolean("pending", false) == true,
+            interfaceName = json?.optString("interface")?.takeIf(String::isNotBlank),
+            message = json?.optString("message")?.takeIf(String::isNotBlank),
+            error = json?.optString("error")?.takeIf(String::isNotBlank)
+                ?: if (code !in 200..299) loc("Request failed (HTTP $code).", "İstek başarısız (HTTP $code).", "请求失败（HTTP $code）。") else null,
+        )
+
+    private fun currentLangHeader(): String = when {
+        AppLocale.isChinese() -> "zh"
+        AppLocale.isTurkish() -> "tr"
+        else -> "en"
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        payload: JSONObject?,
+        readTimeoutMs: Int = 4_000,
+    ): Pair<Int, JSONObject?>? {
         var token = ConntrackManager.readToken() ?: return null
         repeat(2) { attempt ->
             val conn = try {
                 (URL("$BASE_URL$path").openConnection() as HttpURLConnection).apply {
                     requestMethod = method
                     connectTimeout = 2_000
-                    readTimeout = 4_000
+                    readTimeout = readTimeoutMs
                     setRequestProperty(TOKEN_HEADER, token)
+                    setRequestProperty("X-Lang", currentLangHeader())
                     if (payload != null) {
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json; charset=utf-8")
