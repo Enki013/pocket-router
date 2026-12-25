@@ -18,12 +18,16 @@ fail() { FAIL=$((FAIL + 1)); printf '  [FAIL] %s\n' "$1"; }
 section() { printf '\n=== %s ===\n' "$1"; }
 
 cleanup() {
-  for p in $FWD_CREATED; do
+  PORTS="$FWD_CREATED"
+  FWD_CREATED=""
+  for p in $PORTS; do
     adb forward --remove "tcp:$p" >/dev/null 2>&1 || true
   done
   rm -rf "$TMPDIR_SMOKE"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 for tool in adb curl python3; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -155,7 +159,13 @@ else
 fi
 
 section "5. Loopback Control API Checks"
+API_AUTH_CFG="$TMPDIR_SMOKE/api_auth.cfg"
 TOKEN=$(adb shell 'su -c "cat /data/adb/pocket-router/api.token"' 2>/dev/null | tr -d '\r\n ' || true)
+(
+  umask 077
+  printf 'header = "X-Pocket-Token: %s"\n' "$TOKEN" > "$API_AUTH_CFG"
+)
+chmod 600 "$API_AUTH_CFG"
 if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ -n "$FWD_API_LOCAL" ]; then
   FWD_CREATED="$FWD_CREATED $FWD_API_LOCAL"
   BASE_API="http://127.0.0.1:$FWD_API_LOCAL"
@@ -175,7 +185,7 @@ if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ 
   fi
 
   for lang in en tr zh; do
-    CODE=$(curl -sS -H "X-Pocket-Token: $TOKEN" -H "X-Lang: $lang" -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
+    CODE=$(curl -sS -K "$API_AUTH_CFG" -H "X-Lang: $lang" -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
     if [ "$CODE" = "200" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d.get("ok") is True and isinstance(d.get("entries"), list)' "$API_BODY" 2>/dev/null; then
       pass "GET /api/alerts (X-Lang: $lang) -> 200 valid JSON"
     else
@@ -184,7 +194,7 @@ if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ 
   done
 
   for ep in /api/conntrack /api/dns/queries /api/clients/kicks; do
-    CODE=$(curl -sS -H "X-Pocket-Token: $TOKEN" -o "$API_BODY" -w '%{http_code}' "$BASE_API$ep" 2>/dev/null || echo "000")
+    CODE=$(curl -sS -K "$API_AUTH_CFG" -o "$API_BODY" -w '%{http_code}' "$BASE_API$ep" 2>/dev/null || echo "000")
     if [ "$CODE" = "200" ] && python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$API_BODY" 2>/dev/null; then
       pass "GET $ep -> 200 valid JSON"
     else

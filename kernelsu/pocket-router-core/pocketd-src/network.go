@@ -448,7 +448,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd bool, wantPortal ...bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd, wantPortalNAT, wantPortalFwd bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -505,11 +505,18 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
-	if len(wantPortal) > 0 && wantPortal[0] {
+	if wantPortalNAT {
 		outN, errN := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
+		if errN != nil || !strings.Contains(outN, "-j "+portalNATChain) {
+			return false
+		}
+	}
+	if wantPortalFwd {
 		outF, errF := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
-		if errN != nil || !strings.Contains(outN, "-j "+portalNATChain) ||
-			errF != nil || !strings.Contains(outF, "-j "+portalFwdChain) {
+		if errF != nil || !strings.Contains(outF, "-j "+portalFwdChain) {
+			return false
+		}
+		if outF6, errF6 := e.run(ctx, "ip6tables", "-t", "filter", "-S", "FORWARD"); errF6 == nil && !strings.Contains(outF6, "-j "+portalFwdChain) {
 			return false
 		}
 	}
@@ -774,7 +781,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
 	status.PortalSessionsCount = len(portalSessions)
 	status.PortalSessions = portalSessions
-	wantPortal := cfg.Portal.Enabled && hotspotIP != ""
+	wantPortalNAT := cfg.Portal.Enabled && hotspotIP != ""
+	wantPortalFwd := cfg.Portal.Enabled
 
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
 	wantWANFwd := wantWAN && (wanTarget != "" || !cfg.WAN.FallbackToAuto)
@@ -785,7 +793,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	sort.Strings(shaperSigParts)
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIP, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortal) {
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
@@ -900,15 +908,16 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if pErr != nil {
 			errs = append(errs, "Portal: "+pErr.Error())
 		}
-		status.PortalActive = portalActive
-		if portalActive {
+		portalReady := pErr == nil && portalActive
+		status.PortalActive = portalReady
+		if portalReady {
 			status.PortalPort = localPortalPort
 			natRules := buildPortalNATRules(hotspotIP, portalAuthMACs)
 			if err := e.ensureChainRules(ctx, "iptables", "nat", portalNATChain, "PREROUTING", hotspotInterface, natRules); err != nil {
 				errs = append(errs, "PR_PORTAL_NAT: "+err.Error())
 			}
 		} else {
-			// Do not redirect tcp/80 to a closed port while the portal listener is unavailable.
+			// Do not redirect tcp/80 to a closed or mismatched address while the current IP is not bound.
 			e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
 		}
 		// Always keep guest forwarding restrictions active while portal is enabled.
