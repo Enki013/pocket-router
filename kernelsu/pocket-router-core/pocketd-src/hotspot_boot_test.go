@@ -20,6 +20,8 @@ type fakeHotspotRunner struct {
 	bootCompleted string
 	hotspotActive bool
 	hotspotIface  string
+	dumpsysErr    error
+	extraTethers  []string
 }
 
 func (f *fakeHotspotRunner) Run(_ context.Context, name string, args ...string) (string, error) {
@@ -29,17 +31,32 @@ func (f *fakeHotspotRunner) Run(_ context.Context, name string, args ...string) 
 		return f.bootCompleted + "\n", nil
 	}
 	if name == "dumpsys" && len(args) == 1 && args[0] == "tethering" {
+		if f.dumpsysErr != nil {
+			return "", f.dumpsysErr
+		}
+		var sb strings.Builder
+		for _, extra := range f.extraTethers {
+			sb.WriteString("  " + extra + " - TetheredState - lastError = 0\n")
+		}
 		if f.hotspotActive {
 			iface := f.hotspotIface
 			if iface == "" {
 				iface = "ap0"
 			}
-			return "  " + iface + " - TetheredState - lastError = 0\n", nil
+			sb.WriteString("  " + iface + " - TetheredState - lastError = 0\n")
+			return sb.String(), nil
 		}
-		return "  Upstream wanted: false\n", nil
+		sb.WriteString("  Upstream wanted: false\n")
+		return sb.String(), nil
 	}
 	if name == "ip" && len(args) >= 4 && args[0] == "link" && args[1] == "show" && args[2] == "dev" {
-		if f.hotspotActive && args[3] == f.hotspotIface {
+		target := args[3]
+		for _, extra := range f.extraTethers {
+			if target == extra {
+				return "99: " + extra + ": <BROADCAST,MULTICAST,UP>\n", nil
+			}
+		}
+		if f.hotspotActive && target == f.hotspotIface {
 			return "12: " + f.hotspotIface + ": <BROADCAST,MULTICAST,UP>\n", nil
 		}
 		return "", errors.New("not found")
@@ -379,4 +396,146 @@ func TestHotspotLoopbackAndWebPanelAPIs(t *testing.T) {
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"hotspotBoot"`) {
 		t.Fatalf("expected hotspotBoot in /api/state: %d", rr.Code)
 	}
+}
+
+func TestHotspotBootReviewHardening(t *testing.T) {
+	t.Run("concurrent_partial_updates_preserve_fields", func(t *testing.T) {
+		e, _ := newTestHotspotEngine(t, "boot-atomic")
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			on := true
+			if _, err := e.updateHotspotBootConfig(HotspotBootConfigRequest{AutoStartOnBoot: &on}, "Core", "en"); err != nil {
+				t.Errorf("enable failed: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			delay := 22
+			if _, err := e.updateHotspotBootConfig(HotspotBootConfigRequest{DelaySeconds: &delay}, "Web", "en"); err != nil {
+				t.Errorf("delay update failed: %v", err)
+			}
+		}()
+		wg.Wait()
+		cfg := loadHotspotBootConfig(e.base)
+		if !cfg.AutoStartOnBoot || cfg.DelaySeconds != 22 {
+			t.Fatalf("lost concurrent partial update: %+v", cfg)
+		}
+	})
+
+	t.Run("enable_fails_safely_when_boot_id_missing", func(t *testing.T) {
+		e, _ := newTestHotspotEngine(t, "boot-guard-fail")
+		e.bootIDPath = filepath.Join(t.TempDir(), "missing_boot_id")
+		on := true
+		if _, err := e.updateHotspotBootConfig(HotspotBootConfigRequest{AutoStartOnBoot: &on}, "Core", "en"); err == nil {
+			t.Fatal("expected error when boot_id is unreadable")
+		}
+		if cfg := loadHotspotBootConfig(e.base); cfg.AutoStartOnBoot {
+			t.Fatalf("expected autoStartOnBoot to remain false when guard write fails, got %+v", cfg)
+		}
+	})
+
+	t.Run("boot_incomplete_exits_without_starting", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-not-complete")
+		runner.bootCompleted = "0"
+		_ = writeHotspotBootConfig(e.base, HotspotBootConfig{AutoStartOnBoot: true, DelaySeconds: 0})
+		var calls atomic.Int32
+		e.runTetherHelperFn = func(context.Context, string) error {
+			calls.Add(1)
+			return nil
+		}
+		e.runBootHotspotAutoStart(context.Background())
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 start calls when boot_completed != 1, got %d", calls.Load())
+		}
+		if st := loadHotspotBootState(e.base); st != nil {
+			t.Fatalf("expected no terminal boot state when boot did not complete, got %+v", st)
+		}
+	})
+
+	t.Run("usb_tether_ignored_for_wifi_detection", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-usb")
+		runner.extraTethers = []string{"rndis0"}
+		runner.hotspotActive = false
+		_ = writeHotspotBootConfig(e.base, HotspotBootConfig{AutoStartOnBoot: true, DelaySeconds: 0})
+		var calls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			calls.Add(1)
+			runner.mu.Lock()
+			runner.hotspotActive = true
+			runner.mu.Unlock()
+			return nil
+		}
+		e.runBootHotspotAutoStart(context.Background())
+		if calls.Load() != 1 {
+			t.Fatalf("expected Wi-Fi start despite active rndis0, got %d calls", calls.Load())
+		}
+		st := loadHotspotBootState(e.base)
+		if st == nil || st.Result != "started" || st.Interface != "ap0" {
+			t.Fatalf("expected started on ap0, got %+v", st)
+		}
+	})
+
+	t.Run("dumpsys_failure_does_not_verify_stop", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-stop-err")
+		runner.dumpsysErr = errors.New("dumpsys unavailable")
+		e.runTetherHelperFn = func(context.Context, string) error { return nil }
+		code, resp := e.executeHotspotToggle(context.Background(), "stop", "Core", "en")
+		if code != http.StatusGatewayTimeout || resp["ok"] != false || resp["verified"] != false {
+			t.Fatalf("expected 504 unverified stop on dumpsys failure, got code=%d resp=%+v", code, resp)
+		}
+		if st := loadHotspotBootState(e.base); st != nil && st.Result == "manual_stop" {
+			t.Fatalf("must not persist manual_stop when stop is unverified: %+v", st)
+		}
+	})
+
+	t.Run("pending_start_reports_pending", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-pending-start")
+		runner.hotspotActive = false
+		e.runTetherHelperFn = func(context.Context, string) error { return nil }
+		code, resp := e.executeHotspotToggle(context.Background(), "start", "Core", "en")
+		if code != http.StatusOK || resp["ok"] != true || resp["pending"] != true || resp["verified"] != false || resp["active"] != false {
+			t.Fatalf("expected pending start response, got code=%d resp=%+v", code, resp)
+		}
+	})
+
+	t.Run("manual_stop_overrides_pending_boot_worker", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-manual-stop")
+		_ = writeHotspotBootConfig(e.base, HotspotBootConfig{AutoStartOnBoot: true, DelaySeconds: 0})
+		firstAttemptDone := make(chan struct{})
+		var calls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				runner.mu.Lock()
+				runner.hotspotActive = false
+				runner.mu.Unlock()
+				return nil
+			}
+			if calls.Add(1) == 1 {
+				close(firstAttemptDone)
+				return errors.New("transient")
+			}
+			return nil
+		}
+		e.hotspotBootBackoffs = []time.Duration{0, 200 * time.Millisecond, 200 * time.Millisecond}
+		done := make(chan struct{})
+		go func() {
+			e.runBootHotspotAutoStart(context.Background())
+			close(done)
+		}()
+		<-firstAttemptDone
+		code, resp := e.executeHotspotToggle(context.Background(), "stop", "Web", "en")
+		<-done
+		if code != http.StatusOK || resp["ok"] != true {
+			t.Fatalf("manual stop failed: %d %+v", code, resp)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected boot worker not to retry after manual stop, got %d start calls", calls.Load())
+		}
+		st := loadHotspotBootState(e.base)
+		if st == nil || !st.Done || st.Result != "manual_stop" {
+			t.Fatalf("expected manual_stop boot state, got %+v", st)
+		}
+	})
 }

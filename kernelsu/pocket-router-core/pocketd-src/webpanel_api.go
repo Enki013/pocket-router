@@ -2426,14 +2426,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		if !decodeJSONBody(w, r, 4096, &req) {
 			return
 		}
-		cfg := loadHotspotBootConfig(base)
-		if req.AutoStartOnBoot != nil {
-			cfg.AutoStartOnBoot = *req.AutoStartOnBoot
-		}
-		if req.DelaySeconds != nil {
-			cfg.DelaySeconds = *req.DelaySeconds
-		}
-		snap, err := wm.engine.saveHotspotBootConfig(cfg, "Web", lang)
+		snap, err := wm.engine.updateHotspotBootConfig(req, "Web", lang)
 		if err != nil {
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -2458,37 +2451,8 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		if !decodeJSONBody(w, r, 4096, &body) {
 			return
 		}
-		action := strings.ToLower(strings.TrimSpace(body.Action))
-		if action != "start" && action != "stop" {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid action (use start or stop).", "Geçersiz işlem (start veya stop kullanın).", "操作无效（请使用 start 或 stop）。")})
-			return
-		}
-		if err := wm.engine.controlHotspotTethering(ctx, action); err != nil {
-			wm.engine.recordAudit("Web", "Hotspot "+action, err.Error(), false)
-			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "action": action, "error": err.Error()})
-			return
-		}
-		wantActive := action == "start"
-		hsIf, reached := wm.engine.waitHotspotState(ctx, wantActive, 5)
-		wm.triggerApply()
-		active := hsIf != ""
-		var msg string
-		if action == "start" {
-			msg = trMsg(lang, "Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
-			if !reached {
-				msg = trMsg(lang, "Start requested; hotspot is still coming up.", "Başlatma istendi; hotspot henüz açılıyor.", "已请求启动，热点正在开启。")
-			}
-		} else {
-			msg = trMsg(lang, "Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
-		}
-		wm.engine.recordAudit("Web", "Hotspot "+action, msg, reached || active == wantActive)
-		writeAPIJSON(w, http.StatusOK, map[string]any{
-			"ok":        true,
-			"action":    action,
-			"active":    active,
-			"interface": hsIf,
-			"message":   msg,
-		})
+		code, resp := wm.engine.executeHotspotToggle(ctx, body.Action, "Web", lang)
+		writeAPIJSON(w, code, resp)
 
 	case method == http.MethodPost && path == "/api/tools/ping":
 		var body struct {

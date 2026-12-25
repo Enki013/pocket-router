@@ -4,22 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
 	hotspotConfigFile        = "hotspot.json"
 	hotspotBootStateFile     = "hotspot_boot_state.json"
+	hotspotLockFile          = "hotspot.lock"
 	defaultHotspotBootDelay  = 8
 	maxHotspotBootDelay      = 120
 	defaultBootIDPath        = "/proc/sys/kernel/random/boot_id"
-	tetherHelperTimeout      = 15 * time.Second
+	tetherHelperTimeout      = 12 * time.Second
 	bootCompletedMaxPolls    = 60
 	hotspotStartVerifyPolls  = 6
+	hotspotToggleVerifyPolls = 5
 )
 
 var defaultHotspotBootBackoffs = []time.Duration{
@@ -41,7 +45,7 @@ type HotspotBootConfig struct {
 type HotspotBootState struct {
 	BootID          string `json:"bootId"`
 	Done            bool   `json:"done"`
-	Result          string `json:"result,omitempty"` // "started" | "already_on" | "failed" | "enabled_post_boot"
+	Result          string `json:"result,omitempty"` // "started" | "already_on" | "failed" | "enabled_post_boot" | "manual_stop"
 	Attempts        int    `json:"attempts,omitempty"`
 	Interface       string `json:"interface,omitempty"`
 	LastError       string `json:"lastError,omitempty"`
@@ -86,10 +90,28 @@ func hotspotBootStatePath(base string) string {
 	return filepath.Join(base, hotspotBootStateFile)
 }
 
-func loadHotspotBootConfig(base string) HotspotBootConfig {
+// withHotspotStoreLock serializes hotspot.json and hotspot_boot_state.json
+// read-modify-write sequences both across goroutines (sharedStoreMu) and across
+// separate processes (flock on hotspot.lock, e.g. daemon vs offline CLI fallback).
+func withHotspotStoreLock(base string, fn func() error) error {
 	sharedStoreMu.Lock()
 	defer sharedStoreMu.Unlock()
-	return loadHotspotBootConfigUnlocked(base)
+
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(base, hotspotLockFile)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_ = f.Chmod(0600)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	return fn()
 }
 
 func loadHotspotBootConfigUnlocked(base string) HotspotBootConfig {
@@ -104,12 +126,6 @@ func loadHotspotBootConfigUnlocked(base string) HotspotBootConfig {
 	return normalizeHotspotBootConfig(cfg)
 }
 
-func writeHotspotBootConfig(base string, cfg HotspotBootConfig) error {
-	sharedStoreMu.Lock()
-	defer sharedStoreMu.Unlock()
-	return writeHotspotBootConfigUnlocked(base, cfg)
-}
-
 func writeHotspotBootConfigUnlocked(base string, cfg HotspotBootConfig) error {
 	cfg = normalizeHotspotBootConfig(cfg)
 	data, err := json.MarshalIndent(cfg, "", "  ")
@@ -117,12 +133,6 @@ func writeHotspotBootConfigUnlocked(base string, cfg HotspotBootConfig) error {
 		return err
 	}
 	return atomicWrite(hotspotConfigPath(base), string(data)+"\n", 0600)
-}
-
-func loadHotspotBootState(base string) *HotspotBootState {
-	sharedStoreMu.Lock()
-	defer sharedStoreMu.Unlock()
-	return loadHotspotBootStateUnlocked(base)
 }
 
 func loadHotspotBootStateUnlocked(base string) *HotspotBootState {
@@ -140,12 +150,6 @@ func loadHotspotBootStateUnlocked(base string) *HotspotBootState {
 	return &st
 }
 
-func writeHotspotBootState(base string, st HotspotBootState) error {
-	sharedStoreMu.Lock()
-	defer sharedStoreMu.Unlock()
-	return writeHotspotBootStateUnlocked(base, st)
-}
-
 func writeHotspotBootStateUnlocked(base string, st HotspotBootState) error {
 	if st.TimestampMillis == 0 {
 		st.TimestampMillis = time.Now().UnixMilli()
@@ -155,6 +159,40 @@ func writeHotspotBootStateUnlocked(base string, st HotspotBootState) error {
 		return err
 	}
 	return atomicWrite(hotspotBootStatePath(base), string(data)+"\n", 0600)
+}
+
+func loadHotspotBootConfig(base string) HotspotBootConfig {
+	var cfg HotspotBootConfig
+	if err := withHotspotStoreLock(base, func() error {
+		cfg = loadHotspotBootConfigUnlocked(base)
+		return nil
+	}); err != nil {
+		return loadHotspotBootConfigUnlocked(base)
+	}
+	return cfg
+}
+
+func writeHotspotBootConfig(base string, cfg HotspotBootConfig) error {
+	return withHotspotStoreLock(base, func() error {
+		return writeHotspotBootConfigUnlocked(base, cfg)
+	})
+}
+
+func loadHotspotBootState(base string) *HotspotBootState {
+	var st *HotspotBootState
+	if err := withHotspotStoreLock(base, func() error {
+		st = loadHotspotBootStateUnlocked(base)
+		return nil
+	}); err != nil {
+		return loadHotspotBootStateUnlocked(base)
+	}
+	return st
+}
+
+func writeHotspotBootState(base string, st HotspotBootState) error {
+	return withHotspotStoreLock(base, func() error {
+		return writeHotspotBootStateUnlocked(base, st)
+	})
 }
 
 func readBootIDAt(path string) string {
@@ -180,23 +218,110 @@ func hotspotHelperExists(moduleDir string) bool {
 	return err == nil && st.Mode().IsRegular() && st.Size() > 0
 }
 
-func markEnabledPostBootIfNeeded(base, bootIDPath string) {
+// markEnabledPostBootLocked persists the same-boot guard while the caller holds
+// withHotspotStoreLock. It returns an error when boot_id is unavailable or the
+// marker cannot be persisted so enable callers never commit an unguarded config.
+func markEnabledPostBootLocked(base, bootIDPath string) error {
 	bootID := readBootIDAt(bootIDPath)
 	if bootID == "" {
-		return
+		return fmt.Errorf("cannot read kernel boot_id")
 	}
-	sharedStoreMu.Lock()
-	defer sharedStoreMu.Unlock()
 	cur := loadHotspotBootStateUnlocked(base)
 	if cur != nil && cur.BootID == bootID && cur.Done {
-		return
+		return nil
 	}
-	_ = writeHotspotBootStateUnlocked(base, HotspotBootState{
+	return writeHotspotBootStateUnlocked(base, HotspotBootState{
 		BootID:          bootID,
 		Done:            true,
 		Result:          "enabled_post_boot",
 		TimestampMillis: time.Now().UnixMilli(),
 	})
+}
+
+// updateHotspotBootConfigOffline atomically merges a partial request under the
+// cross-process flock, persisting the same-boot guard before enabling auto-start.
+func updateHotspotBootConfigOffline(base, module, bootIDPath string, req HotspotBootConfigRequest) (HotspotBootSnapshot, error) {
+	var savedCfg HotspotBootConfig
+	var savedState *HotspotBootState
+	err := withHotspotStoreLock(base, func() error {
+		cfg := loadHotspotBootConfigUnlocked(base)
+		enabling := false
+		if req.AutoStartOnBoot != nil {
+			enabling = *req.AutoStartOnBoot
+			cfg.AutoStartOnBoot = *req.AutoStartOnBoot
+		}
+		if req.DelaySeconds != nil {
+			cfg.DelaySeconds = *req.DelaySeconds
+		}
+		cfg = normalizeHotspotBootConfig(cfg)
+		if enabling && cfg.AutoStartOnBoot {
+			if err := markEnabledPostBootLocked(base, bootIDPath); err != nil {
+				return fmt.Errorf("persist same-boot guard: %w", err)
+			}
+		}
+		if err := writeHotspotBootConfigUnlocked(base, cfg); err != nil {
+			return err
+		}
+		savedCfg = cfg
+		savedState = loadHotspotBootStateUnlocked(base)
+		return nil
+	})
+	if err != nil {
+		return HotspotBootSnapshot{
+			AutoStartOnBoot: savedCfg.AutoStartOnBoot,
+			DelaySeconds:    savedCfg.DelaySeconds,
+			HelperAvailable: hotspotHelperExists(module),
+			LastBoot:        savedState,
+		}, err
+	}
+	return HotspotBootSnapshot{
+		AutoStartOnBoot: savedCfg.AutoStartOnBoot,
+		DelaySeconds:    savedCfg.DelaySeconds,
+		HelperAvailable: hotspotHelperExists(module),
+		LastBoot:        savedState,
+	}, nil
+}
+
+func isWifiHotspotIface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	for _, reject := range []string{"rndis", "usb", "ncm", "bt-pan", "bnep", "eth"} {
+		if strings.HasPrefix(lower, reject) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"ap", "wlan", "swlan", "softap", "sap"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// discoverWifiHotspotState distinguishes observation errors (dumpsys failures)
+// from a confirmed inactive Wi-Fi hotspot, and ignores non-Wi-Fi tethers (USB/BT).
+func (e *Engine) discoverWifiHotspotState(ctx context.Context) (string, string, error) {
+	output, err := e.run(ctx, "dumpsys", "tethering")
+	if err != nil {
+		return "", "", err
+	}
+	matches := tetheredInterfacePattern.FindAllStringSubmatch(output, -1)
+	for _, m := range matches {
+		if len(m) != 2 {
+			continue
+		}
+		iface := m[1]
+		if !ifacePattern.MatchString(iface) || !isWifiHotspotIface(iface) {
+			continue
+		}
+		if _, linkErr := e.run(ctx, "ip", "link", "show", "dev", iface); linkErr != nil {
+			continue
+		}
+		return iface, output, nil
+	}
+	return "", output, nil
 }
 
 func (e *Engine) readBootID() string {
@@ -217,22 +342,47 @@ func (e *Engine) hotspotBootSnapshot() HotspotBootSnapshot {
 	}
 }
 
-func (e *Engine) saveHotspotBootConfig(cfg HotspotBootConfig, source, lang string) (HotspotBootSnapshot, error) {
-	norm := normalizeHotspotBootConfig(cfg)
-	if err := writeHotspotBootConfig(e.base, norm); err != nil {
-		return e.hotspotBootSnapshot(), err
+func (e *Engine) cancelBootHotspot() {
+	e.hotspotBootCancelMu.Lock()
+	cancel := e.hotspotBootCancel
+	e.hotspotBootCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	if norm.AutoStartOnBoot {
-		markEnabledPostBootIfNeeded(e.base, e.bootIDPath)
+}
+
+func (e *Engine) recordManualHotspotStop() {
+	e.cancelBootHotspot()
+	bootID := e.readBootID()
+	if bootID == "" {
+		return
+	}
+	if err := writeHotspotBootState(e.base, HotspotBootState{
+		BootID:          bootID,
+		Done:            true,
+		Result:          "manual_stop",
+		TimestampMillis: time.Now().UnixMilli(),
+	}); err != nil {
+		logf("hotspot manual stop marker write failed: %v", err)
+	}
+}
+
+func (e *Engine) updateHotspotBootConfig(req HotspotBootConfigRequest, source, lang string) (HotspotBootSnapshot, error) {
+	snap, err := updateHotspotBootConfigOffline(e.base, e.module, e.bootIDPath, req)
+	if err != nil {
+		return snap, err
+	}
+	if !snap.AutoStartOnBoot {
+		e.cancelBootHotspot()
 	}
 	action := trMsg(lang, "Hotspot boot auto-start", "Hotspot açılışta başlatma", "热点开机自启")
 	var detail string
-	if norm.AutoStartOnBoot {
+	if snap.AutoStartOnBoot {
 		detail = trMsg(
 			lang,
-			fmt.Sprintf("Enabled (delay %ds)", norm.DelaySeconds),
-			fmt.Sprintf("Etkinleştirildi (gecikme %d sn)", norm.DelaySeconds),
-			fmt.Sprintf("已启用（延迟 %d 秒）", norm.DelaySeconds),
+			fmt.Sprintf("Enabled (delay %ds)", snap.DelaySeconds),
+			fmt.Sprintf("Etkinleştirildi (gecikme %d sn)", snap.DelaySeconds),
+			fmt.Sprintf("已启用（延迟 %d 秒）", snap.DelaySeconds),
 		)
 	} else {
 		detail = trMsg(lang, "Disabled", "Devre dışı bırakıldı", "已停用")
@@ -241,7 +391,16 @@ func (e *Engine) saveHotspotBootConfig(cfg HotspotBootConfig, source, lang strin
 	if e.webPanel != nil {
 		e.webPanel.BumpMutation()
 	}
-	return e.hotspotBootSnapshot(), nil
+	return snap, nil
+}
+
+func (e *Engine) saveHotspotBootConfig(cfg HotspotBootConfig, source, lang string) (HotspotBootSnapshot, error) {
+	en := cfg.AutoStartOnBoot
+	delay := cfg.DelaySeconds
+	return e.updateHotspotBootConfig(HotspotBootConfigRequest{
+		AutoStartOnBoot: &en,
+		DelaySeconds:    &delay,
+	}, source, lang)
 }
 
 func (e *Engine) execTetherHelper(ctx context.Context, action string) error {
@@ -308,7 +467,48 @@ func (e *Engine) controlHotspotTethering(ctx context.Context, action string) err
 	return e.execTetherHelper(ctx, action)
 }
 
-func (e *Engine) waitHotspotState(ctx context.Context, wantActive bool, polls int) (string, bool) {
+func (e *Engine) bootAutoStartAllowed(bootID string) bool {
+	if bootID == "" {
+		return false
+	}
+	allowed := false
+	err := withHotspotStoreLock(e.base, func() error {
+		cfg := loadHotspotBootConfigUnlocked(e.base)
+		if !cfg.AutoStartOnBoot {
+			return nil
+		}
+		st := loadHotspotBootStateUnlocked(e.base)
+		if st != nil && st.BootID == bootID && st.Done {
+			return nil
+		}
+		allowed = true
+		return nil
+	})
+	if err != nil {
+		logf("hotspot boot allowance check failed: %v", err)
+		return false
+	}
+	return allowed
+}
+
+// controlHotspotBootStart checks auto-start eligibility and current-boot Done
+// markers under hotspotCtrlMu immediately before executing the helper so a
+// concurrent disable or manual stop cannot be raced by a pending boot worker.
+func (e *Engine) controlHotspotBootStart(ctx context.Context, bootID string) (bool, error) {
+	e.hotspotCtrlMu.Lock()
+	defer e.hotspotCtrlMu.Unlock()
+	if ctx.Err() != nil || !e.bootAutoStartAllowed(bootID) {
+		return false, nil
+	}
+	if e.runTetherHelperFn != nil {
+		return true, e.runTetherHelperFn(ctx, "start")
+	}
+	return true, e.execTetherHelper(ctx, "start")
+}
+
+// waitHotspotState polls Wi-Fi hotspot state via discoverWifiHotspotState.
+// An observation error is never treated as a confirmed inactive hotspot.
+func (e *Engine) waitHotspotState(ctx context.Context, wantActive bool, polls int) (string, bool, error) {
 	if polls < 1 {
 		polls = 1
 	}
@@ -316,18 +516,114 @@ func (e *Engine) waitHotspotState(ctx context.Context, wantActive bool, polls in
 	if interval <= 0 {
 		interval = time.Second
 	}
+	var lastErr error
+	var lastIface string
 	for i := 0; i < polls; i++ {
-		iface, _ := e.discoverHotspotState(ctx)
-		active := iface != ""
-		if active == wantActive {
-			return iface, true
+		iface, _, obsErr := e.discoverWifiHotspotState(ctx)
+		if obsErr == nil {
+			lastErr = nil
+			lastIface = iface
+			if (iface != "") == wantActive {
+				return iface, true, nil
+			}
+		} else {
+			lastErr = obsErr
 		}
 		if i+1 < polls && !waitCtxOrDuration(ctx, interval) {
-			return iface, false
+			break
 		}
 	}
-	iface, _ := e.discoverHotspotState(ctx)
-	return iface, (iface != "") == wantActive
+	return lastIface, false, lastErr
+}
+
+// executeHotspotToggle handles manual start/stop requests consistently for both
+// the loopback control API and the Web Panel API within the CLI timeout budget.
+func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, lang string) (int, map[string]any) {
+	action := strings.ToLower(strings.TrimSpace(rawAction))
+	if action != "start" && action != "stop" {
+		return http.StatusBadRequest, map[string]any{
+			"ok":    false,
+			"error": trMsg(lang, "Invalid action (use start or stop).", "Geçersiz işlem (start veya stop kullanın).", "操作无效（请使用 start 或 stop）。"),
+		}
+	}
+	if err := e.controlHotspotTethering(ctx, action); err != nil {
+		e.recordAudit(source, "Hotspot "+action, err.Error(), false)
+		return http.StatusInternalServerError, map[string]any{
+			"ok":     false,
+			"action": action,
+			"error":  err.Error(),
+		}
+	}
+
+	wantActive := action == "start"
+	hsIf, reached, obsErr := e.waitHotspotState(ctx, wantActive, hotspotToggleVerifyPolls)
+	active := hsIf != ""
+
+	if e.webPanel != nil {
+		e.webPanel.InvalidateScanCache()
+		e.webPanel.BumpMutation()
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		e.runOnce(bgCtx)
+	}()
+
+	if action == "start" {
+		if reached && active {
+			msg := trMsg(lang, "Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
+			e.recordAudit(source, "Hotspot start", msg, true)
+			return http.StatusOK, map[string]any{
+				"ok":        true,
+				"verified":  true,
+				"action":    action,
+				"active":    true,
+				"interface": hsIf,
+				"message":   msg,
+			}
+		}
+		msg := trMsg(lang, "Start requested; hotspot is still coming up.", "Başlatma istendi; hotspot henüz açılıyor.", "已请求启动，热点正在开启。")
+		e.recordAudit(source, "Hotspot start", msg, true)
+		return http.StatusOK, map[string]any{
+			"ok":        true,
+			"verified":  false,
+			"pending":   true,
+			"action":    action,
+			"active":    false,
+			"interface": "",
+			"message":   msg,
+		}
+	}
+
+	if reached && !active {
+		e.recordManualHotspotStop()
+		msg := trMsg(lang, "Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
+		e.recordAudit(source, "Hotspot stop", msg, true)
+		return http.StatusOK, map[string]any{
+			"ok":        true,
+			"verified":  true,
+			"action":    action,
+			"active":    false,
+			"interface": "",
+			"message":   msg,
+		}
+	}
+
+	var errMsg string
+	if obsErr != nil {
+		errMsg = trMsg(lang, "Stop requested, but hotspot state could not be verified.", "Durdurma istendi ancak hotspot durumu doğrulanamadı.", "已请求停止，但无法验证热点状态。")
+	} else {
+		errMsg = trMsg(lang, "Stop requested, but hotspot is still active.", "Durdurma istendi ancak hotspot hâlâ açık.", "已请求停止，但热点仍处于开启状态。")
+	}
+	e.recordAudit(source, "Hotspot stop", errMsg, false)
+	return http.StatusGatewayTimeout, map[string]any{
+		"ok":        false,
+		"verified":  false,
+		"action":    action,
+		"active":    active,
+		"interface": hsIf,
+		"error":     errMsg,
+	}
 }
 
 func waitCtxOrDuration(ctx context.Context, d time.Duration) bool {
@@ -344,16 +640,30 @@ func waitCtxOrDuration(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
+func (e *Engine) persistBootOutcome(st HotspotBootState) {
+	if err := writeHotspotBootState(e.base, st); err != nil {
+		logf("hotspot boot state write failed (%s): %v", st.Result, err)
+	}
+}
+
+func (e *Engine) runBootHotspotAutoStart(parentCtx context.Context) {
+	ctx, cancel := context.WithCancel(parentCtx)
+	e.hotspotBootCancelMu.Lock()
+	e.hotspotBootCancel = cancel
+	e.hotspotBootCancelMu.Unlock()
+	defer func() {
+		cancel()
+		e.hotspotBootCancelMu.Lock()
+		e.hotspotBootCancel = nil
+		e.hotspotBootCancelMu.Unlock()
+	}()
+
 	cfg := loadHotspotBootConfig(e.base)
 	if !cfg.AutoStartOnBoot {
 		return
 	}
 	bootID := e.readBootID()
-	if bootID == "" {
-		return
-	}
-	if prev := loadHotspotBootState(e.base); prev != nil && prev.BootID == bootID && prev.Done {
+	if bootID == "" || !e.bootAutoStartAllowed(bootID) {
 		return
 	}
 
@@ -361,14 +671,20 @@ func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
 	if pollInterval <= 0 {
 		pollInterval = 2 * time.Second
 	}
+	bootCompleted := false
 	for i := 0; i < bootCompletedMaxPolls; i++ {
 		out, err := e.run(ctx, "/system/bin/getprop", "sys.boot_completed")
 		if err == nil && strings.TrimSpace(out) == "1" {
+			bootCompleted = true
 			break
 		}
 		if !waitCtxOrDuration(ctx, pollInterval) {
 			return
 		}
+	}
+	if !bootCompleted {
+		logf("hotspot boot auto-start skipped: sys.boot_completed did not reach 1")
+		return
 	}
 
 	if cfg.DelaySeconds > 0 {
@@ -377,11 +693,11 @@ func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
 		}
 	}
 
-	if !loadHotspotBootConfig(e.base).AutoStartOnBoot {
+	if !e.bootAutoStartAllowed(bootID) {
 		return
 	}
-	if iface, _ := e.discoverHotspotState(ctx); iface != "" {
-		_ = writeHotspotBootState(e.base, HotspotBootState{
+	if iface, _, obsErr := e.discoverWifiHotspotState(ctx); obsErr == nil && iface != "" {
+		e.persistBootOutcome(HotspotBootState{
 			BootID:          bootID,
 			Done:            true,
 			Result:          "already_on",
@@ -405,11 +721,11 @@ func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
 		if delay > 0 && !waitCtxOrDuration(ctx, delay) {
 			return
 		}
-		if !loadHotspotBootConfig(e.base).AutoStartOnBoot {
+		if !e.bootAutoStartAllowed(bootID) {
 			return
 		}
-		if iface, _ := e.discoverHotspotState(ctx); iface != "" {
-			_ = writeHotspotBootState(e.base, HotspotBootState{
+		if iface, _, obsErr := e.discoverWifiHotspotState(ctx); obsErr == nil && iface != "" {
+			e.persistBootOutcome(HotspotBootState{
 				BootID:          bootID,
 				Done:            true,
 				Result:          "already_on",
@@ -424,15 +740,19 @@ func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
 		}
 
 		attempts = i + 1
-		if err := e.controlHotspotTethering(ctx, "start"); err != nil {
+		started, err := e.controlHotspotBootStart(ctx, bootID)
+		if !started {
+			return
+		}
+		if err != nil {
 			lastErr = err.Error()
 			logf("hotspot boot auto-start attempt %d/%d failed: %v", attempts, len(backoffs), err)
 			continue
 		}
 
-		iface, ok := e.waitHotspotState(ctx, true, hotspotStartVerifyPolls)
+		iface, ok, obsErr := e.waitHotspotState(ctx, true, hotspotStartVerifyPolls)
 		if ok && iface != "" {
-			_ = writeHotspotBootState(e.base, HotspotBootState{
+			e.persistBootOutcome(HotspotBootState{
 				BootID:          bootID,
 				Done:            true,
 				Result:          "started",
@@ -442,22 +762,31 @@ func (e *Engine) runBootHotspotAutoStart(ctx context.Context) {
 			})
 			e.recordAudit("Core", "Auto-start hotspot", fmt.Sprintf("Hotspot started on boot (%s)", iface), true)
 			if e.webPanel != nil {
+				e.webPanel.InvalidateScanCache()
 				e.webPanel.BumpMutation()
 			}
-			go e.runOnce(ctx)
+			go func() {
+				bgCtx, bgCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer bgCancel()
+				e.runOnce(bgCtx)
+			}()
 			return
 		}
-		lastErr = "hotspot interface did not come up after start"
+		if obsErr != nil {
+			lastErr = "hotspot state observation failed: " + obsErr.Error()
+		} else {
+			lastErr = "Wi-Fi hotspot interface did not come up after start"
+		}
 		logf("hotspot boot auto-start attempt %d/%d: %s", attempts, len(backoffs), lastErr)
 	}
 
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !e.bootAutoStartAllowed(bootID) {
 		return
 	}
 	if lastErr == "" {
 		lastErr = "unknown error"
 	}
-	_ = writeHotspotBootState(e.base, HotspotBootState{
+	e.persistBootOutcome(HotspotBootState{
 		BootID:          bootID,
 		Done:            true,
 		Result:          "failed",

@@ -116,6 +116,8 @@ type Engine struct {
 	hotspotBootBackoffs       []time.Duration
 	hotspotBootPollInterval   time.Duration
 	hotspotVerifyPollInterval time.Duration
+	hotspotBootCancelMu       sync.Mutex
+	hotspotBootCancel         context.CancelFunc
 }
 
 func newEngine(base, module string) *Engine {
@@ -775,18 +777,33 @@ func maxInt64(a, b int64) int64 {
 }
 
 func atomicWrite(path, contents string, mode fs.FileMode) error {
-	tmp := path + ".pocketd.tmp"
-	if err := os.WriteFile(tmp, []byte(contents), mode); err != nil {
+	dir := filepath.Dir(path)
+	tmpFile, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		_ = os.Remove(tmp)
+	tmp := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := tmpFile.WriteString(contents); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Chmod(mode); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
+	cleanup = false
 	return nil
 }
 

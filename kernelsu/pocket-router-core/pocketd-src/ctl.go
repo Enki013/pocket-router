@@ -25,7 +25,10 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 		if !requireAuth(w, r) {
 			return
 		}
-		hsIf, _ := engine.discoverHotspotState(r.Context())
+		hsIf, _, obsErr := engine.discoverWifiHotspotState(r.Context())
+		if obsErr != nil {
+			hsIf, _ = engine.discoverHotspotState(r.Context())
+		}
 		if engine.webPanel == nil {
 			writeAPIJSON(w, http.StatusOK, WebPanelStatusSnapshot{OK: false, Error: "webpanel unavailable"})
 			return
@@ -45,14 +48,7 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 			if !decodeJSONBody(w, r, 4096, &req) {
 				return
 			}
-			cfg := loadHotspotBootConfig(engine.base)
-			if req.AutoStartOnBoot != nil {
-				cfg.AutoStartOnBoot = *req.AutoStartOnBoot
-			}
-			if req.DelaySeconds != nil {
-				cfg.DelaySeconds = *req.DelaySeconds
-			}
-			snap, err := engine.saveHotspotBootConfig(cfg, "Core", reqLang(r))
+			snap, err := engine.updateHotspotBootConfig(req, "Core", reqLang(r))
 			if err != nil {
 				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 				return
@@ -85,41 +81,8 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 		if !decodeJSONBody(w, r, 4096, &body) {
 			return
 		}
-		lang := reqLang(r)
-		action := strings.ToLower(strings.TrimSpace(body.Action))
-		if action != "start" && action != "stop" {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid action (use start or stop).", "Geçersiz işlem (start veya stop kullanın).", "操作无效（请使用 start 或 stop）。")})
-			return
-		}
-		if err := engine.controlHotspotTethering(r.Context(), action); err != nil {
-			engine.recordAudit("Core", "Hotspot "+action, err.Error(), false)
-			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "action": action, "error": err.Error()})
-			return
-		}
-		wantActive := action == "start"
-		hsIf, reached := engine.waitHotspotState(r.Context(), wantActive, 5)
-		engine.runOnce(r.Context())
-		if engine.webPanel != nil {
-			engine.webPanel.BumpMutation()
-		}
-		active := hsIf != ""
-		var msg string
-		if action == "start" {
-			msg = trMsg(lang, "Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
-			if !reached {
-				msg = trMsg(lang, "Start requested; hotspot is still coming up.", "Başlatma istendi; hotspot henüz açılıyor.", "已请求启动，热点正在开启。")
-			}
-		} else {
-			msg = trMsg(lang, "Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
-		}
-		engine.recordAudit("Core", "Hotspot "+action, msg, reached || active == wantActive)
-		writeAPIJSON(w, http.StatusOK, map[string]any{
-			"ok":        true,
-			"action":    action,
-			"active":    active,
-			"interface": hsIf,
-			"message":   msg,
-		})
+		code, resp := engine.executeHotspotToggle(r.Context(), body.Action, "Core", reqLang(r))
+		writeAPIJSON(w, code, resp)
 	})
 
 	mux.HandleFunc("/api/webpanel/config", func(w http.ResponseWriter, r *http.Request) {
@@ -287,8 +250,11 @@ func runCtlCommand(base, module, cmd string) int {
 	tokenBytes, _ := os.ReadFile(filepath.Join(base, "api.token"))
 	token := strings.TrimSpace(string(tokenBytes))
 	clientTimeout := 4 * time.Second
-	if cmd == "hotspot-start" || cmd == "hotspot-stop" {
-		clientTimeout = 20 * time.Second
+	switch cmd {
+	case "health":
+		clientTimeout = time.Second
+	case "hotspot-start", "hotspot-stop":
+		clientTimeout = 25 * time.Second
 	}
 	client := &http.Client{Timeout: clientTimeout}
 
@@ -326,6 +292,13 @@ func runCtlCommand(base, module, cmd string) int {
 	}
 
 	switch cmd {
+	case "health":
+		code, _, err := call(http.MethodGet, "/api/health", nil)
+		if err == nil && code == http.StatusOK {
+			return 0
+		}
+		return 1
+
 	case "status":
 		code, data, err := call(http.MethodGet, "/api/webpanel/status", nil)
 		if err == nil && code == http.StatusOK {
@@ -350,6 +323,7 @@ func runCtlCommand(base, module, cmd string) int {
 			Enabled:                cfg.Enabled,
 			AutoStart:              cfg.AutoStart,
 			AutoStartHotspot:       hsCfg.AutoStartOnBoot,
+			HotspotActive:          ep != nil,
 			HotspotHelperAvailable: hotspotHelperExists(module),
 			HotspotBootResult:      hsBootResult,
 			Port:                   cfg.Port,
@@ -447,23 +421,20 @@ func runCtlCommand(base, module, cmd string) int {
 
 	case "hotspot-autostart-on", "hotspot-autostart-off":
 		on := cmd == "hotspot-autostart-on"
-		code, data, err := call(http.MethodPost, "/api/hotspot/autostart", HotspotBootConfigRequest{AutoStartOnBoot: &on})
+		req := HotspotBootConfigRequest{AutoStartOnBoot: &on}
+		code, data, err := call(http.MethodPost, "/api/hotspot/autostart", req)
 		if err != nil {
-			cfg := loadHotspotBootConfig(base)
-			cfg.AutoStartOnBoot = on
-			if writeErr := writeHotspotBootConfig(base, cfg); writeErr != nil {
-				printJSON(map[string]any{"ok": false, "error": writeErr.Error()})
+			snap, saveErr := updateHotspotBootConfigOffline(base, module, defaultBootIDPath, req)
+			if saveErr != nil {
+				printJSON(map[string]any{"ok": false, "error": saveErr.Error()})
 				return 1
-			}
-			if on {
-				markEnabledPostBootIfNeeded(base, defaultBootIDPath)
 			}
 			printJSON(map[string]any{
 				"ok":              true,
-				"autoStartOnBoot": cfg.AutoStartOnBoot,
-				"delaySeconds":    cfg.DelaySeconds,
-				"helperAvailable": hotspotHelperExists(module),
-				"lastBoot":        loadHotspotBootState(base),
+				"autoStartOnBoot": snap.AutoStartOnBoot,
+				"delaySeconds":    snap.DelaySeconds,
+				"helperAvailable": snap.HelperAvailable,
+				"lastBoot":        snap.LastBoot,
 			})
 			return 0
 		}

@@ -399,6 +399,7 @@ type WebPanelStatusSnapshot struct {
 	Enabled                bool   `json:"enabled"`
 	AutoStart              bool   `json:"autoStart"`
 	AutoStartHotspot       bool   `json:"autoStartHotspot"`
+	HotspotActive          bool   `json:"hotspotActive"`
 	HotspotHelperAvailable bool   `json:"hotspotHelperAvailable"`
 	HotspotBootResult      string `json:"hotspotBootResult,omitempty"`
 	Port                   int    `json:"port"`
@@ -509,6 +510,12 @@ func (wm *WebPanelManager) ActivePort() int {
 
 func (wm *WebPanelManager) BumpMutation() {
 	wm.mutationRev.Add(1)
+}
+
+func (wm *WebPanelManager) InvalidateScanCache() {
+	wm.rateMu.Lock()
+	wm.lastClientsAt = time.Time{}
+	wm.rateMu.Unlock()
 }
 
 func (wm *WebPanelManager) InvalidateSessions() {
@@ -823,6 +830,7 @@ func (wm *WebPanelManager) Status(hotspotIface string) WebPanelStatusSnapshot {
 		Enabled:                wm.cfg.Enabled,
 		AutoStart:              wm.cfg.AutoStart,
 		AutoStartHotspot:       hsBoot.AutoStartOnBoot,
+		HotspotActive:          hotspotIface != "" || ep != nil,
 		HotspotHelperAvailable: hsBoot.HelperAvailable,
 		HotspotBootResult:      hsBootResult,
 		Port:                   wm.cfg.Port,

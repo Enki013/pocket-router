@@ -20,17 +20,19 @@ msg() {
 }
 
 ensure_pocketd() {
-  if [ -n "$(pidof pocketd 2>/dev/null || true)" ]; then
+  if "$BIN" -base "$BASE" -module "$MODDIR" -ctl health >/dev/null 2>&1; then
     return 0
   fi
   if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
     return 1
   fi
-  /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
+  if [ -z "$(pidof pocketd 2>/dev/null || true)" ]; then
+    /system/bin/sh "$MODDIR/pocketd.sh" </dev/null >/dev/null 2>&1 &
+  fi
   TRY=0
-  while [ "$TRY" -lt 10 ]; do
+  while [ "$TRY" -lt 20 ]; do
     sleep 0.3
-    [ -n "$(pidof pocketd 2>/dev/null || true)" ] && return 0
+    "$BIN" -base "$BASE" -module "$MODDIR" -ctl health >/dev/null 2>&1 && return 0
     TRY=$((TRY + 1))
   done
   return 1

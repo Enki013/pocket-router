@@ -339,7 +339,7 @@ function renderStatus() {
     urls.style.display = 'none';
   }
 
-  const hsOn = !!s.ipAddress;
+  const hsOn = s.hotspotActive !== undefined ? !!s.hotspotActive : !!s.ipAddress;
   const hsPill = document.getElementById('hs-pill');
   const hsSub = document.getElementById('hs-sub');
   const hsAutoToggle = document.getElementById('hs-auto-toggle');
@@ -348,7 +348,8 @@ function renderStatus() {
     hsPill.className = 'pill ' + (hsOn ? 'ok' : '');
     hsPill.textContent = hsOn ? L('Active', 'Aktif', '已开启') : L('Off', 'Kapalı', '已关闭');
     if (hsOn) {
-      hsSub.textContent = (s.interfaceName || 'ap0') + ' · ' + s.ipAddress;
+      const hsParts = [s.interfaceName || 'ap0', s.ipAddress].filter(Boolean);
+      hsSub.textContent = hsParts.join(' · ');
     } else if (s.hotspotHelperAvailable === false) {
       hsSub.textContent = L('Tether helper missing (pocket_tether.dex)', 'Tether yardımcısı eksik (pocket_tether.dex)', '缺少热点助手（pocket_tether.dex）');
     } else if (s.hotspotBootResult === 'failed') {
@@ -451,8 +452,8 @@ async function toggleHotspotAutoStart(on) {
   try {
     const res = await execSh(on ? 'hotspot-autostart-on' : 'hotspot-autostart-off');
     const parsed = parseJson(res.stdout);
-    if (parsed && parsed.ok === false) {
-      toast(parsed.error || L('Operation failed', 'İşlem başarısız', '操作失败'));
+    if (res.errno !== 0 || !parsed || parsed.ok !== true) {
+      toast((parsed && parsed.error) || res.stderr || L('Operation failed', 'İşlem başarısız', '操作失败'));
     } else {
       toast(on ? L('Auto-start hotspot on boot enabled.', 'Açılışta otomatik hotspot başlatma açıldı.', '已启用开机自动开启热点。') : L('Auto-start hotspot on boot disabled.', 'Açılışta otomatik hotspot başlatma kapatıldı.', '已停用开机自动开启热点。'));
     }
@@ -466,17 +467,21 @@ async function toggleHotspotAutoStart(on) {
 
 async function toggleHotspotPower() {
   if (busy) return;
-  const turnOff = !!(state && state.ipAddress);
+  const turnOff = !!(state && (state.hotspotActive !== undefined ? state.hotspotActive : state.ipAddress));
   busy = true;
   renderStatus();
   try {
     toast(turnOff ? L('Stopping hotspot…', 'Hotspot kapatılıyor…', '正在关闭热点…') : L('Starting hotspot…', 'Hotspot başlatılıyor…', '正在开启热点…'));
     const res = await execSh(turnOff ? 'hotspot-off' : 'hotspot-on');
     const parsed = parseJson(res.stdout);
-    if (parsed && parsed.ok === false) {
-      toast(parsed.error || L('Operation failed', 'İşlem başarısız', '操作失败'));
+    if (res.errno !== 0 || !parsed || parsed.ok !== true) {
+      toast((parsed && parsed.error) || res.stderr || L('Operation failed', 'İşlem başarısız', '操作失败'));
+    } else if (parsed.pending) {
+      toast(parsed.message || L('Start requested; hotspot is still coming up.', 'Başlatma istendi; hotspot henüz açılıyor.', '已请求启动，热点正在开启。'));
     } else {
-      toast(turnOff ? L('Hotspot stopped.', 'Hotspot kapatıldı.', '热点已关闭。') : L('Hotspot started.', 'Hotspot başlatıldı.', '热点已开启。'));
+      toast(parsed.message || (parsed.action === 'stop'
+        ? L('Hotspot stopped.', 'Hotspot kapatıldı.', '热点已关闭。')
+        : L('Hotspot started.', 'Hotspot başlatıldı.', '热点已开启。')));
     }
   } catch (e) {
     toast(e.message);
