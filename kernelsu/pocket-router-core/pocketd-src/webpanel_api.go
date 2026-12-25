@@ -32,9 +32,10 @@ const (
 )
 
 var (
-	validHostPattern = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
-	validSafeLine    = regexp.MustCompile(`^[A-Za-z0-9_.:| -]*$`)
-	sharedStoreMu    sync.Mutex
+	validHostPattern      = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
+	validSafeLine         = regexp.MustCompile(`^[A-Za-z0-9_.:| -]*$`)
+	tetherUpstreamPattern = regexp.MustCompile(`Current upstream interface\(s\):\s*\[([^\]]+)]`)
+	sharedStoreMu         sync.Mutex
 )
 
 // KnownDevice tracks first/last seen metadata inside Core (works headlessly).
@@ -310,14 +311,14 @@ func clearDaemonErr(base string) error {
 	return atomicWrite(filepath.Join(base, "pocketd.err"), "", 0644)
 }
 
-func (e *Engine) updateLiveRates(hotspotIface string) {
+func (e *Engine) updateLiveRates(ctx context.Context, hotspotIface, tetheringOutput string) {
 	if e.webPanel == nil {
 		return
 	}
 	wm := e.webPanel
 	now := time.Now()
 	hsDown, hsUp, hsOK := readHotspotNetDev(e.netDevPath, hotspotIface)
-	wanIface := e.detectDefaultWANInterface()
+	wanIface := e.detectDefaultWANInterface(ctx, hotspotIface, tetheringOutput)
 	var wanDown, wanUp int64
 	var wanOK bool
 	if wanIface != "" && wanIface != hotspotIface {
@@ -337,19 +338,35 @@ func (e *Engine) updateLiveRates(hotspotIface string) {
 
 	wm.rateMu.Lock()
 	defer wm.rateMu.Unlock()
+	hsChanged := hotspotIface != wm.lastHSIface
+	wanChanged := wanIface != wm.lastWANIface
+	if hsChanged {
+		wm.prevHSBytes = [2]int64{}
+		wm.cachedHSRate = [2]int64{}
+		wm.cachedHSCnt = [2]int64{}
+	}
+	if wanChanged {
+		wm.prevWANBytes = [2]int64{}
+		wm.cachedWANRate = [2]int64{}
+		wm.cachedWANCnt = [2]int64{}
+	}
 	elapsedMs := now.Sub(wm.prevSampleAt).Milliseconds()
 	if !wm.prevSampleAt.IsZero() && elapsedMs > 0 {
-		if hsOK {
+		if hsOK && !hsChanged {
 			wm.cachedHSRate = [2]int64{
 				computeRateBps(hsDown, wm.prevHSBytes[0], elapsedMs),
 				computeRateBps(hsUp, wm.prevHSBytes[1], elapsedMs),
 			}
+		} else if !hsOK {
+			wm.cachedHSRate = [2]int64{}
 		}
-		if wanOK {
+		if wanOK && !wanChanged {
 			wm.cachedWANRate = [2]int64{
 				computeRateBps(wanDown, wm.prevWANBytes[0], elapsedMs),
 				computeRateBps(wanUp, wm.prevWANBytes[1], elapsedMs),
 			}
+		} else if !wanOK {
+			wm.cachedWANRate = [2]int64{}
 		}
 		for mac, cur := range clientBytes {
 			prev, ok := wm.prevClientBytes[mac]
@@ -366,10 +383,14 @@ func (e *Engine) updateLiveRates(hotspotIface string) {
 	if hsOK {
 		wm.prevHSBytes = [2]int64{hsDown, hsUp}
 		wm.cachedHSCnt = [2]int64{hsDown, hsUp}
+	} else if hotspotIface == "" {
+		wm.cachedHSCnt = [2]int64{}
 	}
 	if wanOK {
 		wm.prevWANBytes = [2]int64{wanDown, wanUp}
 		wm.cachedWANCnt = [2]int64{wanDown, wanUp}
+	} else if wanIface == "" {
+		wm.cachedWANCnt = [2]int64{}
 	}
 	wm.prevClientBytes = clientBytes
 	wm.prevSampleAt = now
@@ -393,14 +414,90 @@ func readWANNetDev(path, iface string) (down, up int64, ok bool) {
 	return rxUp, txDown, true
 }
 
-func (e *Engine) detectDefaultWANInterface() string {
-	data, err := os.ReadFile("/proc/net/route")
+func isValidWANName(name, hotspotIface string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "lo" || name == hotspotIface {
+		return false
+	}
+	if name == "local" || name == "main" || name == "default" || name == "local_network" {
+		return false
+	}
+	if strings.HasPrefix(name, "dummy") || !ifacePattern.MatchString(name) {
+		return false
+	}
+	allDigits := true
+	for i := 0; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	return !allDigits
+}
+
+func parseTetherUpstreamInterface(tetheringOutput, hotspotIface string) string {
+	m := tetherUpstreamPattern.FindStringSubmatch(tetheringOutput)
+	if len(m) != 2 {
+		return ""
+	}
+	for _, part := range strings.Split(m[1], ",") {
+		cand := strings.TrimSpace(part)
+		if isValidWANName(cand, hotspotIface) {
+			return cand
+		}
+	}
+	return ""
+}
+
+func parseSystemDefaultRuleInterface(ruleOutput, hotspotIface string) string {
+	for _, line := range strings.Split(ruleOutput, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.Contains(trimmed, "iif lo ") || !strings.Contains(trimmed, " lookup ") {
+			continue
+		}
+		prefStr := strings.SplitN(trimmed, ":", 2)[0]
+		pref, convErr := strconv.Atoi(strings.TrimSpace(prefStr))
+		if convErr != nil || pref < 29000 {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		for i := 0; i < len(fields)-1; i++ {
+			if fields[i] == "lookup" && isValidWANName(fields[i+1], hotspotIface) {
+				return fields[i+1]
+			}
+		}
+	}
+	return ""
+}
+
+func (e *Engine) detectDefaultWANInterface(ctx context.Context, hotspotIface, tetheringOutput string) string {
+	if active := e.getActiveWANInterface(); isValidWANName(active, hotspotIface) {
+		return active
+	}
+	if upstream := parseTetherUpstreamInterface(tetheringOutput, hotspotIface); upstream != "" {
+		return upstream
+	}
+	if hotspotIface != "" && ifacePattern.MatchString(hotspotIface) {
+		if table := e.discoverHotspotUpstreamTable(ctx, hotspotIface); isValidWANName(table, hotspotIface) {
+			return table
+		}
+	}
+	if out, err := e.run(ctx, "ip", "-4", "rule", "show"); err == nil {
+		if sysWAN := parseSystemDefaultRuleInterface(out, hotspotIface); sysWAN != "" {
+			return sysWAN
+		}
+	}
+	routePath := e.routeFilePath
+	if routePath == "" {
+		routePath = "/proc/net/route"
+	}
+	data, err := os.ReadFile(routePath)
 	if err != nil {
 		return ""
 	}
 	for _, line := range strings.Split(string(data), "\n")[1:] {
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[1] == "00000000" && ifacePattern.MatchString(fields[0]) {
+		if len(fields) >= 2 && fields[1] == "00000000" && isValidWANName(fields[0], hotspotIface) {
 			return fields[0]
 		}
 	}
@@ -554,7 +651,7 @@ func (wm *WebPanelManager) refreshScan(ctx context.Context, force bool) (string,
 			sta = parseWifiStationDump(dumpOut)
 		}
 	}
-	wanIf := wm.engine.detectDefaultWANInterface()
+	wanIf := wm.engine.detectDefaultWANInterface(ctx, hsIf, tetherOut)
 	wm.rateMu.Lock()
 	wm.lastHSIface = hsIf
 	wm.lastWANIface = wanIf
