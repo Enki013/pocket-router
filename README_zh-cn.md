@@ -164,8 +164,8 @@ flowchart TD
 go -C kernelsu/pocket-router-core/pocketd-src test ./...
 
 # 交叉编译静态 ARM64 pocketd
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \\
-  go -C kernelsu/pocket-router-core/pocketd-src build \\
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  go -C kernelsu/pocket-router-core/pocketd-src build \
   -trimpath -ldflags='-s -w' -o ../bin/pocketd .
 
 # 通过 NDK 构建原生 TTL 辅助程序

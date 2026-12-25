@@ -221,11 +221,15 @@ function langToggleMarkup() {
 }
 function onToggleLang() {
   toggleLang();
+  S.alertsData = null;
+  S.alertsSeq = (S.alertsSeq || 0) + 1;
+  S.alertsBusy = false;
   if (S.auth?.authenticated && S.shellMounted && S.data) {
     updateChrome();
     renderPage();
     renderSheet();
     renderCustomDialog();
+    if (S.page === 'system') loadAlerts();
   } else {
     renderLogin();
   }
@@ -1408,7 +1412,7 @@ function setSpeedUnit(u) {
 /* ==================== PAGE 3: WI-FI & GUEST ==================== */
 function renderWifiPage(d) {
   const hs = d.hotspot || {};
-  const pt = d.network?.portal || { enabled: false, mode: 'clickthrough', title: L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 访问'), message: '', sessionMinutes: 60, vouchers: [], bypassMacs: [] };
+  const pt = d.network?.portal || { enabled: false, mode: 'clickthrough', title: L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入'), message: '', sessionMinutes: 60, vouchers: [], bypassMacs: [] };
   const ns = d.network?.status || {};
   const clients = d.clients || [];
   const scanHtml = (() => {
@@ -1485,9 +1489,9 @@ function renderWifiPage(d) {
         </select>
       </div>
       <div class="field"><label for="pt_dur">${L('Session Duration (min)', 'Oturum Süresi (dk)', '会话时长（分钟）')}</label><input id="pt_dur" type="number" min="5" max="43200" value="${pt.sessionMinutes || 60}"></div>
-      <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(pt.title || L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 访问'))}"></div>
+      <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(pt.title || L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入'))}"></div>
     </div>
-    <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(pt.message || '')}" placeholder="${esc(L('Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '接受条款或输入访问码以继续。'))}"></div>
+    <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(pt.message || '')}" placeholder="${esc(L('Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '请接受条款或输入访问码以继续。'))}"></div>
     <div><button class="m3-btn" type="button" onclick="savePortal()">${L('Save Portal Settings', 'Portal Ayarlarını Kaydet', '保存门户设置')}</button></div>
     <div class="divider"></div>
     <div class="row between"><h3 class="m3-title-md">${L('Voucher Codes', 'Erişim Kodları', '兑换码')} (${(pt.vouchers || []).length})</h3></div>
@@ -2645,10 +2649,21 @@ function alertKindLabel(kind) {
 }
 
 async function loadAlerts() {
+  const reqId = (S.alertsSeq = (S.alertsSeq || 0) + 1);
   S.alertsBusy = true; renderPage();
-  try { S.alertsData = await api('/api/alerts'); }
-  catch (e) { S.alertsData = { ok: false, entries: [], error: e.message }; }
-  finally { S.alertsBusy = false; renderPage(); }
+  try {
+    const data = await api('/api/alerts');
+    if (S.alertsSeq !== reqId) return;
+    S.alertsData = data;
+  } catch (e) {
+    if (S.alertsSeq !== reqId) return;
+    S.alertsData = { ok: false, entries: [], error: e.message };
+  } finally {
+    if (S.alertsSeq === reqId) {
+      S.alertsBusy = false;
+      renderPage();
+    }
+  }
 }
 async function clearAlerts() { await act('/api/alerts/clear', {}, L('Alerts cleared', 'Uyarılar temizlendi', '提醒已清空')); await loadAlerts(); }
 async function testWebhook() { await act('/api/alerts/test', { webhookUrl: (g('al_url')?.value || '').trim() }, L('Test sent', 'Test gönderildi', '测试已发送')); }

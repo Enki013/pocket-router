@@ -651,7 +651,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		}
 		var entries []AlertEvent
 		if engine.alerts != nil {
-			entries = engine.alerts.Snapshot()
+			entries = engine.alerts.SnapshotForLang(reqLang(r))
 		} else {
 			entries = []AlertEvent{}
 		}

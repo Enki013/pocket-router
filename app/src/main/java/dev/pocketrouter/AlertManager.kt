@@ -120,6 +120,7 @@ object AlertManager {
                 connectTimeout = 3_000
                 readTimeout = 3_000
                 setRequestProperty(TOKEN_HEADER, token)
+                setRequestProperty("X-Lang", AppLocale.locale().language)
                 outputStream.use { it.write("{}".toByteArray(StandardCharsets.UTF_8)) }
             }
             val code = conn.responseCode

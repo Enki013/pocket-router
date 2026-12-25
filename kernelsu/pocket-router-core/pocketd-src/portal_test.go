@@ -191,3 +191,22 @@ func TestPortalLocalizationToggleAndFormLang(t *testing.T) {
 		t.Fatalf("expected EN error message, got %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestLocalizePortalCopyChineseDefaults(t *testing.T) {
+	title, msg := localizePortalCopy("en", defaultPortalTitleZH, defaultPortalMessageZH)
+	if title != defaultPortalTitleEN || msg != defaultPortalMessageEN {
+		t.Fatalf("expected EN defaults for stored ZH copy, got %q / %q", title, msg)
+	}
+	title, msg = localizePortalCopy("tr", defaultPortalTitleZH, defaultPortalMessageZH)
+	if title != defaultPortalTitleTR || msg != defaultPortalMessageTR {
+		t.Fatalf("expected TR defaults for stored ZH copy, got %q / %q", title, msg)
+	}
+	title, msg = localizePortalCopy("zh", defaultPortalTitleEN, defaultPortalMessageEN)
+	if title != defaultPortalTitleZH || msg != defaultPortalMessageZH {
+		t.Fatalf("expected ZH defaults for stored EN copy, got %q / %q", title, msg)
+	}
+	title, msg = localizePortalCopy("en", "My Custom Lobby", "Welcome guests")
+	if title != "My Custom Lobby" || msg != "Welcome guests" {
+		t.Fatalf("custom portal copy should be preserved, got %q / %q", title, msg)
+	}
+}

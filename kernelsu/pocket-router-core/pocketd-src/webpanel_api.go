@@ -3023,9 +3023,11 @@ func runToolPing(ctx context.Context, host string, count int, lang ...string) ma
 	if err != nil {
 		summary = trMsg(l, fmt.Sprintf("%s did not respond.", target), fmt.Sprintf("%s yanıt vermedi.", target), fmt.Sprintf("%s 未响应。", target))
 	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "packet loss") || strings.Contains(line, "rtt ") || strings.Contains(line, "min/avg") {
-			summary = strings.TrimSpace(line)
+	if l != "zh" {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "packet loss") || strings.Contains(line, "rtt ") || strings.Contains(line, "min/avg") {
+				summary = strings.TrimSpace(line)
+			}
 		}
 	}
 	return map[string]any{"ok": err == nil, "title": "Ping (" + target + ")", "message": summary, "output": text, "durationMs": ms}

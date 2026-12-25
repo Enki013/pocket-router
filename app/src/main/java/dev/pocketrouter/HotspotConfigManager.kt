@@ -428,6 +428,7 @@ object HotspotConfigManager {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty(TOKEN_HEADER, token)
+                    setRequestProperty("X-Lang", AppLocale.locale().language)
                 }
             } catch (e: CancellationException) {
                 throw e

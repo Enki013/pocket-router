@@ -212,6 +212,7 @@ object ConntrackManager {
                 readTimeout = 3_000
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty(TOKEN_HEADER, token)
+                setRequestProperty("X-Lang", AppLocale.locale().language)
                 outputStream.use { it.write(payload) }
             }
             val code = conn.responseCode

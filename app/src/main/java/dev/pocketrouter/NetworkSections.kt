@@ -2240,8 +2240,8 @@ internal fun CaptivePortalSection(
                         portal.copy(
                             enabled = enabled,
                             mode = mode,
-                            title = title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 访问") },
-                            message = message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "接受条款或输入访问码以继续。") },
+                            title = title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入") },
+                            message = message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。") },
                             sessionMinutes = parsedSessionMin,
                             bypassMacs = bypassMacs,
                             vouchers = vouchers,

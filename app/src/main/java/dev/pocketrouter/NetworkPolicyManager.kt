@@ -825,7 +825,7 @@ object NetworkPolicyManager {
         val enabled: Boolean = false,
         val mode: PortalMode = PortalMode.CLICKTHROUGH,
         val title: String = loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入"),
-        val message: String = loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请同意条款或输入访问码以继续。"),
+        val message: String = loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。"),
         val sessionMinutes: Int = 60,
         val bypassMacs: List<String> = emptyList(),
         val vouchers: List<PortalVoucher> = emptyList(),
@@ -837,7 +837,7 @@ object NetworkPolicyManager {
             .put("enabled", enabled)
             .put("mode", mode.key)
             .put("title", title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入") }.take(80))
-            .put("message", message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请同意条款或输入访问码以继续。") }.take(240))
+            .put("message", message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。") }.take(240))
             .put("sessionMinutes", sessionMinutes.coerceIn(5, 43200))
             .put("bypassMacs", JSONArray().apply { bypassMacs.map { it.lowercase().trim() }.distinct().sorted().take(MAX_PORTAL_BYPASS).forEach { put(it) } })
             .put("vouchers", JSONArray().apply { vouchers.take(MAX_PORTAL_VOUCHERS).forEach { put(it.toJson()) } })
@@ -1307,7 +1307,7 @@ object NetworkPolicyManager {
             enabled = json.optBoolean("enabled", false),
             mode = PortalMode.fromKey(json.optString("mode", "clickthrough")),
             title = json.optString("title", loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入")).trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入") }.take(80),
-            message = json.optString("message", loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请同意条款或输入访问码以继续。")).trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请同意条款或输入访问码以继续。") }.take(240),
+            message = json.optString("message", loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。")).trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。") }.take(240),
             sessionMinutes = sessMin,
             bypassMacs = bypass.sorted(),
             vouchers = vouchers,
