@@ -655,7 +655,7 @@ function updateChrome() {
       </button>`;
     }).join('');
   }
-  if (S.page === 'wifi') updateWifiLiveElements(d);
+  if (S.page === 'system') updateHotspotBootLiveElements(d);
 }
 
 function renderPage() {
@@ -1418,47 +1418,8 @@ function setSpeedUnit(u) {
 }
 
 /* ==================== PAGE 3: WI-FI & GUEST ==================== */
-function hotspotBootStatusText(lb) {
-  if (!lb || !lb.result) return '';
-  const map = {
-    started: L(`Last boot: started${lb.interface ? ` (${lb.interface})` : ''}${lb.attempts ? ` · ${lb.attempts} try` : ''}`, `Son açılış: başlatıldı${lb.interface ? ` (${lb.interface})` : ''}${lb.attempts ? ` · ${lb.attempts} deneme` : ''}`, `上次开机：已启动${lb.interface ? `（${lb.interface}）` : ''}${lb.attempts ? ` · 第 ${lb.attempts} 次尝试` : ''}`),
-    already_on: L(`Last boot: already active${lb.interface ? ` (${lb.interface})` : ''}`, `Son açılış: zaten açıktı${lb.interface ? ` (${lb.interface})` : ''}`, `上次开机：已处于开启状态${lb.interface ? `（${lb.interface}）` : ''}`),
-    enabled_post_boot: L('Armed for next reboot (already enabled this boot).', 'Sonraki yeniden başlatma için hazırlandı (bu açılışta tetiklenmeyecek).', '已为下次重启做好准备（本次开机不会触发）。'),
-    manual_stop: L('Paused for this boot after manual stop.', 'Manuel kapatma nedeniyle bu açılış için duraklatıldı.', '手动关闭后本次开机已暂停自启。'),
-    failed: L(`Last boot: failed${lb.lastError ? ` (${lb.lastError})` : ''}`, `Son açılış: başarısız${lb.lastError ? ` (${lb.lastError})` : ''}`, `上次开机：失败${lb.lastError ? `（${lb.lastError}）` : ''}`),
-  };
-  return map[lb.result] || '';
-}
-
-function updateWifiLiveElements(d) {
-  if (!d) return;
-  const hsActive = !!d.hotspotInterface;
-  const hb = d.hotspotBoot || {};
-  const pill = g('hs_status_pill');
-  if (pill) {
-    pill.className = `m3-pill ${hsActive ? 'ok' : ''}`;
-    pill.textContent = hsActive ? L(`Active · ${d.hotspotInterface}`, `Aktif · ${d.hotspotInterface}`, `已开启 · ${d.hotspotInterface}`) : L('Inactive', 'Kapalı', '未开启');
-  }
-  const btn = g('hs_power_btn');
-  if (btn) {
-    btn.className = `m3-btn ${hsActive ? 'danger' : ''} sm`;
-    btn.disabled = hb.helperAvailable === false;
-    btn.dataset.action = hsActive ? 'stop' : 'start';
-    btn.textContent = hsActive ? L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点') : L('Start Hotspot', 'Hotspot\'u Başlat', '开启热点');
-  }
-  const last = g('hs_boot_last');
-  if (last) {
-    const txt = hotspotBootStatusText(hb.lastBoot);
-    last.textContent = txt;
-    last.style.display = txt ? '' : 'none';
-  }
-}
-
 function renderWifiPage(d) {
   const hs = d.hotspot || {};
-  const hb = d.hotspotBoot || { autoStartOnBoot: false, delaySeconds: 8, helperAvailable: false, lastBoot: null };
-  const hsActive = !!d.hotspotInterface;
-  const hbLastLabel = hotspotBootStatusText(hb.lastBoot);
   const PORTAL_DEFAULT_TITLES = new Set(['Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入']);
   const PORTAL_DEFAULT_MSGS = new Set(['Accept the terms or enter your access code to continue.', 'Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.', '请接受条款或输入访问码以继续。']);
   const defaultPortalTitle = L('Guest Wi-Fi Access', 'Misafir Wi-Fi Erişimi', '访客 Wi-Fi 接入');
@@ -1494,29 +1455,6 @@ function renderWifiPage(d) {
   })();
 
   return `
-  <section class="m3-card">
-    <div class="m3-card-header">
-      <div><h2 class="m3-title-lg">${L('Hotspot Control & Boot Auto-Start', 'Hotspot Kontrolü &amp; Açılışta Başlatma', '热点控制与开机自启')}</h2><div class="mut sm">${L('Core-only Wi-Fi tethering trigger; runs once after reboot without the Android app.', 'Yalnızca Core üzerinden Wi-Fi paylaşımı tetikleyici; Android uygulaması olmadan açılışta bir kez çalışır.', '仅通过 Core 触发 Wi-Fi 热点；无需 Android 应用，在重启后自动启动一次。')}</div></div>
-      <span id="hs_status_pill" class="m3-pill ${hsActive ? 'ok' : ''}">${hsActive ? esc(L(`Active · ${d.hotspotInterface}`, `Aktif · ${d.hotspotInterface}`, `已开启 · ${d.hotspotInterface}`)) : L('Inactive', 'Kapalı', '未开启')}</span>
-    </div>
-    <label class="m3-switch-row">
-      <span>${L('Auto-start hotspot on boot', 'Açılışta hotspot\'u otomatik başlat', '开机自动启动热点')}</span>
-      <input id="hs_boot_en" type="checkbox" ${hb.autoStartOnBoot ? 'checked' : ''} onchange="saveHotspotAutoStart(this.checked)">
-      <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-    </label>
-    <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
-      <div class="field" style="min-width:140px;max-width:200px">
-        <label for="hs_boot_delay">${L('Boot delay (s)', 'Açılış gecikmesi (sn)', '开机延迟（秒）')}</label>
-        <input id="hs_boot_delay" type="number" min="0" max="120" value="${hb.delaySeconds ?? 8}">
-      </div>
-      <button class="m3-btn tonal sm" type="button" onclick="saveHotspotAutoStart(g('hs_boot_en').checked)">${L('Save', 'Kaydet', '保存')}</button>
-      <div class="grow"></div>
-      <button id="hs_power_btn" class="m3-btn ${hsActive ? 'danger' : ''} sm" type="button" data-action="${hsActive ? 'stop' : 'start'}" onclick="toggleHotspotPower(this.dataset.action)" ${hb.helperAvailable === false ? 'disabled' : ''}>${hsActive ? L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点') : L('Start Hotspot', 'Hotspot\'u Başlat', '开启热点')}</button>
-    </div>
-    ${hb.helperAvailable === false ? `<div class="sm err-text">${L('Tether helper missing: pocket_tether.dex', 'Tether yardımcısı eksik: pocket_tether.dex', '缺少热点助手：pocket_tether.dex')}</div>` : ''}
-    <div id="hs_boot_last" class="mut sm" ${hbLastLabel ? '' : 'style="display:none"'}>${esc(hbLastLabel)}</div>
-  </section>
-
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('SoftAP Radio & Channel Scanner', 'SoftAP Radyo &amp; Kanal Tarayıcı', 'SoftAP 无线电与信道扫描')}</h2><div class="mut sm">${L('Band/channel overrides take effect when hotspot restarts; the password is kept unchanged.', 'Bant/kanal zorlaması hotspot yeniden açıldığında uygulanır; parola değiştirilmez.', '频段/信道覆盖在热点重启后生效；密码保持不变。')}</div></div>
@@ -1617,21 +1555,6 @@ function renderWifiPage(d) {
   </section>`;
 }
 
-function saveHotspotAutoStart(enabled) {
-  const rawDelay = parseInt(g('hs_boot_delay')?.value ?? '8', 10);
-  const delaySeconds = Number.isNaN(rawDelay) ? 8 : Math.max(0, Math.min(120, rawDelay));
-  act('/api/hotspot/autostart', { autoStartOnBoot: !!enabled, delaySeconds });
-}
-async function toggleHotspotPower(action) {
-  if (action === 'stop') {
-    const ok = await confirmDialog(
-      L('Stop the hotspot? Devices connected over Wi-Fi (including this browser) will disconnect.', 'Hotspot kapatılsın mı? Wi-Fi ile bağlı cihazların (bu tarayıcı dahil) bağlantısı kesilir.', '确定关闭热点吗？通过 Wi-Fi 连接的设备（包括当前浏览器）将会断开。'),
-      L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点')
-    );
-    if (!ok) return;
-  }
-  act('/api/hotspot/toggle', { action });
-}
 async function scanHotspotChannels() {
   S.hsScanBusy = true;
   renderPage();
@@ -2625,9 +2548,65 @@ async function sendWol(mac) {
 }
 
 /* ==================== PAGE 8: SYSTEM ==================== */
+function hotspotBootStatusText(lb) {
+  if (!lb || !lb.result) return '';
+  const map = {
+    started: L(`Last boot: started${lb.interface ? ` (${lb.interface})` : ''}${lb.attempts ? ` · ${lb.attempts} try` : ''}`, `Son açılış: başlatıldı${lb.interface ? ` (${lb.interface})` : ''}${lb.attempts ? ` · ${lb.attempts} deneme` : ''}`, `上次开机：已启动${lb.interface ? `（${lb.interface}）` : ''}${lb.attempts ? ` · 第 ${lb.attempts} 次尝试` : ''}`),
+    already_on: L(`Last boot: already active${lb.interface ? ` (${lb.interface})` : ''}`, `Son açılış: zaten açıktı${lb.interface ? ` (${lb.interface})` : ''}`, `上次开机：已处于开启状态${lb.interface ? `（${lb.interface}）` : ''}`),
+    enabled_post_boot: L('Armed for next reboot (already enabled this boot).', 'Sonraki yeniden başlatma için hazırlandı (bu açılışta tetiklenmeyecek).', '已为下次重启做好准备（本次开机不会触发）。'),
+    manual_stop: L('Paused for this boot after manual stop.', 'Manuel kapatma nedeniyle bu açılış için duraklatıldı.', '手动关闭后本次开机已暂停自启。'),
+    failed: L(`Last boot: failed${lb.lastError ? ` (${lb.lastError})` : ''}`, `Son açılış: başarısız${lb.lastError ? ` (${lb.lastError})` : ''}`, `上次开机：失败${lb.lastError ? `（${lb.lastError}）` : ''}`),
+  };
+  return map[lb.result] || '';
+}
+
+function updateHotspotBootLiveElements(d) {
+  if (!d) return;
+  const hsActive = !!d.hotspotInterface;
+  const hb = d.hotspotBoot || {};
+  const pill = g('hs_status_pill');
+  if (pill) {
+    pill.className = `m3-pill ${hsActive ? 'ok' : ''}`;
+    pill.textContent = hsActive ? L(`Active · ${d.hotspotInterface}`, `Aktif · ${d.hotspotInterface}`, `已开启 · ${d.hotspotInterface}`) : L('Inactive', 'Kapalı', '未开启');
+  }
+  const btn = g('hs_power_btn');
+  if (btn) {
+    btn.className = `m3-btn ${hsActive ? 'danger' : ''} sm`;
+    btn.disabled = hb.helperAvailable === false;
+    btn.dataset.action = hsActive ? 'stop' : 'start';
+    btn.textContent = hsActive ? L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点') : L('Start Hotspot', 'Hotspot\'u Başlat', '开启热点');
+  }
+  const last = g('hs_boot_last');
+  if (last) {
+    const txt = hotspotBootStatusText(hb.lastBoot);
+    last.textContent = txt;
+    last.style.display = txt ? '' : 'none';
+  }
+}
+
+function saveHotspotAutoStart(enabled) {
+  const rawDelay = parseInt(g('hs_boot_delay')?.value ?? '8', 10);
+  const delaySeconds = Number.isNaN(rawDelay) ? 8 : Math.max(0, Math.min(120, rawDelay));
+  act('/api/hotspot/autostart', { autoStartOnBoot: !!enabled, delaySeconds });
+}
+
+async function toggleHotspotPower(action) {
+  if (action === 'stop') {
+    const ok = await confirmDialog(
+      L('Stop the hotspot? Devices connected over Wi-Fi (including this browser) will disconnect.', 'Hotspot kapatılsın mı? Wi-Fi ile bağlı cihazların (bu tarayıcı dahil) bağlantısı kesilir.', '确定关闭热点吗？通过 Wi-Fi 连接的设备（包括当前浏览器）将会断开。'),
+      L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点')
+    );
+    if (!ok) return;
+  }
+  act('/api/hotspot/toggle', { action });
+}
+
 function renderSystemPage(d) {
   const cm = d.coreModule;
   const wp = d.webPanel || null;
+  const hb = d.hotspotBoot || { autoStartOnBoot: false, delaySeconds: 8, helperAvailable: false, lastBoot: null };
+  const hsActive = !!d.hotspotInterface;
+  const hbLastLabel = hotspotBootStatusText(hb.lastBoot);
   const al = d.network?.alerts || { enabled: false, webhookUrl: '', notifyQuota80: true, notifyQuota100: true, notifyUnknownClient: true, notifyWanFailover: true };
   return `
   ${wp ? `
@@ -2659,6 +2638,29 @@ function renderSystemPage(d) {
     ${cm.errBytes > 0 ? `<div class="sm err-text">${L(`pocketd.err is not empty (${cm.errBytes} bytes).`, `pocketd.err boş değil (${cm.errBytes} bayt).`, `pocketd.err 不为空（${cm.errBytes} 字节）。`)}</div>` : ''}
     <div><button class="m3-btn tonal sm" type="button" onclick="act('/api/core/restart',{})" ${cm.installed && !cm.disabled ? '' : 'disabled'}>${L('Restart Service', 'Servisi Yeniden Başlat', '重启服务')}</button></div>
   </section>` : ''}
+
+  <section class="m3-card">
+    <div class="m3-card-header">
+      <div><h2 class="m3-title-lg">${L('Hotspot Control & Boot Auto-Start', 'Hotspot Kontrolü &amp; Açılışta Başlatma', '热点控制与开机自启')}</h2><div class="mut sm">${L('Core-only Wi-Fi tethering trigger; runs once after reboot without the Android app.', 'Yalnızca Core üzerinden Wi-Fi paylaşımı tetikleyici; Android uygulaması olmadan açılışta bir kez çalışır.', '仅通过 Core 触发 Wi-Fi 热点；无需 Android 应用，在重启后自动启动一次。')}</div></div>
+      <span id="hs_status_pill" class="m3-pill ${hsActive ? 'ok' : ''}">${hsActive ? esc(L(`Active · ${d.hotspotInterface}`, `Aktif · ${d.hotspotInterface}`, `已开启 · ${d.hotspotInterface}`)) : L('Inactive', 'Kapalı', '未开启')}</span>
+    </div>
+    <label class="m3-switch-row">
+      <span>${L('Auto-start hotspot on boot', 'Açılışta hotspot\'u otomatik başlat', '开机自动启动热点')}</span>
+      <input id="hs_boot_en" type="checkbox" ${hb.autoStartOnBoot ? 'checked' : ''} onchange="saveHotspotAutoStart(this.checked)">
+      <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+    </label>
+    <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <div class="field" style="min-width:140px;max-width:200px">
+        <label for="hs_boot_delay">${L('Boot delay (s)', 'Açılış gecikmesi (sn)', '开机延迟（秒）')}</label>
+        <input id="hs_boot_delay" type="number" min="0" max="120" value="${hb.delaySeconds ?? 8}">
+      </div>
+      <button class="m3-btn tonal sm" type="button" onclick="saveHotspotAutoStart(g('hs_boot_en').checked)">${L('Save', 'Kaydet', '保存')}</button>
+      <div class="grow"></div>
+      <button id="hs_power_btn" class="m3-btn ${hsActive ? 'danger' : ''} sm" type="button" data-action="${hsActive ? 'stop' : 'start'}" onclick="toggleHotspotPower(this.dataset.action)" ${hb.helperAvailable === false ? 'disabled' : ''}>${hsActive ? L('Stop Hotspot', 'Hotspot\'u Kapat', '关闭热点') : L('Start Hotspot', 'Hotspot\'u Başlat', '开启热点')}</button>
+    </div>
+    ${hb.helperAvailable === false ? `<div class="sm err-text">${L('Tether helper missing: pocket_tether.dex', 'Tether yardımcısı eksik: pocket_tether.dex', '缺少热点助手：pocket_tether.dex')}</div>` : ''}
+    <div id="hs_boot_last" class="mut sm" ${hbLastLabel ? '' : 'style="display:none"'}>${esc(hbLastLabel)}</div>
+  </section>
 
   <section class="m3-card">
     <div class="m3-card-header">
