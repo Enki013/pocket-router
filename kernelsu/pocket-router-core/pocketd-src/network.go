@@ -531,6 +531,7 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
 	e.removeChain(ctx, "iptables", "filter", portalFwdChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD")
+	e.portalFwdSig = ""
 	if e.portalServer != nil {
 		e.portalServer.Stop()
 	}
@@ -920,18 +921,41 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			// Do not redirect tcp/80 to a closed or mismatched address while the current IP is not bound.
 			e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
 		}
-		// Always keep guest forwarding restrictions active while portal is enabled.
-		v4Fwd, v6Fwd := buildPortalFwdRules(portalAuthMACs, true)
-		if err := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Fwd); err != nil {
-			v4Drop, _ := buildPortalFwdRules(portalAuthMACs, false)
-			if err2 := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Drop); err2 != nil {
-				errs = append(errs, "PR_PORTAL_FWD v4: "+err2.Error())
+		// Always keep guest forwarding restrictions active while portal is enabled,
+		// skipping redundant flush/repopulate passes when policy and hooks match.
+		desiredPortalFwdSig := hotspotInterface + "|" + strings.Join(portalAuthMACs, ",")
+		portalFwdUpToDate := e.portalFwdSig == desiredPortalFwdSig
+		if portalFwdUpToDate {
+			outF4, errF4 := e.run(ctx, "iptables", "-t", "filter", "-S", "FORWARD")
+			if errF4 != nil || !strings.Contains(outF4, "-j "+portalFwdChain) {
+				portalFwdUpToDate = false
 			}
 		}
-		if err := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Fwd); err != nil {
-			_, v6Drop := buildPortalFwdRules(portalAuthMACs, false)
-			if err2 := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Drop); err2 != nil {
-				logf("PR_PORTAL_FWD v6: %v", err2)
+		if portalFwdUpToDate {
+			if outF6, errF6 := e.run(ctx, "ip6tables", "-t", "filter", "-S", "FORWARD"); errF6 == nil && !strings.Contains(outF6, "-j "+portalFwdChain) {
+				portalFwdUpToDate = false
+			}
+		}
+		if !portalFwdUpToDate {
+			v4Fwd, v6Fwd := buildPortalFwdRules(portalAuthMACs, true)
+			v4OK := true
+			if err := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Fwd); err != nil {
+				v4Drop, _ := buildPortalFwdRules(portalAuthMACs, false)
+				if err2 := e.ensureChainRules(ctx, "iptables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v4Drop); err2 != nil {
+					errs = append(errs, "PR_PORTAL_FWD v4: "+err2.Error())
+					v4OK = false
+				}
+			}
+			if err := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Fwd); err != nil {
+				_, v6Drop := buildPortalFwdRules(portalAuthMACs, false)
+				if err2 := e.ensureChainRules(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD", hotspotInterface, v6Drop); err2 != nil {
+					logf("PR_PORTAL_FWD v6: %v", err2)
+				}
+			}
+			if v4OK {
+				e.portalFwdSig = desiredPortalFwdSig
+			} else {
+				e.portalFwdSig = ""
 			}
 		}
 	} else {
@@ -941,6 +965,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.removeChain(ctx, "iptables", "nat", portalNATChain, "PREROUTING")
 		e.removeChain(ctx, "iptables", "filter", portalFwdChain, "FORWARD")
 		e.removeChain(ctx, "ip6tables", "filter", portalFwdChain, "FORWARD")
+		e.portalFwdSig = ""
 	}
 
 	// 1) DNS redirection (PR_DNS / nat PREROUTING)
@@ -1083,7 +1108,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if cfg.DHCP.Enabled {
 			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", strconv.Itoa(localDHCPPort), "-j", "ACCEPT"})
 		}
-		if cfg.Portal.Enabled {
+		if status.PortalActive {
 			v4Rules = append(v4Rules, []string{"-p", "tcp", "--dport", strconv.Itoa(localPortalPort), "-j", "ACCEPT"})
 		}
 		if cfg.Firewall.AllowWebPanel {

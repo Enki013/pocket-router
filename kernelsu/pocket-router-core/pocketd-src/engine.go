@@ -89,6 +89,7 @@ type Engine struct {
 	nowFn             func(context.Context) deviceTime
 	globalRateSig     string
 	networkHash       string
+	portalFwdSig      string
 	ttlHash           string
 	ttlChecked        bool
 	ttlCaps           ttlCapabilities

@@ -170,14 +170,14 @@ if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ 
   FWD_CREATED="$FWD_CREATED $FWD_API_LOCAL"
   BASE_API="http://127.0.0.1:$FWD_API_LOCAL"
 
-  CODE=$(curl -sS -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/health" 2>/dev/null || echo "000")
+  CODE=$(curl -q --noproxy '*' -sS -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/health" 2>/dev/null || echo "000")
   if [ "$CODE" = "200" ] && grep -q '"ok"' "$API_BODY"; then
     pass "GET /api/health -> 200 ok"
   else
     fail "GET /api/health -> HTTP $CODE"
   fi
 
-  CODE=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
+  CODE=$(curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
   if [ "$CODE" = "401" ]; then
     pass "GET /api/alerts without token -> 401"
   else
@@ -185,7 +185,7 @@ if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ 
   fi
 
   for lang in en tr zh; do
-    CODE=$(curl -sS -K "$API_AUTH_CFG" -H "X-Lang: $lang" -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
+    CODE=$(curl -q --noproxy '*' -sS -K "$API_AUTH_CFG" -H "X-Lang: $lang" -o "$API_BODY" -w '%{http_code}' "$BASE_API/api/alerts" 2>/dev/null || echo "000")
     if [ "$CODE" = "200" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d.get("ok") is True and isinstance(d.get("entries"), list)' "$API_BODY" 2>/dev/null; then
       pass "GET /api/alerts (X-Lang: $lang) -> 200 valid JSON"
     else
@@ -194,7 +194,7 @@ if FWD_API_LOCAL=$(adb forward tcp:0 tcp:47800 2>/dev/null | tr -d '\r\n') && [ 
   done
 
   for ep in /api/conntrack /api/dns/queries /api/clients/kicks; do
-    CODE=$(curl -sS -K "$API_AUTH_CFG" -o "$API_BODY" -w '%{http_code}' "$BASE_API$ep" 2>/dev/null || echo "000")
+    CODE=$(curl -q --noproxy '*' -sS -K "$API_AUTH_CFG" -o "$API_BODY" -w '%{http_code}' "$BASE_API$ep" 2>/dev/null || echo "000")
     if [ "$CODE" = "200" ] && python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$API_BODY" 2>/dev/null; then
       pass "GET $ep -> 200 valid JSON"
     else
@@ -216,21 +216,21 @@ if [ -n "$WP_LINES" ] && FWD_WP_LOCAL=$(adb forward tcp:0 "tcp:$WP_PORT" 2>/dev/
   fi
   BASE_WP="$SCHEME://127.0.0.1:$FWD_WP_LOCAL"
 
-  CODE=$(curl -sS $CURL_EXTRA -o "$WP_BODY" -w '%{http_code}' "$BASE_WP/" 2>/dev/null || echo "000")
+  CODE=$(curl -q --noproxy '*' -sS $CURL_EXTRA -o "$WP_BODY" -w '%{http_code}' "$BASE_WP/" 2>/dev/null || echo "000")
   if [ "$CODE" = "200" ] && grep -qi '<!doctype html' "$WP_BODY"; then
     pass "GET / ($SCHEME) -> 200 HTML"
   else
     fail "GET / ($SCHEME) -> HTTP $CODE"
   fi
 
-  CODE=$(curl -sS $CURL_EXTRA -o "$WP_BODY" -w '%{http_code}' "$BASE_WP/api/auth" 2>/dev/null || echo "000")
+  CODE=$(curl -q --noproxy '*' -sS $CURL_EXTRA -o "$WP_BODY" -w '%{http_code}' "$BASE_WP/api/auth" 2>/dev/null || echo "000")
   if [ "$CODE" = "200" ] && python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$WP_BODY" 2>/dev/null; then
     pass "GET /api/auth -> 200 valid JSON"
   else
     fail "GET /api/auth -> HTTP $CODE"
   fi
 
-  CODE=$(curl -sS $CURL_EXTRA -o /dev/null -w '%{http_code}' "$BASE_WP/api/state" 2>/dev/null || echo "000")
+  CODE=$(curl -q --noproxy '*' -sS $CURL_EXTRA -o /dev/null -w '%{http_code}' "$BASE_WP/api/state" 2>/dev/null || echo "000")
   if [ "$CODE" = "401" ]; then
     pass "GET /api/state without session -> 401"
   else
