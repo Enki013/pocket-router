@@ -71,6 +71,7 @@ type Engine struct {
 	base              string
 	module            string
 	netDevPath        string
+	routeFilePath     string
 	runner            commandRunner
 	dnsProxy          *DNSProxy
 	dhcpServer        *DHCPServer
@@ -93,6 +94,7 @@ type Engine struct {
 	ttlHash           string
 	ttlChecked        bool
 	ttlCaps           ttlCapabilities
+	activeWANIface    string
 	runMu             sync.Mutex
 	capsMu            sync.RWMutex
 	shaperChecked     bool
@@ -156,6 +158,18 @@ func (e *Engine) getTTLCaps() ttlCapabilities {
 	return e.ttlCaps
 }
 
+func (e *Engine) setActiveWANInterface(iface string) {
+	e.capsMu.Lock()
+	e.activeWANIface = strings.TrimSpace(iface)
+	e.capsMu.Unlock()
+}
+
+func (e *Engine) getActiveWANInterface() string {
+	e.capsMu.RLock()
+	defer e.capsMu.RUnlock()
+	return e.activeWANIface
+}
+
 func (e *Engine) runOnce(ctx context.Context) {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
@@ -178,7 +192,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 		if hotspotInterface != "" {
 			e.updateKnownDevices(hotspotInterface, e.discoverActiveClients(ctx, hotspotInterface, tetheringOutput))
 		}
-		e.updateLiveRates(hotspotInterface)
+		e.updateLiveRates(ctx, hotspotInterface, tetheringOutput)
 	}
 	e.evaluateUnknownClients(ctx, hotspotInterface, tetheringOutput, dt)
 	netCfg, _ := loadNetworkConfig(e.base)

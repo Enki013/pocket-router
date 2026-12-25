@@ -688,6 +688,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.DHCPReservationsCount = len(cfg.DHCP.Reservations)
 
 	if hotspotInterface == "" || !ifacePattern.MatchString(hotspotInterface) {
+		e.setActiveWANInterface("")
 		if e.dnsProxy != nil && !cfg.DNS.Filter.Enabled {
 			e.dnsProxy.Stop()
 		}
@@ -1190,9 +1191,15 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	wanApplied, wanIface, wanErr := e.syncWANPolicy(ctx, hotspotInterface, cfg.WAN, availableWANs, defaultUpstream, wanTarget)
 	if wanErr != nil {
 		errs = append(errs, wanErr.Error())
+		e.setActiveWANInterface(defaultUpstream)
 	} else {
 		status.WANApplied = wanApplied
 		status.WANInterface = wanIface
+		if wanApplied && wanIface != "" {
+			e.setActiveWANInterface(wanIface)
+		} else {
+			e.setActiveWANInterface(defaultUpstream)
+		}
 	}
 
 	// 8) Port forwarding (PR_PF_DNAT, PR_PF_FWD) and static routes (table 192, pref 20400)
