@@ -121,7 +121,10 @@ func (e *Engine) syncTTL(ctx context.Context, activeInterface string) {
 	}
 
 	if !e.ttlChecked {
-		e.ttlCaps = e.probeTTLCapabilities(ctx)
+		caps := e.probeTTLCapabilities(ctx)
+		e.capsMu.Lock()
+		e.ttlCaps = caps
+		e.capsMu.Unlock()
 		e.ttlChecked = true
 	}
 	need4 := config.IPv4Enabled || hasCustomTTL(clients, false)
@@ -404,6 +407,7 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 	if pid, currentQueues, ok := readTTLHelper(pidPath); ok && equalInts(currentQueues, effective) {
 		return queueFamilies(effective)
 	} else if ok {
+		e.ttlStoppingPID.Store(int64(pid))
 		if process, findErr := os.FindProcess(pid); findErr == nil {
 			_ = process.Kill()
 		}
@@ -420,8 +424,9 @@ func (e *Engine) ensureTTLHelper(queues []int) helperQueuesStatus {
 		logf("start NFQUEUE TTL helper: %v", err)
 		return helperQueuesStatus{}
 	}
+	childPID := int64(cmd.Process.Pid)
 	go func() {
-		if err := cmd.Wait(); err != nil {
+		if err := cmd.Wait(); err != nil && e.ttlStoppingPID.Load() != childPID {
 			logf("NFQUEUE TTL helper exited: %v", err)
 		}
 	}()
@@ -509,6 +514,7 @@ func helperVersion(helper string) (int, error) {
 func (e *Engine) stopTTLHelper() {
 	pidPath := filepath.Join(e.base, "ttl.pid")
 	if pid, _, ok := readTTLHelper(pidPath); ok {
+		e.ttlStoppingPID.Store(int64(pid))
 		if process, err := os.FindProcess(pid); err == nil {
 			_ = process.Kill()
 		}

@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -90,6 +92,8 @@ type Engine struct {
 	ttlHash           string
 	ttlChecked        bool
 	ttlCaps           ttlCapabilities
+	runMu             sync.Mutex
+	capsMu            sync.RWMutex
 	shaperChecked     bool
 	shaperCaps        shaperCapabilities
 	shaperSig         string
@@ -103,6 +107,7 @@ type Engine struct {
 	helperVersionPath   string
 	helperVersionSize   int64
 	helperVersionMod    time.Time
+	ttlStoppingPID      atomic.Int64
 }
 
 func newEngine(base, module string) *Engine {
@@ -135,7 +140,15 @@ func (e *Engine) run(ctx context.Context, name string, args ...string) (string, 
 	return e.runner.Run(ctx, name, args...)
 }
 
+func (e *Engine) getTTLCaps() ttlCapabilities {
+	e.capsMu.RLock()
+	defer e.capsMu.RUnlock()
+	return e.ttlCaps
+}
+
 func (e *Engine) runOnce(ctx context.Context) {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
 	if err := os.MkdirAll(filepath.Join(e.base, "clients"), 0700); err != nil {
 		logf("create clients directory: %v", err)
 		return

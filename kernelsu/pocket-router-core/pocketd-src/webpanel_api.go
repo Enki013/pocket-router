@@ -767,7 +767,7 @@ func (wm *WebPanelManager) readTTLStateMap(ctx context.Context) map[string]any {
 	if out, err := wm.engine.run(ctx, "ip6tables", "-t", "mangle", "-S", "PR_HL_FWD"); err == nil && (strings.Contains(out, "NFQUEUE") || strings.Contains(out, "HL")) {
 		v6Active = true
 	}
-	caps := wm.engine.ttlCaps
+	caps := wm.engine.getTTLCaps()
 	st := map[string]any{
 		"ipv4Enabled":  cfg.IPv4Enabled,
 		"ipv4Ttl":      cfg.IPv4TTL,
@@ -3163,7 +3163,7 @@ func runToolWOL(mac, iface string, lang ...string) map[string]any {
 	sent := []string{}
 	for _, dst := range targets {
 		for _, port := range []int{9, 7} {
-			addr := fmt.Sprintf("%s:%d", dst, port)
+			addr := net.JoinHostPort(dst, strconv.Itoa(port))
 			if conn, err := net.Dial("udp4", addr); err == nil {
 				if _, wErr := conn.Write(pkt); wErr == nil {
 					sent = append(sent, addr)

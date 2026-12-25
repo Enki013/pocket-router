@@ -210,3 +210,34 @@ func TestLocalizePortalCopyChineseDefaults(t *testing.T) {
 		t.Fatalf("custom portal copy should be preserved, got %q / %q", title, msg)
 	}
 }
+
+func TestPortalServerSyncBindsHotspotIPOnly(t *testing.T) {
+	ps := newPortalServer(t.TempDir())
+	defer ps.Stop()
+
+	cfg := PortalConfig{Enabled: true, Mode: "clickthrough", SessionMinutes: 60}
+
+	// No hotspot IP -> must not bind a wildcard listener.
+	active, err := ps.Sync(cfg, "", nil)
+	if err != nil || active {
+		t.Fatalf("expected inactive with empty hotspotIP, got active=%v err=%v", active, err)
+	}
+	if ps.boundAddr != "" {
+		t.Fatalf("expected empty boundAddr, got %q", ps.boundAddr)
+	}
+
+	// Loopback hotspot IP -> binds strictly to 127.0.0.1:8088, not 0.0.0.0:8088.
+	active, err = ps.Sync(cfg, "127.0.0.1", nil)
+	if err != nil || !active {
+		t.Fatalf("expected active on 127.0.0.1, got active=%v err=%v", active, err)
+	}
+	if ps.boundAddr != "127.0.0.1:8088" {
+		t.Fatalf("expected boundAddr=127.0.0.1:8088, got %q", ps.boundAddr)
+	}
+
+	// Stop clears boundAddr cleanly.
+	ps.Stop()
+	if ps.boundAddr != "" || ps.server != nil || ps.listener != nil {
+		t.Fatalf("expected cleared listener state after Stop, got addr=%q", ps.boundAddr)
+	}
+}
