@@ -211,15 +211,26 @@ func generateVoucherCode() string {
 	return b.String()
 }
 
-func buildPortalNATRules(hotspotIP string, authorizedMACs []string) [][]string {
+func buildPortalNATRules(hotspotIP string, extraBypassIPs, authorizedMACs []string) [][]string {
 	var rules [][]string
 	for _, mac := range authorizedMACs {
 		rules = append(rules, []string{"-m", "mac", "--mac-source", mac, "-j", "RETURN"})
 	}
-	if hotspotIP != "" {
-		rules = append(rules, []string{"-d", hotspotIP, "-j", "RETURN"})
+	seenIP := map[string]bool{}
+	for _, rawIP := range append([]string{hotspotIP}, extraBypassIPs...) {
+		ip := strings.TrimSpace(rawIP)
+		if ip == "" || seenIP[ip] {
+			continue
+		}
+		seenIP[ip] = true
+		rules = append(rules, []string{"-d", ip, "-j", "RETURN"})
 	}
-	rules = append(rules, []string{"-p", "tcp", "--dport", "80", "-j", "REDIRECT", "--to-ports", strconv.Itoa(localPortalPort)})
+	targetIP := strings.TrimSpace(hotspotIP)
+	if targetIP != "" {
+		rules = append(rules, []string{"-p", "tcp", "--dport", "80", "-j", "DNAT", "--to-destination", net.JoinHostPort(targetIP, strconv.Itoa(localPortalPort))})
+	} else {
+		rules = append(rules, []string{"-p", "tcp", "--dport", "80", "-j", "REDIRECT", "--to-ports", strconv.Itoa(localPortalPort)})
+	}
 	return rules
 }
 

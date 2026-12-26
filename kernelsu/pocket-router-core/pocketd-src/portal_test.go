@@ -34,8 +34,8 @@ func TestNormalizePortalConfigAndVoucherGen(t *testing.T) {
 		t.Fatalf("unexpected vouchers: %+v", cfg.Vouchers)
 	}
 
-	nat := buildPortalNATRules("10.65.176.16", cfg.BypassMACs)
-	if len(nat) != 3 || nat[2][len(nat[2])-1] != "8088" {
+	nat := buildPortalNATRules("10.65.176.16", nil, cfg.BypassMACs)
+	if len(nat) != 3 || !strings.Contains(strings.Join(nat[2], " "), "10.65.176.16:8088") {
 		t.Fatalf("unexpected NAT rules: %+v", nat)
 	}
 	v4, v6 := buildPortalFwdRules(cfg.BypassMACs, true)

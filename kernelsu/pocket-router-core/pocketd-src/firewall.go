@@ -203,7 +203,7 @@ func hasEnabledFirewallRules(rules []FirewallRule) bool {
 	return false
 }
 
-func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rules, v6Rules [][]string, enabledRules int) {
+func buildFirewallRules(iface string, cidrs []string, cfg FirewallConfig) (synRules, v4Rules, v6Rules [][]string, enabledRules int) {
 	if cfg.SynFloodProtection {
 		rate := cfg.SynRatePerSec
 		if rate < 5 || rate > 500 {
@@ -222,8 +222,14 @@ func buildFirewallRules(iface, cidr string, cfg FirewallConfig) (synRules, v4Rul
 	// 1) Client isolation
 	if cfg.ClientIsolation {
 		v4Rules = append(v4Rules, []string{"-o", iface, "-j", "DROP"})
-		if cidr != "" {
-			v4Rules = append(v4Rules, []string{"-d", cidr, "-j", "DROP"})
+		seenCIDR := map[string]bool{}
+		for _, c := range cidrs {
+			trimmed := strings.TrimSpace(c)
+			if trimmed == "" || seenCIDR[trimmed] {
+				continue
+			}
+			seenCIDR[trimmed] = true
+			v4Rules = append(v4Rules, []string{"-d", trimmed, "-j", "DROP"})
 		}
 	}
 

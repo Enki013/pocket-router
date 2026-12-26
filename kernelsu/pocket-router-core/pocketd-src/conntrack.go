@@ -141,10 +141,10 @@ func validAPIToken(expected, got string) bool {
 }
 
 // parseConntrackProc parses Android /proc/net/nf_conntrack lines and returns
-// only IPv4 flows initiated by clients within the hotspot subnet.
+// only IPv4 flows initiated by clients within any active hotspot subnet.
 func parseConntrackProc(
 	raw string,
-	hotspotNet *net.IPNet,
+	hotspotNets []*net.IPNet,
 	ipToMAC map[string]string,
 	filterMAC string,
 	filterIP string,
@@ -239,7 +239,7 @@ func parseConntrackProc(
 			continue
 		}
 		mac := strings.ToLower(ipToMAC[origSrc])
-		inHotspot := hotspotNet != nil && hotspotNet.Contains(srcIP)
+		inHotspot := ipInAnyNet(srcIP, hotspotNets)
 		if !inHotspot && mac == "" {
 			continue
 		}
@@ -320,18 +320,9 @@ func conntrackStateRank(e ConntrackEntry) int {
 	}
 }
 
-func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) ConntrackResponse {
-	acct := isConntrackAccountingEnabled()
-	iface := e.discoverHotspotInterface(ctx)
-	var hotspotNet *net.IPNet
+func (e *Engine) buildConntrackIPToMAC(ctx context.Context, iface string) map[string]string {
 	ipToMAC := map[string]string{}
-
 	if iface != "" {
-		if cidr := e.discoverHotspotCIDR(ctx, iface); cidr != "" {
-			if _, parsedNet, err := net.ParseCIDR(cidr); err == nil {
-				hotspotNet = parsedNet
-			}
-		}
 		for mac, ip := range e.discoverClientIPs(ctx, iface) {
 			if ip != "" && mac != "" {
 				ipToMAC[ip] = strings.ToLower(mac)
@@ -345,6 +336,31 @@ func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) 
 			}
 		}
 	}
+	if e.dhcpServer != nil {
+		for _, lease := range e.dhcpServer.ActiveLeases() {
+			if lease.IPv4 != "" && lease.MAC != "" {
+				if _, exists := ipToMAC[lease.IPv4]; !exists {
+					ipToMAC[lease.IPv4] = strings.ToLower(lease.MAC)
+				}
+			}
+		}
+	}
+	return ipToMAC
+}
+
+func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) ConntrackResponse {
+	acct := isConntrackAccountingEnabled()
+	iface := e.discoverHotspotInterface(ctx)
+	var hotspotNets []*net.IPNet
+
+	if iface != "" {
+		for _, cidr := range e.discoverHotspotCIDRs(ctx, iface) {
+			if _, parsedNet, err := net.ParseCIDR(cidr); err == nil && parsedNet != nil {
+				hotspotNets = append(hotspotNets, parsedNet)
+			}
+		}
+	}
+	ipToMAC := e.buildConntrackIPToMAC(ctx, iface)
 
 	raw, err := os.ReadFile(conntrackProcPath)
 	if err != nil {
@@ -356,7 +372,7 @@ func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) 
 			Error:             "failed to read conntrack table: " + err.Error(),
 		}
 	}
-	entries, total := parseConntrackProc(string(raw), hotspotNet, ipToMAC, filterMAC, filterIP)
+	entries, total := parseConntrackProc(string(raw), hotspotNets, ipToMAC, filterMAC, filterIP)
 	return ConntrackResponse{
 		OK:                true,
 		AccountingEnabled: acct,

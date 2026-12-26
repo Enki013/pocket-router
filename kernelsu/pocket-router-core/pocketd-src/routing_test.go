@@ -139,7 +139,7 @@ func TestSyncStaticRoutesInfersHotspotDevForLANGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, err := engine.syncStaticRoutes(context.Background(), "ap0", hsNet, []StaticRouteRule{
+	applied, err := engine.syncStaticRoutes(context.Background(), "ap0", []*net.IPNet{hsNet}, []StaticRouteRule{
 		{Enabled: true, Destination: "198.51.100.0/24", Gateway: "10.47.223.2"},
 	})
 	if err != nil || applied != 1 {
@@ -149,7 +149,7 @@ func TestSyncStaticRoutesInfersHotspotDevForLANGateway(t *testing.T) {
 		t.Fatalf("expected inferred dev ap0 for LAN gateway, got: %q", got)
 	}
 
-	applied, err = engine.syncStaticRoutes(context.Background(), "ap0", hsNet, []StaticRouteRule{
+	applied, err = engine.syncStaticRoutes(context.Background(), "ap0", []*net.IPNet{hsNet}, []StaticRouteRule{
 		{Enabled: true, Destination: "203.0.113.0/24", Gateway: "192.0.2.1"},
 	})
 	if err != nil || applied != 1 {
