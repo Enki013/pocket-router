@@ -1070,7 +1070,11 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 		l = lang[0]
 	}
 	hsIf, wanIf, activeClients, wifiSta := wm.refreshScan(ctx, forceScan)
-	ep := findHotspotLanEndpoint(hsIf)
+	var ep *hotspotLanEndpoint
+	if eps := findHotspotLanEndpoints(hsIf, wm.preferredHotspotIP()); len(eps) > 0 {
+		c := eps[0]
+		ep = &c
+	}
 	hsIP := ""
 	if ep != nil {
 		hsIP = ep.IPAddress

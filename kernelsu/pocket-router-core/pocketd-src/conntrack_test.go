@@ -25,7 +25,7 @@ func TestParseConntrackProcFiltersAndSorts(t *testing.T) {
 		"10.65.176.236": "02:a5:9e:c1:4d:99",
 	}
 
-	entries, total := parseConntrackProc(raw, hotspotNet, ipToMAC, "", "")
+	entries, total := parseConntrackProc(raw, []*net.IPNet{hotspotNet}, ipToMAC, "", "")
 	if total != 3 || len(entries) != 3 {
 		t.Fatalf("expected 3 hotspot IPv4 entries, got total=%d len=%d entries=%+v", total, len(entries), entries)
 	}
@@ -41,7 +41,7 @@ func TestParseConntrackProcFiltersAndSorts(t *testing.T) {
 		t.Fatalf("unexpected UDP entry: %+v", entries[2])
 	}
 
-	filtered, fTotal := parseConntrackProc(raw, hotspotNet, ipToMAC, "e6:37:3f:3f:5b:83", "")
+	filtered, fTotal := parseConntrackProc(raw, []*net.IPNet{hotspotNet}, ipToMAC, "e6:37:3f:3f:5b:83", "")
 	if fTotal != 2 || len(filtered) != 2 {
 		t.Fatalf("expected 2 MAC-filtered entries, got %+v", filtered)
 	}

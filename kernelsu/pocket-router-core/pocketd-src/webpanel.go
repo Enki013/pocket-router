@@ -189,9 +189,24 @@ type webPanelTLSBundle struct {
 	ipSet       map[string]bool
 }
 
-func loadOrCreateWebPanelTLS(base, hotspotIP string, forceRegenerate bool) (*webPanelTLSBundle, error) {
+func loadOrCreateWebPanelTLS(base string, hotspotIPs []string, forceRegenerate bool) (*webPanelTLSBundle, error) {
 	certPath := filepath.Join(base, webPanelCertFile)
 	keyPath := filepath.Join(base, webPanelKeyFile)
+
+	var normalizedIPs []string
+	seenInput := map[string]bool{}
+	for _, raw := range hotspotIPs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if parsed := net.ParseIP(trimmed); parsed != nil {
+			if v4 := parsed.To4(); v4 != nil && !seenInput[v4.String()] {
+				seenInput[v4.String()] = true
+				normalizedIPs = append(normalizedIPs, v4.String())
+			}
+		}
+	}
 
 	if !forceRegenerate {
 		if certPEM, err := os.ReadFile(certPath); err == nil {
@@ -202,9 +217,20 @@ func loadOrCreateWebPanelTLS(base, hotspotIP string, forceRegenerate bool) (*web
 						for _, ip := range parsed.IPAddresses {
 							ipSet[ip.String()] = true
 						}
-						needsHotspotIP := hotspotIP != "" && !ipSet[hotspotIP]
+						dnsSet := map[string]bool{}
+						for _, name := range parsed.DNSNames {
+							dnsSet[strings.ToLower(name)] = true
+						}
+						needsHotspotIP := false
+						for _, ip := range normalizedIPs {
+							if !ipSet[ip] {
+								needsHotspotIP = true
+								break
+							}
+						}
+						needsRouterLan := !dnsSet["router.lan"]
 						stillValid := time.Now().Add(24 * time.Hour).Before(parsed.NotAfter)
-						if !needsHotspotIP && stillValid {
+						if !needsHotspotIP && !needsRouterLan && stillValid {
 							return &webPanelTLSBundle{
 								cert:        pair,
 								certPEM:     certPEM,
@@ -229,8 +255,8 @@ func loadOrCreateWebPanelTLS(base, hotspotIP string, forceRegenerate bool) (*web
 	}
 	ips := []net.IP{net.ParseIP("127.0.0.1")}
 	ipSet := map[string]bool{"127.0.0.1": true}
-	if hotspotIP != "" {
-		if parsed := net.ParseIP(hotspotIP); parsed != nil {
+	for _, ipStr := range normalizedIPs {
+		if parsed := net.ParseIP(ipStr); parsed != nil {
 			if v4 := parsed.To4(); v4 != nil && !ipSet[v4.String()] {
 				ips = append(ips, v4)
 				ipSet[v4.String()] = true
@@ -250,7 +276,7 @@ func loadOrCreateWebPanelTLS(base, hotspotIP string, forceRegenerate bool) (*web
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IPAddresses:           ips,
-		DNSNames:              []string{"pocket-router.local", "localhost"},
+		DNSNames:              []string{"pocket-router.local", "router.lan", "localhost"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
@@ -299,11 +325,12 @@ type hotspotLanEndpoint struct {
 	PrefixLength  int
 }
 
-func findHotspotLanEndpoint(preferredIface string) *hotspotLanEndpoint {
+func findHotspotLanEndpoints(preferredIface, preferredIP string) []hotspotLanEndpoint {
 	candidates := []string{"ap0", "wlan1", "wlan2", "swlan0", "softap0"}
 	if iface := strings.TrimSpace(preferredIface); iface != "" && ifacePattern.MatchString(iface) {
 		candidates = append([]string{iface}, candidates...)
 	}
+	prefIP := strings.TrimSpace(preferredIP)
 	seen := map[string]bool{}
 	for _, name := range candidates {
 		if seen[name] {
@@ -318,6 +345,8 @@ func findHotspotLanEndpoint(preferredIface string) *hotspotLanEndpoint {
 		if err != nil {
 			continue
 		}
+		var eps []hotspotLanEndpoint
+		seenIP := map[string]bool{}
 		for _, a := range addrs {
 			ipNet, ok := a.(*net.IPNet)
 			if !ok {
@@ -327,20 +356,42 @@ func findHotspotLanEndpoint(preferredIface string) *hotspotLanEndpoint {
 			if v4 == nil || v4.IsLoopback() {
 				continue
 			}
+			ipStr := v4.String()
+			if seenIP[ipStr] {
+				continue
+			}
+			seenIP[ipStr] = true
 			ones, _ := ipNet.Mask.Size()
 			if ones < 8 {
 				ones = 8
 			} else if ones > 30 {
 				ones = 30
 			}
-			return &hotspotLanEndpoint{
+			ep := hotspotLanEndpoint{
 				InterfaceName: name,
-				IPAddress:     v4.String(),
+				IPAddress:     ipStr,
 				PrefixLength:  ones,
 			}
+			if prefIP != "" && ipStr == prefIP {
+				eps = append([]hotspotLanEndpoint{ep}, eps...)
+			} else {
+				eps = append(eps, ep)
+			}
+		}
+		if len(eps) > 0 {
+			return eps
 		}
 	}
 	return nil
+}
+
+func findHotspotLanEndpoint(preferredIface string) *hotspotLanEndpoint {
+	eps := findHotspotLanEndpoints(preferredIface, "")
+	if len(eps) == 0 {
+		return nil
+	}
+	ep := eps[0]
+	return &ep
 }
 
 func extractRemoteIP(remoteAddr string) string {
@@ -351,7 +402,7 @@ func extractRemoteIP(remoteAddr string) string {
 	return host
 }
 
-func isAllowedLanPeer(remoteAddr, hotspotIP string, prefixLen int) bool {
+func isAllowedLanPeerEndpoints(remoteAddr string, endpoints []hotspotLanEndpoint) bool {
 	ipStr := extractRemoteIP(remoteAddr)
 	remoteIP := net.ParseIP(ipStr)
 	if remoteIP == nil {
@@ -364,21 +415,37 @@ func isAllowedLanPeer(remoteAddr, hotspotIP string, prefixLen int) bool {
 	if v4.IsLoopback() {
 		return true
 	}
+	for _, ep := range endpoints {
+		if ep.IPAddress == "" {
+			continue
+		}
+		localIP := net.ParseIP(ep.IPAddress).To4()
+		if localIP == nil {
+			continue
+		}
+		if v4.Equal(localIP) {
+			return true
+		}
+		prefixLen := ep.PrefixLength
+		if prefixLen < 8 || prefixLen > 30 {
+			prefixLen = 24
+		}
+		mask := net.CIDRMask(prefixLen, 32)
+		if v4.Mask(mask).Equal(localIP.Mask(mask)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedLanPeer(remoteAddr, hotspotIP string, prefixLen int) bool {
 	if hotspotIP == "" {
-		return false
+		return isAllowedLanPeerEndpoints(remoteAddr, nil)
 	}
-	localIP := net.ParseIP(hotspotIP).To4()
-	if localIP == nil {
-		return false
-	}
-	if v4.Equal(localIP) {
-		return true
-	}
-	if prefixLen < 8 || prefixLen > 30 {
-		prefixLen = 24
-	}
-	mask := net.CIDRMask(prefixLen, 32)
-	return v4.Mask(mask).Equal(localIP.Mask(mask))
+	return isAllowedLanPeerEndpoints(remoteAddr, []hotspotLanEndpoint{{
+		IPAddress:    hotspotIP,
+		PrefixLength: prefixLen,
+	}})
 }
 
 type webPanelSession struct {
@@ -434,11 +501,11 @@ type WebPanelManager struct {
 
 	mu              sync.Mutex
 	cfg             WebPanelConfig
-	server          *http.Server
-	localLn         net.Listener
-	hotspotLn       net.Listener
-	hotspotEndpoint *hotspotLanEndpoint
-	tlsBundle       *webPanelTLSBundle
+	server           *http.Server
+	localLn          net.Listener
+	hotspotLns       []net.Listener
+	hotspotEndpoints []hotspotLanEndpoint
+	tlsBundle        *webPanelTLSBundle
 	boundPort       int
 	boundTLS        bool
 	lastError       string
@@ -541,25 +608,65 @@ func (wm *WebPanelManager) stopLocked() {
 		_ = wm.localLn.Close()
 		wm.localLn = nil
 	}
-	if wm.hotspotLn != nil {
-		_ = wm.hotspotLn.Close()
-		wm.hotspotLn = nil
+	for _, ln := range wm.hotspotLns {
+		_ = ln.Close()
 	}
+	wm.hotspotLns = nil
 	if wm.server != nil {
 		_ = wm.server.Close()
 		wm.server = nil
 	}
-	wm.hotspotEndpoint = nil
+	wm.hotspotEndpoints = nil
 	wm.tlsBundle = nil
 	wm.boundPort = 0
 	wm.boundTLS = false
+}
+
+func (wm *WebPanelManager) primaryHotspotEndpointLocked() *hotspotLanEndpoint {
+	if len(wm.hotspotEndpoints) == 0 {
+		return nil
+	}
+	ep := wm.hotspotEndpoints[0]
+	return &ep
+}
+
+func hotspotEndpointsEqual(a, b []hotspotLanEndpoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func endpointIPs(eps []hotspotLanEndpoint) []string {
+	if len(eps) == 0 {
+		return nil
+	}
+	ips := make([]string, 0, len(eps))
+	for _, ep := range eps {
+		if ep.IPAddress != "" {
+			ips = append(ips, ep.IPAddress)
+		}
+	}
+	return ips
+}
+
+func (wm *WebPanelManager) preferredHotspotIP() string {
+	if wm.engine == nil {
+		return ""
+	}
+	return wm.engine.getActiveCustomGatewayIP()
 }
 
 func (wm *WebPanelManager) Reconcile(hotspotIface string) {
 	wm.mu.Lock()
 	defer wm.mu.Unlock()
 	if !wm.cfg.Enabled {
-		if wm.localLn != nil || wm.hotspotLn != nil {
+		if wm.localLn != nil || len(wm.hotspotLns) > 0 {
 			wm.stopLocked()
 		}
 		return
@@ -571,17 +678,13 @@ func (wm *WebPanelManager) Reconcile(hotspotIface string) {
 }
 
 func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart bool) error {
-	ep := findHotspotLanEndpoint(hotspotIface)
-	hotspotIP := ""
-	if ep != nil {
-		hotspotIP = ep.IPAddress
-	}
+	eps := findHotspotLanEndpoints(hotspotIface, wm.preferredHotspotIP())
+	hsIPs := endpointIPs(eps)
 
 	portChanged := wm.boundPort != wm.cfg.Port
 	tlsChanged := wm.boundTLS != wm.cfg.TLSEnabled
 	localRunning := wm.localLn != nil
-	epChanged := (wm.hotspotEndpoint == nil) != (ep == nil) ||
-		(wm.hotspotEndpoint != nil && ep != nil && (wm.hotspotEndpoint.IPAddress != ep.IPAddress || wm.hotspotEndpoint.InterfaceName != ep.InterfaceName))
+	epChanged := !hotspotEndpointsEqual(wm.hotspotEndpoints, eps)
 
 	needFullRestart := forceRestart || !localRunning || portChanged || tlsChanged
 	if !needFullRestart && !epChanged {
@@ -593,7 +696,7 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 		var bundle *webPanelTLSBundle
 		if wm.cfg.TLSEnabled {
 			var err error
-			bundle, err = loadOrCreateWebPanelTLS(wm.engine.base, hotspotIP, false)
+			bundle, err = loadOrCreateWebPanelTLS(wm.engine.base, hsIPs, false)
 			if err != nil {
 				wm.lastError = err.Error()
 				return err
@@ -637,36 +740,52 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 		}(srv, localLn)
 	}
 
-	// Update hotspot LAN listener independently if only hotspot state changed.
+	// Update hotspot LAN listeners independently if only hotspot state changed.
 	if epChanged || needFullRestart {
-		if wm.hotspotLn != nil {
-			_ = wm.hotspotLn.Close()
-			wm.hotspotLn = nil
+		for _, ln := range wm.hotspotLns {
+			_ = ln.Close()
 		}
-		wm.hotspotEndpoint = nil
-		if ep != nil {
-			// Ensure TLS certificate covers the new hotspot IP.
-			if wm.cfg.TLSEnabled && (wm.tlsBundle == nil || !wm.tlsBundle.ipSet[ep.IPAddress]) {
-				if bundle, err := loadOrCreateWebPanelTLS(wm.engine.base, ep.IPAddress, true); err == nil {
-					wm.tlsBundle = bundle
-					if wm.server != nil {
-						wm.server.TLSConfig = &tls.Config{
-							Certificates: []tls.Certificate{bundle.cert},
-							MinVersion:   tls.VersionTLS12,
+		wm.hotspotLns = nil
+		wm.hotspotEndpoints = nil
+		if len(eps) > 0 {
+			// Ensure TLS certificate covers all active hotspot IPs.
+			if wm.cfg.TLSEnabled {
+				missingIP := wm.tlsBundle == nil
+				if !missingIP {
+					for _, ip := range hsIPs {
+						if !wm.tlsBundle.ipSet[ip] {
+							missingIP = true
+							break
 						}
 					}
-					// Restart cleanly so both listeners serve the updated cert.
-					return wm.reconcileLocked(hotspotIface, true)
-				} else {
-					logf("webpanel TLS regenerate for %s: %v", ep.IPAddress, err)
+				}
+				if missingIP {
+					if bundle, err := loadOrCreateWebPanelTLS(wm.engine.base, hsIPs, true); err == nil {
+						wm.tlsBundle = bundle
+						if wm.server != nil {
+							wm.server.TLSConfig = &tls.Config{
+								Certificates: []tls.Certificate{bundle.cert},
+								MinVersion:   tls.VersionTLS12,
+							}
+						}
+						// Restart cleanly so all listeners serve the updated cert.
+						return wm.reconcileLocked(hotspotIface, true)
+					} else {
+						logf("webpanel TLS regenerate for %v: %v", hsIPs, err)
+					}
 				}
 			}
-			hsAddr := fmt.Sprintf("%s:%d", ep.IPAddress, wm.cfg.Port)
-			hsRaw, err := net.Listen("tcp", hsAddr)
-			if err != nil {
-				wm.lastError = fmt.Sprintf("Hotspot LAN listener failed (%s): %v", hsAddr, err)
-				logf("%s", wm.lastError)
-			} else {
+			var bindErrs []string
+			var boundEps []hotspotLanEndpoint
+			for _, ep := range eps {
+				hsAddr := fmt.Sprintf("%s:%d", ep.IPAddress, wm.cfg.Port)
+				hsRaw, err := net.Listen("tcp", hsAddr)
+				if err != nil {
+					msg := fmt.Sprintf("Hotspot LAN listener failed (%s): %v", hsAddr, err)
+					bindErrs = append(bindErrs, msg)
+					logf("%s", msg)
+					continue
+				}
 				var hsLn net.Listener = hsRaw
 				if wm.tlsBundle != nil {
 					hsLn = tls.NewListener(hsRaw, &tls.Config{
@@ -674,16 +793,19 @@ func (wm *WebPanelManager) reconcileLocked(hotspotIface string, forceRestart boo
 						MinVersion:   tls.VersionTLS12,
 					})
 				}
-				wm.hotspotLn = hsLn
-				wm.hotspotEndpoint = ep
-				if wm.lastError != "" && strings.Contains(wm.lastError, "Hotspot LAN") {
-					wm.lastError = ""
-				}
+				wm.hotspotLns = append(wm.hotspotLns, hsLn)
+				boundEps = append(boundEps, ep)
 				go func(s *http.Server, l net.Listener) {
 					if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 						logf("webpanel hotspot listener error: %v", err)
 					}
 				}(wm.server, hsLn)
+			}
+			wm.hotspotEndpoints = boundEps
+			if len(bindErrs) > 0 {
+				wm.lastError = strings.Join(bindErrs, "; ")
+			} else if wm.lastError != "" && strings.Contains(wm.lastError, "Hotspot LAN") {
+				wm.lastError = ""
 			}
 		}
 	}
@@ -752,15 +874,12 @@ func (wm *WebPanelManager) ApplyConfig(req WebPanelConfigRequest, hotspotIface s
 	wm.cfg = cfg
 
 	if req.RegenerateCert {
-		ep := findHotspotLanEndpoint(hotspotIface)
-		hsIP := ""
-		if ep != nil {
-			hsIP = ep.IPAddress
-		}
+		eps := findHotspotLanEndpoints(hotspotIface, wm.preferredHotspotIP())
+		hsIPs := endpointIPs(eps)
 		_ = os.Remove(filepath.Join(wm.engine.base, webPanelCertFile))
 		_ = os.Remove(filepath.Join(wm.engine.base, webPanelKeyFile))
-		if cfg.TLSEnabled || hsIP != "" {
-			if _, err := loadOrCreateWebPanelTLS(wm.engine.base, hsIP, true); err != nil {
+		if cfg.TLSEnabled || len(hsIPs) > 0 {
+			if _, err := loadOrCreateWebPanelTLS(wm.engine.base, hsIPs, true); err != nil {
 				wm.mu.Unlock()
 				return wm.Status(hotspotIface), err
 			}
@@ -809,9 +928,12 @@ func (wm *WebPanelManager) Status(hotspotIface string) WebPanelStatusSnapshot {
 		scheme = "https"
 	}
 	running := wm.localLn != nil
-	ep := wm.hotspotEndpoint
+	ep := wm.primaryHotspotEndpointLocked()
 	if ep == nil {
-		ep = findHotspotLanEndpoint(hotspotIface)
+		if eps := findHotspotLanEndpoints(hotspotIface, wm.preferredHotspotIP()); len(eps) > 0 {
+			c := eps[0]
+			ep = &c
+		}
 	}
 	fp := ""
 	if wm.tlsBundle != nil {
@@ -844,7 +966,7 @@ func (wm *WebPanelManager) Status(hotspotIface string) WebPanelStatusSnapshot {
 	if ep != nil {
 		snap.InterfaceName = ep.InterfaceName
 		snap.IPAddress = ep.IPAddress
-		if wm.hotspotLn != nil {
+		if len(wm.hotspotLns) > 0 {
 			snap.URL = fmt.Sprintf("%s://%s:%d", scheme, ep.IPAddress, wm.cfg.Port)
 		}
 	}
@@ -916,17 +1038,15 @@ func (wm *WebPanelManager) handler() http.Handler {
 		wm.setSecurityHeaders(w)
 
 		wm.mu.Lock()
-		ep := wm.hotspotEndpoint
+		eps := append([]hotspotLanEndpoint(nil), wm.hotspotEndpoints...)
 		tlsEnabled := wm.cfg.TLSEnabled
 		wm.mu.Unlock()
 
 		hotspotIP := ""
-		prefixLen := 24
-		if ep != nil {
-			hotspotIP = ep.IPAddress
-			prefixLen = ep.PrefixLength
+		if len(eps) > 0 {
+			hotspotIP = eps[0].IPAddress
 		}
-		if !isAllowedLanPeer(r.RemoteAddr, hotspotIP, prefixLen) {
+		if !isAllowedLanPeerEndpoints(r.RemoteAddr, eps) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

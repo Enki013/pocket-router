@@ -60,7 +60,7 @@ func TestIPv6FirewallAndRoutingValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected firewall error: %v", err)
 	}
-	_, v4, v6, count := buildFirewallRules("ap0", "10.65.176.0/24", fw)
+	_, v4, v6, count := buildFirewallRules("ap0", []string{"10.65.176.0/24"}, fw)
 	if count != 2 {
 		t.Fatalf("expected 2 enabled rules, got %d", count)
 	}

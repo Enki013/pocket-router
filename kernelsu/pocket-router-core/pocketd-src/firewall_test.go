@@ -61,7 +61,7 @@ func TestBuildFirewallRulesOrderAndAllowlist(t *testing.T) {
 			{Enabled: true, Action: "drop", Protocol: "both", Port: "8000:8080"},
 		},
 	}
-	syn, v4, v6, count := buildFirewallRules("ap0", "10.65.176.0/24", cfg)
+	syn, v4, v6, count := buildFirewallRules("ap0", []string{"10.65.176.0/24"}, cfg)
 	if count != 2 {
 		t.Fatalf("expected 2 enabled rules, got %d", count)
 	}
@@ -103,7 +103,7 @@ func TestBuildFirewallRulesPerClientAllowlist(t *testing.T) {
 			{Enabled: true, Action: "accept", MAC: "aa:bb:cc:dd:ee:05", Protocol: "tcp", Dest: "198.51.100.10", Port: "443"},
 		},
 	}
-	_, v4, v6, count := buildFirewallRules("ap0", "10.65.176.0/24", cfg)
+	_, v4, v6, count := buildFirewallRules("ap0", []string{"10.65.176.0/24"}, cfg)
 	if count != 1 {
 		t.Fatalf("expected 1 enabled rule, got %d", count)
 	}

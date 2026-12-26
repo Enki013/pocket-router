@@ -94,8 +94,9 @@ type Engine struct {
 	ttlHash           string
 	ttlChecked        bool
 	ttlCaps           ttlCapabilities
-	activeWANIface    string
-	runMu             sync.Mutex
+	activeWANIface        string
+	activeCustomGatewayIP string
+	runMu                 sync.Mutex
 	capsMu            sync.RWMutex
 	shaperChecked     bool
 	shaperCaps        shaperCapabilities
@@ -169,6 +170,18 @@ func (e *Engine) getActiveWANInterface() string {
 	e.capsMu.RLock()
 	defer e.capsMu.RUnlock()
 	return e.activeWANIface
+}
+
+func (e *Engine) setActiveCustomGatewayIP(ip string) {
+	e.capsMu.Lock()
+	e.activeCustomGatewayIP = strings.TrimSpace(ip)
+	e.capsMu.Unlock()
+}
+
+func (e *Engine) getActiveCustomGatewayIP() string {
+	e.capsMu.RLock()
+	defer e.capsMu.RUnlock()
+	return e.activeCustomGatewayIP
 }
 
 func (e *Engine) triggerAsyncReconcile(timeout time.Duration) {

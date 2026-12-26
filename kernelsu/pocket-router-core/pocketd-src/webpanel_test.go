@@ -211,14 +211,14 @@ func TestWebPanelSetupLoginLockoutCSRFAndState(t *testing.T) {
 
 func TestWebPanelTLSGeneration(t *testing.T) {
 	dir := t.TempDir()
-	b, err := loadOrCreateWebPanelTLS(dir, "10.65.176.16", false)
+	b, err := loadOrCreateWebPanelTLS(dir, []string{"10.65.176.16"}, false)
 	if err != nil {
 		t.Fatalf("loadOrCreateWebPanelTLS: %v", err)
 	}
 	if len(b.certPEM) == 0 || !strings.Contains(b.fingerprint, ":") || !b.ipSet["10.65.176.16"] {
 		t.Fatalf("unexpected TLS bundle: fp=%q ipSet=%v", b.fingerprint, b.ipSet)
 	}
-	b2, err := loadOrCreateWebPanelTLS(dir, "10.65.176.16", false)
+	b2, err := loadOrCreateWebPanelTLS(dir, []string{"10.65.176.16"}, false)
 	if err != nil || b2.fingerprint != b.fingerprint {
 		t.Fatalf("expected cached cert with same fingerprint, err=%v", err)
 	}

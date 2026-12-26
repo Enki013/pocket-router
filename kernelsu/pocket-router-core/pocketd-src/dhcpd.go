@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -265,20 +266,23 @@ func defaultPoolBounds(ipNet *net.IPNet, gateway net.IP) (start, end uint32) {
 // DHCPServer listens on UDP 6767 and answers BOOTP/DHCP packets redirected by
 // iptables REDIRECT in compliance with RFC 2131.
 type DHCPServer struct {
-	mu          sync.Mutex
-	leasesPath  string
-	running     bool
-	conn        *net.UDPConn
-	cfg         DHCPConfig
-	iface       string
-	gatewayIP   net.IP
-	subnet      *net.IPNet
-	poolStart   uint32
-	poolEnd     uint32
-	resByMAC    map[string]DHCPReservation
-	resByIP     map[string]string
-	leasesByMAC map[string]DHCPManagedLease
-	nowFn       func() time.Time
+	mu           sync.Mutex
+	leasesPath   string
+	running      bool
+	conn         *net.UDPConn
+	boundIface   string
+	boundIfIndex int
+	ifaceIndexFn func(string) int
+	cfg          DHCPConfig
+	iface        string
+	gatewayIP    net.IP
+	subnet       *net.IPNet
+	poolStart    uint32
+	poolEnd      uint32
+	resByMAC     map[string]DHCPReservation
+	resByIP      map[string]string
+	leasesByMAC  map[string]DHCPManagedLease
+	nowFn        func() time.Time
 }
 
 func newDHCPServer(base string) *DHCPServer {
@@ -359,6 +363,13 @@ func (s *DHCPServer) configureStateLocked(cfg DHCPConfig, iface string, gatewayI
 	}
 }
 
+func (s *DHCPServer) lookupIfIndex(iface string) int {
+	if s.ifaceIndexFn != nil {
+		return s.ifaceIndexFn(iface)
+	}
+	return lookupInterfaceIndex(iface)
+}
+
 func (s *DHCPServer) Sync(cfg DHCPConfig, iface string, gatewayIP net.IP, subnet *net.IPNet) (active bool, poolRange string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -371,15 +382,26 @@ func (s *DHCPServer) Sync(cfg DHCPConfig, iface string, gatewayIP net.IP, subnet
 	s.configureStateLocked(cfg, iface, gatewayIP, subnet)
 	poolRange = fmt.Sprintf("%s-%s", uint32ToIP(s.poolStart).String(), uint32ToIP(s.poolEnd).String())
 
-	if s.running && s.conn != nil {
+	bindIface := strings.TrimSpace(iface)
+	curIfIndex := s.lookupIfIndex(bindIface)
+	if s.running && s.conn != nil && s.boundIface == bindIface && s.boundIfIndex == curIfIndex {
 		return true, poolRange, nil
 	}
 
-	conn, listenErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: localDHCPPort})
+	s.stopLocked()
+	lc := net.ListenConfig{Control: dnsSocketControl(bindIface)}
+	pc, listenErr := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf(":%d", localDHCPPort))
 	if listenErr != nil {
 		return false, poolRange, fmt.Errorf("listen dhcp :%d: %w", localDHCPPort, listenErr)
 	}
+	conn, ok := pc.(*net.UDPConn)
+	if !ok {
+		_ = pc.Close()
+		return false, poolRange, fmt.Errorf("listen dhcp :%d: unexpected socket type", localDHCPPort)
+	}
 	s.conn = conn
+	s.boundIface = bindIface
+	s.boundIfIndex = curIfIndex
 	s.running = true
 	go s.serveLoop(conn)
 	return true, poolRange, nil
@@ -387,6 +409,8 @@ func (s *DHCPServer) Sync(cfg DHCPConfig, iface string, gatewayIP net.IP, subnet
 
 func (s *DHCPServer) stopLocked() {
 	s.running = false
+	s.boundIface = ""
+	s.boundIfIndex = 0
 	if s.conn != nil {
 		_ = s.conn.Close()
 		s.conn = nil

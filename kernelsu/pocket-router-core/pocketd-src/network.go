@@ -16,6 +16,7 @@ import (
 const (
 	dnsNATChain      = "PR_DNS"
 	dnsGuardChain    = "PR_DNS_GUARD"
+	dhcpPostNATChain = "PR_DHCP_NAT"
 	lanForwardChain  = "PR_LAN_FWD"
 	lanInputChain    = "PR_LAN_INPUT"
 	maxBlockedPorts  = 16
@@ -331,21 +332,50 @@ func writeNetworkStatus(base string, status networkRuntimeStatus) {
 	_ = atomicWrite(filepath.Join(base, "network.status.json"), string(data)+"\n", 0600)
 }
 
-func (e *Engine) discoverHotspotCIDR(ctx context.Context, iface string) string {
+func (e *Engine) discoverHotspotCIDRs(ctx context.Context, iface string) []string {
 	output, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", iface)
 	if err != nil {
-		return ""
+		return nil
 	}
+	var out []string
+	seen := map[string]bool{}
 	for _, field := range strings.Fields(output) {
 		if !strings.Contains(field, "/") {
 			continue
 		}
 		_, ipNet, parseErr := net.ParseCIDR(field)
 		if parseErr == nil && ipNet != nil && ipNet.IP.To4() != nil {
-			return ipNet.String()
+			s := ipNet.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
 		}
 	}
-	return ""
+	return out
+}
+
+func (e *Engine) discoverHotspotCIDR(ctx context.Context, iface string) string {
+	cidrs := e.discoverHotspotCIDRs(ctx, iface)
+	if len(cidrs) == 0 {
+		return ""
+	}
+	return cidrs[0]
+}
+
+func (e *Engine) cleanupAppliedDHCPSubnet(ctx context.Context) {
+	if e.appliedDHCPSub != "" {
+		parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
+		if len(parts) == 2 {
+			_, _ = e.run(ctx, "ip", "-4", "addr", "del", parts[0], "dev", parts[1])
+			if _, ipNet, err := net.ParseCIDR(parts[0]); err == nil && ipNet != nil {
+				_, _ = e.run(ctx, "ip", "-4", "route", "del", ipNet.String(), "dev", parts[1], "table", parts[1])
+			}
+		}
+		e.appliedDHCPSub = ""
+	}
+	e.removeChain(ctx, "iptables", "nat", dhcpPostNATChain, "POSTROUTING")
+	e.setActiveCustomGatewayIP("")
 }
 
 func (e *Engine) removeChain(ctx context.Context, tool, table, chain string, hooks ...string) {
@@ -448,7 +478,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd, wantPortalNAT, wantPortalFwd bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd, wantPortalNAT, wantPortalFwd, wantDHCPNAT bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -520,6 +550,12 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if wantDHCPNAT {
+		outP, errP := e.run(ctx, "iptables", "-t", "nat", "-S", "POSTROUTING")
+		if errP != nil || !strings.Contains(outP, "-j "+dhcpPostNATChain) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -535,13 +571,7 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	if e.portalServer != nil {
 		e.portalServer.Stop()
 	}
-	if e.appliedDHCPSub != "" {
-		parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
-		if len(parts) == 2 {
-			_, _ = e.run(ctx, "ip", "-4", "addr", "del", parts[0], "dev", parts[1])
-		}
-		e.appliedDHCPSub = ""
-	}
+	e.cleanupAppliedDHCPSubnet(ctx)
 	e.removeChain(ctx, "iptables", "nat", dnsNATChain, "PREROUTING")
 	e.removeChain(ctx, "iptables", "filter", dnsGuardChain, "FORWARD")
 	e.removeChain(ctx, "ip6tables", "filter", dnsGuardChain, "FORWARD", "INPUT")
@@ -692,9 +722,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		if e.dnsProxy != nil {
 			e.dnsProxy.Stop()
 		}
-		if e.dhcpServer != nil && !cfg.DHCP.Enabled {
+		if e.dhcpServer != nil {
 			e.dhcpServer.Stop()
 		}
+		e.cleanupAppliedDHCPSubnet(ctx)
+		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 		if e.portalServer != nil && !cfg.Portal.Enabled {
 			e.portalServer.Stop()
 		}
@@ -709,22 +741,76 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		return
 	}
 
-	cidr := ""
-	hotspotIP := ""
-	var hotspotNet *net.IPNet
-	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled || wantSR {
+	var customSubNorm string
+	var customSubGW net.IP
+	var customSubNet *net.IPNet
+	wantDHCP := cfg.DHCP.Enabled && (cfg.DHCP.Mode == "full" || len(cfg.DHCP.Reservations) > 0)
+	if wantDHCP && cfg.DHCP.Mode == "full" && cfg.DHCP.CustomSubnet != "" {
+		if normSub, subGW, subNet, ok := validHostIPv4CIDR(cfg.DHCP.CustomSubnet); ok {
+			customSubNorm = normSub
+			customSubGW = subGW
+			customSubNet = subNet
+		}
+	}
+
+	primaryIP := ""
+	var primaryNet *net.IPNet
+	firstIP := ""
+	var firstNet *net.IPNet
+	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled || wantSR || customSubNet != nil {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
 				if strings.Contains(field, "/") {
 					if ip, ipNet, perr := net.ParseCIDR(field); perr == nil && ip.To4() != nil {
-						cidr = ipNet.String()
-						hotspotIP = ip.To4().String()
-						hotspotNet = ipNet
-						break
+						ipStr := ip.To4().String()
+						if firstIP == "" {
+							firstIP = ipStr
+							firstNet = ipNet
+						}
+						if customSubGW == nil || !ip.To4().Equal(customSubGW) {
+							primaryIP = ipStr
+							primaryNet = ipNet
+							break
+						}
 					}
 				}
 			}
 		}
+	}
+	if primaryIP == "" && firstIP != "" {
+		primaryIP = firstIP
+		primaryNet = firstNet
+	}
+
+	buildSubnets := func(effNet, priNet *net.IPNet) ([]*net.IPNet, []string) {
+		var nets []*net.IPNet
+		var cidrs []string
+		seen := map[string]bool{}
+		for _, n := range []*net.IPNet{effNet, priNet} {
+			if n == nil {
+				continue
+			}
+			s := n.String()
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			nets = append(nets, n)
+			cidrs = append(cidrs, s)
+		}
+		return nets, cidrs
+	}
+
+	effectiveIP := primaryIP
+	effectiveNet := primaryNet
+	if customSubGW != nil && customSubNet != nil {
+		effectiveIP = customSubGW.String()
+		effectiveNet = customSubNet
+	}
+	allSubnets, allCIDRs := buildSubnets(effectiveNet, primaryNet)
+	wantDHCPNAT := customSubNet != nil && defaultUpstream != ""
+	if customSubGW != nil && primaryIP != "" && effectiveIP != primaryIP {
+		wantDNS = true
 	}
 	var macToIP map[string]string
 	ipToMAC := map[string]string{}
@@ -783,7 +869,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
 	status.PortalSessionsCount = len(portalSessions)
 	status.PortalSessions = portalSessions
-	wantPortalNAT := cfg.Portal.Enabled && hotspotIP != ""
+	wantPortalNAT := cfg.Portal.Enabled && effectiveIP != ""
 	wantPortalFwd := cfg.Portal.Enabled
 
 	wantVPNFwd := wantVPN && (len(availableVPNs) > 0 || cfg.VPN.Interface != "" || cfg.VPN.KillSwitch)
@@ -795,8 +881,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	sort.Strings(shaperSigParts)
 	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, hotspotIP, cidr, defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd) {
+	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
@@ -827,51 +913,50 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var errs []string
 	errs = append(errs, earlyErrs...)
 
-	// 0) Local DNS proxy / ad-blocker (bound strictly to hotspotIP:5354 + SO_BINDTODEVICE)
-	var dnsProxyErr error
-	if e.dnsProxy != nil {
-		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, hotspotIP, ipToMAC)
-		dnsProxyErr = dnsErr
-		if dnsErr != nil {
-			errs = append(errs, "DNSProxy: "+dnsErr.Error())
-		} else {
-			status.DNSFilterActive = dnsRunning
-			if dnsRunning {
-				status.DNSFilterPort = localDNSPort
-			}
-			status.DNSFilterRulesCount = rulesCount
-		}
+	// 0) Local DHCP server & optional custom subnet (must run before DNSProxy, Portal, Firewall, and WebPanel)
+	prevCustomGW := e.getActiveCustomGatewayIP()
+	prevAppliedSub := e.appliedDHCPSub
+	customSubActive := false
+	wantSubKey := ""
+	if wantDHCP && cfg.DHCP.Mode == "full" && customSubNorm != "" {
+		wantSubKey = customSubNorm + "@" + hotspotInterface
 	}
-
-	// 0.5) Local DHCP server (reservations and custom subnet/pool)
-	wantDHCP := cfg.DHCP.Enabled && (cfg.DHCP.Mode == "full" || len(cfg.DHCP.Reservations) > 0)
-	if e.appliedDHCPSub != "" {
-		wantSubKey := ""
-		if cfg.DHCP.Enabled && cfg.DHCP.Mode == "full" && cfg.DHCP.CustomSubnet != "" {
-			wantSubKey = cfg.DHCP.CustomSubnet + "@" + hotspotInterface
-		}
-		if e.appliedDHCPSub != wantSubKey {
-			parts := strings.SplitN(e.appliedDHCPSub, "@", 2)
-			if len(parts) == 2 {
-				_, _ = e.run(ctx, "ip", "-4", "addr", "del", parts[0], "dev", parts[1])
-			}
-			e.appliedDHCPSub = ""
-		}
+	if e.appliedDHCPSub != "" && e.appliedDHCPSub != wantSubKey {
+		e.cleanupAppliedDHCPSubnet(ctx)
 	}
 	if wantDHCP {
-		dhcpGW := net.ParseIP(hotspotIP).To4()
-		dhcpNet := hotspotNet
-		if cfg.DHCP.Mode == "full" && cfg.DHCP.CustomSubnet != "" {
-			if normSub, subGW, subNet, ok := validHostIPv4CIDR(cfg.DHCP.CustomSubnet); ok {
-				if _, aErr := e.run(ctx, "ip", "-4", "addr", "replace", normSub, "dev", hotspotInterface); aErr != nil {
-					errs = append(errs, "DHCP customSubnet: "+aErr.Error())
+		dhcpGW := net.ParseIP(primaryIP).To4()
+		dhcpNet := primaryNet
+		if cfg.DHCP.Mode == "full" && customSubNorm != "" && customSubGW != nil && customSubNet != nil {
+			if _, aErr := e.run(ctx, "ip", "-4", "addr", "replace", customSubNorm, "dev", hotspotInterface); aErr != nil {
+				errs = append(errs, "DHCP customSubnet: "+aErr.Error())
+				e.setActiveCustomGatewayIP("")
+				e.removeChain(ctx, "iptables", "nat", dhcpPostNATChain, "POSTROUTING")
+				effectiveIP = primaryIP
+				effectiveNet = primaryNet
+				allSubnets, allCIDRs = buildSubnets(effectiveNet, primaryNet)
+			} else {
+				e.appliedDHCPSub = wantSubKey
+				e.setActiveCustomGatewayIP(customSubGW.String())
+				_, _ = e.run(ctx, "ip", "-4", "route", "replace", customSubNet.String(), "dev", hotspotInterface, "table", hotspotInterface)
+				dhcpGW = customSubGW
+				dhcpNet = customSubNet
+				effectiveIP = customSubGW.String()
+				effectiveNet = customSubNet
+				customSubActive = true
+				allSubnets, allCIDRs = buildSubnets(effectiveNet, primaryNet)
+				if defaultUpstream != "" {
+					natRules := [][]string{{"-s", customSubNet.String(), "-o", defaultUpstream, "-j", "MASQUERADE"}}
+					if nErr := e.ensurePostroutingChain(ctx, "iptables", "nat", dhcpPostNATChain, natRules); nErr != nil {
+						errs = append(errs, "PR_DHCP_NAT: "+nErr.Error())
+					}
 				} else {
-					e.appliedDHCPSub = normSub + "@" + hotspotInterface
-					_, _ = e.run(ctx, "ip", "-4", "route", "replace", subNet.String(), "dev", hotspotInterface, "table", hotspotInterface)
-					dhcpGW = subGW
-					dhcpNet = subNet
+					e.removeChain(ctx, "iptables", "nat", dhcpPostNATChain, "POSTROUTING")
 				}
 			}
+		} else {
+			e.setActiveCustomGatewayIP("")
+			e.removeChain(ctx, "iptables", "nat", dhcpPostNATChain, "POSTROUTING")
 		}
 		if e.dhcpServer != nil && dhcpGW != nil && dhcpNet != nil {
 			dhcpActive, poolRange, dhcpErr := e.dhcpServer.Sync(cfg.DHCP, hotspotInterface, dhcpGW, dhcpNet)
@@ -901,15 +986,36 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 		}
 	} else {
+		e.setActiveCustomGatewayIP("")
+		e.removeChain(ctx, "iptables", "nat", dhcpPostNATChain, "POSTROUTING")
 		if e.dhcpServer != nil {
 			e.dhcpServer.Stop()
 		}
 		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 	}
+	if e.webPanel != nil && (prevCustomGW != e.getActiveCustomGatewayIP() || prevAppliedSub != e.appliedDHCPSub) {
+		e.webPanel.Reconcile(hotspotInterface)
+	}
+
+	// 0.5) Local DNS proxy / ad-blocker (bound strictly to effectiveIP:5354 + SO_BINDTODEVICE)
+	var dnsProxyErr error
+	if e.dnsProxy != nil {
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, effectiveIP, ipToMAC)
+		dnsProxyErr = dnsErr
+		if dnsErr != nil {
+			errs = append(errs, "DNSProxy: "+dnsErr.Error())
+		} else {
+			status.DNSFilterActive = dnsRunning
+			if dnsRunning {
+				status.DNSFilterPort = localDNSPort
+			}
+			status.DNSFilterRulesCount = rulesCount
+		}
+	}
 
 	// 0.7) Captive portal HTTP server (:8088) and redirect/filter rules
 	if cfg.Portal.Enabled && e.portalServer != nil {
-		portalActive, pErr := e.portalServer.Sync(cfg.Portal, hotspotIP, ipToMAC)
+		portalActive, pErr := e.portalServer.Sync(cfg.Portal, effectiveIP, ipToMAC)
 		if pErr != nil {
 			errs = append(errs, "Portal: "+pErr.Error())
 		}
@@ -917,7 +1023,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.PortalActive = portalReady
 		if portalReady {
 			status.PortalPort = localPortalPort
-			natRules := buildPortalNATRules(hotspotIP, portalAuthMACs)
+			var extraBypass []string
+			if primaryIP != "" && primaryIP != effectiveIP {
+				extraBypass = append(extraBypass, primaryIP)
+			}
+			natRules := buildPortalNATRules(effectiveIP, extraBypass, portalAuthMACs)
 			if err := e.ensureChainRules(ctx, "iptables", "nat", portalNATChain, "PREROUTING", hotspotInterface, natRules); err != nil {
 				errs = append(errs, "PR_PORTAL_NAT: "+err.Error())
 			}
@@ -990,10 +1100,18 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		if cfg.DNS.Filter.Enabled && status.DNSFilterActive {
 			p := strconv.Itoa(localDNSPort)
-			rules = append(rules,
-				[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
-				[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
-			)
+			if effectiveIP != "" {
+				dest := net.JoinHostPort(effectiveIP, p)
+				rules = append(rules,
+					[]string{"-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dest},
+					[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dest},
+				)
+			} else {
+				rules = append(rules,
+					[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
+					[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", p},
+				)
+			}
 		} else if cfg.DNS.Filter.Enabled {
 			fallback := cfg.DNS.Server
 			if fallback == "" {
@@ -1010,6 +1128,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			rules = append(rules,
 				[]string{"-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
 				[]string{"-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", cfg.DNS.Server + ":53"},
+			)
+		} else if customSubActive && primaryIP != "" && effectiveIP != primaryIP {
+			// Bridge DNS queries sent to the custom gateway IP onto Android's dnsmasq on primaryIP:53.
+			rules = append(rules,
+				[]string{"-d", effectiveIP, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", primaryIP + ":53"},
+				[]string{"-d", effectiveIP, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", primaryIP + ":53"},
 			)
 		}
 		if len(rules) > 0 {
@@ -1056,7 +1180,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	}
 
 	// 3) LAN client isolation, SYN flood, custom rules, allowlist, IPv6, and blocked ports (PR_LAN_FWD)
-	synRules, fwV4Rules, fwV6Rules, enabledFWRules := buildFirewallRules(hotspotInterface, cidr, cfg.Firewall)
+	synRules, fwV4Rules, fwV6Rules, enabledFWRules := buildFirewallRules(hotspotInterface, allCIDRs, cfg.Firewall)
 	if cfg.Firewall.SynFloodProtection {
 		if err := e.ensureStandaloneChain(ctx, "iptables", "filter", synFloodChain, synRules); err != nil {
 			errs = append(errs, "PR_SYN_FLOOD v4: "+err.Error())
@@ -1236,7 +1360,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		status.PortForwardsApplied = pfApplied
 	}
 
-	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, hotspotNet, cfg.StaticRoutes)
+	srApplied, srErr := e.syncStaticRoutes(ctx, hotspotInterface, allSubnets, cfg.StaticRoutes)
 	if srErr != nil {
 		errs = append(errs, srErr.Error())
 	} else {

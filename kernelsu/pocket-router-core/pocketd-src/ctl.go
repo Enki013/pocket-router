@@ -316,7 +316,17 @@ func runCtlCommand(base, module, cmd string) int {
 		if cfg.TLSEnabled {
 			scheme = "https"
 		}
-		ep := findHotspotLanEndpoint("")
+		preferredIP := ""
+		if netCfg, err := loadNetworkConfig(base); err == nil && netCfg.DHCP.Enabled && netCfg.DHCP.Mode == "full" && netCfg.DHCP.CustomSubnet != "" {
+			if _, gw, _, ok := validHostIPv4CIDR(netCfg.DHCP.CustomSubnet); ok && gw != nil {
+				preferredIP = gw.String()
+			}
+		}
+		var ep *hotspotLanEndpoint
+		if eps := findHotspotLanEndpoints("", preferredIP); len(eps) > 0 {
+			c := eps[0]
+			ep = &c
+		}
 		snap := WebPanelStatusSnapshot{
 			OK:                     false,
 			Running:                false,
