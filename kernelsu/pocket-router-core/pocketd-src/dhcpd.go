@@ -496,7 +496,7 @@ func (s *DHCPServer) ActiveLeases() []DHCPLeaseInfo {
 	var out []DHCPLeaseInfo
 	for _, l := range s.leasesByMAC {
 		if l.Reserved || l.ExpiresAtEpoch > now {
-			out = append(out, DHCPLeaseInfo{MAC: l.MAC, IPv4: l.IPv4, Hostname: l.Hostname})
+			out = append(out, DHCPLeaseInfo{MAC: l.MAC, IPv4: l.IPv4, Hostname: l.Hostname, Reserved: l.Reserved})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })

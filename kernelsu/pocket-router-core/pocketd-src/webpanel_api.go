@@ -2465,6 +2465,47 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		wm.engine.recordAudit("Web", trMsg(lang, "DNS query log", "DNS sorgu günlüğü", "DNS 查询日志"), trMsg(lang, "Cleared", "Temizlendi", "已清除"), true)
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.", "DNS 查询日志已清除。")})
 
+	case method == http.MethodGet && path == "/api/dns/blocklists":
+		if wm.engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "refreshing": false, "blocklists": []DNSBlocklistStatus{}})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"refreshing": wm.engine.dnsProxy.IsRefreshingBlocklists(),
+			"blocklists": wm.engine.dnsProxy.BlocklistStatuses(),
+		})
+
+	case method == http.MethodPost && path == "/api/dns/blocklists/refresh":
+		if wm.engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blocklists": []DNSBlocklistStatus{}, "message": trMsg(lang, "DNS filter unavailable.", "DNS filtresi kullanılamıyor.", "DNS 过滤器不可用。")})
+			return
+		}
+		cfg, err := loadNetworkConfig(wm.engine.base)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		statuses, errs := wm.engine.dnsProxy.RefreshBlocklists(ctx, cfg.DNS.Filter, true)
+		wm.BumpMutation()
+		if len(errs) > 0 {
+			wm.engine.recordAudit("Web", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), strings.Join(errs, "; "), false)
+			writeAPIJSON(w, http.StatusOK, map[string]any{
+				"ok":         false,
+				"blocklists": statuses,
+				"error":      strings.Join(errs, "; "),
+			})
+			return
+		}
+		wm.engine.recordAudit("Web", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), fmt.Sprintf("%d list(s)", len(statuses)), true)
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"blocklists": statuses,
+			"message":    trMsg(lang, "Blocklists updated.", "Blok listeleri güncellendi.", "拦截列表已更新。"),
+		})
+
 	case method == http.MethodPost && path == "/api/dns/test":
 		var body struct {
 			Server string `json:"server"`
@@ -2665,14 +2706,43 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 	cfg, _ := loadNetworkConfig(base)
 	if v, ok := raw["dns"]; ok {
 		prevClients := cfg.DNS.Clients
+		prevFilter := cfg.DNS.Filter
+		var probe map[string]json.RawMessage
+		_ = json.Unmarshal(v, &probe)
+		if _, has := probe["clients"]; has {
+			cfg.DNS.Clients = nil
+		}
+		if fRaw, hasFilter := probe["filter"]; hasFilter {
+			var fProbe map[string]json.RawMessage
+			_ = json.Unmarshal(fRaw, &fProbe)
+			if _, has := fProbe["categories"]; has {
+				cfg.DNS.Filter.Categories = nil
+			}
+			if _, has := fProbe["customBlock"]; has {
+				cfg.DNS.Filter.CustomBlock = nil
+			}
+			if _, has := fProbe["customAllow"]; has {
+				cfg.DNS.Filter.CustomAllow = nil
+			}
+			if _, has := fProbe["localRecords"]; has {
+				cfg.DNS.Filter.LocalRecords = nil
+			}
+			if _, has := fProbe["blocklists"]; has {
+				cfg.DNS.Filter.Blocklists = nil
+			}
+			if _, has := fProbe["clientPolicies"]; has {
+				cfg.DNS.Filter.ClientPolicies = nil
+			}
+		}
 		if err := json.Unmarshal(v, &cfg.DNS); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		var probe map[string]json.RawMessage
-		_ = json.Unmarshal(v, &probe)
 		if _, has := probe["clients"]; !has {
 			cfg.DNS.Clients = prevClients
+		}
+		if _, hasFilter := probe["filter"]; !hasFilter {
+			cfg.DNS.Filter = prevFilter
 		}
 	}
 	if v, ok := raw["firewall"]; ok {

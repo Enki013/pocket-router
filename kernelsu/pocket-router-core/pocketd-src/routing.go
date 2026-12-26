@@ -51,6 +51,7 @@ type DHCPLeaseInfo struct {
 	MAC      string `json:"mac"`
 	IPv4     string `json:"ipv4"`
 	Hostname string `json:"hostname,omitempty"`
+	Reserved bool   `json:"reserved,omitempty"`
 }
 
 func trimRuleName(raw string) string {

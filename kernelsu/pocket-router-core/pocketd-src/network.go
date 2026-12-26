@@ -76,9 +76,11 @@ type networkRuntimeStatus struct {
 	Interface              string             `json:"interface"`
 	DNSApplied             bool               `json:"dnsApplied"`
 	DNSEnforceApplied      bool               `json:"dnsEnforceApplied"`
-	DNSFilterActive        bool               `json:"dnsFilterActive"`
-	DNSFilterPort          int                `json:"dnsFilterPort,omitempty"`
-	DNSFilterRulesCount    int                `json:"dnsFilterRulesCount"`
+	DNSFilterActive             bool               `json:"dnsFilterActive"`
+	DNSFilterPort               int                `json:"dnsFilterPort,omitempty"`
+	DNSFilterRulesCount         int                `json:"dnsFilterRulesCount"`
+	DNSFilterExternalRulesCount int                `json:"dnsFilterExternalRulesCount"`
+	DNSFilterDhcpLanCount       int                `json:"dnsFilterDhcpLanCount"`
 	IsolationApplied       bool               `json:"isolationApplied"`
 	RouterGuardApplied     bool               `json:"routerGuardApplied"`
 	IPv6BlockedApplied     bool               `json:"ipv6BlockedApplied"`
@@ -720,6 +722,20 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		status.DHCPManagedLeasesCount = len(managed)
 	}
+	if len(cfg.DHCP.Reservations) > 0 && len(leases) > 0 {
+		resByMAC := make(map[string]DHCPReservation, len(cfg.DHCP.Reservations))
+		for _, r := range cfg.DHCP.Reservations {
+			resByMAC[strings.ToLower(strings.TrimSpace(r.MAC))] = r
+		}
+		for i := range leases {
+			if r, ok := resByMAC[strings.ToLower(strings.TrimSpace(leases[i].MAC))]; ok && leases[i].IPv4 == r.IPv4 {
+				leases[i].Reserved = true
+				if strings.TrimSpace(leases[i].Hostname) == "" && strings.TrimSpace(r.Hostname) != "" {
+					leases[i].Hostname = strings.TrimSpace(r.Hostname)
+				}
+			}
+		}
+	}
 	status.DHCPLeases = leases
 	status.DHCPMode = cfg.DHCP.Mode
 	status.DHCPReservationsCount = len(cfg.DHCP.Reservations)
@@ -896,11 +912,27 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
 	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
-		if wgActive || ovpnActive || len(earlyErrs) > 0 {
+		var dnsRulesChanged bool
+		var snapStats DNSQueriesResponse
+		if e.dnsProxy != nil && cfg.DNS.Filter.Enabled {
+			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
+			snapStats = e.dnsProxy.SnapshotQueries()
+			if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
+				var prevStatus networkRuntimeStatus
+				if json.Unmarshal(prev, &prevStatus) == nil {
+					if prevStatus.DNSFilterRulesCount != snapStats.RulesCount ||
+						prevStatus.DNSFilterExternalRulesCount != snapStats.ExternalRulesCount ||
+						prevStatus.DNSFilterDhcpLanCount != snapStats.DhcpLanCount {
+						dnsRulesChanged = true
+					}
+				}
+			}
+		}
+		if wgActive || ovpnActive || len(earlyErrs) > 0 || dnsRulesChanged {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
 			}
-			// Keep previously synced runtime flags accurate while refreshing live WG peer stats.
+			// Keep previously synced runtime flags accurate while refreshing live WG peer stats and DNS counts.
 			if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
 				var prevStatus networkRuntimeStatus
 				if json.Unmarshal(prev, &prevStatus) == nil {
@@ -913,6 +945,11 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 					prevStatus.WGPeers = status.WGPeers
 					prevStatus.OpenVPNBinaryAvailable = status.OpenVPNBinaryAvailable
 					prevStatus.OpenVPNActive = status.OpenVPNActive
+					if dnsRulesChanged {
+						prevStatus.DNSFilterRulesCount = snapStats.RulesCount
+						prevStatus.DNSFilterExternalRulesCount = snapStats.ExternalRulesCount
+						prevStatus.DNSFilterDhcpLanCount = snapStats.DhcpLanCount
+					}
 					prevStatus.LastError = status.LastError
 					writeNetworkStatus(e.base, prevStatus)
 					return
@@ -1015,7 +1052,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	// 0.5) Local DNS proxy / ad-blocker (bound strictly to effectiveIP:5354 + SO_BINDTODEVICE)
 	var dnsProxyErr error
 	if e.dnsProxy != nil {
-		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, effectiveIP, ipToMAC)
+		effPolicies := effectiveDNSFilterPolicies(cfg.DNS.Filter, cfg.Groups)
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, effectiveIP, ipToMAC, leases, effPolicies)
 		dnsProxyErr = dnsErr
 		if dnsErr != nil {
 			errs = append(errs, "DNSProxy: "+dnsErr.Error())
@@ -1023,8 +1061,12 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			status.DNSFilterActive = dnsRunning
 			if dnsRunning {
 				status.DNSFilterPort = localDNSPort
+				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
 			}
+			snapStats := e.dnsProxy.SnapshotQueries()
 			status.DNSFilterRulesCount = rulesCount
+			status.DNSFilterExternalRulesCount = snapStats.ExternalRulesCount
+			status.DNSFilterDhcpLanCount = snapStats.DhcpLanCount
 		}
 	}
 

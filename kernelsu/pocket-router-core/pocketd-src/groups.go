@@ -20,15 +20,20 @@ var groupIDPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 // DeviceGroup defines a profile that assigns shared speed limits, schedule,
 // DNS policy, and QoS priority to multiple clients.
 type DeviceGroup struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Members     []string       `json:"members,omitempty"`
-	DownMbps    int64          `json:"downMbps,omitempty"`
-	UpMbps      int64          `json:"upMbps,omitempty"`
-	Schedule    ClientSchedule `json:"schedule,omitempty"`
-	DNSMode     string         `json:"dnsMode,omitempty"`     // "inherit" | "custom" | "bypass"
-	DNSServer   string         `json:"dnsServer,omitempty"`   // dnsMode == "custom" iken IPv4
-	QoSPriority string         `json:"qosPriority,omitempty"` // "normal" | "high" | "low"
+	ID                 string         `json:"id"`
+	Name               string         `json:"name"`
+	Members            []string       `json:"members,omitempty"`
+	DownMbps           int64          `json:"downMbps,omitempty"`
+	UpMbps             int64          `json:"upMbps,omitempty"`
+	Schedule           ClientSchedule `json:"schedule,omitempty"`
+	DNSMode            string         `json:"dnsMode,omitempty"`     // "inherit" | "custom" | "bypass"
+	DNSServer          string         `json:"dnsServer,omitempty"`   // dnsMode == "custom" iken IPv4
+	QoSPriority        string         `json:"qosPriority,omitempty"` // "normal" | "high" | "low"
+	BypassAdBlock      bool           `json:"bypassAdBlock,omitempty"`
+	BypassSafeSearch   bool           `json:"bypassSafeSearch,omitempty"`
+	ForceSafeSearch    bool           `json:"forceSafeSearch,omitempty"`
+	ExtraCategories    []string       `json:"extraCategories,omitempty"`
+	DisabledCategories []string       `json:"disabledCategories,omitempty"`
 }
 
 func truncateRunes(s string, max int) string {
@@ -101,6 +106,9 @@ func normalizeDeviceGroups(groups []DeviceGroup) ([]DeviceGroup, error) {
 		default:
 			return nil, fmt.Errorf("invalid group DNS mode %q", g.DNSMode)
 		}
+		if g.ForceSafeSearch && dnsMode != "inherit" {
+			return nil, fmt.Errorf("group %s: Force SafeSearch requires Inherit DNS mode", id)
+		}
 
 		qosPrio := strings.ToLower(strings.TrimSpace(g.QoSPriority))
 		if qosPrio == "" {
@@ -130,15 +138,20 @@ func normalizeDeviceGroups(groups []DeviceGroup) ([]DeviceGroup, error) {
 		sort.Strings(members)
 
 		out = append(out, DeviceGroup{
-			ID:          id,
-			Name:        name,
-			Members:     members,
-			DownMbps:    g.DownMbps,
-			UpMbps:      g.UpMbps,
-			Schedule:    sched,
-			DNSMode:     dnsMode,
-			DNSServer:   dnsServer,
-			QoSPriority: qosPrio,
+			ID:                 id,
+			Name:               name,
+			Members:            members,
+			DownMbps:           g.DownMbps,
+			UpMbps:             g.UpMbps,
+			Schedule:           sched,
+			DNSMode:            dnsMode,
+			DNSServer:          dnsServer,
+			QoSPriority:        qosPrio,
+			BypassAdBlock:      g.BypassAdBlock,
+			BypassSafeSearch:   g.BypassSafeSearch,
+			ForceSafeSearch:    g.ForceSafeSearch,
+			ExtraCategories:    normalizeDNSCategories(g.ExtraCategories),
+			DisabledCategories: normalizeDNSCategories(g.DisabledCategories),
 		})
 	}
 	return out, nil
@@ -189,6 +202,47 @@ func effectiveDNSClients(cfg DNSConfig, groups []DeviceGroup) []DNSClientRule {
 		out = append(out, rule)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
+	return out
+}
+
+// effectiveDNSFilterPolicies merges explicit per-device AdBlock/SafeSearch policies
+// with group policies. Explicit per-device policies always take precedence.
+func effectiveDNSFilterPolicies(filter DNSFilterConfig, groups []DeviceGroup) map[string]DNSClientFilterPolicy {
+	out := map[string]DNSClientFilterPolicy{}
+	for _, g := range groups {
+		if !g.BypassAdBlock && !g.BypassSafeSearch && !g.ForceSafeSearch &&
+			len(g.ExtraCategories) == 0 && len(g.DisabledCategories) == 0 {
+			continue
+		}
+		for _, rawMAC := range g.Members {
+			mac := strings.ToLower(strings.TrimSpace(rawMAC))
+			if mac == "" {
+				continue
+			}
+			out[mac] = DNSClientFilterPolicy{
+				MAC:                mac,
+				BypassAdBlock:      g.BypassAdBlock,
+				BypassSafeSearch:   g.BypassSafeSearch,
+				ForceSafeSearch:    g.ForceSafeSearch,
+				ExtraCategories:    append([]string(nil), g.ExtraCategories...),
+				DisabledCategories: append([]string(nil), g.DisabledCategories...),
+			}
+		}
+	}
+	for _, p := range filter.ClientPolicies {
+		mac := strings.ToLower(strings.TrimSpace(p.MAC))
+		if mac == "" {
+			continue
+		}
+		out[mac] = DNSClientFilterPolicy{
+			MAC:                mac,
+			BypassAdBlock:      p.BypassAdBlock,
+			BypassSafeSearch:   p.BypassSafeSearch,
+			ForceSafeSearch:    p.ForceSafeSearch,
+			ExtraCategories:    append([]string(nil), p.ExtraCategories...),
+			DisabledCategories: append([]string(nil), p.DisabledCategories...),
+		}
+	}
 	return out
 }
 
