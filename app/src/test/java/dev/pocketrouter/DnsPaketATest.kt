@@ -1,0 +1,122 @@
+package dev.pocketrouter
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DnsPaketATest {
+
+    @Test
+    fun dnsFilterRoundTripPreservesPaketAFields() {
+        val original = NetworkPolicyManager.DnsFilterPolicy(
+            enabled = true,
+            upstreamMode = NetworkPolicyManager.DnsUpstreamMode.DOH,
+            upstreamUrl = "https://cloudflare-dns.com/dns-query",
+            categories = listOf("ads", "malware"),
+            customBlock = listOf("ads.example.com"),
+            customAllow = listOf("ok.example.com"),
+            localRecords = listOf(NetworkPolicyManager.LocalDnsRecord("nas.lan", "192.168.1.50")),
+            autoRouterLan = true,
+            autoDhcpLan = true,
+            safeSearch = NetworkPolicyManager.DnsSafeSearchPolicy(
+                enabled = true,
+                google = true,
+                youtube = true,
+                bing = false,
+                youtubeMode = "moderate",
+            ),
+            blocklists = listOf(
+                NetworkPolicyManager.DnsBlocklistSource(
+                    id = "oisd-small",
+                    name = "OISD Small",
+                    url = "https://small.oisd.nl",
+                    enabled = true,
+                ),
+            ),
+            clientPolicies = listOf(
+                NetworkPolicyManager.DnsClientFilterPolicy(
+                    mac = "aa:bb:cc:dd:ee:01",
+                    bypassAdBlock = true,
+                    bypassSafeSearch = false,
+                    forceSafeSearch = true,
+                    extraCategories = listOf("social", "adult"),
+                    disabledCategories = listOf("ads"),
+                ),
+            ),
+        )
+
+        val json = original.toJson()
+        val parsed = NetworkPolicyManager.parseDnsFilter(JSONObject(json.toString()))
+
+        assertTrue(parsed.enabled)
+        assertTrue(parsed.autoDhcpLan)
+        assertTrue(parsed.safeSearch.enabled)
+        assertTrue(parsed.safeSearch.google)
+        assertTrue(parsed.safeSearch.youtube)
+        assertFalse(parsed.safeSearch.bing)
+        assertEquals("moderate", parsed.safeSearch.youtubeMode)
+        assertEquals(1, parsed.blocklists.size)
+        assertEquals("oisd-small", parsed.blocklists[0].id)
+        assertEquals("https://small.oisd.nl", parsed.blocklists[0].url)
+        assertEquals(1, parsed.clientPolicies.size)
+        assertEquals("aa:bb:cc:dd:ee:01", parsed.clientPolicies[0].mac)
+        assertTrue(parsed.clientPolicies[0].bypassAdBlock)
+        assertTrue(parsed.clientPolicies[0].forceSafeSearch)
+        assertEquals(listOf("adult", "social"), parsed.clientPolicies[0].extraCategories)
+        assertEquals(listOf("ads"), parsed.clientPolicies[0].disabledCategories)
+    }
+
+    @Test
+    fun dnsFilterBackwardCompatibleDefaults() {
+        val oldJson = JSONObject("""{"enabled":true,"upstreamMode":"udp","categories":["ads"],"autoRouterLan":true}""")
+        val parsed = NetworkPolicyManager.parseDnsFilter(oldJson)
+
+        assertTrue(parsed.enabled)
+        assertTrue(parsed.autoRouterLan)
+        assertFalse(parsed.autoDhcpLan)
+        assertFalse(parsed.safeSearch.enabled)
+        assertTrue(parsed.blocklists.isEmpty())
+        assertTrue(parsed.clientPolicies.isEmpty())
+    }
+
+    @Test
+    fun dnsFilterDropsInvalidBlocklistUrlAndId() {
+        val json = JSONObject(
+            """
+            {
+              "enabled": true,
+              "blocklists": [
+                {"id": "bad_http", "name": "Bad", "url": "http://example.com/list.txt", "enabled": true},
+                {"id": "../evil", "name": "Evil", "url": "https://example.com/list.txt", "enabled": true},
+                {"id": "good-one", "name": "Good", "url": "https://small.oisd.nl", "enabled": true}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val parsed = NetworkPolicyManager.parseDnsFilter(json)
+        assertEquals(1, parsed.blocklists.size)
+        assertEquals("good-one", parsed.blocklists[0].id)
+    }
+
+    @Test
+    fun deviceGroupRoundTripPreservesDnsOverrides() {
+        val group = NetworkPolicyManager.DeviceGroup(
+            id = "kids",
+            name = "Kids",
+            members = listOf("AA:BB:CC:DD:EE:02"),
+            bypassAdBlock = false,
+            bypassSafeSearch = false,
+            forceSafeSearch = true,
+            extraCategories = listOf("social", "adult"),
+            disabledCategories = emptyList(),
+        )
+        val arr = org.json.JSONArray().put(group.toJson())
+        val parsed = NetworkPolicyManager.parseGroups(arr)
+        assertEquals(1, parsed.size)
+        assertTrue(parsed[0].forceSafeSearch)
+        assertFalse(parsed[0].bypassAdBlock)
+        assertEquals(listOf("adult", "social"), parsed[0].extraCategories)
+    }
+}

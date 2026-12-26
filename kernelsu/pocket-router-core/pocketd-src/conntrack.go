@@ -656,6 +656,65 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(reqLang(r), "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.", "DNS 查询日志已清除。")})
 	})
 
+	mux.HandleFunc("/api/dns/blocklists", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "refreshing": false, "blocklists": []DNSBlocklistStatus{}})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"refreshing": engine.dnsProxy.IsRefreshingBlocklists(),
+			"blocklists": engine.dnsProxy.BlocklistStatuses(),
+		})
+	})
+
+	mux.HandleFunc("/api/dns/blocklists/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		lang := reqLang(r)
+		if engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blocklists": []DNSBlocklistStatus{}, "message": trMsg(lang, "DNS filter unavailable.", "DNS filtresi kullanılamıyor.", "DNS 过滤器不可用。")})
+			return
+		}
+		cfg, err := loadNetworkConfig(engine.base)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		statuses, errs := engine.dnsProxy.RefreshBlocklists(ctx, cfg.DNS.Filter, true)
+		if len(errs) > 0 {
+			engine.recordAudit("Core", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), strings.Join(errs, "; "), false)
+			writeAPIJSON(w, http.StatusOK, map[string]any{
+				"ok":         false,
+				"blocklists": statuses,
+				"error":      strings.Join(errs, "; "),
+			})
+			return
+		}
+		engine.recordAudit("Core", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), fmt.Sprintf("%d list(s)", len(statuses)), true)
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"blocklists": statuses,
+			"message":    trMsg(lang, "Blocklists updated.", "Blok listeleri güncellendi.", "拦截列表已更新。"),
+		})
+	})
+
 	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)

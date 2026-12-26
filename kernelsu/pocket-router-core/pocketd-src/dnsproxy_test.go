@@ -57,7 +57,7 @@ func TestDNSProxyParseAndSynthesize(t *testing.T) {
 }
 
 func TestDNSProxyBlockingAllowAndLocal(t *testing.T) {
-	p := newDNSProxy()
+	p := newDNSProxy(t.TempDir())
 	cfg, err := normalizeDNSFilterConfig(DNSFilterConfig{
 		Enabled:       true,
 		UpstreamMode:  "udp",
@@ -216,7 +216,7 @@ func TestDNSProxySyncBindsSpecificIPAndAnswersUDP(t *testing.T) {
 	port := probe.LocalAddr().(*net.UDPAddr).Port
 	_ = probe.Close()
 
-	p := newDNSProxy()
+	p := newDNSProxy(t.TempDir())
 	p.port = port
 	defer p.Stop()
 
@@ -231,13 +231,13 @@ func TestDNSProxySyncBindsSpecificIPAndAnswersUDP(t *testing.T) {
 	}
 
 	// Empty hotspotIP must NOT bind 0.0.0.0.
-	running, _, err := p.Sync(cfg, "1.1.1.1", "ap0", "", nil)
+	running, _, err := p.Sync(cfg, "1.1.1.1", "ap0", "", nil, nil, nil)
 	if err != nil || running {
 		t.Fatalf("expected dnsProxy not to run without hotspotIP: running=%v err=%v", running, err)
 	}
 
 	// Valid hotspotIP binds strictly to that IP and answers UDP queries.
-	running, _, err = p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", map[string]string{"127.0.0.1": "aa:bb:cc:dd:ee:ff"})
+	running, _, err = p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", map[string]string{"127.0.0.1": "aa:bb:cc:dd:ee:ff"}, nil, nil)
 	if err != nil || !running {
 		t.Fatalf("expected dnsProxy running on 127.0.0.1:%d: running=%v err=%v", port, running, err)
 	}
@@ -285,7 +285,7 @@ func TestDNSProxyRebindsOnIfIndexChange(t *testing.T) {
 	_ = probe.Close()
 
 	curIdx := 10
-	p := newDNSProxy()
+	p := newDNSProxy(t.TempDir())
 	p.port = port
 	p.ifaceIndexFn = func(string) int { return curIdx }
 	defer p.Stop()
@@ -298,7 +298,7 @@ func TestDNSProxyRebindsOnIfIndexChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	running, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil)
+	running, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil, nil, nil)
 	if err != nil || !running {
 		t.Fatalf("initial sync failed: running=%v err=%v", running, err)
 	}
@@ -306,7 +306,7 @@ func TestDNSProxyRebindsOnIfIndexChange(t *testing.T) {
 	firstLn := p.tcpLn
 
 	// Same interface name and IP, unchanged ifindex -> reuse sockets.
-	if _, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil); err != nil {
+	if _, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if p.udpConn != firstConn || p.tcpLn != firstLn {
@@ -315,7 +315,7 @@ func TestDNSProxyRebindsOnIfIndexChange(t *testing.T) {
 
 	// Same interface name and IP, NEW ifindex -> must rebind both sockets.
 	curIdx = 11
-	if _, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil); err != nil {
+	if _, _, err := p.Sync(cfg, "1.1.1.1", "lo", "127.0.0.1", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if p.udpConn == firstConn || p.tcpLn == firstLn || p.boundIfIndex != 11 {

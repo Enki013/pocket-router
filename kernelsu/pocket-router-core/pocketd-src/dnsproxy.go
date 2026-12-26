@@ -23,17 +23,20 @@ import (
 )
 
 const (
-	localDNSPort       = 5354
-	maxDNSQueryLog     = 150
-	maxDNSCacheEntries = 512
-	maxCustomDomains   = 256
-	maxLocalRecords    = 64
-	defaultDNSUpstream = "1.1.1.1"
-	dnsCacheTTL        = 60 * time.Second
+	localDNSPort          = 5354
+	maxDNSQueryLog        = 150
+	maxDNSCacheEntries    = 512
+	maxCustomDomains      = 256
+	maxLocalRecords       = 64
+	maxDNSClientPolicies  = 64
+	defaultDNSUpstream    = "1.1.1.1"
+	dnsCacheTTL           = 60 * time.Second
 )
 
 var (
 	domainLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	lanLabelSanit      = regexp.MustCompile(`[^a-z0-9-]+`)
+	dnsCategoryMaps    map[string]map[string]string
 
 	dotSNIByIP = map[string]string{
 		"1.1.1.1":      "cloudflare-dns.com",
@@ -100,16 +103,30 @@ type LocalDNSRecord struct {
 	IPv4   string `json:"ipv4"`
 }
 
+// DNSClientFilterPolicy overrides global AdBlock/SafeSearch rules for one device MAC.
+type DNSClientFilterPolicy struct {
+	MAC                string   `json:"mac"`
+	BypassAdBlock      bool     `json:"bypassAdBlock,omitempty"`
+	BypassSafeSearch   bool     `json:"bypassSafeSearch,omitempty"`
+	ForceSafeSearch    bool     `json:"forceSafeSearch,omitempty"`
+	ExtraCategories    []string `json:"extraCategories,omitempty"`
+	DisabledCategories []string `json:"disabledCategories,omitempty"`
+}
+
 // DNSFilterConfig configures the embedded pocketd DNS server and domain blocking layer.
 type DNSFilterConfig struct {
-	Enabled       bool             `json:"enabled"`
-	UpstreamMode  string           `json:"upstreamMode,omitempty"` // "udp" | "dot" | "doh"
-	UpstreamURL   string           `json:"upstreamUrl,omitempty"`
-	Categories    []string         `json:"categories,omitempty"`
-	CustomBlock   []string         `json:"customBlock,omitempty"`
-	CustomAllow   []string         `json:"customAllow,omitempty"`
-	LocalRecords  []LocalDNSRecord `json:"localRecords,omitempty"`
-	AutoRouterLan bool             `json:"autoRouterLan"`
+	Enabled        bool                    `json:"enabled"`
+	UpstreamMode   string                  `json:"upstreamMode,omitempty"` // "udp" | "dot" | "doh"
+	UpstreamURL    string                  `json:"upstreamUrl,omitempty"`
+	Categories     []string                `json:"categories,omitempty"`
+	CustomBlock    []string                `json:"customBlock,omitempty"`
+	CustomAllow    []string                `json:"customAllow,omitempty"`
+	LocalRecords   []LocalDNSRecord        `json:"localRecords,omitempty"`
+	AutoRouterLan  bool                    `json:"autoRouterLan"`
+	AutoDhcpLan    bool                    `json:"autoDhcpLan"`
+	SafeSearch     DNSSafeSearchConfig     `json:"safeSearch,omitempty"`
+	Blocklists     []DNSBlocklistSource    `json:"blocklists,omitempty"`
+	ClientPolicies []DNSClientFilterPolicy `json:"clientPolicies,omitempty"`
 }
 
 // DNSQueryEntry is a single entry in the local DNS query log.
@@ -119,24 +136,28 @@ type DNSQueryEntry struct {
 	ClientMAC       string `json:"clientMac,omitempty"`
 	Domain          string `json:"domain"`
 	QType           string `json:"qtype"`
-	Action          string `json:"action"` // "allowed" | "blocked" | "local" | "cached" | "error"
+	Action          string `json:"action"` // "allowed" | "blocked" | "rewritten" | "local" | "cached" | "error"
 	Reason          string `json:"reason,omitempty"`
 	LatencyMs       int64  `json:"latencyMs"`
 }
 
 // DNSQueriesResponse is the JSON payload returned by /api/dns/queries.
 type DNSQueriesResponse struct {
-	OK             bool            `json:"ok"`
-	Running        bool            `json:"running"`
-	ListenPort     int             `json:"listenPort"`
-	UpstreamMode   string          `json:"upstreamMode"`
-	UpstreamTarget string          `json:"upstreamTarget"`
-	TotalQueries   int64           `json:"totalQueries"`
-	BlockedQueries int64           `json:"blockedQueries"`
-	LocalQueries   int64           `json:"localQueries"`
-	CachedQueries  int64           `json:"cachedQueries"`
-	RulesCount     int             `json:"rulesCount"`
-	Entries        []DNSQueryEntry `json:"entries"`
+	OK                 bool                 `json:"ok"`
+	Running            bool                 `json:"running"`
+	ListenPort         int                  `json:"listenPort"`
+	UpstreamMode       string               `json:"upstreamMode"`
+	UpstreamTarget     string               `json:"upstreamTarget"`
+	TotalQueries       int64                `json:"totalQueries"`
+	BlockedQueries     int64                `json:"blockedQueries"`
+	RewrittenQueries   int64                `json:"rewrittenQueries"`
+	LocalQueries       int64                `json:"localQueries"`
+	CachedQueries      int64                `json:"cachedQueries"`
+	RulesCount         int                  `json:"rulesCount"`
+	ExternalRulesCount int                  `json:"externalRulesCount"`
+	DhcpLanCount       int                  `json:"dhcpLanCount"`
+	Blocklists         []DNSBlocklistStatus `json:"blocklists,omitempty"`
+	Entries            []DNSQueryEntry      `json:"entries"`
 }
 
 type dnsCacheEntry struct {
@@ -145,19 +166,29 @@ type dnsCacheEntry struct {
 }
 
 type dnsFilterSnapshot struct {
-	enabled        bool
-	upstreamMode   string
-	upstreamTarget string
-	blockMap       map[string]string // domain -> reason ("ads", "malware", "custom", ...)
-	allowMap       map[string]string
-	localMap       map[string]net.IP
-	ipToMAC        map[string]string
-	rulesCount     int
+	enabled           bool
+	upstreamMode      string
+	upstreamTarget    string
+	globalCats        []string
+	customBlockMap    map[string]string
+	externalBlockMap  map[string]string
+	allowMap          map[string]string
+	localMap          map[string]net.IP
+	safeSearchEnabled bool
+	safeSearchMap     map[string]safeSearchTarget
+	allSafeSearchMap  map[string]safeSearchTarget
+	clientPolicies    map[string]DNSClientFilterPolicy
+	blocklistStatuses []DNSBlocklistStatus
+	externalCount     int
+	dhcpLanCount      int
+	ipToMAC           map[string]string
+	rulesCount        int
 }
 
-// DNSProxy is a UDP + TCP RFC 1035 DNS proxy and domain blocker on 0.0.0.0:5354.
+// DNSProxy is a UDP + TCP RFC 1035 DNS proxy and domain blocker on <hotspotIP>:5354.
 type DNSProxy struct {
 	mu           sync.RWMutex
+	base         string
 	snap         dnsFilterSnapshot
 	udpConn      *net.UDPConn
 	tcpLn        net.Listener
@@ -167,16 +198,36 @@ type DNSProxy struct {
 	port         int
 	ifaceIndexFn func(string) int
 	running      bool
-	cacheMu  sync.Mutex
-	cache    map[string]dnsCacheEntry
-	logMu    sync.Mutex
-	logs     []DNSQueryEntry
-	rootCAs  *x509.CertPool
-	httpCli  *http.Client
-	totalQ   atomic.Int64
-	blockedQ atomic.Int64
-	localQ   atomic.Int64
-	cachedQ  atomic.Int64
+	cacheMu      sync.Mutex
+	cache        map[string]dnsCacheEntry
+	logMu        sync.Mutex
+	logs         []DNSQueryEntry
+	rootCAs      *x509.CertPool
+	httpCli      *http.Client
+	blClient     *http.Client
+	blCacheMu    sync.Mutex
+	blCacheSig   string
+	blCacheMap   map[string]string
+	blCacheStat  []DNSBlocklistStatus
+	blRefreshMu  sync.Mutex
+	blRefreshing atomic.Bool
+	blLastCheck  time.Time
+	totalQ       atomic.Int64
+	blockedQ     atomic.Int64
+	rewrittenQ   atomic.Int64
+	localQ       atomic.Int64
+	cachedQ      atomic.Int64
+}
+
+func init() {
+	dnsCategoryMaps = make(map[string]map[string]string, len(dnsCategoryDomains))
+	for cat, list := range dnsCategoryDomains {
+		m := make(map[string]string, len(list))
+		for _, d := range list {
+			m[d] = cat
+		}
+		dnsCategoryMaps[cat] = m
+	}
 }
 
 // loadAndroidRootCAs loads Android 14+ Conscrypt APEX and legacy system CA directories
@@ -205,11 +256,13 @@ func loadAndroidRootCAs() *x509.CertPool {
 	return pool
 }
 
-func newDNSProxy() *DNSProxy {
+func newDNSProxy(base string) *DNSProxy {
 	rootCAs := loadAndroidRootCAs()
 	return &DNSProxy{
-		cache:   make(map[string]dnsCacheEntry),
-		rootCAs: rootCAs,
+		base:     base,
+		cache:    make(map[string]dnsCacheEntry),
+		rootCAs:  rootCAs,
+		blClient: newBlocklistHTTPClient(rootCAs),
 		httpCli: &http.Client{
 			Timeout: 4 * time.Second,
 			Transport: &http.Transport{
@@ -223,6 +276,78 @@ func newDNSProxy() *DNSProxy {
 			},
 		},
 	}
+}
+
+func sanitizeLanLabel(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, " ", "-")
+	s = strings.ReplaceAll(s, "_", "-")
+	s = lanLabelSanit.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	if len(s) == 0 || len(s) > 63 {
+		return "", false
+	}
+	if s == "router" || s == "localhost" {
+		return "", false
+	}
+	return s, true
+}
+
+func normalizeDNSCategories(raw []string) []string {
+	seenCat := map[string]struct{}{}
+	var cats []string
+	for _, c := range raw {
+		key := strings.ToLower(strings.TrimSpace(c))
+		if _, ok := dnsCategoryDomains[key]; !ok {
+			continue
+		}
+		if _, dup := seenCat[key]; dup {
+			continue
+		}
+		seenCat[key] = struct{}{}
+		cats = append(cats, key)
+	}
+	sort.Strings(cats)
+	return cats
+}
+
+func normalizeDNSClientPolicies(policies []DNSClientFilterPolicy) ([]DNSClientFilterPolicy, error) {
+	if len(policies) == 0 {
+		return nil, nil
+	}
+	seen := map[string]struct{}{}
+	var out []DNSClientFilterPolicy
+	for _, p := range policies {
+		mac := strings.ToLower(strings.TrimSpace(p.MAC))
+		if !macPattern.MatchString(mac) {
+			return nil, fmt.Errorf("invalid DNS client policy MAC %q", p.MAC)
+		}
+		if _, dup := seen[mac]; dup {
+			continue
+		}
+		seen[mac] = struct{}{}
+		extra := normalizeDNSCategories(p.ExtraCategories)
+		disabled := normalizeDNSCategories(p.DisabledCategories)
+		if !p.BypassAdBlock && !p.BypassSafeSearch && !p.ForceSafeSearch && len(extra) == 0 && len(disabled) == 0 {
+			continue
+		}
+		out = append(out, DNSClientFilterPolicy{
+			MAC:                mac,
+			BypassAdBlock:      p.BypassAdBlock,
+			BypassSafeSearch:   p.BypassSafeSearch,
+			ForceSafeSearch:    p.ForceSafeSearch,
+			ExtraCategories:    extra,
+			DisabledCategories: disabled,
+		})
+		if len(out) >= maxDNSClientPolicies {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
+	return out, nil
 }
 
 func normalizeDomain(raw string) (string, bool) {
@@ -253,20 +378,16 @@ func normalizeDNSFilterConfig(cfg DNSFilterConfig) (DNSFilterConfig, error) {
 		return DNSFilterConfig{}, fmt.Errorf("DoH upstream URL must start with https://")
 	}
 
-	seenCat := map[string]struct{}{}
-	var cats []string
-	for _, c := range cfg.Categories {
-		key := strings.ToLower(strings.TrimSpace(c))
-		if _, ok := dnsCategoryDomains[key]; !ok {
-			continue
-		}
-		if _, dup := seenCat[key]; dup {
-			continue
-		}
-		seenCat[key] = struct{}{}
-		cats = append(cats, key)
+	cats := normalizeDNSCategories(cfg.Categories)
+	blocklists, blErr := normalizeBlocklistSources(cfg.Blocklists)
+	if blErr != nil {
+		return DNSFilterConfig{}, blErr
 	}
-	sort.Strings(cats)
+	clientPolicies, cpErr := normalizeDNSClientPolicies(cfg.ClientPolicies)
+	if cpErr != nil {
+		return DNSFilterConfig{}, cpErr
+	}
+	safeSearch := normalizeSafeSearchConfig(cfg.SafeSearch)
 
 	dedupeDomains := func(raw []string) []string {
 		seen := map[string]struct{}{}
@@ -312,32 +433,61 @@ func normalizeDNSFilterConfig(cfg DNSFilterConfig) (DNSFilterConfig, error) {
 	sort.Slice(locals, func(i, j int) bool { return locals[i].Domain < locals[j].Domain })
 
 	return DNSFilterConfig{
-		Enabled:       cfg.Enabled,
-		UpstreamMode:  mode,
-		UpstreamURL:   upstreamURL,
-		Categories:    cats,
-		CustomBlock:   dedupeDomains(cfg.CustomBlock),
-		CustomAllow:   dedupeDomains(cfg.CustomAllow),
-		LocalRecords:  locals,
-		AutoRouterLan: cfg.AutoRouterLan,
+		Enabled:        cfg.Enabled,
+		UpstreamMode:   mode,
+		UpstreamURL:    upstreamURL,
+		Categories:     cats,
+		CustomBlock:    dedupeDomains(cfg.CustomBlock),
+		CustomAllow:    dedupeDomains(cfg.CustomAllow),
+		LocalRecords:   locals,
+		AutoRouterLan:  cfg.AutoRouterLan,
+		AutoDhcpLan:    cfg.AutoDhcpLan,
+		SafeSearch:     safeSearch,
+		Blocklists:     blocklists,
+		ClientPolicies: clientPolicies,
 	}, nil
 }
 
 func compileDNSSnapshot(cfg DNSFilterConfig, fallbackServer, hotspotIP string, ipToMAC map[string]string) dnsFilterSnapshot {
-	blockMap := make(map[string]string)
-	for _, cat := range cfg.Categories {
+	return compileDNSSnapshotFull(cfg, fallbackServer, hotspotIP, ipToMAC, nil, nil, nil, nil)
+}
+
+func countDNSRules(globalCats []string, customBlockMap, externalBlockMap map[string]string, localMap map[string]net.IP) int {
+	extra := make(map[string]struct{}, len(customBlockMap)+64)
+	for _, cat := range globalCats {
 		for _, d := range dnsCategoryDomains[cat] {
-			blockMap[d] = cat
+			if _, inExt := externalBlockMap[d]; !inExt {
+				extra[d] = struct{}{}
+			}
 		}
 	}
+	for d := range customBlockMap {
+		if _, inExt := externalBlockMap[d]; !inExt {
+			extra[d] = struct{}{}
+		}
+	}
+	return len(externalBlockMap) + len(extra) + len(localMap)
+}
+
+func compileDNSSnapshotFull(
+	cfg DNSFilterConfig,
+	fallbackServer, hotspotIP string,
+	ipToMAC map[string]string,
+	leases []DHCPLeaseInfo,
+	clientPolicies map[string]DNSClientFilterPolicy,
+	externalBlock map[string]string,
+	blocklistStatuses []DNSBlocklistStatus,
+) dnsFilterSnapshot {
+	customBlockMap := make(map[string]string, len(cfg.CustomBlock))
 	for _, d := range cfg.CustomBlock {
-		blockMap[d] = "custom"
+		customBlockMap[d] = "custom"
 	}
 	allowMap := make(map[string]string, len(cfg.CustomAllow))
 	for _, d := range cfg.CustomAllow {
 		allowMap[d] = "allow"
 	}
-	localMap := make(map[string]net.IP, len(cfg.LocalRecords)+1)
+	// Precedence: manual localRecords > router.lan > auto DHCP *.lan.
+	localMap := make(map[string]net.IP, len(cfg.LocalRecords)+len(leases)+1)
 	if cfg.AutoRouterLan && hotspotIP != "" {
 		if ip := net.ParseIP(hotspotIP).To4(); ip != nil {
 			localMap["router.lan"] = ip
@@ -348,6 +498,45 @@ func compileDNSSnapshot(cfg DNSFilterConfig, fallbackServer, hotspotIP string, i
 			localMap[rec.Domain] = ip
 		}
 	}
+	dhcpLanCount := 0
+	if cfg.AutoDhcpLan {
+		for _, l := range leases {
+			ip := net.ParseIP(l.IPv4).To4()
+			if ip == nil {
+				continue
+			}
+			label, ok := sanitizeLanLabel(l.Hostname)
+			if !ok {
+				continue
+			}
+			fqdn := label + ".lan"
+			if _, exists := localMap[fqdn]; !exists {
+				localMap[fqdn] = ip
+				dhcpLanCount++
+			}
+		}
+	}
+
+	safeSearch := normalizeSafeSearchConfig(cfg.SafeSearch)
+	var ssMap map[string]safeSearchTarget
+	if safeSearch.Enabled {
+		ssMap = buildSafeSearchMap(safeSearch, false)
+	}
+	allSSMap := buildSafeSearchMap(safeSearch, true)
+
+	cpCopy := make(map[string]DNSClientFilterPolicy, len(clientPolicies))
+	for k, v := range clientPolicies {
+		cpCopy[strings.ToLower(strings.TrimSpace(k))] = v
+	}
+	if len(cpCopy) == 0 && len(cfg.ClientPolicies) > 0 {
+		for _, p := range cfg.ClientPolicies {
+			cpCopy[strings.ToLower(strings.TrimSpace(p.MAC))] = p
+		}
+	}
+
+	catsCopy := append([]string(nil), cfg.Categories...)
+	statCopy := append([]DNSBlocklistStatus(nil), blocklistStatuses...)
+
 	mode := cfg.UpstreamMode
 	if mode == "" {
 		mode = "udp"
@@ -376,14 +565,23 @@ func compileDNSSnapshot(cfg DNSFilterConfig, fallbackServer, hotspotIP string, i
 		macCopy[k] = v
 	}
 	return dnsFilterSnapshot{
-		enabled:        cfg.Enabled,
-		upstreamMode:   mode,
-		upstreamTarget: target,
-		blockMap:       blockMap,
-		allowMap:       allowMap,
-		localMap:       localMap,
-		ipToMAC:        macCopy,
-		rulesCount:     len(blockMap) + len(localMap),
+		enabled:           cfg.Enabled,
+		upstreamMode:      mode,
+		upstreamTarget:    target,
+		globalCats:        catsCopy,
+		customBlockMap:    customBlockMap,
+		externalBlockMap:  externalBlock,
+		allowMap:          allowMap,
+		localMap:          localMap,
+		safeSearchEnabled: safeSearch.Enabled,
+		safeSearchMap:     ssMap,
+		allSafeSearchMap:  allSSMap,
+		clientPolicies:    cpCopy,
+		blocklistStatuses: statCopy,
+		externalCount:     len(externalBlock),
+		dhcpLanCount:      dhcpLanCount,
+		ipToMAC:           macCopy,
+		rulesCount:        countDNSRules(catsCopy, customBlockMap, externalBlock, localMap),
 	}
 }
 
@@ -412,7 +610,114 @@ func (p *DNSProxy) listenPort() int {
 	return localDNSPort
 }
 
-func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotspotIP string, ipToMAC map[string]string) (running bool, rulesCount int, err error) {
+func (p *DNSProxy) loadExternalBlocklistsCached(sources []DNSBlocklistSource) (map[string]string, []DNSBlocklistStatus) {
+	if len(sources) == 0 || p.base == "" {
+		return nil, nil
+	}
+	var metaMod int64
+	if fi, err := os.Stat(filepath.Join(blocklistsDir(p.base), dnsBlocklistsMetaFile)); err == nil {
+		metaMod = fi.ModTime().UnixNano()
+	}
+	var sigParts []string
+	for _, s := range sources {
+		sigParts = append(sigParts, fmt.Sprintf("%s=%t:%s", s.ID, s.Enabled, s.URL))
+	}
+	sig := fmt.Sprintf("%d|%s", metaMod, strings.Join(sigParts, ","))
+	p.blCacheMu.Lock()
+	defer p.blCacheMu.Unlock()
+	if p.blCacheSig == sig && p.blCacheMap != nil {
+		return p.blCacheMap, p.blCacheStat
+	}
+	domains, statuses := loadCachedBlocklists(p.base, sources)
+	p.blCacheSig = sig
+	p.blCacheMap = domains
+	p.blCacheStat = statuses
+	return domains, statuses
+}
+
+func (p *DNSProxy) BlocklistStatuses() []DNSBlocklistStatus {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := make([]DNSBlocklistStatus, len(p.snap.blocklistStatuses))
+	copy(out, p.snap.blocklistStatuses)
+	return out
+}
+
+func (p *DNSProxy) IsRefreshingBlocklists() bool {
+	return p.blRefreshing.Load()
+}
+
+func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, force bool) ([]DNSBlocklistStatus, []string) {
+	p.blRefreshMu.Lock()
+	defer p.blRefreshMu.Unlock()
+	p.blRefreshing.Store(true)
+	defer p.blRefreshing.Store(false)
+
+	client := p.blClient
+	if client == nil {
+		client = newBlocklistHTTPClient(p.rootCAs)
+	}
+	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force)
+
+	// Invalidate cache and immediately refresh live snapshot domains.
+	p.blCacheMu.Lock()
+	p.blCacheSig = ""
+	p.blCacheMu.Unlock()
+	domains, freshStatuses := p.loadExternalBlocklistsCached(cfg.Blocklists)
+
+	p.mu.Lock()
+	p.snap.externalBlockMap = domains
+	p.snap.blocklistStatuses = freshStatuses
+	p.snap.externalCount = len(domains)
+	p.snap.rulesCount = countDNSRules(p.snap.globalCats, p.snap.customBlockMap, domains, p.snap.localMap)
+	p.mu.Unlock()
+
+	p.blCacheMu.Lock()
+	p.blLastCheck = time.Now()
+	p.blCacheMu.Unlock()
+	if len(freshStatuses) > 0 {
+		return freshStatuses, errs
+	}
+	return statuses, errs
+}
+
+func (p *DNSProxy) MaybeRefreshBlocklists(cfg DNSFilterConfig) {
+	if !cfg.Enabled || len(cfg.Blocklists) == 0 || p.base == "" {
+		return
+	}
+	if p.blRefreshing.Load() {
+		return
+	}
+	meta := readBlocklistMeta(p.base)
+	now := time.Now()
+	needs := false
+	for _, src := range cfg.Blocklists {
+		if blocklistNeedsRefresh(src, meta[src.ID], p.base, now, false) {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return
+	}
+	p.blCacheMu.Lock()
+	if !p.blLastCheck.IsZero() && now.Sub(p.blLastCheck) < 5*time.Minute {
+		p.blCacheMu.Unlock()
+		return
+	}
+	p.blLastCheck = now
+	p.blCacheMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, errs := p.RefreshBlocklists(ctx, cfg, false)
+		for _, e := range errs {
+			logf("dns blocklist refresh: %s", e)
+		}
+	}()
+}
+
+func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotspotIP string, ipToMAC map[string]string, leases []DHCPLeaseInfo, clientPolicies map[string]DNSClientFilterPolicy) (running bool, rulesCount int, err error) {
 	parsedIP := net.ParseIP(strings.TrimSpace(hotspotIP))
 	bindIP := ""
 	if parsedIP != nil {
@@ -420,7 +725,8 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 			bindIP = v4.String()
 		}
 	}
-	snap := compileDNSSnapshot(cfg, fallbackServer, bindIP, ipToMAC)
+	extDomains, blStatuses := p.loadExternalBlocklistsCached(cfg.Blocklists)
+	snap := compileDNSSnapshotFull(cfg, fallbackServer, bindIP, ipToMAC, leases, clientPolicies, extDomains, blStatuses)
 	p.mu.Lock()
 	p.snap = snap
 	if !cfg.Enabled || bindIP == "" {
@@ -596,12 +902,44 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 
 	// 2) Allowlist check
 	_, allowed := matchesDomainMap(domainLower, snap.allowMap)
+	clientPol := snap.clientPolicies[strings.ToLower(clientMAC)]
 
-	// 3) Blocklist check
-	if !allowed {
-		if reason, blocked := matchesDomainMap(domainLower, snap.blockMap); blocked {
+	// 3) Blocklist check (evaluated before shared cache to prevent cross-client poisoning)
+	if !allowed && !clientPol.BypassAdBlock {
+		blockReason := ""
+		if reason, blocked := matchesDomainMap(domainLower, snap.customBlockMap); blocked {
+			blockReason = reason
+		} else if reason, blocked := matchesDomainMap(domainLower, snap.externalBlockMap); blocked {
+			blockReason = reason
+		} else {
+			var disabledSet map[string]bool
+			if len(clientPol.DisabledCategories) > 0 {
+				disabledSet = make(map[string]bool, len(clientPol.DisabledCategories))
+				for _, c := range clientPol.DisabledCategories {
+					disabledSet[c] = true
+				}
+			}
+			for _, cat := range snap.globalCats {
+				if disabledSet[cat] {
+					continue
+				}
+				if reason, blocked := matchesDomainMap(domainLower, dnsCategoryMaps[cat]); blocked {
+					blockReason = reason
+					break
+				}
+			}
+			if blockReason == "" {
+				for _, cat := range clientPol.ExtraCategories {
+					if reason, blocked := matchesDomainMap(domainLower, dnsCategoryMaps[cat]); blocked {
+						blockReason = reason
+						break
+					}
+				}
+			}
+		}
+		if blockReason != "" {
 			p.blockedQ.Add(1)
-			record("blocked", reason)
+			record("blocked", blockReason)
 			switch qtype {
 			case 1: // A -> 0.0.0.0
 				return buildDNSAResponse(req, qEnd, net.IPv4zero, 60)
@@ -613,7 +951,35 @@ func (p *DNSProxy) handleQuery(req []byte, clientIP string) []byte {
 		}
 	}
 
-	// 4) Cache lookup
+	// 4) SafeSearch rewrite (evaluated before shared cache)
+	ssEffective := (snap.safeSearchEnabled && !clientPol.BypassSafeSearch) || clientPol.ForceSafeSearch
+	if ssEffective && (qtype == 1 || qtype == 28 || qtype == 64 || qtype == 65) {
+		var target safeSearchTarget
+		var matched bool
+		if snap.safeSearchEnabled && !clientPol.BypassSafeSearch {
+			target, matched = snap.safeSearchMap[domainLower]
+		}
+		if !matched && clientPol.ForceSafeSearch {
+			target, matched = snap.allSafeSearchMap[domainLower]
+		}
+		if matched {
+			p.rewrittenQ.Add(1)
+			record("rewritten", target.reason)
+			switch qtype {
+			case 1:
+				return buildDNSAResponse(req, qEnd, target.v4, 60)
+			case 28:
+				if target.v6 != nil {
+					return buildDNSAAAAResponse(req, qEnd, target.v6, 60)
+				}
+				return buildDNSEmptyResponse(req, qEnd, 0)
+			default: // SVCB/HTTPS -> empty NOERROR prevents ipv4hint/ipv6hint bypass
+				return buildDNSEmptyResponse(req, qEnd, 0)
+			}
+		}
+	}
+
+	// 5) Cache lookup
 	cacheKey := fmt.Sprintf("%s|%d", domainLower, qtype)
 	if cached := p.getCache(cacheKey); len(cached) >= 12 {
 		out := make([]byte, len(cached))
@@ -831,6 +1197,9 @@ func (p *DNSProxy) SnapshotQueries() DNSQueriesResponse {
 	mode := p.snap.upstreamMode
 	target := p.snap.upstreamTarget
 	rulesCount := p.snap.rulesCount
+	extCount := p.snap.externalCount
+	dhcpLanCount := p.snap.dhcpLanCount
+	blStatuses := append([]DNSBlocklistStatus(nil), p.snap.blocklistStatuses...)
 	p.mu.RUnlock()
 
 	p.logMu.Lock()
@@ -839,17 +1208,21 @@ func (p *DNSProxy) SnapshotQueries() DNSQueriesResponse {
 	p.logMu.Unlock()
 
 	return DNSQueriesResponse{
-		OK:             true,
-		Running:        running,
-		ListenPort:     localDNSPort,
-		UpstreamMode:   mode,
-		UpstreamTarget: target,
-		TotalQueries:   p.totalQ.Load(),
-		BlockedQueries: p.blockedQ.Load(),
-		LocalQueries:   p.localQ.Load(),
-		CachedQueries:  p.cachedQ.Load(),
-		RulesCount:     rulesCount,
-		Entries:        entries,
+		OK:                 true,
+		Running:            running,
+		ListenPort:         localDNSPort,
+		UpstreamMode:       mode,
+		UpstreamTarget:     target,
+		TotalQueries:       p.totalQ.Load(),
+		BlockedQueries:     p.blockedQ.Load(),
+		RewrittenQueries:   p.rewrittenQ.Load(),
+		LocalQueries:       p.localQ.Load(),
+		CachedQueries:      p.cachedQ.Load(),
+		RulesCount:         rulesCount,
+		ExternalRulesCount: extCount,
+		DhcpLanCount:       dhcpLanCount,
+		Blocklists:         blStatuses,
+		Entries:            entries,
 	}
 }
 
@@ -859,6 +1232,7 @@ func (p *DNSProxy) ClearQueries() {
 	p.logMu.Unlock()
 	p.totalQ.Store(0)
 	p.blockedQ.Store(0)
+	p.rewrittenQ.Store(0)
 	p.localQ.Store(0)
 	p.cachedQ.Store(0)
 	p.cacheMu.Lock()

@@ -2465,6 +2465,47 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		wm.engine.recordAudit("Web", trMsg(lang, "DNS query log", "DNS sorgu günlüğü", "DNS 查询日志"), trMsg(lang, "Cleared", "Temizlendi", "已清除"), true)
 		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "DNS query log cleared.", "DNS sorgu günlüğü temizlendi.", "DNS 查询日志已清除。")})
 
+	case method == http.MethodGet && path == "/api/dns/blocklists":
+		if wm.engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "refreshing": false, "blocklists": []DNSBlocklistStatus{}})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"refreshing": wm.engine.dnsProxy.IsRefreshingBlocklists(),
+			"blocklists": wm.engine.dnsProxy.BlocklistStatuses(),
+		})
+
+	case method == http.MethodPost && path == "/api/dns/blocklists/refresh":
+		if wm.engine.dnsProxy == nil {
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blocklists": []DNSBlocklistStatus{}, "message": trMsg(lang, "DNS filter unavailable.", "DNS filtresi kullanılamıyor.", "DNS 过滤器不可用。")})
+			return
+		}
+		cfg, err := loadNetworkConfig(wm.engine.base)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		statuses, errs := wm.engine.dnsProxy.RefreshBlocklists(ctx, cfg.DNS.Filter, true)
+		wm.BumpMutation()
+		if len(errs) > 0 {
+			wm.engine.recordAudit("Web", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), strings.Join(errs, "; "), false)
+			writeAPIJSON(w, http.StatusOK, map[string]any{
+				"ok":         false,
+				"blocklists": statuses,
+				"error":      strings.Join(errs, "; "),
+			})
+			return
+		}
+		wm.engine.recordAudit("Web", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), fmt.Sprintf("%d list(s)", len(statuses)), true)
+		writeAPIJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"blocklists": statuses,
+			"message":    trMsg(lang, "Blocklists updated.", "Blok listeleri güncellendi.", "拦截列表已更新。"),
+		})
+
 	case method == http.MethodPost && path == "/api/dns/test":
 		var body struct {
 			Server string `json:"server"`

@@ -130,7 +130,7 @@ func newEngine(base, module string) *Engine {
 		module:         module,
 		netDevPath:     "/proc/net/dev",
 		runner:         systemRunner{},
-		dnsProxy:       newDNSProxy(),
+		dnsProxy:       newDNSProxy(base),
 		dhcpServer:     newDHCPServer(base),
 		portalServer:   newPortalServer(base),
 		alerts:         newAlertManager(base),
