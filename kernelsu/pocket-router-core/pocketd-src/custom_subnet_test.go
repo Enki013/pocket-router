@@ -5,12 +5,39 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+type fakeDHCPPacketConn struct {
+	closed chan struct{}
+}
+
+func newFakeDHCPPacketConn() *fakeDHCPPacketConn {
+	return &fakeDHCPPacketConn{closed: make(chan struct{})}
+}
+
+func (f *fakeDHCPPacketConn) ReadDHCP(_ []byte) ([]byte, *net.UDPAddr, error) {
+	<-f.closed
+	return nil, nil, io.EOF
+}
+
+func (f *fakeDHCPPacketConn) WriteLoopback(_ []byte, _ *net.UDPAddr) error {
+	return nil
+}
+
+func (f *fakeDHCPPacketConn) Close() error {
+	select {
+	case <-f.closed:
+	default:
+		close(f.closed)
+	}
+	return nil
+}
 
 type customSubnetRunner struct {
 	*statefulNetRunner
@@ -251,28 +278,89 @@ func TestDHCPServerRebindsOnIfIndexChange(t *testing.T) {
 	defer srv.Stop()
 	curIdx := 68
 	srv.ifaceIndexFn = func(string) int { return curIdx }
+	openCount := 0
+	srv.openConnFn = func(string) (dhcpPacketConn, error) {
+		openCount++
+		return newFakeDHCPPacketConn(), nil
+	}
 	_, subnet, _ := net.ParseCIDR("192.168.50.0/24")
 	cfg := DHCPConfig{Enabled: true, Mode: "full", LeaseSeconds: 3600}
 
-	active, _, err := srv.Sync(cfg, "lo", net.ParseIP("192.168.50.1"), subnet)
+	active, _, err := srv.Sync(cfg, "ap0", net.ParseIP("192.168.50.1"), subnet)
 	if err != nil {
-		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "operation not permitted") || strings.Contains(err.Error(), "no such device") {
-			t.Skipf("skipping bind test without CAP_NET_RAW/CAP_NET_ADMIN or interface: %v", err)
-		}
 		t.Fatalf("first DHCP Sync failed: %v", err)
 	}
-	if !active || srv.boundIfIndex != 68 {
-		t.Fatalf("expected boundIfIndex=68 active=true, got %d %v", srv.boundIfIndex, active)
+	if !active || srv.boundIfIndex != 68 || openCount != 1 {
+		t.Fatalf("expected boundIfIndex=68 active=true openCount=1, got %d %v %d", srv.boundIfIndex, active, openCount)
 	}
 	firstConn := srv.conn
 
 	curIdx = 69
-	active, _, err = srv.Sync(cfg, "lo", net.ParseIP("192.168.50.1"), subnet)
+	active, _, err = srv.Sync(cfg, "ap0", net.ParseIP("192.168.50.1"), subnet)
 	if err != nil {
 		t.Fatalf("second DHCP Sync failed: %v", err)
 	}
-	if !active || srv.boundIfIndex != 69 || srv.conn == firstConn {
-		t.Fatalf("expected rebind on ifindex change (68->69), got idx=%d sameConn=%v", srv.boundIfIndex, srv.conn == firstConn)
+	if !active || srv.boundIfIndex != 69 || srv.conn == firstConn || openCount != 2 {
+		t.Fatalf("expected rebind on ifindex change (68->69), got idx=%d sameConn=%v openCount=%d", srv.boundIfIndex, srv.conn == firstConn, openCount)
+	}
+}
+
+func TestSyncNetworkPolicyDHCPInputDropAndRetiresLegacyRedirect(t *testing.T) {
+	base := t.TempDir()
+	cfg := NetworkConfig{
+		DHCP: DHCPConfig{
+			Enabled:      true,
+			Mode:         "full",
+			CustomSubnet: "192.168.50.1/24",
+			LeaseSeconds: 3600,
+		},
+		Firewall: FirewallConfig{
+			BlockRouterAccess: true,
+			AllowWebPanel:     true,
+			WebPanelPort:      8080,
+		},
+	}
+	data, _ := json.Marshal(cfg)
+	if err := atomicWrite(filepath.Join(base, "network.json"), string(data)+"\n", 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &customSubnetRunner{
+		statefulNetRunner: newStatefulNetRunner("50: ap0    inet 10.65.176.16/24 brd 10.65.176.255 scope global ap0"),
+		ipRuleOut:         "21000:\tfrom all iif ap0 lookup ccmni1\n",
+		routeTable:        map[string]string{},
+	}
+	// Seed legacy PR_DHCP NAT REDIRECT chain to verify cleanup.
+	natTbl := runner.ensureTable("iptables", "nat")
+	natTbl[dhcpNATChain] = []string{"-A PR_DHCP -p udp --dport 67 -j REDIRECT --to-ports 6767"}
+	natTbl["PREROUTING"] = []string{"-A PREROUTING -i ap0 -j PR_DHCP"}
+
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.dnsProxy = nil
+	engine.dhcpServer.openConnFn = func(string) (dhcpPacketConn, error) {
+		return newFakeDHCPPacketConn(), nil
+	}
+	defer engine.dhcpServer.Stop()
+
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+
+	if _, exists := runner.tables["iptables:nat"][dhcpNATChain]; exists {
+		t.Fatalf("expected legacy PR_DHCP NAT chain removed, got: %v", runner.tables["iptables:nat"][dhcpNATChain])
+	}
+	dhcpIn := strings.Join(runner.tables["iptables:filter"][dhcpInputChain], "\n")
+	if !strings.Contains(dhcpIn, "-p udp --dport 67 -j DROP") {
+		t.Fatalf("expected PR_DHCP_IN DROP on udp dport 67, got:\n%s", dhcpIn)
+	}
+	lanIn := strings.Join(runner.tables["iptables:filter"][lanInputChain], "\n")
+	if strings.Contains(lanIn, "--dport 67:68") || strings.Contains(lanIn, "--dport 6767") {
+		t.Fatalf("expected PR_LAN_INPUT not to accept dport 67/6767 in full DHCP mode, got:\n%s", lanIn)
+	}
+	if !strings.Contains(lanIn, "--dport 68 -j ACCEPT") {
+		t.Fatalf("expected PR_LAN_INPUT to still allow dport 68, got:\n%s", lanIn)
+	}
+	if got := runner.routeTable["ap0"]; !strings.Contains(got, "src 192.168.50.1") {
+		t.Fatalf("expected custom subnet route in table ap0 to include src 192.168.50.1, got: %q", got)
 	}
 }
 

@@ -478,7 +478,7 @@ func (e *Engine) ensureMultiHookChain(ctx context.Context, tool, table, chain st
 	return nil
 }
 
-func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd, wantPortalNAT, wantPortalFwd, wantDHCPNAT bool) bool {
+func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPortFwd, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn bool) bool {
 	if wantDNS {
 		out, err := e.run(ctx, "iptables", "-t", "nat", "-S", "PREROUTING")
 		if err != nil || !strings.Contains(out, "-A PREROUTING -i "+iface+" -j "+dnsNATChain) {
@@ -556,11 +556,18 @@ func (e *Engine) networkChainsPresent(ctx context.Context, iface string, wantDNS
 			return false
 		}
 	}
+	if wantDHCPIn {
+		outI, errI := e.run(ctx, "iptables", "-t", "filter", "-S", "INPUT")
+		if errI != nil || !strings.Contains(outI, "-A INPUT -i "+iface+" -j "+dhcpInputChain) {
+			return false
+		}
+	}
 	return true
 }
 
 func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+	e.removeChain(ctx, "iptables", "filter", dhcpInputChain, "INPUT")
 	if e.dhcpServer != nil {
 		e.dhcpServer.Stop()
 	}
@@ -727,6 +734,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		e.cleanupAppliedDHCPSubnet(ctx)
 		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+		e.removeChain(ctx, "iptables", "filter", dhcpInputChain, "INPUT")
 		if e.portalServer != nil && !cfg.Portal.Enabled {
 			e.portalServer.Stop()
 		}
@@ -813,6 +821,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	}
 	allSubnets, allCIDRs := buildSubnets(effectiveNet, primaryNet)
 	wantDHCPNAT := customSubNet != nil && defaultUpstream != ""
+	wantDHCPIn := wantDHCP && e.dhcpServer != nil
 	if customSubGW != nil && primaryIP != "" && effectiveIP != primaryIP {
 		wantDNS = true
 	}
@@ -886,7 +895,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
-	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT) {
+	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
@@ -942,7 +951,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			} else {
 				e.appliedDHCPSub = wantSubKey
 				e.setActiveCustomGatewayIP(customSubGW.String())
-				_, _ = e.run(ctx, "ip", "-4", "route", "replace", customSubNet.String(), "dev", hotspotInterface, "table", hotspotInterface)
+				_, _ = e.run(ctx, "ip", "-4", "route", "replace", customSubNet.String(), "dev", hotspotInterface, "proto", "static", "scope", "link", "src", customSubGW.String(), "table", hotspotInterface)
 				dhcpGW = customSubGW
 				dhcpNet = customSubNet
 				effectiveIP = customSubGW.String()
@@ -973,21 +982,22 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				status.DHCPPoolRange = poolRange
 			}
 		}
+		// Always retire legacy NAT REDIRECT chain (0.0.0.0 -> unicast triggers martian_source drops).
+		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
 		if status.DHCPServerActive {
-			dp := strconv.Itoa(localDHCPPort)
-			var dhcpRules [][]string
+			var dhcpInRules [][]string
 			if cfg.DHCP.Mode == "full" {
-				dhcpRules = append(dhcpRules, []string{"-p", "udp", "--dport", "67", "-j", "REDIRECT", "--to-ports", dp})
+				dhcpInRules = append(dhcpInRules, []string{"-p", "udp", "--dport", "67", "-j", "DROP"})
 			} else {
 				for _, r := range cfg.DHCP.Reservations {
-					dhcpRules = append(dhcpRules, []string{"-m", "mac", "--mac-source", r.MAC, "-p", "udp", "--dport", "67", "-j", "REDIRECT", "--to-ports", dp})
+					dhcpInRules = append(dhcpInRules, []string{"-m", "mac", "--mac-source", r.MAC, "-p", "udp", "--dport", "67", "-j", "DROP"})
 				}
 			}
-			if err := e.ensureChainRules(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING", hotspotInterface, dhcpRules); err != nil {
-				errs = append(errs, "PR_DHCP: "+err.Error())
+			if err := e.ensureChainRules(ctx, "iptables", "filter", dhcpInputChain, "INPUT", hotspotInterface, dhcpInRules); err != nil {
+				errs = append(errs, "PR_DHCP_IN: "+err.Error())
 			}
 		} else {
-			e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+			e.removeChain(ctx, "iptables", "filter", dhcpInputChain, "INPUT")
 		}
 	} else {
 		e.setActiveCustomGatewayIP("")
@@ -996,6 +1006,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			e.dhcpServer.Stop()
 		}
 		e.removeChain(ctx, "iptables", "nat", dhcpNATChain, "PREROUTING")
+		e.removeChain(ctx, "iptables", "filter", dhcpInputChain, "INPUT")
 	}
 	if e.webPanel != nil && (prevCustomGW != e.getActiveCustomGatewayIP() || prevAppliedSub != e.appliedDHCPSub) {
 		e.webPanel.Reconcile(hotspotInterface)
@@ -1235,10 +1246,21 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		v4Rules := [][]string{
 			{"-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
 			{"-p", "icmp", "-j", "ACCEPT"},
-			{"-p", "udp", "--dport", "67:68", "-j", "ACCEPT"},
-			{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
-			{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
 		}
+		if status.DHCPServerActive && cfg.DHCP.Mode == "full" {
+			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", "68", "-j", "ACCEPT"})
+		} else {
+			if status.DHCPServerActive {
+				for _, r := range cfg.DHCP.Reservations {
+					v4Rules = append(v4Rules, []string{"-m", "mac", "--mac-source", r.MAC, "-p", "udp", "--dport", "67", "-j", "DROP"})
+				}
+			}
+			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", "67:68", "-j", "ACCEPT"})
+		}
+		v4Rules = append(v4Rules,
+			[]string{"-p", "udp", "--dport", "53", "-j", "ACCEPT"},
+			[]string{"-p", "tcp", "--dport", "53", "-j", "ACCEPT"},
+		)
 		v6Rules := [][]string{
 			{"-m", "state", "--state", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
 			{"-p", "icmpv6", "-j", "ACCEPT"},
@@ -1252,9 +1274,6 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 				[]string{"-p", "udp", "--dport", dp, "-j", "ACCEPT"},
 				[]string{"-p", "tcp", "--dport", dp, "-j", "ACCEPT"},
 			)
-		}
-		if cfg.DHCP.Enabled {
-			v4Rules = append(v4Rules, []string{"-p", "udp", "--dport", strconv.Itoa(localDHCPPort), "-j", "ACCEPT"})
 		}
 		if status.PortalActive {
 			v4Rules = append(v4Rules, []string{"-p", "tcp", "--dport", strconv.Itoa(localPortalPort), "-j", "ACCEPT"})

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -17,11 +16,13 @@ import (
 
 const (
 	dhcpNATChain        = "PR_DHCP"
+	dhcpInputChain      = "PR_DHCP_IN"
 	localDHCPPort       = 6767
 	maxDHCPReservations = 64
 	defaultDHCPLeaseSec = 3600
 	minDHCPLeaseSec     = 300
 	maxDHCPLeaseSec     = 86400
+	minBOOTPMessageLen  = 300
 
 	dhcpMsgDiscover = 1
 	dhcpMsgOffer    = 2
@@ -32,16 +33,18 @@ const (
 	dhcpMsgRelease  = 7
 	dhcpMsgInform   = 8
 
-	dhcpOptSubnetMask   = 1
-	dhcpOptRouter       = 3
-	dhcpOptDNS          = 6
-	dhcpOptHostname     = 12
-	dhcpOptBroadcast    = 28
-	dhcpOptRequestedIP  = 50
-	dhcpOptLeaseTime    = 51
-	dhcpOptMsgType      = 53
-	dhcpOptServerID     = 54
-	dhcpOptEnd          = 255
+	dhcpOptSubnetMask    = 1
+	dhcpOptRouter        = 3
+	dhcpOptDNS           = 6
+	dhcpOptHostname      = 12
+	dhcpOptBroadcast     = 28
+	dhcpOptRequestedIP   = 50
+	dhcpOptLeaseTime     = 51
+	dhcpOptMsgType       = 53
+	dhcpOptServerID      = 54
+	dhcpOptRenewalTime   = 58
+	dhcpOptRebindingTime = 59
+	dhcpOptEnd           = 255
 )
 
 var (
@@ -263,13 +266,78 @@ func defaultPoolBounds(ipNet *net.IPNet, gateway net.IP) (start, end uint32) {
 	return first, last
 }
 
-// DHCPServer listens on UDP 6767 and answers BOOTP/DHCP packets redirected by
-// iptables REDIRECT in compliance with RFC 2131.
+type dhcpPacketConn interface {
+	ReadDHCP(buf []byte) (payload []byte, loopbackAddr *net.UDPAddr, err error)
+	WriteLoopback(reply []byte, addr *net.UDPAddr) error
+	Close() error
+}
+
+func extractDHCPPayloadFromIPv4(pkt []byte) ([]byte, bool) {
+	if len(pkt) < 28 || (pkt[0]>>4) != 4 {
+		return nil, false
+	}
+	ihl := int(pkt[0]&0x0f) * 4
+	if ihl < 20 || len(pkt) < ihl+8 {
+		return nil, false
+	}
+	if binary.BigEndian.Uint16(pkt[6:8])&0x1fff != 0 {
+		return nil, false
+	}
+	if pkt[9] != 17 { // UDP
+		return nil, false
+	}
+	if binary.BigEndian.Uint16(pkt[ihl+2:ihl+4]) != 67 {
+		return nil, false
+	}
+	udpLen := int(binary.BigEndian.Uint16(pkt[ihl+4 : ihl+6]))
+	if udpLen < 8 || ihl+udpLen > len(pkt) {
+		return nil, false
+	}
+	return pkt[ihl+8 : ihl+udpLen], true
+}
+
+func udpIPv4Checksum(srcIP, dstIP net.IP, udp []byte) uint16 {
+	sIP := srcIP.To4()
+	dIP := dstIP.To4()
+	if sIP == nil || dIP == nil || len(udp) < 8 {
+		return 0
+	}
+	var sum uint32
+	sum += uint32(binary.BigEndian.Uint16(sIP[0:2]))
+	sum += uint32(binary.BigEndian.Uint16(sIP[2:4]))
+	sum += uint32(binary.BigEndian.Uint16(dIP[0:2]))
+	sum += uint32(binary.BigEndian.Uint16(dIP[2:4]))
+	sum += uint32(17) // IPPROTO_UDP
+	sum += uint32(len(udp))
+	for i := 0; i < len(udp); i += 2 {
+		if i == 6 {
+			continue // skip checksum field itself
+		}
+		if i+1 < len(udp) {
+			sum += uint32(binary.BigEndian.Uint16(udp[i : i+2]))
+		} else {
+			sum += uint32(udp[i]) << 8
+		}
+	}
+	for (sum >> 16) > 0 {
+		sum = (sum & 0xFFFF) + (sum >> 16)
+	}
+	csum := ^uint16(sum)
+	if csum == 0 {
+		return 0xFFFF
+	}
+	return csum
+}
+
+// DHCPServer intercepts BOOTP/DHCP requests directly on the hotspot interface
+// via AF_PACKET (Linux) to avoid NAT REDIRECT martian_source drops on 0.0.0.0
+// client broadcasts, and replies in compliance with RFC 2131 / RFC 1542.
 type DHCPServer struct {
 	mu           sync.Mutex
 	leasesPath   string
 	running      bool
-	conn         *net.UDPConn
+	conn         dhcpPacketConn
+	openConnFn   func(iface string) (dhcpPacketConn, error)
 	boundIface   string
 	boundIfIndex int
 	ifaceIndexFn func(string) int
@@ -389,15 +457,13 @@ func (s *DHCPServer) Sync(cfg DHCPConfig, iface string, gatewayIP net.IP, subnet
 	}
 
 	s.stopLocked()
-	lc := net.ListenConfig{Control: dnsSocketControl(bindIface)}
-	pc, listenErr := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf(":%d", localDHCPPort))
-	if listenErr != nil {
-		return false, poolRange, fmt.Errorf("listen dhcp :%d: %w", localDHCPPort, listenErr)
+	openFn := s.openConnFn
+	if openFn == nil {
+		openFn = openDHCPPacketConn
 	}
-	conn, ok := pc.(*net.UDPConn)
-	if !ok {
-		_ = pc.Close()
-		return false, poolRange, fmt.Errorf("listen dhcp :%d: unexpected socket type", localDHCPPort)
+	conn, listenErr := openFn(bindIface)
+	if listenErr != nil {
+		return false, poolRange, fmt.Errorf("listen dhcp on %s: %w", bindIface, listenErr)
 	}
 	s.conn = conn
 	s.boundIface = bindIface
@@ -451,10 +517,10 @@ func (s *DHCPServer) DetailedLeases() []DHCPManagedLease {
 	return out
 }
 
-func (s *DHCPServer) serveLoop(conn *net.UDPConn) {
-	buf := make([]byte, 1500)
+func (s *DHCPServer) serveLoop(conn dhcpPacketConn) {
+	buf := make([]byte, 2048)
 	for {
-		n, raddr, err := conn.ReadFromUDP(buf)
+		payload, loopbackAddr, err := conn.ReadDHCP(buf)
 		if err != nil {
 			s.mu.Lock()
 			stillRunning := s.running && s.conn == conn
@@ -464,14 +530,14 @@ func (s *DHCPServer) serveLoop(conn *net.UDPConn) {
 			}
 			continue
 		}
-		pkt := make([]byte, n)
-		copy(pkt, buf[:n])
+		pkt := make([]byte, len(payload))
+		copy(pkt, payload)
 		reply, dstIP, dstMAC, broadcast, ok := s.handlePacket(pkt)
 		if !ok {
 			continue
 		}
-		if raddr != nil && raddr.IP.IsLoopback() {
-			_, _ = conn.WriteToUDP(reply, raddr)
+		if loopbackAddr != nil {
+			_ = conn.WriteLoopback(reply, loopbackAddr)
 			continue
 		}
 		s.mu.Lock()
@@ -612,7 +678,9 @@ func (s *DHCPServer) buildReplyLocked(req parsedDHCPPacket, msgType byte, yiaddr
 	if yiaddr != nil {
 		copy(buf[16:20], yiaddr.To4())
 	}
-	copy(buf[20:24], s.gatewayIP.To4())
+	if msgType != dhcpMsgNak {
+		copy(buf[20:24], s.gatewayIP.To4())
+	}
 	copy(buf[28:34], req.chaddr)
 	copy(buf[236:240], dhcpMagicCookie[:])
 
@@ -626,9 +694,15 @@ func (s *DHCPServer) buildReplyLocked(req parsedDHCPPacket, msgType byte, yiaddr
 			if leaseSec <= 0 {
 				leaseSec = defaultDHCPLeaseSec
 			}
-			buf = append(buf, dhcpOptLeaseTime, 4)
 			var lb [4]byte
 			binary.BigEndian.PutUint32(lb[:], uint32(leaseSec))
+			buf = append(buf, dhcpOptLeaseTime, 4)
+			buf = append(buf, lb[:]...)
+			binary.BigEndian.PutUint32(lb[:], uint32(leaseSec/2))
+			buf = append(buf, dhcpOptRenewalTime, 4)
+			buf = append(buf, lb[:]...)
+			binary.BigEndian.PutUint32(lb[:], uint32(leaseSec*7/8))
+			buf = append(buf, dhcpOptRebindingTime, 4)
 			buf = append(buf, lb[:]...)
 		}
 		mask := s.subnet.Mask
@@ -652,6 +726,9 @@ func (s *DHCPServer) buildReplyLocked(req parsedDHCPPacket, msgType byte, yiaddr
 		buf = append(buf, bcast...)
 	}
 	buf = append(buf, dhcpOptEnd)
+	for len(buf) < minBOOTPMessageLen {
+		buf = append(buf, 0)
+	}
 	return buf
 }
 
@@ -696,6 +773,9 @@ func (s *DHCPServer) handlePacket(pkt []byte) (reply []byte, dstIP net.IP, dstMA
 		return s.buildReplyLocked(req, dhcpMsgOffer, offerIP, true), offerIP, req.chaddr, bcast, true
 
 	case dhcpMsgRequest:
+		if req.serverID != nil && !req.serverID.Equal(s.gatewayIP.To4()) {
+			return nil, nil, nil, false, false
+		}
 		targetIP := req.requestedIP
 		if targetIP == nil && req.ciaddr != nil && !req.ciaddr.Equal(net.IPv4zero) {
 			targetIP = req.ciaddr
