@@ -9,7 +9,10 @@ import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -1580,6 +1583,69 @@ object NetworkPolicyManager {
         .sorted()
         .take(256)
 
+    private val ipv4LiteralRegex = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val ipv6LiteralRegex = Regex("^[0-9a-fA-F:.]+$")
+
+    private fun isPublicUnicastIpv4Bytes(b: ByteArray): Boolean {
+        if (b.size != 4) return false
+        val o0 = b[0].toInt() and 0xFF
+        val o1 = b[1].toInt() and 0xFF
+        val o2 = b[2].toInt() and 0xFF
+        if (o0 == 0 || o0 == 10 || o0 == 127) return false
+        if (o0 == 100 && o1 in 64..127) return false
+        if (o0 == 169 && o1 == 254) return false
+        if (o0 == 172 && o1 in 16..31) return false
+        if (o0 == 192 && o1 == 0 && o2 == 2) return false
+        if (o0 == 192 && o1 == 168) return false
+        if (o0 == 198 && (o1 == 18 || o1 == 19)) return false
+        if (o0 == 198 && o1 == 51 && o2 == 100) return false
+        if (o0 == 203 && o1 == 0 && o2 == 113) return false
+        if (o0 >= 224) return false // multicast 224/4 + reserved 240/4
+        return true
+    }
+
+    internal fun isValidBlocklistUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 512) return false
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) return false
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
+        val rawHost = uri.host?.trim().orEmpty()
+        if (rawHost.isEmpty()) return false
+        val host = rawHost.removePrefix("[").removeSuffix("]")
+        val lower = host.lowercase()
+        if (lower == "localhost" || lower.endsWith(".local") || lower.endsWith(".lan")) return false
+        val v4Match = ipv4LiteralRegex.matchEntire(host)
+        if (v4Match != null) {
+            val octets = v4Match.groupValues.drop(1).map { it.toIntOrNull() ?: return false }
+            if (octets.any { it !in 0..255 }) return false
+            return isPublicUnicastIpv4Bytes(octets.map { it.toByte() }.toByteArray())
+        }
+        if (host.contains(':')) {
+            if (!ipv6LiteralRegex.matches(host)) return false
+            val addr = try {
+                InetAddress.getByName(host)
+            } catch (_: Exception) {
+                return false
+            }
+            if (addr is Inet4Address) return isPublicUnicastIpv4Bytes(addr.address)
+            if (addr !is Inet6Address) return false
+            if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress || addr.isMulticastAddress
+            ) return false
+            val bytes = addr.address
+            if ((bytes[0].toInt() and 0xFE) == 0xFC) return false // ULA fc00::/7
+            return true
+        }
+        if (!lower.contains('.')) return false
+        return true
+    }
+
     fun parseDnsFilter(json: JSONObject?): DnsFilterPolicy {
         if (json == null) return DnsFilterPolicy()
         fun readStrings(key: String): List<String> {
@@ -1608,7 +1674,7 @@ object NetworkPolicyManager {
                 val item = arr.optJSONObject(i) ?: continue
                 val id = item.optString("id").trim().lowercase()
                 val url = item.optString("url").trim()
-                if (!id.matches(Regex("^[a-z0-9_-]{1,32}$")) || !url.startsWith("https://")) continue
+                if (!id.matches(Regex("^[a-z0-9_-]{1,32}$")) || !isValidBlocklistUrl(url)) continue
                 blocklistSources += DnsBlocklistSource(
                     id = id,
                     name = item.optString("name").trim().ifBlank { id }.take(40),
@@ -2183,6 +2249,9 @@ object NetworkPolicyManager {
             if (group.dnsMode == DnsClientMode.CUSTOM && !isValidDnsIpv4(dnsServer)) {
                 return@withContext RateLimitResult(false, loc("Enter a valid DNS IPv4 for group ${group.name}.", "${group.name} grubu için geçerli bir DNS IPv4 gir.", "请输入分组 ${group.name} 的有效 DNS IPv4。"))
             }
+            if (group.forceSafeSearch && group.dnsMode != DnsClientMode.INHERIT) {
+                return@withContext RateLimitResult(false, loc("Force SafeSearch for group ${group.name} requires Inherit DNS mode.", "${group.name} grubunda SafeSearch Zorla için DNS modu Miras olmalıdır.", "分组 ${group.name} 的强制安全搜索需要继承 DNS 模式。"))
+            }
             val members = group.members.mapNotNull { raw ->
                 val m = raw.lowercase().trim()
                 if (!macPattern.matches(m) || !seenGroupMacs.add(m)) null else m
@@ -2201,8 +2270,8 @@ object NetworkPolicyManager {
         val cleanedBlocklists = dns.filter.blocklists.take(8).map { bl ->
             val blId = bl.id.lowercase().trim()
             val blUrl = bl.url.trim()
-            if (!blId.matches(Regex("^[a-z0-9_-]{1,32}$")) || !blUrl.startsWith("https://")) {
-                return@withContext RateLimitResult(false, loc("Blocklist URL must start with https://", "Blok listesi URL'si https:// ile başlamalı.", "拦截列表 URL 必须以 https:// 开头。"))
+            if (!blId.matches(Regex("^[a-z0-9_-]{1,32}$")) || !isValidBlocklistUrl(blUrl)) {
+                return@withContext RateLimitResult(false, loc("Blocklist URL must be a public https:// address (no localhost/.local/.lan or private IPs).", "Blok listesi URL'si genel bir https:// adresi olmalı (localhost/.local/.lan veya özel IP kabul edilmez).", "拦截列表 URL 必须是公网 https:// 地址（不允许 localhost/.local/.lan 或私网 IP）。"))
             }
             bl.copy(id = blId, name = bl.name.trim().ifBlank { blId }.take(40), url = blUrl)
         }.distinctBy { it.id }

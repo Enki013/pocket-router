@@ -2706,14 +2706,43 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 	cfg, _ := loadNetworkConfig(base)
 	if v, ok := raw["dns"]; ok {
 		prevClients := cfg.DNS.Clients
+		prevFilter := cfg.DNS.Filter
+		var probe map[string]json.RawMessage
+		_ = json.Unmarshal(v, &probe)
+		if _, has := probe["clients"]; has {
+			cfg.DNS.Clients = nil
+		}
+		if fRaw, hasFilter := probe["filter"]; hasFilter {
+			var fProbe map[string]json.RawMessage
+			_ = json.Unmarshal(fRaw, &fProbe)
+			if _, has := fProbe["categories"]; has {
+				cfg.DNS.Filter.Categories = nil
+			}
+			if _, has := fProbe["customBlock"]; has {
+				cfg.DNS.Filter.CustomBlock = nil
+			}
+			if _, has := fProbe["customAllow"]; has {
+				cfg.DNS.Filter.CustomAllow = nil
+			}
+			if _, has := fProbe["localRecords"]; has {
+				cfg.DNS.Filter.LocalRecords = nil
+			}
+			if _, has := fProbe["blocklists"]; has {
+				cfg.DNS.Filter.Blocklists = nil
+			}
+			if _, has := fProbe["clientPolicies"]; has {
+				cfg.DNS.Filter.ClientPolicies = nil
+			}
+		}
 		if err := json.Unmarshal(v, &cfg.DNS); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		var probe map[string]json.RawMessage
-		_ = json.Unmarshal(v, &probe)
 		if _, has := probe["clients"]; !has {
 			cfg.DNS.Clients = prevClients
+		}
+		if _, hasFilter := probe["filter"]; !hasFilter {
+			cfg.DNS.Filter = prevFilter
 		}
 	}
 	if v, ok := raw["firewall"]; ok {

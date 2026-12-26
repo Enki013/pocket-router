@@ -28,6 +28,7 @@ const (
 	maxBlocklistDownloadBytes = 8 * 1024 * 1024
 	maxBlocklistURLLen       = 512
 	blocklistRefreshInterval = 24 * time.Hour
+	blocklistAttemptBackoff  = 5 * time.Minute
 	blocklistHTTPTimeout     = 20 * time.Second
 )
 
@@ -75,6 +76,8 @@ type blocklistMetaEntry struct {
 	LastUpdatedMillis int64  `json:"lastUpdatedMillis"`
 	LastError         string `json:"lastError,omitempty"`
 	ETag              string `json:"etag,omitempty"`
+	AttemptedURL      string `json:"attemptedUrl,omitempty"`
+	LastAttemptMillis int64  `json:"lastAttemptMillis,omitempty"`
 }
 
 func isPublicUnicastIP(ip net.IP) bool {
@@ -86,7 +89,7 @@ func isPublicUnicastIP(ip net.IP) bool {
 		return false
 	}
 	if v4 := ip.To4(); v4 != nil {
-		// Reject CGNAT 100.64.0.0/10, TEST-NETs, and 0.0.0.0/8.
+		// Reject CGNAT 100.64.0.0/10, benchmarking 198.18.0.0/15, TEST-NETs, and 0.0.0.0/8.
 		if v4[0] == 0 {
 			return false
 		}
@@ -94,6 +97,9 @@ func isPublicUnicastIP(ip net.IP) bool {
 			return false
 		}
 		if v4[0] == 192 && v4[1] == 0 && v4[2] == 2 {
+			return false
+		}
+		if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
 			return false
 		}
 		if v4[0] == 198 && v4[1] == 51 && v4[2] == 100 {
@@ -228,7 +234,7 @@ func normalizeBlocklistSources(sources []DNSBlocklistSource) ([]DNSBlocklistSour
 
 // parseBlocklistReader parses plain domain lists, wildcard lists, hosts files,
 // and Adblock/AdGuard host-blocking rules (`||domain^`) into deduplicated domains.
-func parseBlocklistReader(r io.Reader, maxDomains int) []string {
+func parseBlocklistReader(r io.Reader, maxDomains int) ([]string, error) {
 	if maxDomains <= 0 {
 		maxDomains = maxDomainsPerBlocklist
 	}
@@ -236,6 +242,7 @@ func parseBlocklistReader(r io.Reader, maxDomains int) []string {
 	var out []string
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 16*1024), 256*1024)
+	hitLimit := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -260,10 +267,14 @@ func parseBlocklistReader(r io.Reader, maxDomains int) []string {
 		var candidate string
 		if strings.HasPrefix(line, "||") {
 			rule := strings.TrimPrefix(line, "||")
-			// Skip rules with paths or complex modifiers except trailing ^ or ^$...
+			// Skip rules with modifiers other than empty or $important.
+			if dollar := strings.IndexByte(rule, '$'); dollar >= 0 {
+				if opts := strings.TrimSpace(rule[dollar+1:]); opts != "" && opts != "important" {
+					continue
+				}
+				rule = rule[:dollar]
+			}
 			if sep := strings.IndexByte(rule, '^'); sep >= 0 {
-				rule = rule[:sep]
-			} else if sep := strings.IndexByte(rule, '$'); sep >= 0 {
 				rule = rule[:sep]
 			}
 			if strings.ContainsAny(rule, "/*?|") {
@@ -304,11 +315,17 @@ func parseBlocklistReader(r io.Reader, maxDomains int) []string {
 		seen[d] = struct{}{}
 		out = append(out, d)
 		if len(out) >= maxDomains {
+			hitLimit = true
 			break
 		}
 	}
+	if !hitLimit {
+		if err := scanner.Err(); err != nil {
+			return nil, err
+		}
+	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
 func blocklistsDir(base string) string {
@@ -343,6 +360,14 @@ func writeBlocklistMeta(base string, meta map[string]blocklistMetaEntry) error {
 	return atomicWrite(filepath.Join(dir, dnsBlocklistsMetaFile), string(data)+"\n", 0600)
 }
 
+func blocklistCacheUsable(base, id string) bool {
+	if base == "" || !blocklistIDPattern.MatchString(id) {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(blocklistsDir(base), id+".txt"))
+	return err == nil && !fi.IsDir() && fi.Size() > 0
+}
+
 func loadCachedBlocklists(base string, sources []DNSBlocklistSource) (map[string]string, []DNSBlocklistStatus) {
 	domains := map[string]string{}
 	statuses := make([]DNSBlocklistStatus, 0, len(sources))
@@ -357,6 +382,10 @@ func loadCachedBlocklists(base string, sources []DNSBlocklistSource) (map[string
 			continue
 		}
 		m := meta[src.ID]
+		lastErr := ""
+		if m.AttemptedURL == src.URL || (m.AttemptedURL == "" && m.URL == src.URL) {
+			lastErr = m.LastError
+		}
 		st := DNSBlocklistStatus{
 			ID:                src.ID,
 			Name:              src.Name,
@@ -364,12 +393,11 @@ func loadCachedBlocklists(base string, sources []DNSBlocklistSource) (map[string
 			Enabled:           src.Enabled,
 			DomainCount:       m.DomainCount,
 			LastUpdatedMillis: m.LastUpdatedMillis,
-			LastError:         m.LastError,
+			LastError:         lastErr,
 		}
-		if m.URL != "" && m.URL != src.URL {
+		if m.URL != src.URL {
 			st.DomainCount = 0
 			st.LastUpdatedMillis = 0
-			st.LastError = ""
 			statuses = append(statuses, st)
 			continue
 		}
@@ -406,16 +434,123 @@ func blocklistNeedsRefresh(src DNSBlocklistSource, m blocklistMetaEntry, base st
 	if force {
 		return true
 	}
+	if m.AttemptedURL == src.URL && m.LastAttemptMillis > 0 && m.LastError != "" &&
+		now.Sub(time.UnixMilli(m.LastAttemptMillis)) < blocklistAttemptBackoff {
+		return false
+	}
 	if m.URL != src.URL || m.LastUpdatedMillis <= 0 {
 		return true
 	}
-	if base != "" {
-		if _, err := os.Stat(filepath.Join(blocklistsDir(base), src.ID+".txt")); err != nil {
-			return true
-		}
+	if base != "" && !blocklistCacheUsable(base, src.ID) {
+		return true
 	}
 	last := time.UnixMilli(m.LastUpdatedMillis)
 	return now.Sub(last) >= blocklistRefreshInterval
+}
+
+func hasStaleBlocklistFiles(base string, sources []DNSBlocklistSource) bool {
+	if base == "" {
+		return false
+	}
+	dir := blocklistsDir(base)
+	activeIDs := map[string]struct{}{}
+	for _, src := range sources {
+		if blocklistIDPattern.MatchString(src.ID) {
+			activeIDs[src.ID] = struct{}{}
+		}
+	}
+	if len(activeIDs) == 0 {
+		if _, err := os.Stat(filepath.Join(dir, dnsBlocklistsMetaFile)); err == nil {
+			return true
+		}
+	}
+	meta := readBlocklistMeta(base)
+	for id := range meta {
+		if _, keep := activeIDs[id]; !keep {
+			return true
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".txt")
+		if _, keep := activeIDs[id]; !keep {
+			return true
+		}
+	}
+	return false
+}
+
+func pruneBlocklistEntries(base string, meta map[string]blocklistMetaEntry, activeIDs map[string]struct{}) (changed bool, metaDirty bool, errs []string) {
+	dir := blocklistsDir(base)
+	toRemove := map[string]struct{}{}
+	for id := range meta {
+		if _, keep := activeIDs[id]; !keep {
+			toRemove[id] = struct{}{}
+		}
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
+				continue
+			}
+			id := strings.TrimSuffix(entry.Name(), ".txt")
+			if _, keep := activeIDs[id]; !keep {
+				toRemove[id] = struct{}{}
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		errs = append(errs, "blocklist dir: "+err.Error())
+	}
+	for id := range toRemove {
+		if !blocklistIDPattern.MatchString(id) {
+			continue
+		}
+		if remErr := os.Remove(filepath.Join(dir, id+".txt")); remErr != nil && !os.IsNotExist(remErr) {
+			errs = append(errs, id+": remove cache: "+remErr.Error())
+			continue
+		}
+		if _, exists := meta[id]; exists {
+			delete(meta, id)
+			metaDirty = true
+		}
+		changed = true
+	}
+	return changed, metaDirty, errs
+}
+
+func pruneRemovedBlocklists(base string, sources []DNSBlocklistSource) (changed bool, errs []string) {
+	if base == "" {
+		return false, nil
+	}
+	dir := blocklistsDir(base)
+	meta := readBlocklistMeta(base)
+	activeIDs := map[string]struct{}{}
+	for _, src := range sources {
+		if blocklistIDPattern.MatchString(src.ID) {
+			activeIDs[src.ID] = struct{}{}
+		}
+	}
+	changed, metaDirty, errs := pruneBlocklistEntries(base, meta, activeIDs)
+	if len(activeIDs) == 0 && len(meta) == 0 {
+		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
+			errs = append(errs, "metadata: "+remErr.Error())
+		} else if remErr == nil {
+			changed = true
+		}
+		return changed, errs
+	}
+	if metaDirty {
+		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
+			errs = append(errs, "metadata: "+wErr.Error())
+		}
+	}
+	return changed, errs
 }
 
 func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
@@ -425,7 +560,7 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 	}
 	dir := blocklistsDir(base)
 	meta := readBlocklistMeta(base)
-	if len(sources) == 0 && len(meta) == 0 {
+	if len(sources) == 0 && len(meta) == 0 && !hasStaleBlocklistFiles(base, sources) {
 		return false, nil, nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -435,65 +570,77 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 	now := time.Now()
 	metaDirty := false
 
+	recordFailure := func(id, attemptedURL, msg string) {
+		entry := meta[id]
+		entry.AttemptedURL = attemptedURL
+		entry.LastAttemptMillis = now.UnixMilli()
+		entry.LastError = msg
+		meta[id] = entry
+		metaDirty = true
+	}
+
+	doFetch := func(urlStr, ifNoneMatch string) (*http.Response, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		req.Header.Set("User-Agent", "PocketRouter/0.8 (+https://github.com/Enki013/pocket-router)")
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		return client.Do(req)
+	}
+
 	for _, src := range sources {
 		if !blocklistIDPattern.MatchString(src.ID) {
 			continue
 		}
 		activeIDs[src.ID] = struct{}{}
-		if !blocklistIDPattern.MatchString(src.ID) {
-			continue
-		}
 		m := meta[src.ID]
 		if !blocklistNeedsRefresh(src, m, base, now, force) {
 			continue
 		}
 		if _, vErr := validateBlocklistURL(src.URL); vErr != nil {
-			m.URL = src.URL
-			m.LastError = vErr.Error()
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, vErr.Error())
 			errs = append(errs, src.Name+": "+vErr.Error())
 			continue
 		}
 
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
-		if reqErr != nil {
-			m.LastError = reqErr.Error()
-			meta[src.ID] = m
-			metaDirty = true
-			errs = append(errs, src.Name+": "+reqErr.Error())
-			continue
-		}
-		req.Header.Set("User-Agent", "PocketRouter/0.8 (+https://github.com/Enki013/pocket-router)")
-		if !force && m.URL == src.URL && m.ETag != "" {
-			req.Header.Set("If-None-Match", m.ETag)
+		cacheUsable := blocklistCacheUsable(base, src.ID)
+		etag := ""
+		if !force && m.URL == src.URL && m.ETag != "" && cacheUsable {
+			etag = m.ETag
 		}
 
-		resp, doErr := client.Do(req)
+		resp, doErr := doFetch(src.URL, etag)
 		if doErr != nil {
-			m.URL = src.URL
-			m.LastError = doErr.Error()
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, doErr.Error())
 			errs = append(errs, src.Name+": "+doErr.Error())
 			continue
 		}
 		if resp.StatusCode == http.StatusNotModified {
 			_ = resp.Body.Close()
-			m.URL = src.URL
-			m.LastUpdatedMillis = now.UnixMilli()
-			m.LastError = ""
-			meta[src.ID] = m
-			metaDirty = true
-			continue
+			if m.URL == src.URL && cacheUsable {
+				m.LastUpdatedMillis = now.UnixMilli()
+				m.AttemptedURL = src.URL
+				m.LastAttemptMillis = now.UnixMilli()
+				m.LastError = ""
+				meta[src.ID] = m
+				metaDirty = true
+				continue
+			}
+			// Cache is missing/unusable despite 304; retry once unconditionally.
+			resp, doErr = doFetch(src.URL, "")
+			if doErr != nil {
+				recordFailure(src.ID, src.URL, doErr.Error())
+				errs = append(errs, src.Name+": "+doErr.Error())
+				continue
+			}
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
 			msg := fmt.Sprintf("HTTP %d", resp.StatusCode)
-			m.URL = src.URL
-			m.LastError = msg
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, msg)
 			errs = append(errs, src.Name+": "+msg)
 			continue
 		}
@@ -502,34 +649,32 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 		data, readErr := io.ReadAll(limited)
 		_ = resp.Body.Close()
 		if readErr != nil {
-			m.LastError = readErr.Error()
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, readErr.Error())
 			errs = append(errs, src.Name+": "+readErr.Error())
 			continue
 		}
 		if len(data) > maxBlocklistDownloadBytes {
 			msg := "blocklist exceeds 8 MiB limit"
-			m.LastError = msg
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, msg)
 			errs = append(errs, src.Name+": "+msg)
 			continue
 		}
 
-		parsed := parseBlocklistReader(strings.NewReader(string(data)), maxDomainsPerBlocklist)
+		parsed, parseErr := parseBlocklistReader(strings.NewReader(string(data)), maxDomainsPerBlocklist)
+		if parseErr != nil {
+			msg := "failed to parse list: " + parseErr.Error()
+			recordFailure(src.ID, src.URL, msg)
+			errs = append(errs, src.Name+": "+msg)
+			continue
+		}
 		if len(parsed) == 0 {
 			msg := "no valid domains found in list"
-			m.LastError = msg
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, msg)
 			errs = append(errs, src.Name+": "+msg)
 			continue
 		}
 		if err := atomicWrite(filepath.Join(dir, src.ID+".txt"), strings.Join(parsed, "\n")+"\n", 0600); err != nil {
-			m.LastError = err.Error()
-			meta[src.ID] = m
-			metaDirty = true
+			recordFailure(src.ID, src.URL, err.Error())
 			errs = append(errs, src.Name+": "+err.Error())
 			continue
 		}
@@ -539,22 +684,31 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 			LastUpdatedMillis: now.UnixMilli(),
 			LastError:         "",
 			ETag:              strings.TrimSpace(resp.Header.Get("ETag")),
+			AttemptedURL:      src.URL,
+			LastAttemptMillis: now.UnixMilli(),
 		}
 		metaDirty = true
 		changed = true
 	}
 
 	// Prune cache files for removed subscriptions.
-	for id := range meta {
-		if _, keep := activeIDs[id]; !keep {
-			delete(meta, id)
-			_ = os.Remove(filepath.Join(dir, id+".txt"))
-			metaDirty = true
-			changed = true
-		}
+	pruneChanged, pruneDirty, pruneErrs := pruneBlocklistEntries(base, meta, activeIDs)
+	if pruneChanged {
+		changed = true
 	}
-	if metaDirty {
-		_ = writeBlocklistMeta(base, meta)
+	if pruneDirty {
+		metaDirty = true
+	}
+	errs = append(errs, pruneErrs...)
+
+	if len(activeIDs) == 0 && len(meta) == 0 {
+		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
+			errs = append(errs, "metadata: "+remErr.Error())
+		}
+	} else if metaDirty {
+		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
+			errs = append(errs, "metadata: "+wErr.Error())
+		}
 	}
 	_, statuses = loadCachedBlocklists(base, sources)
 	return changed, statuses, errs

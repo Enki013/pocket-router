@@ -1004,12 +1004,14 @@ internal fun HotspotDnsSection(
                                         } else if (!cpBypassAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty()) {
                                             onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
                                         } else {
+                                            val existingPolicy = clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
                                             val entry = NetworkPolicyManager.DnsClientFilterPolicy(
                                                 mac = mac,
                                                 bypassAdBlock = cpBypassAdBlock,
                                                 forceSafeSearch = cpForceSafeSearch,
                                                 bypassSafeSearch = cpBypassSafeSearch,
                                                 extraCategories = cpExtraCats.sorted(),
+                                                disabledCategories = existingPolicy?.disabledCategories.orEmpty(),
                                             )
                                             clientPolicies = (clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) } + entry).sortedBy { it.mac }
                                             cpBypassAdBlock = false
@@ -4105,6 +4107,7 @@ internal fun DeviceGroupsSection(
                         if ("social" in grpExtraCats) add(grpDnsToggles[3])
                         if ("gambling" in grpExtraCats) add(grpDnsToggles[4])
                     }
+                    val safeSearchConflict = grpForceSafeSearch && dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT
                     ExpressiveFlowMultiToggleGroup(
                         options = grpDnsToggles,
                         selected = grpDnsSel,
@@ -4119,6 +4122,17 @@ internal fun DeviceGroupsSection(
                             }
                         },
                     )
+                    if (safeSearchConflict) {
+                        Text(
+                            text = loc(
+                                "Force SafeSearch requires Inherit DNS mode (uses local DNS filter).",
+                                "SafeSearch Zorla için DNS modu Miras olmalıdır.",
+                                "强制安全搜索需要继承 DNS 模式（使用本地 DNS 过滤器）。",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Text(loc("QoS priority", "QoS önceliği", "QoS 优先级"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ConnectedChoiceButtonGroup(
                         options = NetworkPolicyManager.QosPriority.entries,
@@ -4138,7 +4152,8 @@ internal fun DeviceGroupsSection(
                             },
                         )
                     }
-                    val saveGroupAction: () -> Unit = {
+                    val saveGroupAction: () -> Unit = saveGroup@{
+                        if (safeSearchConflict) return@saveGroup
                         val id = editingGroupId ?: slugifyGroupId(nameText)
                         val existingGroup = savedGroups.firstOrNull { it.id == id }
                         val newGroup = NetworkPolicyManager.DeviceGroup(
@@ -4194,7 +4209,7 @@ internal fun DeviceGroupsSection(
                                 val interactionSource = remember { MutableInteractionSource() }
                                 FilledTonalButton(
                                     onClick = saveGroupAction,
-                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
+                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid && !safeSearchConflict,
                                     interactionSource = interactionSource,
                                     modifier = Modifier.weight(1.5f).animateWidth(interactionSource),
                                     shapes = ButtonDefaults.shapes(),
@@ -4203,7 +4218,7 @@ internal fun DeviceGroupsSection(
                             menuContent = { state ->
                                 DropdownMenuItem(
                                     text = { Text(loc("Save group", "Grubu kaydet", "保存分组")) },
-                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid,
+                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid && !safeSearchConflict,
                                     onClick = { state.dismiss(); saveGroupAction() },
                                 )
                             },

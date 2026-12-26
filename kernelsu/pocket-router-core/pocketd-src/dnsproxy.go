@@ -204,15 +204,21 @@ type DNSProxy struct {
 	logs         []DNSQueryEntry
 	rootCAs      *x509.CertPool
 	httpCli      *http.Client
-	blClient     *http.Client
-	blCacheMu    sync.Mutex
-	blCacheSig   string
-	blCacheMap   map[string]string
-	blCacheStat  []DNSBlocklistStatus
-	blRefreshMu  sync.Mutex
-	blRefreshing atomic.Bool
-	blLastCheck  time.Time
-	totalQ       atomic.Int64
+	blClient              *http.Client
+	blCacheMu             sync.Mutex
+	blCacheSig            string
+	blCacheMap            map[string]string
+	blCacheStat           []DNSBlocklistStatus
+	blCacheGen            uint64
+	blSemOnce             sync.Once
+	blRefreshSem          chan struct{}
+	blRefreshing          atomic.Bool
+	blLastAttempt         map[string]time.Time
+	hasActiveBlocklistSig bool
+	activeBlocklistSig    string
+	blPublishedGen        uint64
+	blPublishedSig        string
+	totalQ                atomic.Int64
 	blockedQ     atomic.Int64
 	rewrittenQ   atomic.Int64
 	localQ       atomic.Int64
@@ -259,10 +265,12 @@ func loadAndroidRootCAs() *x509.CertPool {
 func newDNSProxy(base string) *DNSProxy {
 	rootCAs := loadAndroidRootCAs()
 	return &DNSProxy{
-		base:     base,
-		cache:    make(map[string]dnsCacheEntry),
-		rootCAs:  rootCAs,
-		blClient: newBlocklistHTTPClient(rootCAs),
+		base:          base,
+		cache:         make(map[string]dnsCacheEntry),
+		rootCAs:       rootCAs,
+		blClient:      newBlocklistHTTPClient(rootCAs),
+		blRefreshSem:  make(chan struct{}, 1),
+		blLastAttempt: make(map[string]time.Time),
 		httpCli: &http.Client{
 			Timeout: 4 * time.Second,
 			Transport: &http.Transport{
@@ -500,7 +508,11 @@ func compileDNSSnapshotFull(
 	}
 	dhcpLanCount := 0
 	if cfg.AutoDhcpLan {
+		// Pass 1: register reserved DHCP leases first so dynamic peers cannot hijack them.
 		for _, l := range leases {
+			if !l.Reserved {
+				continue
+			}
 			ip := net.ParseIP(l.IPv4).To4()
 			if ip == nil {
 				continue
@@ -513,6 +525,39 @@ func compileDNSSnapshotFull(
 			if _, exists := localMap[fqdn]; !exists {
 				localMap[fqdn] = ip
 				dhcpLanCount++
+			}
+		}
+		// Pass 2: count distinct IPv4 claims per dynamic label; skip ambiguous collisions.
+		dynClaims := make(map[string]map[string]net.IP, len(leases))
+		for _, l := range leases {
+			if l.Reserved {
+				continue
+			}
+			ip := net.ParseIP(l.IPv4).To4()
+			if ip == nil {
+				continue
+			}
+			label, ok := sanitizeLanLabel(l.Hostname)
+			if !ok {
+				continue
+			}
+			fqdn := label + ".lan"
+			if _, exists := localMap[fqdn]; exists {
+				continue
+			}
+			ips := dynClaims[fqdn]
+			if ips == nil {
+				ips = make(map[string]net.IP, 1)
+				dynClaims[fqdn] = ips
+			}
+			ips[ip.String()] = ip
+		}
+		for fqdn, ips := range dynClaims {
+			if len(ips) == 1 {
+				for _, ip := range ips {
+					localMap[fqdn] = ip
+					dhcpLanCount++
+				}
 			}
 		}
 	}
@@ -610,29 +655,62 @@ func (p *DNSProxy) listenPort() int {
 	return localDNSPort
 }
 
-func (p *DNSProxy) loadExternalBlocklistsCached(sources []DNSBlocklistSource) (map[string]string, []DNSBlocklistStatus) {
+func blocklistSourcesSig(sources []DNSBlocklistSource) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(sources))
+	for _, s := range sources {
+		parts = append(parts, fmt.Sprintf("%q=%t:%q:%q", s.ID, s.Enabled, s.URL, s.Name))
+	}
+	return strings.Join(parts, ",")
+}
+
+func blocklistAttemptKey(src DNSBlocklistSource) string {
+	return src.ID + "\x00" + src.URL
+}
+
+func (p *DNSProxy) refreshSem() chan struct{} {
+	p.blSemOnce.Do(func() {
+		if p.blRefreshSem == nil {
+			p.blRefreshSem = make(chan struct{}, 1)
+		}
+	})
+	return p.blRefreshSem
+}
+
+func (p *DNSProxy) acquireRefreshSlot(ctx context.Context) bool {
+	sem := p.refreshSem()
+	select {
+	case sem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *DNSProxy) loadExternalBlocklistsCached(sources []DNSBlocklistSource) (map[string]string, []DNSBlocklistStatus, uint64) {
 	if len(sources) == 0 || p.base == "" {
-		return nil, nil
+		p.blCacheMu.Lock()
+		gen := p.blCacheGen
+		p.blCacheMu.Unlock()
+		return nil, nil, gen
 	}
 	var metaMod int64
 	if fi, err := os.Stat(filepath.Join(blocklistsDir(p.base), dnsBlocklistsMetaFile)); err == nil {
 		metaMod = fi.ModTime().UnixNano()
 	}
-	var sigParts []string
-	for _, s := range sources {
-		sigParts = append(sigParts, fmt.Sprintf("%s=%t:%s", s.ID, s.Enabled, s.URL))
-	}
-	sig := fmt.Sprintf("%d|%s", metaMod, strings.Join(sigParts, ","))
+	sig := fmt.Sprintf("%d|%s", metaMod, blocklistSourcesSig(sources))
 	p.blCacheMu.Lock()
 	defer p.blCacheMu.Unlock()
 	if p.blCacheSig == sig && p.blCacheMap != nil {
-		return p.blCacheMap, p.blCacheStat
+		return p.blCacheMap, p.blCacheStat, p.blCacheGen
 	}
 	domains, statuses := loadCachedBlocklists(p.base, sources)
 	p.blCacheSig = sig
 	p.blCacheMap = domains
 	p.blCacheStat = statuses
-	return domains, statuses
+	return domains, statuses, p.blCacheGen
 }
 
 func (p *DNSProxy) BlocklistStatuses() []DNSBlocklistStatus {
@@ -648,33 +726,54 @@ func (p *DNSProxy) IsRefreshingBlocklists() bool {
 }
 
 func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, force bool) ([]DNSBlocklistStatus, []string) {
-	p.blRefreshMu.Lock()
-	defer p.blRefreshMu.Unlock()
+	if !p.acquireRefreshSlot(ctx) {
+		return p.BlocklistStatuses(), []string{ctx.Err().Error()}
+	}
+	sem := p.refreshSem()
+	defer func() { <-sem }()
+	if err := ctx.Err(); err != nil {
+		return p.BlocklistStatuses(), []string{err.Error()}
+	}
 	p.blRefreshing.Store(true)
 	defer p.blRefreshing.Store(false)
 
+	srcSig := blocklistSourcesSig(cfg.Blocklists)
 	client := p.blClient
 	if client == nil {
 		client = newBlocklistHTTPClient(p.rootCAs)
 	}
 	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force)
 
-	// Invalidate cache and immediately refresh live snapshot domains.
+	now := time.Now()
 	p.blCacheMu.Lock()
+	if p.blLastAttempt == nil {
+		p.blLastAttempt = make(map[string]time.Time)
+	}
+	for _, src := range cfg.Blocklists {
+		if src.Enabled {
+			p.blLastAttempt[blocklistAttemptKey(src)] = now
+		}
+	}
 	p.blCacheSig = ""
+	p.blCacheGen++
 	p.blCacheMu.Unlock()
-	domains, freshStatuses := p.loadExternalBlocklistsCached(cfg.Blocklists)
+	domains, freshStatuses, gen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 
 	p.mu.Lock()
+	if p.hasActiveBlocklistSig && p.activeBlocklistSig != srcSig {
+		curStatuses := make([]DNSBlocklistStatus, len(p.snap.blocklistStatuses))
+		copy(curStatuses, p.snap.blocklistStatuses)
+		p.mu.Unlock()
+		return curStatuses, errs
+	}
 	p.snap.externalBlockMap = domains
 	p.snap.blocklistStatuses = freshStatuses
 	p.snap.externalCount = len(domains)
 	p.snap.rulesCount = countDNSRules(p.snap.globalCats, p.snap.customBlockMap, domains, p.snap.localMap)
+	p.blPublishedGen = gen
+	p.blPublishedSig = srcSig
 	p.mu.Unlock()
 
-	p.blCacheMu.Lock()
-	p.blLastCheck = time.Now()
-	p.blCacheMu.Unlock()
 	if len(freshStatuses) > 0 {
 		return freshStatuses, errs
 	}
@@ -682,30 +781,61 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 }
 
 func (p *DNSProxy) MaybeRefreshBlocklists(cfg DNSFilterConfig) {
-	if !cfg.Enabled || len(cfg.Blocklists) == 0 || p.base == "" {
+	if p.base == "" {
 		return
 	}
-	if p.blRefreshing.Load() {
+	if len(cfg.Blocklists) == 0 {
+		if !hasStaleBlocklistFiles(p.base, nil) || p.blRefreshing.Load() {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if !p.acquireRefreshSlot(ctx) {
+				return
+			}
+			sem := p.refreshSem()
+			defer func() { <-sem }()
+			p.blRefreshing.Store(true)
+			defer p.blRefreshing.Store(false)
+			_, errs := pruneRemovedBlocklists(p.base, nil)
+			for _, e := range errs {
+				logf("dns blocklist prune: %s", e)
+			}
+			p.blCacheMu.Lock()
+			p.blCacheSig = ""
+			p.blCacheGen++
+			p.blCacheMu.Unlock()
+		}()
+		return
+	}
+	if !cfg.Enabled || p.blRefreshing.Load() {
 		return
 	}
 	meta := readBlocklistMeta(p.base)
 	now := time.Now()
-	needs := false
-	for _, src := range cfg.Blocklists {
-		if blocklistNeedsRefresh(src, meta[src.ID], p.base, now, false) {
-			needs = true
-			break
-		}
-	}
-	if !needs {
-		return
-	}
+	var dueKeys []string
 	p.blCacheMu.Lock()
-	if !p.blLastCheck.IsZero() && now.Sub(p.blLastCheck) < 5*time.Minute {
+	if p.blLastAttempt == nil {
+		p.blLastAttempt = make(map[string]time.Time)
+	}
+	for _, src := range cfg.Blocklists {
+		if !blocklistNeedsRefresh(src, meta[src.ID], p.base, now, false) {
+			continue
+		}
+		key := blocklistAttemptKey(src)
+		if last, ok := p.blLastAttempt[key]; ok && now.Sub(last) < blocklistAttemptBackoff {
+			continue
+		}
+		dueKeys = append(dueKeys, key)
+	}
+	if len(dueKeys) == 0 {
 		p.blCacheMu.Unlock()
 		return
 	}
-	p.blLastCheck = now
+	for _, key := range dueKeys {
+		p.blLastAttempt[key] = now
+	}
 	p.blCacheMu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -725,10 +855,19 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 			bindIP = v4.String()
 		}
 	}
-	extDomains, blStatuses := p.loadExternalBlocklistsCached(cfg.Blocklists)
+	srcSig := blocklistSourcesSig(cfg.Blocklists)
+	extDomains, blStatuses, gen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 	snap := compileDNSSnapshotFull(cfg, fallbackServer, bindIP, ipToMAC, leases, clientPolicies, extDomains, blStatuses)
 	p.mu.Lock()
+	if p.blPublishedGen > gen && p.blPublishedSig == srcSig {
+		snap.externalBlockMap = p.snap.externalBlockMap
+		snap.blocklistStatuses = p.snap.blocklistStatuses
+		snap.externalCount = p.snap.externalCount
+		snap.rulesCount = countDNSRules(snap.globalCats, snap.customBlockMap, snap.externalBlockMap, snap.localMap)
+	}
 	p.snap = snap
+	p.hasActiveBlocklistSig = true
+	p.activeBlocklistSig = srcSig
 	if !cfg.Enabled || bindIP == "" {
 		p.stopLocked()
 		p.mu.Unlock()

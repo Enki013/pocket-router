@@ -106,6 +106,9 @@ func normalizeDeviceGroups(groups []DeviceGroup) ([]DeviceGroup, error) {
 		default:
 			return nil, fmt.Errorf("invalid group DNS mode %q", g.DNSMode)
 		}
+		if g.ForceSafeSearch && dnsMode != "inherit" {
+			return nil, fmt.Errorf("group %s: Force SafeSearch requires Inherit DNS mode", id)
+		}
 
 		qosPrio := strings.ToLower(strings.TrimSpace(g.QoSPriority))
 		if qosPrio == "" {

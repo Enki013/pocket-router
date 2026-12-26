@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func extractDNSAnswerIP(resp []byte, qtype uint16) (net.IP, uint8, uint16) {
@@ -59,13 +60,19 @@ func TestParseBlocklistReaderMultiFormat(t *testing.T) {
 		"127.0.0.1 banner.hosts.example",
 		"||metrics.adguard.example^",
 		"||pixel.adguard.example^$important",
+		"||conditional.example^$third-party",
+		"||scoped.example^$domain=site.test",
+		"||disabled.example^$badfilter",
 		"@@||allow.exception.example^",
 		"example.com##.ad-banner",
 		"||path.rule.example/ads.js^",
 		"singlelabel",
 		"ads.plain.example", // duplicate
 	}, "\n")
-	got := parseBlocklistReader(strings.NewReader(raw), 100)
+	got, err := parseBlocklistReader(strings.NewReader(raw), 100)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
 	want := []string{
 		"ads.plain.example",
 		"banner.hosts.example",
@@ -79,6 +86,13 @@ func TestParseBlocklistReaderMultiFormat(t *testing.T) {
 	}
 }
 
+func TestParseBlocklistReaderScannerError(t *testing.T) {
+	raw := "valid.example\n" + strings.Repeat("a", 300*1024) + "\n"
+	if _, err := parseBlocklistReader(strings.NewReader(raw), 100); err == nil {
+		t.Fatal("expected scanner error on oversized line")
+	}
+}
+
 func TestValidateBlocklistURLSSRF(t *testing.T) {
 	bad := []string{
 		"http://example.com/list.txt",
@@ -89,6 +103,8 @@ func TestValidateBlocklistURLSSRF(t *testing.T) {
 		"https://192.168.1.1/list.txt",
 		"https://10.0.0.5/list.txt",
 		"https://100.64.0.1/list.txt",
+		"https://198.18.0.1/list.txt",
+		"https://198.19.255.254/list.txt",
 		"https://169.254.169.254/latest/meta-data",
 	}
 	for _, u := range bad {
@@ -342,5 +358,331 @@ func TestDNSFilterBackwardCompatibleJSON(t *testing.T) {
 	}
 	if !norm.Enabled || !norm.AutoRouterLan || norm.AutoDhcpLan || norm.SafeSearch.Enabled || len(norm.Blocklists) != 0 {
 		t.Fatalf("unexpected backward-compat normalized config: %+v", norm)
+	}
+}
+
+func TestRefreshPreservesCachedURLOnFailure(t *testing.T) {
+	base := t.TempDir()
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "old.example" {
+				h := http.Header{}
+				h.Set("ETag", `"old-v1"`)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     h,
+					Body:       io.NopCloser(strings.NewReader("old-rule.example\n")),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusInternalServerError,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		}),
+	}
+	oldSrc := []DNSBlocklistSource{{ID: "custom", Name: "Custom", URL: "https://old.example/list.txt", Enabled: true}}
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, oldSrc, true); len(errs) != 0 {
+		t.Fatalf("expected initial success, got %v", errs)
+	}
+	newSrc := []DNSBlocklistSource{{ID: "custom", Name: "Custom", URL: "https://new.example/list.txt", Enabled: true}}
+	_, statuses, errs := refreshBlocklists(context.Background(), base, client, newSrc, false)
+	if len(errs) == 0 {
+		t.Fatal("expected replacement download failure")
+	}
+	meta := readBlocklistMeta(base)["custom"]
+	if meta.URL != "https://old.example/list.txt" || meta.ETag != `"old-v1"` {
+		t.Fatalf("expected old cache provenance preserved, got %+v", meta)
+	}
+	if meta.AttemptedURL != "https://new.example/list.txt" || meta.LastError == "" {
+		t.Fatalf("expected failed attempt recorded separately, got %+v", meta)
+	}
+	domains, _ := loadCachedBlocklists(base, newSrc)
+	if len(domains) != 0 {
+		t.Fatalf("expected old domains NOT served for replacement URL, got %v", domains)
+	}
+	if len(statuses) != 1 || statuses[0].DomainCount != 0 || statuses[0].LastError == "" {
+		t.Fatalf("unexpected replacement status: %+v", statuses)
+	}
+	// Backoff prevents immediate retry on new.example.
+	if blocklistNeedsRefresh(newSrc[0], meta, base, time.Now(), false) {
+		t.Fatal("expected failed replacement URL to respect retry backoff")
+	}
+}
+
+func TestRefreshETagOnlyWhenCacheUsable(t *testing.T) {
+	base := t.TempDir()
+	var seenIfNoneMatch []string
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			inm := r.Header.Get("If-None-Match")
+			seenIfNoneMatch = append(seenIfNoneMatch, inm)
+			if inm != "" {
+				return &http.Response{
+					StatusCode: http.StatusNotModified,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
+			h := http.Header{}
+			h.Set("ETag", `"etag-1"`)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     h,
+				Body:       io.NopCloser(strings.NewReader("recreated.example\n")),
+			}, nil
+		}),
+	}
+	src := []DNSBlocklistSource{{ID: "lst", Name: "List", URL: "https://example.org/a.txt", Enabled: true}}
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, true); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	// Delete cache file while meta still has ETag.
+	_ = os.Remove(filepath.Join(blocklistsDir(base), "lst.txt"))
+	seenIfNoneMatch = nil
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, false); len(errs) != 0 {
+		t.Fatalf("expected recovery refresh to succeed, got %v", errs)
+	}
+	if len(seenIfNoneMatch) != 1 || seenIfNoneMatch[0] != "" {
+		t.Fatalf("expected unconditional request when cache missing, got %v", seenIfNoneMatch)
+	}
+	if !blocklistCacheUsable(base, "lst") {
+		t.Fatal("expected cache file to be recreated")
+	}
+}
+
+func TestRefreshPropagatesMetadataWriteError(t *testing.T) {
+	base := t.TempDir()
+	dir := blocklistsDir(base)
+	if err := os.MkdirAll(filepath.Join(dir, dnsBlocklistsMetaFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("ok.example\n")),
+			}, nil
+		}),
+	}
+	src := []DNSBlocklistSource{{ID: "lst", Name: "List", URL: "https://example.org/a.txt", Enabled: true}}
+	_, _, errs := refreshBlocklists(context.Background(), base, client, src, true)
+	if len(errs) == 0 || !strings.Contains(strings.Join(errs, " "), "metadata") {
+		t.Fatalf("expected metadata write error to be reported, got %v", errs)
+	}
+}
+
+func TestLoadExternalBlocklistsCachedIncludesName(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	src1 := []DNSBlocklistSource{{ID: "s1", Name: "Old Name", URL: "https://example.org/a.txt", Enabled: true}}
+	_, st1, _ := p.loadExternalBlocklistsCached(src1)
+	if len(st1) != 1 || st1[0].Name != "Old Name" {
+		t.Fatalf("unexpected initial status: %+v", st1)
+	}
+	src2 := []DNSBlocklistSource{{ID: "s1", Name: "New Name", URL: "https://example.org/a.txt", Enabled: true}}
+	_, st2, _ := p.loadExternalBlocklistsCached(src2)
+	if len(st2) != 1 || st2[0].Name != "New Name" {
+		t.Fatalf("expected renamed status, got %+v", st2)
+	}
+}
+
+func TestRefreshBlocklistsContextCancelWhileLocked(t *testing.T) {
+	p := newDNSProxy(t.TempDir())
+	sem := p.refreshSem()
+	sem <- struct{}{}
+	defer func() { <-sem }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, errs := p.RefreshBlocklists(ctx, DNSFilterConfig{}, true)
+	if time.Since(start) > time.Second {
+		t.Fatal("RefreshBlocklists did not respect ctx cancellation while waiting for lock")
+	}
+	if len(errs) == 0 {
+		t.Fatal("expected context cancellation error")
+	}
+}
+
+func TestRefreshDoesNotOverwriteRemovedSource(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	p.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-release
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("stale.example\n")),
+			}, nil
+		}),
+	}
+	cfgWithList := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	_, _, _ = p.Sync(cfgWithList, "1.1.1.1", "", "", nil, nil, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.RefreshBlocklists(context.Background(), cfgWithList, true)
+	}()
+	<-started
+
+	// Admin removes source A while refresh is in flight.
+	cfgEmpty := DNSFilterConfig{Enabled: true, Blocklists: nil}
+	_, _, _ = p.Sync(cfgEmpty, "1.1.1.1", "", "", nil, nil, nil)
+	close(release)
+	<-done
+
+	p.mu.RLock()
+	extCount := len(p.snap.externalBlockMap)
+	stCount := len(p.snap.blocklistStatuses)
+	p.mu.RUnlock()
+	if extCount != 0 || stCount != 0 {
+		t.Fatalf("stale refresh restored removed source: ext=%d statuses=%d", extCount, stCount)
+	}
+}
+
+func TestSyncDoesNotReinstallPreRefreshDomains(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	p.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("fresh.example\n")),
+			}, nil
+		}),
+	}
+	cfg := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	srcSig := blocklistSourcesSig(cfg.Blocklists)
+	staleDomains, staleStatuses, staleGen := p.loadExternalBlocklistsCached(cfg.Blocklists)
+
+	// Refresh completes and publishes a newer generation.
+	p.RefreshBlocklists(context.Background(), cfg, true)
+
+	// Simulate Sync that read staleDomains before refresh completed.
+	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "", nil, nil, nil, staleDomains, staleStatuses)
+	p.mu.Lock()
+	if p.blPublishedGen > staleGen && p.blPublishedSig == srcSig {
+		snap.externalBlockMap = p.snap.externalBlockMap
+		snap.blocklistStatuses = p.snap.blocklistStatuses
+		snap.externalCount = p.snap.externalCount
+		snap.rulesCount = countDNSRules(snap.globalCats, snap.customBlockMap, snap.externalBlockMap, snap.localMap)
+	}
+	p.snap = snap
+	p.mu.Unlock()
+
+	if p.snap.externalBlockMap["fresh.example"] != "list:a" {
+		t.Fatalf("expected fresh.example preserved across Sync, got %v", p.snap.externalBlockMap)
+	}
+}
+
+func TestAutoDhcpLanReservedBeatsDynamicAndSkipsCollisions(t *testing.T) {
+	cfg := DNSFilterConfig{Enabled: true, AutoRouterLan: true, AutoDhcpLan: true}
+	leases := []DHCPLeaseInfo{
+		{MAC: "aa:bb:cc:dd:ee:01", IPv4: "192.168.1.50", Hostname: "nas", Reserved: false},
+		{MAC: "aa:bb:cc:dd:ee:02", IPv4: "192.168.1.10", Hostname: "nas", Reserved: true},
+		{MAC: "aa:bb:cc:dd:ee:03", IPv4: "192.168.1.60", Hostname: "dup", Reserved: false},
+		{MAC: "aa:bb:cc:dd:ee:04", IPv4: "192.168.1.61", Hostname: "dup", Reserved: false},
+	}
+	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "192.168.1.1", nil, leases, nil, nil, nil)
+	if got := snap.localMap["nas.lan"]; got == nil || got.String() != "192.168.1.10" {
+		t.Fatalf("expected reserved nas.lan -> 192.168.1.10, got %v", got)
+	}
+	if got := snap.localMap["dup.lan"]; got != nil {
+		t.Fatalf("expected colliding dynamic dup.lan omitted, got %v", got)
+	}
+}
+
+func TestGroupForceSafeSearchRequiresInheritDNS(t *testing.T) {
+	for _, mode := range []string{"custom", "bypass"} {
+		_, err := normalizeDeviceGroups([]DeviceGroup{
+			{ID: "kids", Name: "Kids", DNSMode: mode, DNSServer: "1.1.1.1", ForceSafeSearch: true},
+		})
+		if err == nil {
+			t.Fatalf("expected ForceSafeSearch + dnsMode=%s to be rejected", mode)
+		}
+	}
+	if _, err := normalizeDeviceGroups([]DeviceGroup{
+		{ID: "kids", Name: "Kids", DNSMode: "inherit", ForceSafeSearch: true},
+	}); err != nil {
+		t.Fatalf("expected ForceSafeSearch + inherit to succeed, got %v", err)
+	}
+}
+
+type noopCmdRunner struct{}
+
+func (noopCmdRunner) Run(context.Context, string, ...string) (string, error) { return "", nil }
+
+func TestHandleNetworkUpdateClientPoliciesNoIndexReuse(t *testing.T) {
+	base := t.TempDir()
+	cfg := defaultNetworkConfig()
+	cfg.DNS.Filter.Enabled = true
+	cfg.DNS.Filter.ClientPolicies = []DNSClientFilterPolicy{
+		{MAC: "aa:bb:cc:dd:ee:01", DisabledCategories: []string{"ads"}},
+		{MAC: "aa:bb:cc:dd:ee:02"},
+	}
+	if err := writeNetworkConfig(base, cfg); err != nil {
+		t.Fatal(err)
+	}
+	eng := newEngine(base, t.TempDir())
+	eng.runner = noopCmdRunner{}
+	defer eng.bgTasks.Wait()
+	defer eng.stopL2Guard()
+	wm := &WebPanelManager{engine: eng}
+	payload := `{"dns":{"filter":{"enabled":true,"clientPolicies":[{"mac":"aa:bb:cc:dd:ee:02"},{"mac":"aa:bb:cc:dd:ee:01","forceSafeSearch":true,"disabledCategories":["ads"]}]}}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/network", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	wm.handleNetworkUpdate(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("unexpected status %d: %s", rr.Code, rr.Body.String())
+	}
+	after, err := loadNetworkConfig(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byMAC := map[string]DNSClientFilterPolicy{}
+	for _, p := range after.DNS.Filter.ClientPolicies {
+		byMAC[p.MAC] = p
+	}
+	if len(byMAC["aa:bb:cc:dd:ee:02"].DisabledCategories) != 0 {
+		t.Fatalf("device 02 inherited stale disabledCategories: %+v", byMAC["aa:bb:cc:dd:ee:02"])
+	}
+	if !byMAC["aa:bb:cc:dd:ee:01"].ForceSafeSearch || len(byMAC["aa:bb:cc:dd:ee:01"].DisabledCategories) != 1 {
+		t.Fatalf("device 01 lost fields: %+v", byMAC["aa:bb:cc:dd:ee:01"])
+	}
+}
+
+func TestPruneRemovedBlocklistsDeletesLastCache(t *testing.T) {
+	base := t.TempDir()
+	dir := blocklistsDir(base)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_ = atomicWrite(filepath.Join(dir, "last.txt"), "ad.example\n", 0600)
+	_ = writeBlocklistMeta(base, map[string]blocklistMetaEntry{"last": {URL: "https://example.org/a.txt", DomainCount: 1}})
+
+	changed, errs := pruneRemovedBlocklists(base, nil)
+	if !changed || len(errs) != 0 {
+		t.Fatalf("expected clean prune, got changed=%v errs=%v", changed, errs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "last.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected last.txt removed, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, dnsBlocklistsMetaFile)); !os.IsNotExist(err) {
+		t.Fatalf("expected meta.json removed, err=%v", err)
 	}
 }

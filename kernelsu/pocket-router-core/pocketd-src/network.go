@@ -722,6 +722,20 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		status.DHCPManagedLeasesCount = len(managed)
 	}
+	if len(cfg.DHCP.Reservations) > 0 && len(leases) > 0 {
+		resByMAC := make(map[string]DHCPReservation, len(cfg.DHCP.Reservations))
+		for _, r := range cfg.DHCP.Reservations {
+			resByMAC[strings.ToLower(strings.TrimSpace(r.MAC))] = r
+		}
+		for i := range leases {
+			if r, ok := resByMAC[strings.ToLower(strings.TrimSpace(leases[i].MAC))]; ok && leases[i].IPv4 == r.IPv4 {
+				leases[i].Reserved = true
+				if strings.TrimSpace(leases[i].Hostname) == "" && strings.TrimSpace(r.Hostname) != "" {
+					leases[i].Hostname = strings.TrimSpace(r.Hostname)
+				}
+			}
+		}
+	}
 	status.DHCPLeases = leases
 	status.DHCPMode = cfg.DHCP.Mode
 	status.DHCPReservationsCount = len(cfg.DHCP.Reservations)
@@ -901,9 +915,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		var dnsRulesChanged bool
 		var snapStats DNSQueriesResponse
 		if e.dnsProxy != nil && cfg.DNS.Filter.Enabled {
-			if len(cfg.DNS.Filter.Blocklists) > 0 {
-				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
-			}
+			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
 			snapStats = e.dnsProxy.SnapshotQueries()
 			if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
 				var prevStatus networkRuntimeStatus

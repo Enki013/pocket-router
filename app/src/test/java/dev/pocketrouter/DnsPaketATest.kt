@@ -119,4 +119,37 @@ class DnsPaketATest {
         assertFalse(parsed[0].bypassAdBlock)
         assertEquals(listOf("adult", "social"), parsed[0].extraCategories)
     }
+
+    @Test
+    fun blocklistUrlValidationMatchesDaemonSsrfRules() {
+        val bad = listOf(
+            "",
+            "http://example.com/list.txt",
+            "https://user:pass@example.com/list.txt",
+            "https://localhost/list.txt",
+            "https://router.lan/list.txt",
+            "https://printer.local/list.txt",
+            "https://intranet/list.txt",
+            "https://127.0.0.1/list.txt",
+            "https://192.168.1.1/list.txt",
+            "https://10.0.0.5/list.txt",
+            "https://100.64.0.1/list.txt",
+            "https://198.18.0.1/list.txt",
+            "https://198.19.255.254/list.txt",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/list.txt",
+            "https://[fc00::1]/list.txt",
+        )
+        for (url in bad) {
+            assertFalse("Expected rejected URL: $url", NetworkPolicyManager.isValidBlocklistUrl(url))
+        }
+        val good = listOf(
+            "https://small.oisd.nl",
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt",
+            "https://1.1.1.1/list.txt",
+        )
+        for (url in good) {
+            assertTrue("Expected accepted URL: $url", NetworkPolicyManager.isValidBlocklistUrl(url))
+        }
+    }
 }
