@@ -48,10 +48,11 @@ type StaticRouteRule struct {
 
 // DHCPLeaseInfo represents an active lease issued by Android's network_stack DHCP server.
 type DHCPLeaseInfo struct {
-	MAC      string `json:"mac"`
-	IPv4     string `json:"ipv4"`
-	Hostname string `json:"hostname,omitempty"`
-	Reserved bool   `json:"reserved,omitempty"`
+	MAC              string `json:"mac"`
+	IPv4             string `json:"ipv4"`
+	Hostname         string `json:"hostname,omitempty"`
+	Reserved         bool   `json:"reserved,omitempty"`
+	ReservedHostname string `json:"reservedHostname,omitempty"`
 }
 
 func trimRuleName(raw string) string {

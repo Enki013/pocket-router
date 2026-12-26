@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -72,12 +74,25 @@ type DNSBlocklistStatus struct {
 
 type blocklistMetaEntry struct {
 	URL               string `json:"url"`
+	File              string `json:"file,omitempty"`
 	DomainCount       int    `json:"domainCount"`
 	LastUpdatedMillis int64  `json:"lastUpdatedMillis"`
 	LastError         string `json:"lastError,omitempty"`
 	ETag              string `json:"etag,omitempty"`
 	AttemptedURL      string `json:"attemptedUrl,omitempty"`
 	LastAttemptMillis int64  `json:"lastAttemptMillis,omitempty"`
+}
+
+func blocklistCacheFilename(id, rawURL string) string {
+	sum := sha256.Sum256([]byte(rawURL))
+	return fmt.Sprintf("%s-%s.txt", id, hex.EncodeToString(sum[:6]))
+}
+
+func metaCacheFilename(id string, m blocklistMetaEntry) string {
+	if m.File != "" && filepath.Base(m.File) == m.File && strings.HasSuffix(m.File, ".txt") {
+		return m.File
+	}
+	return id + ".txt"
 }
 
 func isPublicUnicastIP(ip net.IP) bool {
@@ -360,11 +375,11 @@ func writeBlocklistMeta(base string, meta map[string]blocklistMetaEntry) error {
 	return atomicWrite(filepath.Join(dir, dnsBlocklistsMetaFile), string(data)+"\n", 0600)
 }
 
-func blocklistCacheUsable(base, id string) bool {
+func blocklistCacheUsable(base, id string, m blocklistMetaEntry) bool {
 	if base == "" || !blocklistIDPattern.MatchString(id) {
 		return false
 	}
-	fi, err := os.Stat(filepath.Join(blocklistsDir(base), id+".txt"))
+	fi, err := os.Stat(filepath.Join(blocklistsDir(base), metaCacheFilename(id, m)))
 	return err == nil && !fi.IsDir() && fi.Size() > 0
 }
 
@@ -402,7 +417,7 @@ func loadCachedBlocklists(base string, sources []DNSBlocklistSource) (map[string
 			continue
 		}
 		if src.Enabled && base != "" && len(domains) < maxTotalBlocklistDomains {
-			filePath := filepath.Join(dir, src.ID+".txt")
+			filePath := filepath.Join(dir, metaCacheFilename(src.ID, m))
 			if f, err := os.Open(filePath); err == nil {
 				scanner := bufio.NewScanner(f)
 				count := 0
@@ -441,7 +456,7 @@ func blocklistNeedsRefresh(src DNSBlocklistSource, m blocklistMetaEntry, base st
 	if m.URL != src.URL || m.LastUpdatedMillis <= 0 {
 		return true
 	}
-	if base != "" && !blocklistCacheUsable(base, src.ID) {
+	if base != "" && !blocklistCacheUsable(base, src.ID, m) {
 		return true
 	}
 	last := time.UnixMilli(m.LastUpdatedMillis)
@@ -465,10 +480,12 @@ func hasStaleBlocklistFiles(base string, sources []DNSBlocklistSource) bool {
 		}
 	}
 	meta := readBlocklistMeta(base)
-	for id := range meta {
+	keepFiles := map[string]struct{}{}
+	for id, m := range meta {
 		if _, keep := activeIDs[id]; !keep {
 			return true
 		}
+		keepFiles[metaCacheFilename(id, m)] = struct{}{}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -478,8 +495,7 @@ func hasStaleBlocklistFiles(base string, sources []DNSBlocklistSource) bool {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
 			continue
 		}
-		id := strings.TrimSuffix(entry.Name(), ".txt")
-		if _, keep := activeIDs[id]; !keep {
+		if _, keep := keepFiles[entry.Name()]; !keep {
 			return true
 		}
 	}
@@ -488,38 +504,37 @@ func hasStaleBlocklistFiles(base string, sources []DNSBlocklistSource) bool {
 
 func pruneBlocklistEntries(base string, meta map[string]blocklistMetaEntry, activeIDs map[string]struct{}) (changed bool, metaDirty bool, errs []string) {
 	dir := blocklistsDir(base)
-	toRemove := map[string]struct{}{}
-	for id := range meta {
+	keepFiles := map[string]struct{}{}
+	for id, m := range meta {
 		if _, keep := activeIDs[id]; !keep {
-			toRemove[id] = struct{}{}
+			fname := metaCacheFilename(id, m)
+			if remErr := os.Remove(filepath.Join(dir, fname)); remErr != nil && !os.IsNotExist(remErr) {
+				errs = append(errs, id+": remove cache: "+remErr.Error())
+				keepFiles[fname] = struct{}{}
+				continue
+			}
+			delete(meta, id)
+			metaDirty = true
+			changed = true
+			continue
 		}
+		keepFiles[metaCacheFilename(id, m)] = struct{}{}
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
 				continue
 			}
-			id := strings.TrimSuffix(entry.Name(), ".txt")
-			if _, keep := activeIDs[id]; !keep {
-				toRemove[id] = struct{}{}
+			if _, keep := keepFiles[entry.Name()]; !keep {
+				if remErr := os.Remove(filepath.Join(dir, entry.Name())); remErr != nil && !os.IsNotExist(remErr) {
+					errs = append(errs, entry.Name()+": remove cache: "+remErr.Error())
+				} else if remErr == nil {
+					changed = true
+				}
 			}
 		}
 	} else if !os.IsNotExist(err) {
 		errs = append(errs, "blocklist dir: "+err.Error())
-	}
-	for id := range toRemove {
-		if !blocklistIDPattern.MatchString(id) {
-			continue
-		}
-		if remErr := os.Remove(filepath.Join(dir, id+".txt")); remErr != nil && !os.IsNotExist(remErr) {
-			errs = append(errs, id+": remove cache: "+remErr.Error())
-			continue
-		}
-		if _, exists := meta[id]; exists {
-			delete(meta, id)
-			metaDirty = true
-		}
-		changed = true
 	}
 	return changed, metaDirty, errs
 }
@@ -553,22 +568,27 @@ func pruneRemovedBlocklists(base string, sources []DNSBlocklistSource) (changed 
 	return changed, errs
 }
 
-func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
+func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool, activeSourcesFn func() []DNSBlocklistSource) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
 	if base == "" {
 		_, st := loadCachedBlocklists(base, sources)
 		return false, st, nil
 	}
 	dir := blocklistsDir(base)
 	meta := readBlocklistMeta(base)
+	origFiles := map[string]struct{}{}
+	for id, m := range meta {
+		origFiles[metaCacheFilename(id, m)] = struct{}{}
+	}
 	if len(sources) == 0 && len(meta) == 0 && !hasStaleBlocklistFiles(base, sources) {
 		return false, nil, nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return false, nil, []string{err.Error()}
 	}
-	activeIDs := map[string]struct{}{}
 	now := time.Now()
 	metaDirty := false
+	var writtenNewFiles []string
+	var obsoleteOldFiles []string
 
 	recordFailure := func(id, attemptedURL, msg string) {
 		entry := meta[id]
@@ -595,7 +615,6 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 		if !blocklistIDPattern.MatchString(src.ID) {
 			continue
 		}
-		activeIDs[src.ID] = struct{}{}
 		m := meta[src.ID]
 		if !blocklistNeedsRefresh(src, m, base, now, force) {
 			continue
@@ -606,7 +625,7 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 			continue
 		}
 
-		cacheUsable := blocklistCacheUsable(base, src.ID)
+		cacheUsable := blocklistCacheUsable(base, src.ID, m)
 		etag := ""
 		if !force && m.URL == src.URL && m.ETag != "" && cacheUsable {
 			etag = m.ETag
@@ -673,13 +692,22 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 			errs = append(errs, src.Name+": "+msg)
 			continue
 		}
-		if err := atomicWrite(filepath.Join(dir, src.ID+".txt"), strings.Join(parsed, "\n")+"\n", 0600); err != nil {
+		newFile := blocklistCacheFilename(src.ID, src.URL)
+		oldFile := metaCacheFilename(src.ID, m)
+		if err := atomicWrite(filepath.Join(dir, newFile), strings.Join(parsed, "\n")+"\n", 0600); err != nil {
 			recordFailure(src.ID, src.URL, err.Error())
 			errs = append(errs, src.Name+": "+err.Error())
 			continue
 		}
+		if newFile != oldFile {
+			writtenNewFiles = append(writtenNewFiles, newFile)
+			if m.URL != "" {
+				obsoleteOldFiles = append(obsoleteOldFiles, oldFile)
+			}
+		}
 		meta[src.ID] = blocklistMetaEntry{
 			URL:               src.URL,
+			File:              newFile,
 			DomainCount:       len(parsed),
 			LastUpdatedMillis: now.UnixMilli(),
 			LastError:         "",
@@ -691,21 +719,58 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 		changed = true
 	}
 
-	// Prune cache files for removed subscriptions.
-	pruneChanged, pruneDirty, pruneErrs := pruneBlocklistEntries(base, meta, activeIDs)
+	// Determine the authoritative active ID set right before pruning so a subscription
+	// re-added concurrently is never deleted.
+	pruneSources := sources
+	if activeSourcesFn != nil {
+		pruneSources = activeSourcesFn()
+	}
+	pruneActiveIDs := map[string]struct{}{}
+	for _, src := range pruneSources {
+		if blocklistIDPattern.MatchString(src.ID) {
+			pruneActiveIDs[src.ID] = struct{}{}
+		}
+	}
+	// Preserve any subscription still referenced in the current config even if not in sources.
+	metaCommitted := true
+	if len(pruneActiveIDs) == 0 && len(meta) == 0 {
+		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
+			errs = append(errs, "metadata: "+remErr.Error())
+			metaCommitted = false
+		}
+	} else if metaDirty {
+		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
+			errs = append(errs, "metadata: "+wErr.Error())
+			metaCommitted = false
+		}
+	}
+
+	if !metaCommitted {
+		// Roll back newly written content-addressed replacement files so the previously
+		// committed cache file and metadata stay consistent on disk.
+		for _, f := range writtenNewFiles {
+			if _, existed := origFiles[f]; !existed {
+				_ = os.Remove(filepath.Join(dir, f))
+			}
+		}
+		_, statuses = loadCachedBlocklists(base, sources)
+		return false, statuses, errs
+	}
+
+	// Delete superseded cache files only after metadata has been committed cleanly.
+	for _, f := range obsoleteOldFiles {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
+	pruneChanged, pruneDirty, pruneErrs := pruneBlocklistEntries(base, meta, pruneActiveIDs)
 	if pruneChanged {
 		changed = true
 	}
-	if pruneDirty {
-		metaDirty = true
-	}
 	errs = append(errs, pruneErrs...)
-
-	if len(activeIDs) == 0 && len(meta) == 0 {
+	if len(pruneActiveIDs) == 0 && len(meta) == 0 {
 		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
 			errs = append(errs, "metadata: "+remErr.Error())
 		}
-	} else if metaDirty {
+	} else if pruneDirty {
 		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
 			errs = append(errs, "metadata: "+wErr.Error())
 		}

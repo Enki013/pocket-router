@@ -282,6 +282,21 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 	}
 	out.Groups = groups
 
+	forcedMembers := map[string]string{}
+	for _, g := range out.Groups {
+		if !g.ForceSafeSearch {
+			continue
+		}
+		for _, m := range g.Members {
+			forcedMembers[m] = g.ID
+		}
+	}
+	for _, c := range out.DNS.Clients {
+		if gid, ok := forcedMembers[c.MAC]; ok {
+			return NetworkConfig{}, fmt.Errorf("group %s: Force SafeSearch requires members to inherit DNS (%s uses %s)", gid, c.MAC, c.Mode)
+		}
+	}
+
 	dhcp, err := normalizeDHCPConfig(cfg.DHCP)
 	if err != nil {
 		return NetworkConfig{}, err
@@ -722,7 +737,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		}
 		status.DHCPManagedLeasesCount = len(managed)
 	}
-	if len(cfg.DHCP.Reservations) > 0 && len(leases) > 0 {
+	if len(leases) > 0 {
 		resByMAC := make(map[string]DHCPReservation, len(cfg.DHCP.Reservations))
 		for _, r := range cfg.DHCP.Reservations {
 			resByMAC[strings.ToLower(strings.TrimSpace(r.MAC))] = r
@@ -730,9 +745,13 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		for i := range leases {
 			if r, ok := resByMAC[strings.ToLower(strings.TrimSpace(leases[i].MAC))]; ok && leases[i].IPv4 == r.IPv4 {
 				leases[i].Reserved = true
-				if strings.TrimSpace(leases[i].Hostname) == "" && strings.TrimSpace(r.Hostname) != "" {
-					leases[i].Hostname = strings.TrimSpace(r.Hostname)
+				leases[i].ReservedHostname = strings.TrimSpace(r.Hostname)
+				if strings.TrimSpace(leases[i].Hostname) == "" && leases[i].ReservedHostname != "" {
+					leases[i].Hostname = leases[i].ReservedHostname
 				}
+			} else {
+				leases[i].Reserved = false
+				leases[i].ReservedHostname = ""
 			}
 		}
 	}
@@ -744,6 +763,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		e.setActiveWANInterface("")
 		if e.dnsProxy != nil {
 			e.dnsProxy.Stop()
+			e.dnsProxy.SetActiveBlocklists(cfg.DNS.Filter.Blocklists)
+			e.dnsProxy.MaybePruneBlocklists(cfg.DNS.Filter.Blocklists)
 		}
 		if e.dhcpServer != nil {
 			e.dhcpServer.Stop()
@@ -914,16 +935,18 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
 		var dnsRulesChanged bool
 		var snapStats DNSQueriesResponse
-		if e.dnsProxy != nil && cfg.DNS.Filter.Enabled {
+		if e.dnsProxy != nil {
 			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
-			snapStats = e.dnsProxy.SnapshotQueries()
-			if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
-				var prevStatus networkRuntimeStatus
-				if json.Unmarshal(prev, &prevStatus) == nil {
-					if prevStatus.DNSFilterRulesCount != snapStats.RulesCount ||
-						prevStatus.DNSFilterExternalRulesCount != snapStats.ExternalRulesCount ||
-						prevStatus.DNSFilterDhcpLanCount != snapStats.DhcpLanCount {
-						dnsRulesChanged = true
+			if cfg.DNS.Filter.Enabled {
+				snapStats = e.dnsProxy.SnapshotQueries()
+				if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
+					var prevStatus networkRuntimeStatus
+					if json.Unmarshal(prev, &prevStatus) == nil {
+						if prevStatus.DNSFilterRulesCount != snapStats.RulesCount ||
+							prevStatus.DNSFilterExternalRulesCount != snapStats.ExternalRulesCount ||
+							prevStatus.DNSFilterDhcpLanCount != snapStats.DhcpLanCount {
+							dnsRulesChanged = true
+						}
 					}
 				}
 			}
@@ -1061,8 +1084,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			status.DNSFilterActive = dnsRunning
 			if dnsRunning {
 				status.DNSFilterPort = localDNSPort
-				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
 			}
+			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
 			snapStats := e.dnsProxy.SnapshotQueries()
 			status.DNSFilterRulesCount = rulesCount
 			status.DNSFilterExternalRulesCount = snapStats.ExternalRulesCount

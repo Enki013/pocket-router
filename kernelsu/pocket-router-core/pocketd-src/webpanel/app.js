@@ -1690,46 +1690,46 @@ function discardDnsDraft() {
   S.dnsFormDraft = null;
   renderPage();
 }
-async function saveDnsSection() {
-  captureDnsFormDraft();
-  const net = S.data?.network || {};
-  const mode = S.dnsDraftMode || getHotspotDnsMode(net);
-  const prevFilter = net.dns?.filter || {};
-  const d = S.dnsFormDraft;
-  const prevSS = prevFilter.safeSearch || {};
-  const ssMarker = g('df_ss_en');
-  const dns = {
-    enabled: mode === 'custom',
-    server: (g('dns_srv') ? g('dns_srv').value : (d?.server ?? net.dns?.server ?? '1.1.1.1')).trim() || '1.1.1.1',
-    enforce: g('dns_enf') ? g('dns_enf').checked : (d?.enforce ?? (net.dns?.enforce !== false)),
-    filter: {
-      ...prevFilter,
-      enabled: mode === 'adblock',
-      upstreamMode: g('df_mode')?.value || d?.upstreamMode || prevFilter.upstreamMode || 'udp',
-      upstreamUrl: (g('df_url') ? g('df_url').value : (d?.upstreamUrl ?? prevFilter.upstreamUrl ?? '')).trim(),
-      categories: g('df_en_marker') ? [...document.querySelectorAll('.df_cat:checked')].map(el => el.value) : (d?.categories ?? prevFilter.categories ?? ['ads', 'malware']),
-      customBlock: g('df_blk') ? parseDomainLines(g('df_blk').value) : (d ? parseDomainLines(d.customBlockText) : (prevFilter.customBlock || [])),
-      customAllow: g('df_alw') ? parseDomainLines(g('df_alw').value) : (d ? parseDomainLines(d.customAllowText) : (prevFilter.customAllow || [])),
-      localRecords: g('df_loc') ? parseLocalRecordLines(g('df_loc').value) : (d ? parseLocalRecordLines(d.localRecordsText) : (prevFilter.localRecords || [])),
-      autoRouterLan: g('df_lan') ? g('df_lan').checked : (d?.autoRouterLan ?? (prevFilter.autoRouterLan !== false)),
-      autoDhcpLan: g('df_dhcplan') ? g('df_dhcplan').checked : (d?.autoDhcpLan ?? !!prevFilter.autoDhcpLan),
-      safeSearch: ssMarker ? {
-        enabled: ssMarker.checked,
-        google: g('df_ss_g') ? g('df_ss_g').checked : true,
-        youtube: g('df_ss_yt') ? g('df_ss_yt').checked : true,
-        bing: g('df_ss_b') ? g('df_ss_b').checked : true,
-        youtubeMode: g('df_ss_ytm')?.value || prevSS.youtubeMode || 'strict',
-      } : (d?.safeSearch ?? prevFilter.safeSearch ?? { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' }),
-      blocklists: prevFilter.blocklists || [],
-      clientPolicies: prevFilter.clientPolicies || [],
-    },
-  };
-  const r = await act('/api/network', { dns }, L('DNS settings saved', 'DNS ayarları kaydedildi', 'DNS 设置已保存'));
-  if (r) {
-    S.dnsDraftMode = null;
-    S.dnsFormDraft = null;
-    renderPage();
-  }
+function saveDnsSection() {
+  return runDnsFilterMutation(async () => {
+    const net = S.data?.network || {};
+    const mode = S.dnsDraftMode || getHotspotDnsMode(net);
+    const prevFilter = net.dns?.filter || {};
+    const d = S.dnsFormDraft;
+    const prevSS = prevFilter.safeSearch || {};
+    const ssMarker = g('df_ss_en');
+    const dns = {
+      enabled: mode === 'custom',
+      server: (g('dns_srv') ? g('dns_srv').value : (d?.server ?? net.dns?.server ?? '1.1.1.1')).trim() || '1.1.1.1',
+      enforce: g('dns_enf') ? g('dns_enf').checked : (d?.enforce ?? (net.dns?.enforce !== false)),
+      filter: {
+        ...prevFilter,
+        enabled: mode === 'adblock',
+        upstreamMode: g('df_mode')?.value || d?.upstreamMode || prevFilter.upstreamMode || 'udp',
+        upstreamUrl: (g('df_url') ? g('df_url').value : (d?.upstreamUrl ?? prevFilter.upstreamUrl ?? '')).trim(),
+        categories: g('df_en_marker') ? [...document.querySelectorAll('.df_cat:checked')].map(el => el.value) : (d?.categories ?? prevFilter.categories ?? ['ads', 'malware']),
+        customBlock: g('df_blk') ? parseDomainLines(g('df_blk').value) : (d ? parseDomainLines(d.customBlockText) : (prevFilter.customBlock || [])),
+        customAllow: g('df_alw') ? parseDomainLines(g('df_alw').value) : (d ? parseDomainLines(d.customAllowText) : (prevFilter.customAllow || [])),
+        localRecords: g('df_loc') ? parseLocalRecordLines(g('df_loc').value) : (d ? parseLocalRecordLines(d.localRecordsText) : (prevFilter.localRecords || [])),
+        autoRouterLan: g('df_lan') ? g('df_lan').checked : (d?.autoRouterLan ?? (prevFilter.autoRouterLan !== false)),
+        autoDhcpLan: g('df_dhcplan') ? g('df_dhcplan').checked : (d?.autoDhcpLan ?? !!prevFilter.autoDhcpLan),
+        safeSearch: ssMarker ? {
+          enabled: ssMarker.checked,
+          google: g('df_ss_g') ? g('df_ss_g').checked : true,
+          youtube: g('df_ss_yt') ? g('df_ss_yt').checked : true,
+          bing: g('df_ss_b') ? g('df_ss_b').checked : true,
+          youtubeMode: g('df_ss_ytm')?.value || prevSS.youtubeMode || 'strict',
+        } : (d?.safeSearch ?? prevFilter.safeSearch ?? { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' }),
+        blocklists: prevFilter.blocklists || [],
+        clientPolicies: prevFilter.clientPolicies || [],
+      },
+    };
+    const r = await act('/api/network', { dns }, L('DNS settings saved', 'DNS ayarları kaydedildi', 'DNS 设置已保存'));
+    if (r) {
+      S.dnsDraftMode = null;
+      S.dnsFormDraft = null;
+    }
+  });
 }
 const DNS_BLOCKLIST_PRESETS = [
   { id: 'oisd-small', name: 'OISD Small', url: 'https://small.oisd.nl' },
@@ -1862,6 +1862,11 @@ function removeDnsClientPolicy(idx) {
     await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule removed', 'Cihaz DNS kuralı silindi', '设备 DNS 规则已删除'));
   });
 }
+function setDnsLogAction(action) {
+  if (S.page === 'security') captureDnsFormDraft();
+  S.dnsLogAction = action;
+  renderPage();
+}
 function quickDnsDomainRule(domain, listType) {
   return runDnsFilterMutation(async () => {
     const net = S.data?.network;
@@ -1873,7 +1878,18 @@ function quickDnsDomainRule(domain, listType) {
     else { alw.add(domain); blk.delete(domain); }
     f.customBlock = [...blk];
     f.customAllow = [...alw];
-    await act('/api/network', { dns: { ...net.dns, filter: f } }, listType === 'block' ? L(`${domain} blocked`, `${domain} engellendi`, `${domain} 已拦截`) : L(`${domain} allowed`, `${domain} izin verildi`, `${domain} 已放行`));
+    const r = await act('/api/network', { dns: { ...net.dns, filter: f } }, listType === 'block' ? L(`${domain} blocked`, `${domain} engellendi`, `${domain} 已拦截`) : L(`${domain} allowed`, `${domain} izin verildi`, `${domain} 已放行`));
+    if (r && S.dnsFormDraft) {
+      const dBlk = new Set(parseDomainLines(S.dnsFormDraft.customBlockText || ''));
+      const dAlw = new Set(parseDomainLines(S.dnsFormDraft.customAllowText || ''));
+      if (listType === 'block') { dBlk.add(domain); dAlw.delete(domain); }
+      else { dAlw.add(domain); dBlk.delete(domain); }
+      S.dnsFormDraft.customBlockText = [...dBlk].join('\n');
+      S.dnsFormDraft.customAllowText = [...dAlw].join('\n');
+      if (!isDnsFormDraftDirty(S.data?.network || {}, S.dnsFormDraft)) {
+        S.dnsFormDraft = null;
+      }
+    }
   });
 }
 function renderDnsLogRows() {
@@ -1894,8 +1910,8 @@ function renderDnsLogRows() {
       <td class="tnum mut sm">${e.latencyMs || 0} ms</td>
       <td style="text-align:right;white-space:nowrap">
         ${e.action === 'blocked'
-          ? `<button class="m3-btn tonal sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','allow')">${L('Allow', 'İzin ver', '允许')}</button>`
-          : `<button class="m3-btn danger sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','block')">${L('Block', 'Engelle', '拦截')}</button>`}
+          ? `<button class="m3-btn tonal sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','allow')" ${(S.blBusy || S.dnsFilterMutating) ? 'disabled' : ''}>${L('Allow', 'İzin ver', '允许')}</button>`
+          : `<button class="m3-btn danger sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','block')" ${(S.blBusy || S.dnsFilterMutating) ? 'disabled' : ''}>${L('Block', 'Engelle', '拦截')}</button>`}
       </td>
     </tr>`;
   }).join('');
@@ -2089,8 +2105,8 @@ function renderSecurityPage(d) {
       </label>
     ` : ''}
     <div class="row">
-      <button class="m3-btn" type="button" onclick="saveDnsSection()">${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
-      ${dnsDirty ? `<button class="m3-btn text" type="button" onclick="discardDnsDraft()">${L('Discard', 'Vazgeç', '放弃')}</button>` : ''}
+      <button class="m3-btn" type="button" onclick="saveDnsSection()" ${blMutDisabled}>${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
+      ${dnsDirty ? `<button class="m3-btn text" type="button" onclick="discardDnsDraft()" ${blMutDisabled}>${L('Discard', 'Vazgeç', '放弃')}</button>` : ''}
     </div>
   </section>
 
@@ -2111,11 +2127,11 @@ function renderSecurityPage(d) {
         <input type="text" value="${esc(S.dnsLogQuery)}" placeholder="${esc(L('Search domain or device…', 'Alan adı veya cihaz ara…', '搜索域名或设备…'))}" oninput="onDnsLogSearch(this.value)">
       </div>
       <div class="m3-connected-group">
-        <button class="m3-cg-btn ${S.dnsLogAction === 'all' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='all';renderPage()">${L('All', 'Tümü', '全部')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'blocked' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='blocked';renderPage()">${L('Blocked', 'Engellenen', '已拦截')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'rewritten' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='rewritten';renderPage()">SafeSearch</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'local' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='local';renderPage()">${L('Local', 'Yerel', '本地')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'cached' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='cached';renderPage()">${L('Cached', 'Önbellek', '已缓存')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'all' ? 'active' : ''}" type="button" onclick="setDnsLogAction('all')">${L('All', 'Tümü', '全部')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'blocked' ? 'active' : ''}" type="button" onclick="setDnsLogAction('blocked')">${L('Blocked', 'Engellenen', '已拦截')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'rewritten' ? 'active' : ''}" type="button" onclick="setDnsLogAction('rewritten')">SafeSearch</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'local' ? 'active' : ''}" type="button" onclick="setDnsLogAction('local')">${L('Local', 'Yerel', '本地')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'cached' ? 'active' : ''}" type="button" onclick="setDnsLogAction('cached')">${L('Cached', 'Önbellek', '已缓存')}</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -2199,13 +2215,19 @@ async function testDns() {
   }
 }
 async function loadDnsLog() {
+  if (S.page === 'security') captureDnsFormDraft();
   S.dnsLogBusy = true;
   renderPage();
   try { S.dnsLog = await api('/api/dns/queries'); }
   catch (e) { S.dnsLog = { ok: false, entries: [], error: e.message }; }
-  finally { S.dnsLogBusy = false; renderPage(); }
+  finally {
+    if (S.page === 'security') captureDnsFormDraft();
+    S.dnsLogBusy = false;
+    renderPage();
+  }
 }
 async function clearDnsLog() {
+  if (S.page === 'security') captureDnsFormDraft();
   await act('/api/dns/queries/clear', {}, L('DNS log cleared', 'DNS günlüğü temizlendi', 'DNS 日志已清空'));
   await loadDnsLog();
 }
@@ -2718,6 +2740,14 @@ function addCustomGroup() {
   if (forceSafeSearch && dnsMode !== 'inherit') {
     toast(L('Force SafeSearch requires Inherit DNS mode (uses local DNS filter).', 'SafeSearch Zorla için DNS modu Varsayılan (Miras) olmalıdır.', '强制安全搜索需要继承 DNS 模式（使用本地 DNS 过滤器）。'), true);
     return;
+  }
+  if (forceSafeSearch) {
+    const clientRules = S.data?.network?.dns?.clients || [];
+    const conflict = clientRules.find(r => r.mode && r.mode !== 'inherit' && members.includes((r.mac || '').toLowerCase()));
+    if (conflict) {
+      toast(L(`Force SafeSearch requires members to inherit DNS (${conflict.mac} uses ${conflict.mode}).`, `SafeSearch Zorla için üyelerin DNS modu Miras olmalıdır (${conflict.mac}: ${conflict.mode}).`, `强制安全搜索要求成员继承 DNS（${conflict.mac} 使用 ${conflict.mode}）。`), true);
+      return;
+    }
   }
   const existing = (S.data?.network?.groups || []).find(gr => gr.id === id);
   const list = [...(S.data?.network?.groups || [])].map(gr => ({ ...gr, members: (gr.members || []).filter(m => !members.includes(m)) })).filter(gr => gr.id !== id);

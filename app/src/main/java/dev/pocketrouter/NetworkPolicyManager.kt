@@ -2267,6 +2267,25 @@ object NetworkPolicyManager {
                 disabledCategories = group.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
             )
         }
+        val forcedSafeSearchMembers = mutableMapOf<String, String>()
+        cleanedGroups.filter { it.forceSafeSearch }.forEach { grp ->
+            grp.members.forEach { mac -> forcedSafeSearchMembers[mac] = grp.name }
+        }
+        for (clientRule in cleanedClients) {
+            if (clientRule.mode != DnsClientMode.INHERIT) {
+                val grpName = forcedSafeSearchMembers[clientRule.mac]
+                if (grpName != null) {
+                    return@withContext RateLimitResult(
+                        false,
+                        loc(
+                            "Group $grpName enforces SafeSearch, so ${clientRule.mac} must use Inherit DNS mode.",
+                            "$grpName grubu SafeSearch zorunlu kıldığı için ${clientRule.mac} cihazı Miras DNS modunda olmalıdır.",
+                            "分组 $grpName 强制启用安全搜索，因此 ${clientRule.mac} 必须使用继承 DNS 模式。",
+                        ),
+                    )
+                }
+            }
+        }
         val cleanedBlocklists = dns.filter.blocklists.take(8).map { bl ->
             val blId = bl.id.lowercase().trim()
             val blUrl = bl.url.trim()

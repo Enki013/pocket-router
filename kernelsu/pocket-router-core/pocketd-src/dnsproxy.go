@@ -214,10 +214,11 @@ type DNSProxy struct {
 	blRefreshSem          chan struct{}
 	blRefreshing          atomic.Bool
 	blLastAttempt         map[string]time.Time
-	hasActiveBlocklistSig bool
-	activeBlocklistSig    string
-	blPublishedGen        uint64
-	blPublishedSig        string
+	hasActiveBlocklistSig      bool
+	activeBlocklistIdentitySig string
+	activeBlocklists           []DNSBlocklistSource
+	blPublishedGen             uint64
+	blPublishedIdentitySig     string
 	totalQ                atomic.Int64
 	blockedQ     atomic.Int64
 	rewrittenQ   atomic.Int64
@@ -508,29 +509,44 @@ func compileDNSSnapshotFull(
 	}
 	dhcpLanCount := 0
 	if cfg.AutoDhcpLan {
-		// Pass 1: register reserved DHCP leases first so dynamic peers cannot hijack them.
+		// Pass 1: register configured reservation hostnames first, rejecting ambiguous collisions.
+		resClaims := make(map[string]map[string]net.IP, len(leases))
 		for _, l := range leases {
-			if !l.Reserved {
+			if !l.Reserved || strings.TrimSpace(l.ReservedHostname) == "" {
 				continue
 			}
 			ip := net.ParseIP(l.IPv4).To4()
 			if ip == nil {
 				continue
 			}
-			label, ok := sanitizeLanLabel(l.Hostname)
+			label, ok := sanitizeLanLabel(l.ReservedHostname)
 			if !ok {
 				continue
 			}
 			fqdn := label + ".lan"
-			if _, exists := localMap[fqdn]; !exists {
-				localMap[fqdn] = ip
-				dhcpLanCount++
+			if _, exists := localMap[fqdn]; exists {
+				continue
+			}
+			ips := resClaims[fqdn]
+			if ips == nil {
+				ips = make(map[string]net.IP, 1)
+				resClaims[fqdn] = ips
+			}
+			ips[ip.String()] = ip
+		}
+		for fqdn, ips := range resClaims {
+			if len(ips) == 1 {
+				for _, ip := range ips {
+					localMap[fqdn] = ip
+					dhcpLanCount++
+				}
 			}
 		}
-		// Pass 2: count distinct IPv4 claims per dynamic label; skip ambiguous collisions.
+		// Pass 2: count distinct IPv4 claims per client-supplied label (including reserved leases
+		// without a configured hostname); skip ambiguous collisions.
 		dynClaims := make(map[string]map[string]net.IP, len(leases))
 		for _, l := range leases {
-			if l.Reserved {
+			if l.Reserved && strings.TrimSpace(l.ReservedHostname) != "" {
 				continue
 			}
 			ip := net.ParseIP(l.IPv4).To4()
@@ -655,6 +671,17 @@ func (p *DNSProxy) listenPort() int {
 	return localDNSPort
 }
 
+func blocklistIdentitySig(sources []DNSBlocklistSource) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(sources))
+	for _, s := range sources {
+		parts = append(parts, fmt.Sprintf("%q=%t:%q", s.ID, s.Enabled, s.URL))
+	}
+	return strings.Join(parts, ",")
+}
+
 func blocklistSourcesSig(sources []DNSBlocklistSource) string {
 	if len(sources) == 0 {
 		return ""
@@ -664,6 +691,57 @@ func blocklistSourcesSig(sources []DNSBlocklistSource) string {
 		parts = append(parts, fmt.Sprintf("%q=%t:%q:%q", s.ID, s.Enabled, s.URL, s.Name))
 	}
 	return strings.Join(parts, ",")
+}
+
+func cloneBlocklistSources(sources []DNSBlocklistSource) []DNSBlocklistSource {
+	if len(sources) == 0 {
+		return nil
+	}
+	out := make([]DNSBlocklistSource, len(sources))
+	copy(out, sources)
+	return out
+}
+
+func (p *DNSProxy) currentBlocklists() ([]DNSBlocklistSource, string, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if !p.hasActiveBlocklistSig {
+		return nil, "", false
+	}
+	return cloneBlocklistSources(p.activeBlocklists), p.activeBlocklistIdentitySig, true
+}
+
+func (p *DNSProxy) SetActiveBlocklists(sources []DNSBlocklistSource) {
+	p.mu.Lock()
+	p.activeBlocklists = cloneBlocklistSources(sources)
+	p.activeBlocklistIdentitySig = blocklistIdentitySig(sources)
+	p.hasActiveBlocklistSig = true
+	p.mu.Unlock()
+}
+
+func (p *DNSProxy) installSnapshotLocked(snap dnsFilterSnapshot, sources []DNSBlocklistSource, gen uint64) {
+	idSig := blocklistIdentitySig(sources)
+	if p.blPublishedGen > gen && p.blPublishedIdentitySig == idSig {
+		nameByID := make(map[string]string, len(sources))
+		for _, s := range sources {
+			nameByID[s.ID] = s.Name
+		}
+		statuses := make([]DNSBlocklistStatus, len(p.snap.blocklistStatuses))
+		copy(statuses, p.snap.blocklistStatuses)
+		for i := range statuses {
+			if n, ok := nameByID[statuses[i].ID]; ok {
+				statuses[i].Name = n
+			}
+		}
+		snap.externalBlockMap = p.snap.externalBlockMap
+		snap.blocklistStatuses = statuses
+		snap.externalCount = p.snap.externalCount
+		snap.rulesCount = countDNSRules(snap.globalCats, snap.customBlockMap, snap.externalBlockMap, snap.localMap)
+	}
+	p.snap = snap
+	p.hasActiveBlocklistSig = true
+	p.activeBlocklistIdentitySig = idSig
+	p.activeBlocklists = cloneBlocklistSources(sources)
 }
 
 func blocklistAttemptKey(src DNSBlocklistSource) string {
@@ -737,12 +815,20 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.blRefreshing.Store(true)
 	defer p.blRefreshing.Store(false)
 
-	srcSig := blocklistSourcesSig(cfg.Blocklists)
+	idSig := blocklistIdentitySig(cfg.Blocklists)
+	if _, curIDSig, hasActive := p.currentBlocklists(); hasActive && curIDSig != idSig {
+		return p.BlocklistStatuses(), nil
+	}
 	client := p.blClient
 	if client == nil {
 		client = newBlocklistHTTPClient(p.rootCAs)
 	}
-	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force)
+	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force, func() []DNSBlocklistSource {
+		if cur, _, has := p.currentBlocklists(); has {
+			return cur
+		}
+		return cfg.Blocklists
+	})
 
 	now := time.Now()
 	p.blCacheMu.Lock()
@@ -757,10 +843,20 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.blCacheSig = ""
 	p.blCacheGen++
 	p.blCacheMu.Unlock()
-	domains, freshStatuses, gen := p.loadExternalBlocklistsCached(cfg.Blocklists)
+
+	curSources, curIDSig, hasActive := p.currentBlocklists()
+	if hasActive && curIDSig != idSig {
+		return p.BlocklistStatuses(), errs
+	}
+	loadSources := cfg.Blocklists
+	if hasActive {
+		// Preserve latest display names when only Name changed.
+		loadSources = curSources
+	}
+	domains, freshStatuses, gen := p.loadExternalBlocklistsCached(loadSources)
 
 	p.mu.Lock()
-	if p.hasActiveBlocklistSig && p.activeBlocklistSig != srcSig {
+	if p.hasActiveBlocklistSig && p.activeBlocklistIdentitySig != idSig {
 		curStatuses := make([]DNSBlocklistStatus, len(p.snap.blocklistStatuses))
 		copy(curStatuses, p.snap.blocklistStatuses)
 		p.mu.Unlock()
@@ -771,7 +867,7 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.snap.externalCount = len(domains)
 	p.snap.rulesCount = countDNSRules(p.snap.globalCats, p.snap.customBlockMap, domains, p.snap.localMap)
 	p.blPublishedGen = gen
-	p.blPublishedSig = srcSig
+	p.blPublishedIdentitySig = idSig
 	p.mu.Unlock()
 
 	if len(freshStatuses) > 0 {
@@ -780,33 +876,47 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	return statuses, errs
 }
 
+func (p *DNSProxy) MaybePruneBlocklists(sources []DNSBlocklistSource) {
+	if p.base == "" || len(sources) > 0 {
+		return
+	}
+	if !hasStaleBlocklistFiles(p.base, sources) || p.blRefreshing.Load() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if !p.acquireRefreshSlot(ctx) {
+			return
+		}
+		sem := p.refreshSem()
+		defer func() { <-sem }()
+		p.blRefreshing.Store(true)
+		defer p.blRefreshing.Store(false)
+		cur, _, has := p.currentBlocklists()
+		if !has {
+			cur = sources
+		}
+		if len(cur) > 0 && !hasStaleBlocklistFiles(p.base, cur) {
+			return
+		}
+		_, errs := pruneRemovedBlocklists(p.base, cur)
+		for _, e := range errs {
+			logf("dns blocklist prune: %s", e)
+		}
+		p.blCacheMu.Lock()
+		p.blCacheSig = ""
+		p.blCacheGen++
+		p.blCacheMu.Unlock()
+	}()
+}
+
 func (p *DNSProxy) MaybeRefreshBlocklists(cfg DNSFilterConfig) {
 	if p.base == "" {
 		return
 	}
 	if len(cfg.Blocklists) == 0 {
-		if !hasStaleBlocklistFiles(p.base, nil) || p.blRefreshing.Load() {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if !p.acquireRefreshSlot(ctx) {
-				return
-			}
-			sem := p.refreshSem()
-			defer func() { <-sem }()
-			p.blRefreshing.Store(true)
-			defer p.blRefreshing.Store(false)
-			_, errs := pruneRemovedBlocklists(p.base, nil)
-			for _, e := range errs {
-				logf("dns blocklist prune: %s", e)
-			}
-			p.blCacheMu.Lock()
-			p.blCacheSig = ""
-			p.blCacheGen++
-			p.blCacheMu.Unlock()
-		}()
+		p.MaybePruneBlocklists(cfg.Blocklists)
 		return
 	}
 	if !cfg.Enabled || p.blRefreshing.Load() {
@@ -855,23 +965,14 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 			bindIP = v4.String()
 		}
 	}
-	srcSig := blocklistSourcesSig(cfg.Blocklists)
 	extDomains, blStatuses, gen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 	snap := compileDNSSnapshotFull(cfg, fallbackServer, bindIP, ipToMAC, leases, clientPolicies, extDomains, blStatuses)
 	p.mu.Lock()
-	if p.blPublishedGen > gen && p.blPublishedSig == srcSig {
-		snap.externalBlockMap = p.snap.externalBlockMap
-		snap.blocklistStatuses = p.snap.blocklistStatuses
-		snap.externalCount = p.snap.externalCount
-		snap.rulesCount = countDNSRules(snap.globalCats, snap.customBlockMap, snap.externalBlockMap, snap.localMap)
-	}
-	p.snap = snap
-	p.hasActiveBlocklistSig = true
-	p.activeBlocklistSig = srcSig
+	p.installSnapshotLocked(snap, cfg.Blocklists, gen)
 	if !cfg.Enabled || bindIP == "" {
 		p.stopLocked()
 		p.mu.Unlock()
-		return false, snap.rulesCount, nil
+		return false, p.snap.rulesCount, nil
 	}
 	bindIface := strings.TrimSpace(hotspotIface)
 	curIfIndex := p.lookupIfIndex(bindIface)
@@ -879,12 +980,13 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 		p.stopLocked()
 		if startErr := p.startLocked(bindIface, bindIP, curIfIndex); startErr != nil {
 			p.mu.Unlock()
-			return false, snap.rulesCount, startErr
+			return false, p.snap.rulesCount, startErr
 		}
 	}
 	running = p.running
+	rulesCount = p.snap.rulesCount
 	p.mu.Unlock()
-	return running, snap.rulesCount, nil
+	return running, rulesCount, nil
 }
 
 func (p *DNSProxy) UpdateClientMap(ipToMAC map[string]string) {

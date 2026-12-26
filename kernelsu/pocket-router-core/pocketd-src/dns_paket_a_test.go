@@ -153,7 +153,7 @@ func TestRefreshAndLoadCachedBlocklists(t *testing.T) {
 	sources := []DNSBlocklistSource{
 		{ID: "testlist", Name: "Test List", URL: "https://example.org/list.txt", Enabled: true},
 	}
-	changed, statuses, errs := refreshBlocklists(context.Background(), base, client, sources, true)
+	changed, statuses, errs := refreshBlocklists(context.Background(), base, client, sources, true, nil)
 	if len(errs) != 0 || !changed || len(statuses) != 1 || statuses[0].DomainCount != 2 {
 		t.Fatalf("unexpected refresh result: changed=%v statuses=%+v errs=%v", changed, statuses, errs)
 	}
@@ -163,17 +163,18 @@ func TestRefreshAndLoadCachedBlocklists(t *testing.T) {
 	}
 
 	// Force re-sync with ETag disabled vs non-force (no refresh because fresh).
-	changed, _, errs = refreshBlocklists(context.Background(), base, client, sources, false)
+	changed, _, errs = refreshBlocklists(context.Background(), base, client, sources, false, nil)
 	if len(errs) != 0 || changed || calls != 1 {
 		t.Fatalf("expected no refresh while cache fresh: changed=%v calls=%d errs=%v", changed, calls, errs)
 	}
 
 	// Remove subscription -> cache file must be pruned.
-	changed, _, errs = refreshBlocklists(context.Background(), base, client, nil, true)
+	oldMeta := readBlocklistMeta(base)["testlist"]
+	changed, _, errs = refreshBlocklists(context.Background(), base, client, nil, true, nil)
 	if !changed || len(errs) != 0 {
 		t.Fatalf("expected prune change, got changed=%v errs=%v", changed, errs)
 	}
-	if _, err := os.Stat(filepath.Join(blocklistsDir(base), "testlist.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(blocklistsDir(base), metaCacheFilename("testlist", oldMeta))); !os.IsNotExist(err) {
 		t.Fatalf("expected removed blocklist cache file to be deleted, err=%v", err)
 	}
 }
@@ -382,11 +383,11 @@ func TestRefreshPreservesCachedURLOnFailure(t *testing.T) {
 		}),
 	}
 	oldSrc := []DNSBlocklistSource{{ID: "custom", Name: "Custom", URL: "https://old.example/list.txt", Enabled: true}}
-	if _, _, errs := refreshBlocklists(context.Background(), base, client, oldSrc, true); len(errs) != 0 {
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, oldSrc, true, nil); len(errs) != 0 {
 		t.Fatalf("expected initial success, got %v", errs)
 	}
 	newSrc := []DNSBlocklistSource{{ID: "custom", Name: "Custom", URL: "https://new.example/list.txt", Enabled: true}}
-	_, statuses, errs := refreshBlocklists(context.Background(), base, client, newSrc, false)
+	_, statuses, errs := refreshBlocklists(context.Background(), base, client, newSrc, false, nil)
 	if len(errs) == 0 {
 		t.Fatal("expected replacement download failure")
 	}
@@ -434,19 +435,21 @@ func TestRefreshETagOnlyWhenCacheUsable(t *testing.T) {
 		}),
 	}
 	src := []DNSBlocklistSource{{ID: "lst", Name: "List", URL: "https://example.org/a.txt", Enabled: true}}
-	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, true); len(errs) != 0 {
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, true, nil); len(errs) != 0 {
 		t.Fatal(errs)
 	}
 	// Delete cache file while meta still has ETag.
-	_ = os.Remove(filepath.Join(blocklistsDir(base), "lst.txt"))
+	m := readBlocklistMeta(base)["lst"]
+	_ = os.Remove(filepath.Join(blocklistsDir(base), metaCacheFilename("lst", m)))
 	seenIfNoneMatch = nil
-	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, false); len(errs) != 0 {
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, false, nil); len(errs) != 0 {
 		t.Fatalf("expected recovery refresh to succeed, got %v", errs)
 	}
 	if len(seenIfNoneMatch) != 1 || seenIfNoneMatch[0] != "" {
 		t.Fatalf("expected unconditional request when cache missing, got %v", seenIfNoneMatch)
 	}
-	if !blocklistCacheUsable(base, "lst") {
+	mAfter := readBlocklistMeta(base)["lst"]
+	if !blocklistCacheUsable(base, "lst", mAfter) {
 		t.Fatal("expected cache file to be recreated")
 	}
 }
@@ -467,7 +470,7 @@ func TestRefreshPropagatesMetadataWriteError(t *testing.T) {
 		}),
 	}
 	src := []DNSBlocklistSource{{ID: "lst", Name: "List", URL: "https://example.org/a.txt", Enabled: true}}
-	_, _, errs := refreshBlocklists(context.Background(), base, client, src, true)
+	_, _, errs := refreshBlocklists(context.Background(), base, client, src, true, nil)
 	if len(errs) == 0 || !strings.Contains(strings.Join(errs, " "), "metadata") {
 		t.Fatalf("expected metadata write error to be reported, got %v", errs)
 	}
@@ -566,22 +569,15 @@ func TestSyncDoesNotReinstallPreRefreshDomains(t *testing.T) {
 		Enabled:    true,
 		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
 	}
-	srcSig := blocklistSourcesSig(cfg.Blocklists)
 	staleDomains, staleStatuses, staleGen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 
 	// Refresh completes and publishes a newer generation.
 	p.RefreshBlocklists(context.Background(), cfg, true)
 
-	// Simulate Sync that read staleDomains before refresh completed.
+	// Exercise the production guarded publication helper directly.
 	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "", nil, nil, nil, staleDomains, staleStatuses)
 	p.mu.Lock()
-	if p.blPublishedGen > staleGen && p.blPublishedSig == srcSig {
-		snap.externalBlockMap = p.snap.externalBlockMap
-		snap.blocklistStatuses = p.snap.blocklistStatuses
-		snap.externalCount = p.snap.externalCount
-		snap.rulesCount = countDNSRules(snap.globalCats, snap.customBlockMap, snap.externalBlockMap, snap.localMap)
-	}
-	p.snap = snap
+	p.installSnapshotLocked(snap, cfg.Blocklists, staleGen)
 	p.mu.Unlock()
 
 	if p.snap.externalBlockMap["fresh.example"] != "list:a" {
@@ -593,9 +589,15 @@ func TestAutoDhcpLanReservedBeatsDynamicAndSkipsCollisions(t *testing.T) {
 	cfg := DNSFilterConfig{Enabled: true, AutoRouterLan: true, AutoDhcpLan: true}
 	leases := []DHCPLeaseInfo{
 		{MAC: "aa:bb:cc:dd:ee:01", IPv4: "192.168.1.50", Hostname: "nas", Reserved: false},
-		{MAC: "aa:bb:cc:dd:ee:02", IPv4: "192.168.1.10", Hostname: "nas", Reserved: true},
+		{MAC: "aa:bb:cc:dd:ee:02", IPv4: "192.168.1.10", Hostname: "client-nas", Reserved: true, ReservedHostname: "nas"},
 		{MAC: "aa:bb:cc:dd:ee:03", IPv4: "192.168.1.60", Hostname: "dup", Reserved: false},
 		{MAC: "aa:bb:cc:dd:ee:04", IPv4: "192.168.1.61", Hostname: "dup", Reserved: false},
+		// Reserved lease WITHOUT configured ReservedHostname enters Pass 2 as client-supplied.
+		{MAC: "aa:bb:cc:dd:ee:05", IPv4: "192.168.1.70", Hostname: "shared", Reserved: true},
+		{MAC: "aa:bb:cc:dd:ee:06", IPv4: "192.168.1.71", Hostname: "shared", Reserved: false},
+		// Conflicting configured reservation hostnames are also skipped.
+		{MAC: "aa:bb:cc:dd:ee:07", IPv4: "192.168.1.80", Reserved: true, ReservedHostname: "ambig"},
+		{MAC: "aa:bb:cc:dd:ee:08", IPv4: "192.168.1.81", Reserved: true, ReservedHostname: "ambig"},
 	}
 	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "192.168.1.1", nil, leases, nil, nil, nil)
 	if got := snap.localMap["nas.lan"]; got == nil || got.String() != "192.168.1.10" {
@@ -603,6 +605,12 @@ func TestAutoDhcpLanReservedBeatsDynamicAndSkipsCollisions(t *testing.T) {
 	}
 	if got := snap.localMap["dup.lan"]; got != nil {
 		t.Fatalf("expected colliding dynamic dup.lan omitted, got %v", got)
+	}
+	if got := snap.localMap["shared.lan"]; got != nil {
+		t.Fatalf("expected reserved-without-configured-name collision omitted, got %v", got)
+	}
+	if got := snap.localMap["ambig.lan"]; got != nil {
+		t.Fatalf("expected colliding reserved ambig.lan omitted, got %v", got)
 	}
 }
 
@@ -684,5 +692,189 @@ func TestPruneRemovedBlocklistsDeletesLastCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, dnsBlocklistsMetaFile)); !os.IsNotExist(err) {
 		t.Fatalf("expected meta.json removed, err=%v", err)
+	}
+}
+
+func TestGroupForceSafeSearchRejectsCustomDNSClientMember(t *testing.T) {
+	cfg := defaultNetworkConfig()
+	cfg.Groups = []DeviceGroup{
+		{ID: "kids", Name: "Kids", Members: []string{"aa:bb:cc:dd:ee:01"}, DNSMode: "inherit", ForceSafeSearch: true},
+	}
+	cfg.DNS.Clients = []DNSClientRule{
+		{MAC: "aa:bb:cc:dd:ee:01", Mode: "custom", Server: "1.1.1.1"},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected ForceSafeSearch group with custom-DNS member to be rejected")
+	}
+	cfg.DNS.Clients = []DNSClientRule{
+		{MAC: "aa:bb:cc:dd:ee:01", Mode: "bypass"},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected ForceSafeSearch group with bypass-DNS member to be rejected")
+	}
+}
+
+func TestDHCPServerReconcilesRemovedReservationFlag(t *testing.T) {
+	base := t.TempDir()
+	srv := newDHCPServer(base)
+	now := time.Now().Unix()
+	srv.nowFn = func() time.Time { return time.Unix(now, 0) }
+	_, gw, sub, _ := validHostIPv4CIDR("192.168.50.1/24")
+	srv.leasesByMAC["aa:bb:cc:dd:ee:01"] = DHCPManagedLease{
+		MAC:            "aa:bb:cc:dd:ee:01",
+		IPv4:           "192.168.50.10",
+		Hostname:       "nas",
+		Reserved:       true,
+		ExpiresAtEpoch: now - 10, // expired!
+	}
+	// With reservation removed, configureStateLocked clears Reserved and ActiveLeases omits expired lease.
+	srv.configureStateLocked(DHCPConfig{Enabled: true, Mode: "full"}, "ap0", gw, sub)
+	if leases := srv.ActiveLeases(); len(leases) != 0 {
+		t.Fatalf("expected removed expired reservation omitted, got %+v", leases)
+	}
+	if srv.leasesByMAC["aa:bb:cc:dd:ee:01"].Reserved {
+		t.Fatal("expected stored Reserved flag cleared after reservation removal")
+	}
+}
+
+func TestRefreshSameIDURLReplacementRollbackOnMetaWriteError(t *testing.T) {
+	base := t.TempDir()
+	failMetaCommit := false
+	dir := blocklistsDir(base)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := "old-only.example\n"
+			if r.URL.Host == "new.example" {
+				body = "new-only.example\n"
+				if failMetaCommit {
+					// Replace meta.json with a directory AFTER readBlocklistMeta ran so
+					// atomicWrite's rename onto meta.json fails cleanly.
+					_ = os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile))
+					if err := os.MkdirAll(filepath.Join(dir, dnsBlocklistsMetaFile), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+	oldSrc := []DNSBlocklistSource{{ID: "s1", Name: "S1", URL: "https://old.example/list.txt", Enabled: true}}
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, oldSrc, true, nil); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	oldMeta := readBlocklistMeta(base)["s1"]
+	metaPath := filepath.Join(dir, dnsBlocklistsMetaFile)
+	oldMetaBytes, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(dir, metaCacheFilename("s1", oldMeta))
+
+	failMetaCommit = true
+	newSrc := []DNSBlocklistSource{{ID: "s1", Name: "S1", URL: "https://new.example/list.txt", Enabled: true}}
+	changed, _, errs := refreshBlocklists(context.Background(), base, client, newSrc, true, nil)
+	if changed || len(errs) == 0 {
+		t.Fatalf("expected rollback failure on meta commit error, got changed=%v errs=%v", changed, errs)
+	}
+	// Restore original meta.json (simulating atomic rename failure leaving old meta.json intact).
+	_ = os.RemoveAll(metaPath)
+	if err := os.WriteFile(metaPath, oldMetaBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Old provider file MUST still be intact and usable when reverting to oldSrc.
+	if _, err := os.Stat(oldFile); err != nil {
+		t.Fatalf("expected old cache file intact after failed replacement commit: %v", err)
+	}
+	domains, _ := loadCachedBlocklists(base, oldSrc)
+	if domains["old-only.example"] != "list:s1" {
+		t.Fatalf("expected old-only.example preserved on rollback, got %v", domains)
+	}
+	newFile := filepath.Join(dir, blocklistCacheFilename("s1", newSrc[0].URL))
+	if _, err := os.Stat(newFile); !os.IsNotExist(err) {
+		t.Fatalf("expected uncommitted replacement file cleaned up, err=%v", err)
+	}
+}
+
+func TestRefreshPreservesRulesAcrossNameOnlyChange(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	p.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-release
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("renamed.example\n")),
+			}, nil
+		}),
+	}
+	cfgOld := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "Old Name", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	_, _, _ = p.Sync(cfgOld, "1.1.1.1", "", "", nil, nil, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.RefreshBlocklists(context.Background(), cfgOld, true)
+	}()
+	<-started
+
+	cfgRenamed := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "New Name", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	_, _, _ = p.Sync(cfgRenamed, "1.1.1.1", "", "", nil, nil, nil)
+	close(release)
+	<-done
+
+	p.mu.RLock()
+	dom := p.snap.externalBlockMap["renamed.example"]
+	stName := ""
+	if len(p.snap.blocklistStatuses) == 1 {
+		stName = p.snap.blocklistStatuses[0].Name
+	}
+	p.mu.RUnlock()
+	if dom != "list:a" || stName != "New Name" {
+		t.Fatalf("expected refreshed rules published with updated name, got dom=%q name=%q", dom, stName)
+	}
+}
+
+func TestAsyncPrunePreservesReAddedSubscription(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	src := []DNSBlocklistSource{{ID: "keep", Name: "Keep", URL: "https://example.org/k.txt", Enabled: true}}
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("keep.example\n")),
+			}, nil
+		}),
+	}
+	if _, _, errs := refreshBlocklists(context.Background(), base, client, src, true, nil); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	// Hold refresh slot while scheduling empty-list prune, then re-add source before slot releases.
+	sem := p.refreshSem()
+	sem <- struct{}{}
+	p.MaybePruneBlocklists(nil)
+	p.SetActiveBlocklists(src)
+	<-sem
+
+	// Wait briefly for prune goroutine to finish.
+	time.Sleep(50 * time.Millisecond)
+	domains, _ := loadCachedBlocklists(base, src)
+	if domains["keep.example"] != "list:keep" {
+		t.Fatalf("expected re-added subscription cache preserved, got %v", domains)
 	}
 }
