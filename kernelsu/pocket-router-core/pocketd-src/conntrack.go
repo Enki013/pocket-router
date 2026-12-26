@@ -320,18 +320,9 @@ func conntrackStateRank(e ConntrackEntry) int {
 	}
 }
 
-func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) ConntrackResponse {
-	acct := isConntrackAccountingEnabled()
-	iface := e.discoverHotspotInterface(ctx)
-	var hotspotNets []*net.IPNet
+func (e *Engine) buildConntrackIPToMAC(ctx context.Context, iface string) map[string]string {
 	ipToMAC := map[string]string{}
-
 	if iface != "" {
-		for _, cidr := range e.discoverHotspotCIDRs(ctx, iface) {
-			if _, parsedNet, err := net.ParseCIDR(cidr); err == nil && parsedNet != nil {
-				hotspotNets = append(hotspotNets, parsedNet)
-			}
-		}
 		for mac, ip := range e.discoverClientIPs(ctx, iface) {
 			if ip != "" && mac != "" {
 				ipToMAC[ip] = strings.ToLower(mac)
@@ -348,10 +339,28 @@ func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) 
 	if e.dhcpServer != nil {
 		for _, lease := range e.dhcpServer.ActiveLeases() {
 			if lease.IPv4 != "" && lease.MAC != "" {
-				ipToMAC[lease.IPv4] = strings.ToLower(lease.MAC)
+				if _, exists := ipToMAC[lease.IPv4]; !exists {
+					ipToMAC[lease.IPv4] = strings.ToLower(lease.MAC)
+				}
 			}
 		}
 	}
+	return ipToMAC
+}
+
+func (e *Engine) listConntrack(ctx context.Context, filterMAC, filterIP string) ConntrackResponse {
+	acct := isConntrackAccountingEnabled()
+	iface := e.discoverHotspotInterface(ctx)
+	var hotspotNets []*net.IPNet
+
+	if iface != "" {
+		for _, cidr := range e.discoverHotspotCIDRs(ctx, iface) {
+			if _, parsedNet, err := net.ParseCIDR(cidr); err == nil && parsedNet != nil {
+				hotspotNets = append(hotspotNets, parsedNet)
+			}
+		}
+	}
+	ipToMAC := e.buildConntrackIPToMAC(ctx, iface)
 
 	raw, err := os.ReadFile(conntrackProcPath)
 	if err != nil {

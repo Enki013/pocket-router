@@ -757,6 +757,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var primaryNet *net.IPNet
 	firstIP := ""
 	var firstNet *net.IPNet
+	customSubPresent := false
 	if cfg.Firewall.ClientIsolation || cfg.DNS.Filter.Enabled || cfg.DHCP.Enabled || cfg.Portal.Enabled || wantSR || customSubNet != nil {
 		if out, err := e.run(ctx, "ip", "-o", "-4", "addr", "show", "dev", hotspotInterface); err == nil {
 			for _, field := range strings.Fields(out) {
@@ -767,10 +768,13 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 							firstIP = ipStr
 							firstNet = ipNet
 						}
-						if customSubGW == nil || !ip.To4().Equal(customSubGW) {
+						if customSubGW != nil && ip.To4().Equal(customSubGW) {
+							customSubPresent = true
+							continue
+						}
+						if primaryIP == "" {
 							primaryIP = ipStr
 							primaryNet = ipNet
-							break
 						}
 					}
 				}
@@ -881,8 +885,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	sort.Strings(shaperSigParts)
 	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
-	if desiredHash == e.networkHash && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT) {
+	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT) {
 		if wgActive || ovpnActive || len(earlyErrs) > 0 {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")

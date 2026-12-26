@@ -9,29 +9,45 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type customSubnetRunner struct {
 	*statefulNetRunner
-	ipRuleOut  string
-	routeTable map[string]string
+	ipRuleOut       string
+	ipNeighOut      string
+	addrReplaceCmds []string
+	routeTable      map[string]string
 }
 
 func (r *customSubnetRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	if name == "ip" && len(args) >= 3 && args[0] == "-4" && args[1] == "rule" {
-		return r.ipRuleOut, nil
-	}
-	if name == "ip" && len(args) >= 5 && args[1] == "route" && args[2] == "replace" {
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == "table" {
-				if r.routeTable == nil {
-					r.routeTable = map[string]string{}
-				}
-				r.routeTable[args[i+1]] = strings.Join(args[3:], " ")
-				break
-			}
+	if name == "ip" {
+		if len(args) >= 3 && args[0] == "-4" && args[1] == "rule" {
+			return r.ipRuleOut, nil
 		}
-		return "", nil
+		if len(args) >= 3 && args[0] == "-4" && args[1] == "neigh" {
+			return r.ipNeighOut, nil
+		}
+		if len(args) >= 5 && args[0] == "-4" && args[1] == "addr" && args[2] == "replace" {
+			r.addrReplaceCmds = append(r.addrReplaceCmds, strings.Join(args, " "))
+			return "", nil
+		}
+		if len(args) >= 5 && args[1] == "route" && args[2] == "replace" {
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "table" {
+					if r.routeTable == nil {
+						r.routeTable = map[string]string{}
+					}
+					r.routeTable[args[i+1]] = strings.Join(args[3:], " ")
+					break
+				}
+			}
+			return "", nil
+		}
+	}
+	if name == "iptables" && len(args) >= 4 && args[0] == "-t" && args[2] == "-S" && args[3] == "POSTROUTING" {
+		tbl := r.ensureTable(name, args[1])
+		return strings.Join(tbl["POSTROUTING"], "\n"), nil
 	}
 	return r.statefulNetRunner.Run(ctx, name, args...)
 }
@@ -238,10 +254,10 @@ func TestDHCPServerRebindsOnIfIndexChange(t *testing.T) {
 	_, subnet, _ := net.ParseCIDR("192.168.50.0/24")
 	cfg := DHCPConfig{Enabled: true, Mode: "full", LeaseSeconds: 3600}
 
-	active, _, err := srv.Sync(cfg, "ap0", net.ParseIP("192.168.50.1"), subnet)
+	active, _, err := srv.Sync(cfg, "lo", net.ParseIP("192.168.50.1"), subnet)
 	if err != nil {
-		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "operation not permitted") {
-			t.Skipf("skipping bind test without CAP_NET_RAW/CAP_NET_ADMIN: %v", err)
+		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "operation not permitted") || strings.Contains(err.Error(), "no such device") {
+			t.Skipf("skipping bind test without CAP_NET_RAW/CAP_NET_ADMIN or interface: %v", err)
 		}
 		t.Fatalf("first DHCP Sync failed: %v", err)
 	}
@@ -251,11 +267,105 @@ func TestDHCPServerRebindsOnIfIndexChange(t *testing.T) {
 	firstConn := srv.conn
 
 	curIdx = 69
-	active, _, err = srv.Sync(cfg, "ap0", net.ParseIP("192.168.50.1"), subnet)
+	active, _, err = srv.Sync(cfg, "lo", net.ParseIP("192.168.50.1"), subnet)
 	if err != nil {
 		t.Fatalf("second DHCP Sync failed: %v", err)
 	}
 	if !active || srv.boundIfIndex != 69 || srv.conn == firstConn {
 		t.Fatalf("expected rebind on ifindex change (68->69), got idx=%d sameConn=%v", srv.boundIfIndex, srv.conn == firstConn)
+	}
+}
+
+func TestSyncNetworkPolicyTracksPrimaryIPAndMissingSecondary(t *testing.T) {
+	base := t.TempDir()
+	cfg := NetworkConfig{
+		DNS: DNSConfig{
+			Enabled: false,
+			Filter:  DNSFilterConfig{Enabled: false},
+		},
+		DHCP: DHCPConfig{
+			Enabled:      true,
+			Mode:         "full",
+			CustomSubnet: "192.168.50.1/24",
+			LeaseSeconds: 3600,
+		},
+	}
+	data, _ := json.Marshal(cfg)
+	if err := atomicWrite(filepath.Join(base, "network.json"), string(data)+"\n", 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &customSubnetRunner{
+		statefulNetRunner: newStatefulNetRunner(strings.Join([]string{
+			"50: ap0    inet 10.65.176.16/24 brd 10.65.176.255 scope global ap0",
+			"50: ap0    inet 192.168.50.1/24 scope global ap0",
+		}, "\n")),
+		ipRuleOut:  "21000:\tfrom all iif ap0 lookup ccmni1\n",
+		routeTable: map[string]string{},
+	}
+	engine := newEngine(base, t.TempDir())
+	engine.runner = runner
+	engine.dnsProxy = nil
+	engine.dhcpServer = nil
+
+	// 1. Initial sync sets DNS bridge to 10.65.176.16:53.
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+	dnsRules := strings.Join(runner.tables["iptables:nat"][dnsNATChain], "\n")
+	if !strings.Contains(dnsRules, "-d 192.168.50.1 -p udp --dport 53 -j DNAT --to-destination 10.65.176.16:53") {
+		t.Fatalf("step 1: expected DNS bridge to 10.65.176.16:53, got:\n%s", dnsRules)
+	}
+
+	// 2. Primary IP changes within the same /24 -> must rebuild DNS bridge.
+	runner.ipAddr = strings.Join([]string{
+		"50: ap0    inet 10.65.176.17/24 brd 10.65.176.255 scope global ap0",
+		"50: ap0    inet 192.168.50.1/24 scope global ap0",
+	}, "\n")
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+	dnsRules = strings.Join(runner.tables["iptables:nat"][dnsNATChain], "\n")
+	if !strings.Contains(dnsRules, "-d 192.168.50.1 -p udp --dport 53 -j DNAT --to-destination 10.65.176.17:53") {
+		t.Fatalf("step 2: expected DNS bridge updated to 10.65.176.17:53, got:\n%s", dnsRules)
+	}
+
+	// 3. Secondary custom gateway disappears while primary stays unchanged -> must re-apply ip addr replace.
+	beforeReplaces := len(runner.addrReplaceCmds)
+	runner.ipAddr = "50: ap0    inet 10.65.176.17/24 brd 10.65.176.255 scope global ap0"
+	engine.syncNetworkPolicy(context.Background(), "ap0")
+	if len(runner.addrReplaceCmds) <= beforeReplaces {
+		t.Fatalf("step 3: expected ip -4 addr replace to restore missing custom gateway, got cmds=%v", runner.addrReplaceCmds)
+	}
+	lastCmd := runner.addrReplaceCmds[len(runner.addrReplaceCmds)-1]
+	if !strings.Contains(lastCmd, "192.168.50.1/24 dev ap0") {
+		t.Fatalf("step 3: expected restore of 192.168.50.1/24 dev ap0, got %q", lastCmd)
+	}
+}
+
+func TestConntrackManagedLeaseDoesNotOverrideLiveClient(t *testing.T) {
+	base := t.TempDir()
+	engine := newEngine(base, t.TempDir())
+	engine.runner = &customSubnetRunner{
+		statefulNetRunner: newStatefulNetRunner("50: ap0    inet 10.65.176.16/24 scope global ap0"),
+		ipNeighOut:        "192.168.50.25 dev ap0 lladdr bb:bb:bb:bb:bb:bb REACHABLE\n",
+	}
+	srv := newDHCPServer(base)
+	srv.leasesByMAC["aa:aa:aa:aa:aa:aa"] = DHCPManagedLease{
+		MAC:            "aa:aa:aa:aa:aa:aa",
+		IPv4:           "192.168.50.25",
+		Hostname:       "stale-client",
+		ExpiresAtEpoch: time.Now().Add(time.Hour).Unix(),
+	}
+	srv.leasesByMAC["cc:cc:cc:cc:cc:cc"] = DHCPManagedLease{
+		MAC:            "cc:cc:cc:cc:cc:cc",
+		IPv4:           "192.168.50.30",
+		Hostname:       "managed-only",
+		ExpiresAtEpoch: time.Now().Add(time.Hour).Unix(),
+	}
+	engine.dhcpServer = srv
+
+	got := engine.buildConntrackIPToMAC(context.Background(), "ap0")
+	if got["192.168.50.25"] != "bb:bb:bb:bb:bb:bb" {
+		t.Fatalf("expected live neighbor MAC to win over stale managed lease, got %q", got["192.168.50.25"])
+	}
+	if got["192.168.50.30"] != "cc:cc:cc:cc:cc:cc" {
+		t.Fatalf("expected managed lease fallback for undiscovered IP, got %q", got["192.168.50.30"])
 	}
 }
