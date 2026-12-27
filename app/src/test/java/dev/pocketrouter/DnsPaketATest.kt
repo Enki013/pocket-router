@@ -154,4 +154,68 @@ class DnsPaketATest {
             assertTrue("Expected accepted URL: $url", NetworkPolicyManager.isValidBlocklistUrl(url))
         }
     }
+
+    @Test
+    fun groupSafeSearchClearsBypassWhenForcedAndPreservesUnrelatedEdits() {
+        val existingBypassGroup = NetworkPolicyManager.DeviceGroup(
+            id = "trusted",
+            name = "Trusted",
+            bypassSafeSearch = true,
+            forceSafeSearch = false,
+        )
+        // Unrelated edit keeps bypassSafeSearch=true.
+        assertTrue(NetworkPolicyManager.resolveGroupBypassSafeSearch(existingBypassGroup, forceSafeSearch = false))
+        // Enabling Force SafeSearch clears bypassSafeSearch so conflicting flags are not saved.
+        assertFalse(NetworkPolicyManager.resolveGroupBypassSafeSearch(existingBypassGroup, forceSafeSearch = true))
+
+        val conflicting = existingBypassGroup.copy(forceSafeSearch = true)
+        assertTrue(NetworkPolicyManager.hasConflictingGroupSafeSearch(conflicting))
+        val resolved = existingBypassGroup.copy(
+            bypassSafeSearch = NetworkPolicyManager.resolveGroupBypassSafeSearch(existingBypassGroup, forceSafeSearch = true),
+            forceSafeSearch = true,
+        )
+        assertFalse(NetworkPolicyManager.hasConflictingGroupSafeSearch(resolved))
+    }
+
+    @Test
+    fun clientPolicyEditorLoadsExistingRulesAndPreservesNonChipCategories() {
+        val existing = NetworkPolicyManager.DnsClientFilterPolicy(
+            mac = "aa:bb:cc:dd:ee:01",
+            bypassAdBlock = false,
+            forceAdBlock = false,
+            forceSafeSearch = true,
+            bypassSafeSearch = false,
+            extraCategories = listOf("malware", "social"),
+            disabledCategories = listOf("ads"),
+        )
+        val policies = listOf(existing)
+
+        // Selecting an existing device initializes controls with its current rules.
+        val loadedDraft = NetworkPolicyManager.loadDnsClientPolicyDraft("AA:BB:CC:DD:EE:01", policies)
+        assertTrue(loadedDraft.forceSafeSearch)
+        assertFalse(loadedDraft.forceAdBlock)
+        assertEquals(setOf("malware", "social"), loadedDraft.extraCategories)
+
+        // Selecting a new device keeps empty defaults.
+        val newDraft = NetworkPolicyManager.loadDnsClientPolicyDraft("aa:bb:cc:dd:ee:99", policies)
+        assertFalse(newDraft.forceSafeSearch)
+        assertFalse(newDraft.forceAdBlock)
+        assertTrue(newDraft.extraCategories.isEmpty())
+
+        // Adding Force AdBlock and +adult while saving replacement preserves forceSafeSearch,
+        // non-chip category ("malware"), and disabledCategories ("ads").
+        val updated = NetworkPolicyManager.buildDnsClientFilterPolicy(
+            mac = loadedDraft.mac,
+            bypassAdBlock = loadedDraft.bypassAdBlock,
+            forceAdBlock = true,
+            forceSafeSearch = loadedDraft.forceSafeSearch,
+            bypassSafeSearch = loadedDraft.bypassSafeSearch,
+            selectedExtraCategories = setOf("social", "adult"),
+            existingPolicy = existing,
+        )
+        assertTrue(updated.forceAdBlock)
+        assertTrue(updated.forceSafeSearch)
+        assertEquals(listOf("adult", "malware", "social"), updated.extraCategories)
+        assertEquals(listOf("ads"), updated.disabledCategories)
+    }
 }

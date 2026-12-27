@@ -837,6 +837,11 @@ func (p *DNSProxy) IsRefreshingBlocklists() bool {
 	return p.blRefreshing.Load()
 }
 
+const (
+	errBlocklistPendingReconcile = "blocklist configuration pending reconciliation; please retry sync"
+	errBlocklistSuperseded       = "blocklist configuration changed during refresh; please retry sync"
+)
+
 func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, force bool) ([]DNSBlocklistStatus, []string) {
 	if !p.acquireRefreshSlot(ctx) {
 		return p.BlocklistStatuses(), []string{ctx.Err().Error()}
@@ -853,26 +858,53 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.blDiskMu.Lock()
 	_, curIDSig, hasActive := p.currentBlocklists()
 	p.blDiskMu.Unlock()
-	if hasActive && curIDSig != idSig {
+	if !hasActive || curIDSig != idSig {
 		if !force {
 			return p.BlocklistStatuses(), nil
 		}
-		return p.BlocklistStatuses(), []string{"blocklist configuration pending reconciliation; please retry sync"}
+		return p.BlocklistStatuses(), []string{errBlocklistPendingReconcile}
 	}
 	client := p.blClient
 	if client == nil {
 		client = newBlocklistHTTPClient(p.rootCAs)
 	}
-	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force, func() []DNSBlocklistSource {
-		if cur, _, has := p.currentBlocklists(); has {
-			return cur
+	diskLocked := false
+	defer func() {
+		if diskLocked {
+			p.blDiskMu.Unlock()
 		}
-		return cfg.Blocklists
+	}()
+	superseded := false
+	_, statuses, errs := refreshBlocklists(ctx, p.base, client, cfg.Blocklists, force, func() ([]DNSBlocklistSource, bool) {
+		cur, curSig, has := p.currentBlocklists()
+		if !has || curSig != idSig {
+			superseded = true
+		}
+		return cur, has
 	}, func(fn func()) {
 		p.blDiskMu.Lock()
-		defer p.blDiskMu.Unlock()
+		diskLocked = true
 		fn()
 	})
+	if !diskLocked {
+		p.blDiskMu.Lock()
+		diskLocked = true
+	}
+
+	curSources, curIDSig, hasActive := p.currentBlocklists()
+	if superseded || !hasActive || curIDSig != idSig {
+		if p.base != "" && hasActive {
+			_, _ = pruneRemovedBlocklists(p.base, curSources)
+		}
+		p.blCacheMu.Lock()
+		p.blCacheSig = ""
+		p.blCacheGen++
+		p.blCacheMu.Unlock()
+		if !force {
+			return p.BlocklistStatuses(), nil
+		}
+		return p.BlocklistStatuses(), []string{errBlocklistSuperseded}
+	}
 
 	now := time.Now()
 	p.blCacheMu.Lock()
@@ -888,32 +920,18 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.blCacheGen++
 	p.blCacheMu.Unlock()
 
-	p.blDiskMu.Lock()
-	defer p.blDiskMu.Unlock()
-	curSources, curIDSig, hasActive := p.currentBlocklists()
-	if hasActive && curIDSig != idSig {
-		if p.base != "" {
-			_, _ = pruneRemovedBlocklists(p.base, curSources)
-			p.blCacheMu.Lock()
-			p.blCacheSig = ""
-			p.blCacheGen++
-			p.blCacheMu.Unlock()
-		}
-		return p.BlocklistStatuses(), errs
-	}
-	loadSources := cfg.Blocklists
-	if hasActive {
-		// Preserve latest display names when only Name changed.
-		loadSources = curSources
-	}
-	domains, freshStatuses, gen := p.loadExternalBlocklistsCached(loadSources)
+	// Preserve latest display names when only Name changed.
+	domains, freshStatuses, gen := p.loadExternalBlocklistsCached(curSources)
 
 	p.mu.Lock()
-	if p.hasActiveBlocklistSig && p.activeBlocklistIdentitySig != idSig {
+	if !p.hasActiveBlocklistSig || p.activeBlocklistIdentitySig != idSig {
 		curStatuses := make([]DNSBlocklistStatus, len(p.snap.blocklistStatuses))
 		copy(curStatuses, p.snap.blocklistStatuses)
 		p.mu.Unlock()
-		return curStatuses, errs
+		if !force {
+			return curStatuses, nil
+		}
+		return curStatuses, []string{errBlocklistSuperseded}
 	}
 	p.snap.externalBlockMap = domains
 	p.snap.blocklistStatuses = freshStatuses

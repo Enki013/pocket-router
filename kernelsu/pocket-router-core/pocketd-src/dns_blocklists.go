@@ -568,7 +568,7 @@ func pruneRemovedBlocklists(base string, sources []DNSBlocklistSource) (changed 
 	return changed, errs
 }
 
-func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool, activeSourcesFn func() []DNSBlocklistSource, pruneLockFn func(func())) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
+func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool, activeSourcesFn func() ([]DNSBlocklistSource, bool), pruneLockFn func(func())) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
 	if base == "" {
 		_, st := loadCachedBlocklists(base, sources)
 		return false, st, nil
@@ -577,7 +577,9 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 	meta := readBlocklistMeta(base)
 	origFiles := map[string]struct{}{}
 	for id, m := range meta {
-		origFiles[metaCacheFilename(id, m)] = struct{}{}
+		if blocklistCacheUsable(base, id, m) {
+			origFiles[metaCacheFilename(id, m)] = struct{}{}
+		}
 	}
 	if len(sources) == 0 && len(meta) == 0 && !hasStaleBlocklistFiles(base, sources) {
 		return false, nil, nil
@@ -695,18 +697,17 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 		body := strings.Join(parsed, "\n") + "\n"
 		newFile := blocklistCacheFilename(src.ID, src.URL, body)
 		oldFile := metaCacheFilename(src.ID, m)
-		if newFile != oldFile || !blocklistCacheUsable(base, src.ID, m) {
+		wasUsable := blocklistCacheUsable(base, src.ID, m)
+		if newFile != oldFile || !wasUsable {
 			if err := atomicWrite(filepath.Join(dir, newFile), body, 0600); err != nil {
 				recordFailure(src.ID, src.URL, err.Error())
 				errs = append(errs, src.Name+": "+err.Error())
 				continue
 			}
-		}
-		if newFile != oldFile {
 			writtenNewFiles = append(writtenNewFiles, newFile)
-			if m.URL != "" {
-				obsoleteOldFiles = append(obsoleteOldFiles, oldFile)
-			}
+		}
+		if newFile != oldFile && m.URL != "" {
+			obsoleteOldFiles = append(obsoleteOldFiles, oldFile)
 		}
 		meta[src.ID] = blocklistMetaEntry{
 			URL:               src.URL,
@@ -727,7 +728,23 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 	runFinalize := func() {
 		pruneSources := sources
 		if activeSourcesFn != nil {
-			pruneSources = activeSourcesFn()
+			active, ok := activeSourcesFn()
+			if !ok || blocklistIdentitySig(active) != blocklistIdentitySig(sources) {
+				for _, f := range writtenNewFiles {
+					if _, existed := origFiles[f]; !existed {
+						_ = os.Remove(filepath.Join(dir, f))
+					}
+				}
+				changed = false
+				if ok {
+					_, _ = pruneRemovedBlocklists(base, active)
+					_, statuses = loadCachedBlocklists(base, active)
+				} else {
+					statuses = nil
+				}
+				return
+			}
+			pruneSources = active
 		}
 		pruneActiveIDs := map[string]struct{}{}
 		for _, src := range pruneSources {

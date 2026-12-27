@@ -543,9 +543,10 @@ func TestRefreshDoesNotOverwriteRemovedSource(t *testing.T) {
 	_, _, _ = p.Sync(cfgWithList, "1.1.1.1", "", "", nil, nil, nil)
 
 	done := make(chan struct{})
+	var refreshErrs []string
 	go func() {
 		defer close(done)
-		p.RefreshBlocklists(context.Background(), cfgWithList, true)
+		_, refreshErrs = p.RefreshBlocklists(context.Background(), cfgWithList, true)
 	}()
 	<-started
 
@@ -554,6 +555,10 @@ func TestRefreshDoesNotOverwriteRemovedSource(t *testing.T) {
 	_, _, _ = p.Sync(cfgEmpty, "1.1.1.1", "", "", nil, nil, nil)
 	close(release)
 	<-done
+
+	if len(refreshErrs) == 0 {
+		t.Fatal("expected superseded forced refresh to return an explicit error")
+	}
 
 	p.mu.RLock()
 	extCount := len(p.snap.externalBlockMap)
@@ -580,10 +585,13 @@ func TestSyncDoesNotReinstallPreRefreshDomains(t *testing.T) {
 		Enabled:    true,
 		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
 	}
+	p.SetActiveBlocklists(cfg.Blocklists)
 	staleDomains, staleStatuses, staleGen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 
 	// Refresh completes and publishes a newer generation.
-	p.RefreshBlocklists(context.Background(), cfg, true)
+	if _, errs := p.RefreshBlocklists(context.Background(), cfg, true); len(errs) != 0 {
+		t.Fatalf("unexpected refresh error: %v", errs)
+	}
 
 	// Exercise the production guarded publication helper directly.
 	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "", nil, nil, nil, staleDomains, staleStatuses)
@@ -1197,6 +1205,139 @@ func TestEffectiveDNSFilterPoliciesPreservesGroupBypassesAndSupportsForceAdBlock
 	}
 	if !merged["aa:bb:cc:dd:ee:03"].BypassAdBlock || merged["aa:bb:cc:dd:ee:03"].BypassSafeSearch || !merged["aa:bb:cc:dd:ee:03"].ForceSafeSearch {
 		t.Fatalf("expected ForceSafeSearch to override group BypassSafeSearch while keeping BypassAdBlock, got %+v", merged["aa:bb:cc:dd:ee:03"])
+	}
+}
+
+func TestManualRefreshBeforeFirstActiveIdentityRejected(t *testing.T) {
+	base := t.TempDir()
+	eng := newEngine(base, t.TempDir())
+	eng.runner = noopCmdRunner{}
+	defer eng.stopL2Guard()
+
+	var fetchCalls int
+	eng.dnsProxy.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			fetchCalls++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("unadopted.example\n")),
+			}, nil
+		}),
+	}
+	// Block clients directory creation with a regular file so preflight reconcile exits early
+	// before Core establishes its first active blocklist identity.
+	if err := os.WriteFile(filepath.Join(base, "clients"), []byte("blocker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	netCfg := defaultNetworkConfig()
+	netCfg.DNS.Filter = DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "m1", Name: "Manual", URL: "https://example.org/m.txt", Enabled: true}},
+	}
+	if err := writeNetworkConfig(base, netCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	token := "0123456789abcdef0123456789abcdef"
+	h := newAPIHandler(eng, token)
+	req := httptest.NewRequest(http.MethodPost, "/api/dns/blocklists/refresh", nil)
+	req.Header.Set("X-Pocket-Token", token)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		OK         bool                 `json:"ok"`
+		Blocklists []DNSBlocklistStatus `json:"blocklists"`
+		Error      string               `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Error == "" {
+		t.Fatalf("expected refresh to fail before initial policy adoption, got %+v", resp)
+	}
+	if fetchCalls != 0 {
+		t.Fatalf("expected 0 fetches before initial policy adoption, got %d", fetchCalls)
+	}
+	if len(eng.dnsProxy.BlocklistStatuses()) != 0 {
+		t.Fatalf("expected no blocklist statuses published before initial policy adoption")
+	}
+}
+
+func TestSupersededManualRefreshReportsFailureOnAPI(t *testing.T) {
+	base := t.TempDir()
+	eng := newEngine(base, t.TempDir())
+	eng.runner = noopCmdRunner{}
+	defer eng.stopL2Guard()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	eng.dnsProxy.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-release
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("superseded.example\n")),
+			}, nil
+		}),
+	}
+
+	cfgOld := defaultNetworkConfig()
+	cfgOld.DNS.Filter = DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "s1", Name: "S1", URL: "https://old.example/v1.txt", Enabled: true}},
+	}
+	if err := writeNetworkConfig(base, cfgOld); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = eng.dnsProxy.Sync(cfgOld.DNS.Filter, "1.1.1.1", "", "", nil, nil, nil)
+
+	token := "0123456789abcdef0123456789abcdef"
+	h := newAPIHandler(eng, token)
+	rr := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/api/dns/blocklists/refresh", nil)
+		req.Header.Set("X-Pocket-Token", token)
+		h.ServeHTTP(rr, req)
+	}()
+	<-started
+
+	// Successor policy takes over with same ID and different URL while old fetch is in flight.
+	cfgNew := defaultNetworkConfig()
+	cfgNew.DNS.Filter = DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "s1", Name: "S1", URL: "https://new.example/v2.txt", Enabled: true}},
+	}
+	if err := writeNetworkConfig(base, cfgNew); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = eng.dnsProxy.Sync(cfgNew.DNS.Filter, "1.1.1.1", "", "", nil, nil, nil)
+
+	close(release)
+	<-done
+
+	var resp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || !strings.Contains(resp.Error, "changed during refresh") {
+		t.Fatalf("expected explicit superseded error instead of success, got %+v", resp)
+	}
+	eng.dnsProxy.mu.RLock()
+	dom := eng.dnsProxy.snap.externalBlockMap["superseded.example"]
+	eng.dnsProxy.mu.RUnlock()
+	if dom != "" {
+		t.Fatalf("expected discarded refresh not published, got %q", dom)
 	}
 }
 

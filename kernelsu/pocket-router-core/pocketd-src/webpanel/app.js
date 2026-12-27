@@ -1845,14 +1845,33 @@ function effectiveClientDnsMode(net, mac) {
   if (grp) return grp.dnsMode;
   return 'inherit';
 }
+function onSelectDnsClientPolicyMac(rawMac) {
+  const mac = (rawMac || '').trim().toLowerCase();
+  const existing = (S.data?.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === mac);
+  if (g('dcp_byp_ab')) g('dcp_byp_ab').checked = !!existing?.bypassAdBlock;
+  if (g('dcp_frc_ab')) g('dcp_frc_ab').checked = !!existing?.forceAdBlock;
+  if (g('dcp_frc_ss')) g('dcp_frc_ss').checked = !!existing?.forceSafeSearch;
+  if (g('dcp_byp_ss')) g('dcp_byp_ss').checked = !!existing?.bypassSafeSearch;
+  const extra = new Set((existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()));
+  document.querySelectorAll('.dcp_ecat').forEach(el => { el.checked = extra.has(el.value); });
+}
 function addDnsClientPolicy() {
   const mac = (g('dcp_mac')?.value || '').trim().toLowerCase();
   if (!mac) { toast(L('Select a device', 'Bir cihaz seçin', '请选择设备'), true); return; }
+  const curPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+  const existing = curPolicies.find(p => (p.mac || '').toLowerCase() === mac);
+  if (!existing && curPolicies.length >= 64) {
+    toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
+    return;
+  }
   const bypassAdBlock = !!g('dcp_byp_ab')?.checked;
   const forceAdBlock = !!g('dcp_frc_ab')?.checked;
   const forceSafeSearch = !!g('dcp_frc_ss')?.checked;
   const bypassSafeSearch = !!g('dcp_byp_ss')?.checked;
-  const extraCategories = [...document.querySelectorAll('.dcp_ecat:checked')].map(el => el.value);
+  const chipCats = new Set(['adult', 'social', 'gambling']);
+  const checkedChipCats = [...document.querySelectorAll('.dcp_ecat:checked')].map(el => el.value);
+  const preservedHiddenCats = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const extraCategories = [...new Set([...checkedChipCats, ...preservedHiddenCats])].sort();
   if (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length) {
     toast(L('Select at least one rule', 'En az bir kural seçin', '请至少选择一条规则'), true);
     return;
@@ -1882,8 +1901,14 @@ function addDnsClientPolicy() {
   return runDnsFilterMutation(async () => {
     const cur = S.data?.network?.dns?.filter?.clientPolicies || [];
     const prev = cur.find(p => (p.mac || '').toLowerCase() === mac);
+    if (!prev && cur.length >= 64) {
+      toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
+      return;
+    }
+    const hiddenCats = (prev?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+    const mergedExtra = [...new Set([...checkedChipCats, ...hiddenCats])].sort();
     const list = cur.filter(p => (p.mac || '').toLowerCase() !== mac);
-    list.push({ mac, bypassAdBlock, forceAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories, disabledCategories: prev?.disabledCategories || [] });
+    list.push({ mac, bypassAdBlock, forceAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories: mergedExtra, disabledCategories: prev?.disabledCategories || [] });
     await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule saved', 'Cihaz DNS kuralı kaydedildi', '设备 DNS 规则已保存'));
   });
 }
@@ -2116,7 +2141,7 @@ function renderSecurityPage(d) {
         }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
-        <select id="dcp_mac" style="min-width:180px">
+        <select id="dcp_mac" style="min-width:180px" onchange="onSelectDnsClientPolicyMac(this.value)">
           <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
           ${allDeviceOpts.map(dev => `<option value="${esc(dev.mac)}">${esc(dev.name)} (${esc(dev.mac)})</option>`).join('')}
         </select>
@@ -2803,7 +2828,7 @@ function addCustomGroup() {
     schedule: { enabled: g('grp_sc_en').checked, mode: g('grp_sc_m').value, startTime: g('grp_sc_s').value || '22:00', endTime: g('grp_sc_e').value || '07:00', days: '1234567', throttleMbps: 1 },
     dnsMode, dnsServer: dnsMode === 'custom' ? (g('grp_dns_s')?.value || '').trim() : '', qosPriority: g('grp_qos').value,
     bypassAdBlock: !!g('grp_byp_ab')?.checked,
-    bypassSafeSearch: !!existing?.bypassSafeSearch,
+    bypassSafeSearch: !forceSafeSearch && !!existing?.bypassSafeSearch && !existing?.forceSafeSearch,
     forceSafeSearch,
     extraCategories: [...document.querySelectorAll('.grp_ecat:checked')].map(el => el.value),
     disabledCategories: existing?.disabledCategories || [],

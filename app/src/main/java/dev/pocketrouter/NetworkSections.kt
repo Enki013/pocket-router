@@ -397,12 +397,21 @@ internal fun HotspotDnsSection(
     var showBlocklists by remember { mutableStateOf(false) }
     var clientPolicies by remember(filter.clientPolicies) { mutableStateOf(filter.clientPolicies) }
     var showClientPolicies by remember { mutableStateOf(false) }
-    var selectedPolicyMac by remember { mutableStateOf("") }
-    var cpBypassAdBlock by remember { mutableStateOf(false) }
-    var cpForceAdBlock by remember { mutableStateOf(false) }
-    var cpForceSafeSearch by remember { mutableStateOf(false) }
-    var cpBypassSafeSearch by remember { mutableStateOf(false) }
-    var cpExtraCats by remember { mutableStateOf(setOf<String>()) }
+    var selectedPolicyMac by remember(filter.clientPolicies) { mutableStateOf("") }
+    var cpBypassAdBlock by remember(filter.clientPolicies) { mutableStateOf(false) }
+    var cpForceAdBlock by remember(filter.clientPolicies) { mutableStateOf(false) }
+    var cpForceSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
+    var cpBypassSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
+    var cpExtraCats by remember(filter.clientPolicies) { mutableStateOf(setOf<String>()) }
+
+    fun applyClientPolicyDraft(draft: NetworkPolicyManager.DnsClientPolicyEditorDraft) {
+        selectedPolicyMac = draft.mac
+        cpBypassAdBlock = draft.bypassAdBlock
+        cpForceAdBlock = draft.forceAdBlock
+        cpForceSafeSearch = draft.forceSafeSearch
+        cpBypassSafeSearch = draft.bypassSafeSearch
+        cpExtraCats = draft.extraCategories
+    }
     var localRecords by remember(filter.localRecords) { mutableStateOf(filter.localRecords) }
     var newLocalDomain by remember { mutableStateOf("") }
     var newLocalIp by remember { mutableStateOf("") }
@@ -933,7 +942,12 @@ internal fun HotspotDnsSection(
                                                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                                 trailingContent = {
                                                     IconButton(
-                                                        onClick = { clientPolicies = clientPolicies.filterIndexed { i, _ -> i != idx } },
+                                                        onClick = {
+                                                            if (cp.mac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
+                                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                                            }
+                                                            clientPolicies = clientPolicies.filterIndexed { i, _ -> i != idx }
+                                                        },
                                                         enabled = !isApplying,
                                                         shapes = IconButtonDefaults.shapes(),
                                                     ) {
@@ -955,13 +969,28 @@ internal fun HotspotDnsSection(
                                         selected = selectedPolicyMac.takeIf { it.isNotBlank() },
                                         label = { m -> knownDevices.firstOrNull { it.first == m }?.second ?: m },
                                         enabled = { !isApplying },
-                                        onSelect = { selectedPolicyMac = it },
+                                        onSelect = { nextMac ->
+                                            if (!nextMac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
+                                                applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(nextMac, clientPolicies))
+                                            }
+                                        },
                                         scrollable = true,
                                     )
                                 } else {
                                     OutlinedTextField(
                                         value = selectedPolicyMac,
-                                        onValueChange = { selectedPolicyMac = it.trim().lowercase().take(17) },
+                                        onValueChange = { raw ->
+                                            val nextMac = raw.trim().lowercase().take(17)
+                                            if (nextMac != selectedPolicyMac) {
+                                                val wasExisting = clientPolicies.any { it.mac.equals(selectedPolicyMac.trim(), ignoreCase = true) }
+                                                val nowExisting = clientPolicies.any { it.mac.equals(nextMac, ignoreCase = true) }
+                                                if (nowExisting || wasExisting) {
+                                                    applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(nextMac, clientPolicies))
+                                                } else {
+                                                    selectedPolicyMac = nextMac
+                                                }
+                                            }
+                                        },
                                         label = { Text("MAC (aa:bb:cc:dd:ee:ff)") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
@@ -1033,21 +1062,17 @@ internal fun HotspotDnsSection(
                                             val grpName = networkState?.groups.orEmpty().first { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }.name
                                             onFeedback(loc("Group $grpName enforces SafeSearch; remove Bypass SafeSearch.", "$grpName grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.", "分组 $grpName 强制启用安全搜索，不能选择跳过安全搜索。"), true)
                                         } else {
-                                            val entry = NetworkPolicyManager.DnsClientFilterPolicy(
+                                            val entry = NetworkPolicyManager.buildDnsClientFilterPolicy(
                                                 mac = mac,
                                                 bypassAdBlock = cpBypassAdBlock,
                                                 forceAdBlock = cpForceAdBlock,
                                                 forceSafeSearch = cpForceSafeSearch,
                                                 bypassSafeSearch = cpBypassSafeSearch,
-                                                extraCategories = cpExtraCats.sorted(),
-                                                disabledCategories = existingPolicy?.disabledCategories.orEmpty(),
+                                                selectedExtraCategories = cpExtraCats,
+                                                existingPolicy = existingPolicy,
                                             )
                                             clientPolicies = (clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) } + entry).sortedBy { it.mac }
-                                            cpBypassAdBlock = false
-                                            cpForceAdBlock = false
-                                            cpForceSafeSearch = false
-                                            cpBypassSafeSearch = false
-                                            cpExtraCats = emptySet()
+                                            applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
                                         }
                                     },
                                     enabled = !isApplying,
@@ -4224,7 +4249,7 @@ internal fun DeviceGroupsSection(
                             dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
                             qosPriority = qosPrio,
                             bypassAdBlock = grpBypassAdBlock,
-                            bypassSafeSearch = existingGroup?.bypassSafeSearch == true,
+                            bypassSafeSearch = NetworkPolicyManager.resolveGroupBypassSafeSearch(existingGroup, grpForceSafeSearch),
                             forceSafeSearch = grpForceSafeSearch,
                             extraCategories = grpExtraCats.sorted(),
                             disabledCategories = existingGroup?.disabledCategories.orEmpty(),

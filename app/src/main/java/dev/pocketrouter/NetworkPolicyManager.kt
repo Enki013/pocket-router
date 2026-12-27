@@ -33,6 +33,72 @@ object NetworkPolicyManager {
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
     internal const val MAX_DNS_CLIENT_POLICIES = 64
+    internal val VISIBLE_DNS_POLICY_CATEGORY_CHIPS = setOf("adult", "social", "gambling")
+
+    @Immutable
+    internal data class DnsClientPolicyEditorDraft(
+        val mac: String = "",
+        val bypassAdBlock: Boolean = false,
+        val forceAdBlock: Boolean = false,
+        val forceSafeSearch: Boolean = false,
+        val bypassSafeSearch: Boolean = false,
+        val extraCategories: Set<String> = emptySet(),
+    )
+
+    internal fun loadDnsClientPolicyDraft(
+        mac: String,
+        policies: List<DnsClientFilterPolicy>,
+    ): DnsClientPolicyEditorDraft {
+        val trimmed = mac.trim().lowercase()
+        val existing = policies.firstOrNull { it.mac.equals(trimmed, ignoreCase = true) }
+        return if (existing != null) {
+            DnsClientPolicyEditorDraft(
+                mac = mac,
+                bypassAdBlock = existing.bypassAdBlock,
+                forceAdBlock = existing.forceAdBlock,
+                forceSafeSearch = existing.forceSafeSearch,
+                bypassSafeSearch = existing.bypassSafeSearch,
+                extraCategories = existing.extraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet(),
+            )
+        } else {
+            DnsClientPolicyEditorDraft(mac = mac)
+        }
+    }
+
+    internal fun buildDnsClientFilterPolicy(
+        mac: String,
+        bypassAdBlock: Boolean,
+        forceAdBlock: Boolean,
+        forceSafeSearch: Boolean,
+        bypassSafeSearch: Boolean,
+        selectedExtraCategories: Set<String>,
+        existingPolicy: DnsClientFilterPolicy?,
+        visibleCategoryChips: Set<String> = VISIBLE_DNS_POLICY_CATEGORY_CHIPS,
+    ): DnsClientFilterPolicy {
+        val preservedHiddenCats = existingPolicy?.extraCategories.orEmpty()
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() && it !in visibleCategoryChips }
+        val mergedExtra = (selectedExtraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() } + preservedHiddenCats)
+            .toSet()
+            .sorted()
+        return DnsClientFilterPolicy(
+            mac = mac.trim().lowercase(),
+            bypassAdBlock = bypassAdBlock,
+            forceAdBlock = forceAdBlock,
+            forceSafeSearch = forceSafeSearch,
+            bypassSafeSearch = bypassSafeSearch,
+            extraCategories = mergedExtra,
+            disabledCategories = existingPolicy?.disabledCategories.orEmpty(),
+        )
+    }
+
+    internal fun resolveGroupBypassSafeSearch(
+        existingGroup: DeviceGroup?,
+        forceSafeSearch: Boolean,
+    ): Boolean = !forceSafeSearch && existingGroup?.bypassSafeSearch == true && !existingGroup.forceSafeSearch
+
+    internal fun hasConflictingGroupSafeSearch(group: DeviceGroup): Boolean =
+        group.bypassSafeSearch && group.forceSafeSearch
     private const val MAX_DHCP_RESERVATIONS = 64
     private const val MAX_WG_PEERS = 32
     private const val MAX_PORTAL_VOUCHERS = 64
@@ -2255,6 +2321,16 @@ object NetworkPolicyManager {
             }
             if (group.forceSafeSearch && group.dnsMode != DnsClientMode.INHERIT) {
                 return@withContext RateLimitResult(false, loc("Force SafeSearch for group ${group.name} requires Inherit DNS mode.", "${group.name} grubunda SafeSearch Zorla için DNS modu Miras olmalıdır.", "分组 ${group.name} 的强制安全搜索需要继承 DNS 模式。"))
+            }
+            if (hasConflictingGroupSafeSearch(group)) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass SafeSearch and Force SafeSearch for group ${group.name}.",
+                        "${group.name} grubunda SafeSearch Muaf ve SafeSearch Zorla birlikte seçilemez.",
+                        "不能在分组 ${group.name} 中同时启用跳过安全搜索和强制安全搜索。",
+                    ),
+                )
             }
             val members = group.members.mapNotNull { raw ->
                 val m = raw.lowercase().trim()
