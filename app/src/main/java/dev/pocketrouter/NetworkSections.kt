@@ -1016,11 +1016,15 @@ internal fun HotspotDnsSection(
                                 TextButton(
                                     onClick = {
                                         val mac = selectedPolicyMac.trim().lowercase()
+                                        val existingPolicy = clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+                                        val policyLimit = NetworkPolicyManager.MAX_DNS_CLIENT_POLICIES
                                         val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
                                             ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
                                             ?: NetworkPolicyManager.DnsClientMode.INHERIT
                                         if (!mac.matches(Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$"))) {
                                             onFeedback(loc("Select a valid device MAC.", "Geçerli bir cihaz MAC seç.", "请选择有效的设备 MAC。"), true)
+                                        } else if (existingPolicy == null && clientPolicies.size >= policyLimit) {
+                                            onFeedback(loc("Device policy limit reached ($policyLimit). Remove one before adding another.", "Cihaz kuralı sınırına ($policyLimit) ulaşıldı. Yeni bir kural eklemeden önce birini kaldır.", "设备规则已达上限（$policyLimit 条）。请先删除一条再添加。"), true)
                                         } else if (!cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty()) {
                                             onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
                                         } else if (cpForceSafeSearch && effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
@@ -1029,7 +1033,6 @@ internal fun HotspotDnsSection(
                                             val grpName = networkState?.groups.orEmpty().first { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }.name
                                             onFeedback(loc("Group $grpName enforces SafeSearch; remove Bypass SafeSearch.", "$grpName grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.", "分组 $grpName 强制启用安全搜索，不能选择跳过安全搜索。"), true)
                                         } else {
-                                            val existingPolicy = clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
                                             val entry = NetworkPolicyManager.DnsClientFilterPolicy(
                                                 mac = mac,
                                                 bypassAdBlock = cpBypassAdBlock,

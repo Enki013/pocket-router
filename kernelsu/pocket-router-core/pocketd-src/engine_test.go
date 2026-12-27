@@ -17,6 +17,57 @@ type fakeRunner struct {
 	tetheringOutput string
 }
 
+type reconcileTestRunner func(context.Context, string, ...string) (string, error)
+
+func (f reconcileTestRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	return f(ctx, name, args...)
+}
+
+func TestReconcileLockWaitRespectsCancellation(t *testing.T) {
+	e := newEngine(t.TempDir(), t.TempDir())
+	e.runSlot <- struct{}{}
+	defer func() { <-e.runSlot }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.runOnce(ctx)
+	}()
+
+	select {
+	case <-done:
+		if ctx.Err() == nil {
+			t.Fatal("reconciliation returned before cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("reconciliation waited for the lock after its context expired")
+	}
+}
+
+func TestReconcileKeepsServicesWhenDiscoveryIsCanceled(t *testing.T) {
+	e := newEngine(t.TempDir(), t.TempDir())
+	defer e.stopL2Guard()
+	e.dnsProxy.running = true
+	e.dhcpServer.running = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.runner = reconcileTestRunner(func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "dumpsys" && len(args) == 1 && args[0] == "tethering" {
+			cancel()
+			return "", ctx.Err()
+		}
+		return "", nil
+	})
+
+	e.runOnce(ctx)
+
+	if !e.dnsProxy.running || !e.dhcpServer.running {
+		t.Fatal("canceled discovery stopped hotspot services")
+	}
+}
+
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	call := append([]string{name}, args...)
 	f.calls = append(f.calls, call)

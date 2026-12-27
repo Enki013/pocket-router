@@ -665,6 +665,10 @@ func buildDNSLeases(leases []DHCPLeaseInfo, reservations []DHCPReservation) []DH
 }
 
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string, shaperTargetsOpt ...shaperClientTarget) {
+	e.syncNetworkPolicyWithOptions(ctx, hotspotInterface, false, shaperTargetsOpt...)
+}
+
+func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterface string, skipAutoBlocklistRefresh bool, shaperTargetsOpt ...shaperClientTarget) {
 	status := networkRuntimeStatus{Interface: hotspotInterface}
 	status.WGKernelSupported = e.getWGKernelSupported()
 	status.OpenVPNBinaryAvailable = findOpenVPNBinary() != ""
@@ -983,7 +987,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 		var dnsRulesChanged bool
 		var snapStats DNSQueriesResponse
 		if e.dnsProxy != nil {
-			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
+			if !skipAutoBlocklistRefresh {
+				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
+			}
 			if cfg.DNS.Filter.Enabled {
 				snapStats = e.dnsProxy.SnapshotQueries()
 				if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
@@ -1133,7 +1139,9 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 			if dnsRunning {
 				status.DNSFilterPort = localDNSPort
 			}
-			e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
+			if !skipAutoBlocklistRefresh {
+				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
+			}
 			snapStats := e.dnsProxy.SnapshotQueries()
 			status.DNSFilterRulesCount = rulesCount
 			status.DNSFilterExternalRulesCount = snapStats.ExternalRulesCount

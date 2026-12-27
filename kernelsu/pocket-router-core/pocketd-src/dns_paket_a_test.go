@@ -932,6 +932,41 @@ func TestManualRefreshBeforeSyncReconcilesFirst(t *testing.T) {
 	}
 }
 
+func TestManualRefreshPreflightDoesNotScheduleAutomaticDownload(t *testing.T) {
+	eng := newEngine(t.TempDir(), t.TempDir())
+	eng.runner = &fakeRunner{tetheringOutput: "ap0 - TetheredState\n"}
+	defer eng.stopL2Guard()
+	defer eng.dnsProxy.Stop()
+	eng.dnsProxy.blClient = &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("manual.example\n")),
+			}, nil
+		}),
+	}
+	eng.dnsProxy.SetActiveBlocklists(nil)
+	cfg := defaultNetworkConfig()
+	cfg.DNS.Filter.Enabled = true
+	cfg.DNS.Filter.Blocklists = []DNSBlocklistSource{{ID: "m1", Name: "Manual", URL: "https://example.org/m.txt", Enabled: true}}
+	if err := writeNetworkConfig(eng.base, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	eng.reconcileBeforeBlocklistRefresh(context.Background())
+
+	if !eng.dnsProxy.MatchesActiveBlocklists(cfg.DNS.Filter.Blocklists) {
+		t.Fatal("preflight did not reconcile the saved subscription")
+	}
+	eng.dnsProxy.blCacheMu.Lock()
+	_, scheduled := eng.dnsProxy.blLastAttempt[blocklistAttemptKey(cfg.DNS.Filter.Blocklists[0])]
+	eng.dnsProxy.blCacheMu.Unlock()
+	if scheduled {
+		t.Fatal("preflight scheduled an automatic download ahead of the manual refresh")
+	}
+}
+
 func TestRefreshPreservesRulesAcrossNameOnlyChange(t *testing.T) {
 	base := t.TempDir()
 	p := newDNSProxy(base)

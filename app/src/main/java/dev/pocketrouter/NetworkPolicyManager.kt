@@ -32,6 +32,7 @@ object NetworkPolicyManager {
     private const val MAX_FIREWALL_RULES = 64
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
+    internal const val MAX_DNS_CLIENT_POLICIES = 64
     private const val MAX_DHCP_RESERVATIONS = 64
     private const val MAX_WG_PEERS = 32
     private const val MAX_PORTAL_VOUCHERS = 64
@@ -195,7 +196,7 @@ object NetworkPolicyManager {
             .put("autoDhcpLan", autoDhcpLan)
             .put("safeSearch", safeSearch.toJson())
             .put("blocklists", JSONArray().apply { blocklists.take(8).forEach { put(it.toJson()) } })
-            .put("clientPolicies", JSONArray().apply { clientPolicies.take(64).forEach { put(it.toJson()) } })
+            .put("clientPolicies", JSONArray().apply { clientPolicies.take(MAX_DNS_CLIENT_POLICIES).forEach { put(it.toJson()) } })
     }
 
     @Immutable
@@ -1730,7 +1731,7 @@ object NetworkPolicyManager {
             autoDhcpLan = json.optBoolean("autoDhcpLan", false),
             safeSearch = safeSearch,
             blocklists = blocklistSources.distinctBy { it.id }.take(8),
-            clientPolicies = clientPols.distinctBy { it.mac }.take(64),
+            clientPolicies = clientPols.distinctBy { it.mac }.take(MAX_DNS_CLIENT_POLICIES),
         )
     }
 
@@ -2297,7 +2298,7 @@ object NetworkPolicyManager {
             }
             bl.copy(id = blId, name = bl.name.trim().ifBlank { blId }.take(40), url = blUrl)
         }.distinctBy { it.id }
-        val cleanedClientPolicies = dns.filter.clientPolicies.take(64).mapNotNull { cp ->
+        val cleanedClientPolicies = dns.filter.clientPolicies.take(MAX_DNS_CLIENT_POLICIES).mapNotNull { cp ->
             val mac = cp.mac.lowercase().trim()
             if (!macPattern.matches(mac)) null
             else cp.copy(
