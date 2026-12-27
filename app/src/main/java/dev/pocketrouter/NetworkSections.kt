@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -403,6 +404,7 @@ internal fun HotspotDnsSection(
     var cpForceSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
     var cpBypassSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
     var cpExtraCats by remember(filter.clientPolicies) { mutableStateOf(setOf<String>()) }
+    var cpDisabledCats by remember(filter.clientPolicies) { mutableStateOf(setOf<String>()) }
 
     fun applyClientPolicyDraft(draft: NetworkPolicyManager.DnsClientPolicyEditorDraft) {
         selectedPolicyMac = draft.mac
@@ -411,6 +413,7 @@ internal fun HotspotDnsSection(
         cpForceSafeSearch = draft.forceSafeSearch
         cpBypassSafeSearch = draft.bypassSafeSearch
         cpExtraCats = draft.extraCategories
+        cpDisabledCats = draft.disabledCategories
     }
     var localRecords by remember(filter.localRecords) { mutableStateOf(filter.localRecords) }
     var newLocalDomain by remember { mutableStateOf("") }
@@ -936,22 +939,34 @@ internal fun HotspotDnsSection(
                                                 if (cp.forceSafeSearch) add(loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"))
                                                 if (cp.bypassSafeSearch) add(loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"))
                                                 cp.extraCategories.forEach { add("+$it") }
+                                                cp.disabledCategories.forEach { add("-$it") }
                                             }.joinToString(" · ")
                                             SegmentedListItem(
                                                 shapes = ListItemDefaults.segmentedShapes(index = idx, count = clientPolicies.size),
                                                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                                 trailingContent = {
-                                                    IconButton(
-                                                        onClick = {
-                                                            if (cp.mac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
-                                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
-                                                            }
-                                                            clientPolicies = clientPolicies.filterIndexed { i, _ -> i != idx }
-                                                        },
-                                                        enabled = !isApplying,
-                                                        shapes = IconButtonDefaults.shapes(),
-                                                    ) {
-                                                        Icon(Icons.Outlined.Close, contentDescription = loc("Delete rule", "Kuralı sil", "删除规则"), tint = MaterialTheme.colorScheme.error)
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(cp.mac, clientPolicies))
+                                                            },
+                                                            enabled = !isApplying,
+                                                            shapes = IconButtonDefaults.shapes(),
+                                                        ) {
+                                                            Icon(Icons.Outlined.Edit, contentDescription = loc("Edit rule", "Kuralı düzenle", "编辑规则"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                if (cp.mac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
+                                                                    applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                                                }
+                                                                clientPolicies = clientPolicies.filterIndexed { i, _ -> i != idx }
+                                                            },
+                                                            enabled = !isApplying,
+                                                            shapes = IconButtonDefaults.shapes(),
+                                                        ) {
+                                                            Icon(Icons.Outlined.Close, contentDescription = loc("Delete rule", "Kuralı sil", "删除规则"), tint = MaterialTheme.colorScheme.error)
+                                                        }
                                                     }
                                                 },
                                             ) {
@@ -1001,6 +1016,8 @@ internal fun HotspotDnsSection(
                                     "force_ab" to loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"),
                                     "force_ss" to loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"),
                                     "bypass_ss" to loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"),
+                                    "cat_ads" to loc("+Ads", "+Reklam", "+广告"),
+                                    "cat_malware" to loc("+Malware", "+Zararlı", "+恶意软件"),
                                     "cat_adult" to loc("+Adult", "+Yetişkin", "+成人"),
                                     "cat_social" to loc("+Social", "+Sosyal", "+社交"),
                                     "cat_gambling" to loc("+Gambling", "+Bahis", "+赌博"),
@@ -1010,9 +1027,11 @@ internal fun HotspotDnsSection(
                                     if (cpForceAdBlock) add(ruleToggles[1])
                                     if (cpForceSafeSearch) add(ruleToggles[2])
                                     if (cpBypassSafeSearch) add(ruleToggles[3])
-                                    if ("adult" in cpExtraCats) add(ruleToggles[4])
-                                    if ("social" in cpExtraCats) add(ruleToggles[5])
-                                    if ("gambling" in cpExtraCats) add(ruleToggles[6])
+                                    if ("ads" in cpExtraCats) add(ruleToggles[4])
+                                    if ("malware" in cpExtraCats) add(ruleToggles[5])
+                                    if ("adult" in cpExtraCats) add(ruleToggles[6])
+                                    if ("social" in cpExtraCats) add(ruleToggles[7])
+                                    if ("gambling" in cpExtraCats) add(ruleToggles[8])
                                 }
                                 ExpressiveFlowMultiToggleGroup(
                                     options = ruleToggles,
@@ -1036,9 +1055,36 @@ internal fun HotspotDnsSection(
                                                 cpBypassSafeSearch = !cpBypassSafeSearch
                                                 if (cpBypassSafeSearch) cpForceSafeSearch = false
                                             }
-                                            "cat_adult" -> cpExtraCats = if ("adult" in cpExtraCats) cpExtraCats - "adult" else cpExtraCats + "adult"
-                                            "cat_social" -> cpExtraCats = if ("social" in cpExtraCats) cpExtraCats - "social" else cpExtraCats + "social"
-                                            "cat_gambling" -> cpExtraCats = if ("gambling" in cpExtraCats) cpExtraCats - "gambling" else cpExtraCats + "gambling"
+                                            else -> {
+                                                val cat = k.removePrefix("cat_")
+                                                if (cat in cpExtraCats) {
+                                                    cpExtraCats = cpExtraCats - cat
+                                                } else {
+                                                    cpExtraCats = cpExtraCats + cat
+                                                    cpDisabledCats = cpDisabledCats - cat
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                                val disableCatToggles = listOf(
+                                    "ads" to loc("-Ads", "-Reklam", "-广告"),
+                                    "malware" to loc("-Malware", "-Zararlı", "-恶意软件"),
+                                    "adult" to loc("-Adult", "-Yetişkin", "-成人"),
+                                    "social" to loc("-Social", "-Sosyal", "-社交"),
+                                    "gambling" to loc("-Gambling", "-Bahis", "-赌博"),
+                                )
+                                Text(loc("Exclude categories", "Hariç tutulan kategoriler", "排除类别"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                ExpressiveFlowMultiToggleGroup(
+                                    options = disableCatToggles,
+                                    selected = disableCatToggles.filter { it.first in cpDisabledCats }.toSet(),
+                                    label = { it.second },
+                                    onToggle = { (cat, _) ->
+                                        if (cat in cpDisabledCats) {
+                                            cpDisabledCats = cpDisabledCats - cat
+                                        } else {
+                                            cpDisabledCats = cpDisabledCats + cat
+                                            cpExtraCats = cpExtraCats - cat
                                         }
                                     },
                                 )
@@ -1054,7 +1100,7 @@ internal fun HotspotDnsSection(
                                             onFeedback(loc("Select a valid device MAC.", "Geçerli bir cihaz MAC seç.", "请选择有效的设备 MAC。"), true)
                                         } else if (existingPolicy == null && clientPolicies.size >= policyLimit) {
                                             onFeedback(loc("Device policy limit reached ($policyLimit). Remove one before adding another.", "Cihaz kuralı sınırına ($policyLimit) ulaşıldı. Yeni bir kural eklemeden önce birini kaldır.", "设备规则已达上限（$policyLimit 条）。请先删除一条再添加。"), true)
-                                        } else if (!cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty()) {
+                                        } else if (!cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty() && cpDisabledCats.isEmpty()) {
                                             onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
                                         } else if (cpForceSafeSearch && effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
                                             onFeedback(loc("Force SafeSearch requires Inherit DNS mode (effective: ${effDnsMode.key}).", "SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (etkin: ${effDnsMode.key}).", "强制安全搜索要求设备继承 DNS（当前：${effDnsMode.key}）。"), true)
@@ -1070,6 +1116,7 @@ internal fun HotspotDnsSection(
                                                 bypassSafeSearch = cpBypassSafeSearch,
                                                 selectedExtraCategories = cpExtraCats,
                                                 existingPolicy = existingPolicy,
+                                                selectedDisabledCategories = cpDisabledCats,
                                             )
                                             clientPolicies = (clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) } + entry).sortedBy { it.mac }
                                             applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
@@ -1122,7 +1169,12 @@ internal fun HotspotDnsSection(
                                 }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(loc("Auto-resolve DHCP hostnames (*.lan)", "DHCP cihaz adlarını otomatik çöz (*.lan)", "自动解析 DHCP 主机名（*.lan）"), style = MaterialTheme.typography.bodyMedium)
+                                        val dhcpLanCount = status?.dnsFilterDhcpLanCount ?: 0
+                                        Text(
+                                            if (dhcpLanCount > 0) loc("Auto-resolve DHCP hostnames (*.lan) · $dhcpLanCount", "DHCP cihaz adlarını otomatik çöz (*.lan) · $dhcpLanCount", "自动解析 DHCP 主机名（*.lan）· $dhcpLanCount")
+                                            else loc("Auto-resolve DHCP hostnames (*.lan)", "DHCP cihaz adlarını otomatik çöz (*.lan)", "自动解析 DHCP 主机名（*.lan）"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
                                         Text(
                                             loc(
                                                 "Maps each DHCP lease hostname to <name>.lan automatically.",
@@ -3843,8 +3895,10 @@ internal fun DeviceGroupsSection(
     var dnsMode by remember { mutableStateOf(NetworkPolicyManager.DnsClientMode.INHERIT) }
     var dnsServerText by remember { mutableStateOf("") }
     var grpBypassAdBlock by remember { mutableStateOf(false) }
+    var grpBypassSafeSearch by remember { mutableStateOf(false) }
     var grpForceSafeSearch by remember { mutableStateOf(false) }
     var grpExtraCats by remember { mutableStateOf(setOf<String>()) }
+    var grpDisabledCats by remember { mutableStateOf(setOf<String>()) }
     var qosPrio by remember { mutableStateOf(NetworkPolicyManager.QosPriority.NORMAL) }
     var selectedMembers by remember { mutableStateOf(setOf<String>()) }
 
@@ -3882,8 +3936,10 @@ internal fun DeviceGroupsSection(
         dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT
         dnsServerText = group?.dnsServer.orEmpty()
         grpBypassAdBlock = group?.bypassAdBlock == true
+        grpBypassSafeSearch = group?.bypassSafeSearch == true
         grpForceSafeSearch = group?.forceSafeSearch == true
         grpExtraCats = group?.extraCategories?.toSet().orEmpty()
+        grpDisabledCats = group?.disabledCategories?.toSet().orEmpty()
         qosPrio = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL
         selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty()
         showForm = true
@@ -4004,8 +4060,10 @@ internal fun DeviceGroupsSection(
                         if (group.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) add("DNS ${group.dnsServer}")
                         if (group.dnsMode == NetworkPolicyManager.DnsClientMode.BYPASS) add(loc("DNS exempt", "DNS muaf", "DNS 直连"))
                         if (group.bypassAdBlock) add(loc("AdBlock off", "AdBlock muaf", "跳过 AdBlock"))
+                        if (group.bypassSafeSearch) add(loc("SafeSearch off", "SafeSearch muaf", "跳过安全搜索"))
                         if (group.forceSafeSearch) add("SafeSearch")
                         if (group.extraCategories.isNotEmpty()) add("+${group.extraCategories.joinToString(",")}")
+                        if (group.disabledCategories.isNotEmpty()) add("-${group.disabledCategories.joinToString(",")}")
                         if (group.qosPriority != NetworkPolicyManager.QosPriority.NORMAL) add("QoS ${group.qosPriority.label}")
                     }.joinToString(" · ").ifBlank { loc("Default profile", "Varsayılan profil", "默认配置") }
                     Card(
@@ -4151,6 +4209,9 @@ internal fun DeviceGroupsSection(
                     val grpDnsToggles = listOf(
                         "bypass_ab" to loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"),
                         "force_ss" to loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"),
+                        "bypass_ss" to loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"),
+                        "cat_ads" to loc("+Ads", "+Reklam", "+广告"),
+                        "cat_malware" to loc("+Malware", "+Zararlı", "+恶意软件"),
                         "cat_adult" to loc("+Adult", "+Yetişkin", "+成人"),
                         "cat_social" to loc("+Social", "+Sosyal", "+社交"),
                         "cat_gambling" to loc("+Gambling", "+Bahis", "+赌博"),
@@ -4158,9 +4219,12 @@ internal fun DeviceGroupsSection(
                     val grpDnsSel = buildSet {
                         if (grpBypassAdBlock) add(grpDnsToggles[0])
                         if (grpForceSafeSearch) add(grpDnsToggles[1])
-                        if ("adult" in grpExtraCats) add(grpDnsToggles[2])
-                        if ("social" in grpExtraCats) add(grpDnsToggles[3])
-                        if ("gambling" in grpExtraCats) add(grpDnsToggles[4])
+                        if (grpBypassSafeSearch) add(grpDnsToggles[2])
+                        if ("ads" in grpExtraCats) add(grpDnsToggles[3])
+                        if ("malware" in grpExtraCats) add(grpDnsToggles[4])
+                        if ("adult" in grpExtraCats) add(grpDnsToggles[5])
+                        if ("social" in grpExtraCats) add(grpDnsToggles[6])
+                        if ("gambling" in grpExtraCats) add(grpDnsToggles[7])
                     }
                     val safeSearchConflict = grpForceSafeSearch && dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT
                     val memberSafeSearchConflict = (
@@ -4180,10 +4244,44 @@ internal fun DeviceGroupsSection(
                         onToggle = { (k, _) ->
                             when (k) {
                                 "bypass_ab" -> grpBypassAdBlock = !grpBypassAdBlock
-                                "force_ss" -> grpForceSafeSearch = !grpForceSafeSearch
-                                "cat_adult" -> grpExtraCats = if ("adult" in grpExtraCats) grpExtraCats - "adult" else grpExtraCats + "adult"
-                                "cat_social" -> grpExtraCats = if ("social" in grpExtraCats) grpExtraCats - "social" else grpExtraCats + "social"
-                                "cat_gambling" -> grpExtraCats = if ("gambling" in grpExtraCats) grpExtraCats - "gambling" else grpExtraCats + "gambling"
+                                "force_ss" -> {
+                                    grpForceSafeSearch = !grpForceSafeSearch
+                                    if (grpForceSafeSearch) grpBypassSafeSearch = false
+                                }
+                                "bypass_ss" -> {
+                                    grpBypassSafeSearch = !grpBypassSafeSearch
+                                    if (grpBypassSafeSearch) grpForceSafeSearch = false
+                                }
+                                else -> {
+                                    val cat = k.removePrefix("cat_")
+                                    if (cat in grpExtraCats) {
+                                        grpExtraCats = grpExtraCats - cat
+                                    } else {
+                                        grpExtraCats = grpExtraCats + cat
+                                        grpDisabledCats = grpDisabledCats - cat
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    val grpDisableCatToggles = listOf(
+                        "ads" to loc("-Ads", "-Reklam", "-广告"),
+                        "malware" to loc("-Malware", "-Zararlı", "-恶意软件"),
+                        "adult" to loc("-Adult", "-Yetişkin", "-成人"),
+                        "social" to loc("-Social", "-Sosyal", "-社交"),
+                        "gambling" to loc("-Gambling", "-Bahis", "-赌博"),
+                    )
+                    Text(loc("Exclude categories", "Hariç tutulan kategoriler", "排除类别"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ExpressiveFlowMultiToggleGroup(
+                        options = grpDisableCatToggles,
+                        selected = grpDisableCatToggles.filter { it.first in grpDisabledCats }.toSet(),
+                        label = { it.second },
+                        onToggle = { (cat, _) ->
+                            if (cat in grpDisabledCats) {
+                                grpDisabledCats = grpDisabledCats - cat
+                            } else {
+                                grpDisabledCats = grpDisabledCats + cat
+                                grpExtraCats = grpExtraCats - cat
                             }
                         },
                     )
@@ -4249,10 +4347,10 @@ internal fun DeviceGroupsSection(
                             dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
                             qosPriority = qosPrio,
                             bypassAdBlock = grpBypassAdBlock,
-                            bypassSafeSearch = NetworkPolicyManager.resolveGroupBypassSafeSearch(existingGroup, grpForceSafeSearch),
+                            bypassSafeSearch = grpBypassSafeSearch && !grpForceSafeSearch,
                             forceSafeSearch = grpForceSafeSearch,
                             extraCategories = grpExtraCats.sorted(),
-                            disabledCategories = existingGroup?.disabledCategories.orEmpty(),
+                            disabledCategories = grpDisabledCats.filterNot { it in grpExtraCats }.sorted(),
                         )
                         val updated = savedGroups.mapNotNull { existing ->
                             if (existing.id == id) null

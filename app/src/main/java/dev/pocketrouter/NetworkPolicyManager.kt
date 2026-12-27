@@ -33,7 +33,7 @@ object NetworkPolicyManager {
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
     internal const val MAX_DNS_CLIENT_POLICIES = 64
-    internal val VISIBLE_DNS_POLICY_CATEGORY_CHIPS = setOf("adult", "social", "gambling")
+    internal val VISIBLE_DNS_POLICY_CATEGORY_CHIPS = setOf("ads", "malware", "adult", "social", "gambling")
 
     @Immutable
     internal data class DnsClientPolicyEditorDraft(
@@ -43,6 +43,7 @@ object NetworkPolicyManager {
         val forceSafeSearch: Boolean = false,
         val bypassSafeSearch: Boolean = false,
         val extraCategories: Set<String> = emptySet(),
+        val disabledCategories: Set<String> = emptySet(),
     )
 
     internal fun loadDnsClientPolicyDraft(
@@ -59,6 +60,7 @@ object NetworkPolicyManager {
                 forceSafeSearch = existing.forceSafeSearch,
                 bypassSafeSearch = existing.bypassSafeSearch,
                 extraCategories = existing.extraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet(),
+                disabledCategories = existing.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet(),
             )
         } else {
             DnsClientPolicyEditorDraft(mac = mac)
@@ -73,12 +75,21 @@ object NetworkPolicyManager {
         bypassSafeSearch: Boolean,
         selectedExtraCategories: Set<String>,
         existingPolicy: DnsClientFilterPolicy?,
+        selectedDisabledCategories: Set<String> = emptySet(),
         visibleCategoryChips: Set<String> = VISIBLE_DNS_POLICY_CATEGORY_CHIPS,
     ): DnsClientFilterPolicy {
         val preservedHiddenCats = existingPolicy?.extraCategories.orEmpty()
             .map { it.lowercase().trim() }
             .filter { it.isNotEmpty() && it !in visibleCategoryChips }
         val mergedExtra = (selectedExtraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() } + preservedHiddenCats)
+            .toSet()
+            .sorted()
+        val mergedExtraSet = mergedExtra.toSet()
+        val preservedHiddenDisabled = existingPolicy?.disabledCategories.orEmpty()
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() && it !in visibleCategoryChips }
+        val mergedDisabled = (selectedDisabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() } + preservedHiddenDisabled)
+            .filterNot { it in mergedExtraSet }
             .toSet()
             .sorted()
         return DnsClientFilterPolicy(
@@ -88,7 +99,7 @@ object NetworkPolicyManager {
             forceSafeSearch = forceSafeSearch,
             bypassSafeSearch = bypassSafeSearch,
             extraCategories = mergedExtra,
-            disabledCategories = existingPolicy?.disabledCategories.orEmpty(),
+            disabledCategories = mergedDisabled,
         )
     }
 

@@ -185,8 +185,8 @@ class DnsPaketATest {
             forceAdBlock = false,
             forceSafeSearch = true,
             bypassSafeSearch = false,
-            extraCategories = listOf("malware", "social"),
-            disabledCategories = listOf("ads"),
+            extraCategories = listOf("custom-cat", "malware", "social"),
+            disabledCategories = listOf("ads", "hidden-dis"),
         )
         val policies = listOf(existing)
 
@@ -194,28 +194,31 @@ class DnsPaketATest {
         val loadedDraft = NetworkPolicyManager.loadDnsClientPolicyDraft("AA:BB:CC:DD:EE:01", policies)
         assertTrue(loadedDraft.forceSafeSearch)
         assertFalse(loadedDraft.forceAdBlock)
-        assertEquals(setOf("malware", "social"), loadedDraft.extraCategories)
+        assertEquals(setOf("custom-cat", "malware", "social"), loadedDraft.extraCategories)
+        assertEquals(setOf("ads", "hidden-dis"), loadedDraft.disabledCategories)
 
         // Selecting a new device keeps empty defaults.
         val newDraft = NetworkPolicyManager.loadDnsClientPolicyDraft("aa:bb:cc:dd:ee:99", policies)
         assertFalse(newDraft.forceSafeSearch)
         assertFalse(newDraft.forceAdBlock)
         assertTrue(newDraft.extraCategories.isEmpty())
+        assertTrue(newDraft.disabledCategories.isEmpty())
 
-        // Adding Force AdBlock and +adult while saving replacement preserves forceSafeSearch,
-        // non-chip category ("malware"), and disabledCategories ("ads").
+        // Adding Force AdBlock, +adult, +ads (overrides -ads), and -gambling preserves
+        // forceSafeSearch, hidden categories ("custom-cat", "hidden-dis"), and excludes overlap.
         val updated = NetworkPolicyManager.buildDnsClientFilterPolicy(
             mac = loadedDraft.mac,
             bypassAdBlock = loadedDraft.bypassAdBlock,
             forceAdBlock = true,
             forceSafeSearch = loadedDraft.forceSafeSearch,
             bypassSafeSearch = loadedDraft.bypassSafeSearch,
-            selectedExtraCategories = setOf("social", "adult"),
+            selectedExtraCategories = setOf("social", "adult", "ads"),
             existingPolicy = existing,
+            selectedDisabledCategories = setOf("ads", "gambling"),
         )
         assertTrue(updated.forceAdBlock)
         assertTrue(updated.forceSafeSearch)
-        assertEquals(listOf("adult", "malware", "social"), updated.extraCategories)
-        assertEquals(listOf("ads"), updated.disabledCategories)
+        assertEquals(listOf("ads", "adult", "custom-cat", "social"), updated.extraCategories)
+        assertEquals(listOf("gambling", "hidden-dis"), updated.disabledCategories)
     }
 }
