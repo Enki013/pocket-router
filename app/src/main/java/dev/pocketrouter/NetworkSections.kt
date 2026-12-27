@@ -1,9 +1,11 @@
 package dev.pocketrouter
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,27 +24,41 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,15 +66,20 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +89,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -921,14 +948,13 @@ internal fun HotspotDnsSection(
                             }
                             ExpressiveExpandable(visible = showClientPolicies, verticalSpacing = 10.dp) {
                                 val knownDevices = remember(deviceNames, status?.dhcpLeases, clientPolicies) {
-                                    buildMap {
-                                        status?.dhcpLeases.orEmpty().forEach { l ->
-                                            val m = l.mac.lowercase()
-                                            put(m, deviceNames[m] ?: l.hostname.ifBlank { m })
-                                        }
-                                        deviceNames.forEach { (m, name) -> putIfAbsent(m.lowercase(), name) }
-                                        clientPolicies.forEach { p -> putIfAbsent(p.mac.lowercase(), p.mac.lowercase()) }
-                                    }.toList().sortedBy { it.second.lowercase() }
+                                    buildDevicePickerOptions(
+                                        clients = emptyList(),
+                                        deviceNames = deviceNames,
+                                        extraMacs = clientPolicies.map { it.mac },
+                                        dhcpLeases = status?.dhcpLeases.orEmpty(),
+                                        includeAllDeviceNames = true,
+                                    )
                                 }
                                 if (clientPolicies.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -979,17 +1005,17 @@ internal fun HotspotDnsSection(
                                     }
                                 }
                                 if (knownDevices.isNotEmpty()) {
-                                    ConnectedChoiceButtonGroup(
-                                        options = knownDevices.map { it.first },
-                                        selected = selectedPolicyMac.takeIf { it.isNotBlank() },
-                                        label = { m -> knownDevices.firstOrNull { it.first == m }?.second ?: m },
-                                        enabled = { !isApplying },
-                                        onSelect = { nextMac ->
+                                    ExpressiveDeviceSinglePicker(
+                                        title = loc("Device", "Cihaz", "设备"),
+                                        options = knownDevices,
+                                        selectedId = selectedPolicyMac.takeIf { it.isNotBlank() },
+                                        enabled = !isApplying,
+                                        onSelect = { opt ->
+                                            val nextMac = opt.id
                                             if (!nextMac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
                                                 applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(nextMac, clientPolicies))
                                             }
                                         },
-                                        scrollable = true,
                                     )
                                 } else {
                                     OutlinedTextField(
@@ -1011,82 +1037,62 @@ internal fun HotspotDnsSection(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
-                                val ruleToggles = listOf(
-                                    "bypass_ab" to loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"),
-                                    "force_ab" to loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"),
-                                    "force_ss" to loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"),
-                                    "bypass_ss" to loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"),
-                                    "cat_ads" to loc("+Ads", "+Reklam", "+广告"),
-                                    "cat_malware" to loc("+Malware", "+Zararlı", "+恶意软件"),
-                                    "cat_adult" to loc("+Adult", "+Yetişkin", "+成人"),
-                                    "cat_social" to loc("+Social", "+Sosyal", "+社交"),
-                                    "cat_gambling" to loc("+Gambling", "+Bahis", "+赌博"),
+                                val adBlockChoices = listOf(
+                                    "default" to loc("Default", "Varsayılan", "默认"),
+                                    "force" to loc("Force", "Zorla", "强制"),
+                                    "bypass" to loc("Bypass", "Muaf", "跳过"),
                                 )
-                                val ruleSelected = buildSet {
-                                    if (cpBypassAdBlock) add(ruleToggles[0])
-                                    if (cpForceAdBlock) add(ruleToggles[1])
-                                    if (cpForceSafeSearch) add(ruleToggles[2])
-                                    if (cpBypassSafeSearch) add(ruleToggles[3])
-                                    if ("ads" in cpExtraCats) add(ruleToggles[4])
-                                    if ("malware" in cpExtraCats) add(ruleToggles[5])
-                                    if ("adult" in cpExtraCats) add(ruleToggles[6])
-                                    if ("social" in cpExtraCats) add(ruleToggles[7])
-                                    if ("gambling" in cpExtraCats) add(ruleToggles[8])
+                                val selectedAdBlockChoice = when {
+                                    cpForceAdBlock -> "force"
+                                    cpBypassAdBlock -> "bypass"
+                                    else -> "default"
                                 }
-                                ExpressiveFlowMultiToggleGroup(
-                                    options = ruleToggles,
-                                    selected = ruleSelected,
-                                    label = { it.second },
-                                    onToggle = { (k, _) ->
-                                        when (k) {
-                                            "bypass_ab" -> {
-                                                cpBypassAdBlock = !cpBypassAdBlock
-                                                if (cpBypassAdBlock) cpForceAdBlock = false
-                                            }
-                                            "force_ab" -> {
-                                                cpForceAdBlock = !cpForceAdBlock
-                                                if (cpForceAdBlock) cpBypassAdBlock = false
-                                            }
-                                            "force_ss" -> {
-                                                cpForceSafeSearch = !cpForceSafeSearch
-                                                if (cpForceSafeSearch) cpBypassSafeSearch = false
-                                            }
-                                            "bypass_ss" -> {
-                                                cpBypassSafeSearch = !cpBypassSafeSearch
-                                                if (cpBypassSafeSearch) cpForceSafeSearch = false
-                                            }
-                                            else -> {
-                                                val cat = k.removePrefix("cat_")
-                                                if (cat in cpExtraCats) {
-                                                    cpExtraCats = cpExtraCats - cat
-                                                } else {
-                                                    cpExtraCats = cpExtraCats + cat
-                                                    cpDisabledCats = cpDisabledCats - cat
-                                                }
-                                            }
+                                Text("AdBlock", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                ConnectedChoiceButtonGroup(
+                                    options = adBlockChoices.map { it.first },
+                                    selected = selectedAdBlockChoice,
+                                    label = { k -> adBlockChoices.first { it.first == k }.second },
+                                    enabled = { !isApplying },
+                                    onSelect = { next ->
+                                        when (next) {
+                                            "force" -> { cpForceAdBlock = true; cpBypassAdBlock = false }
+                                            "bypass" -> { cpForceAdBlock = false; cpBypassAdBlock = true }
+                                            else -> { cpForceAdBlock = false; cpBypassAdBlock = false }
                                         }
                                     },
                                 )
-                                val disableCatToggles = listOf(
-                                    "ads" to loc("-Ads", "-Reklam", "-广告"),
-                                    "malware" to loc("-Malware", "-Zararlı", "-恶意软件"),
-                                    "adult" to loc("-Adult", "-Yetişkin", "-成人"),
-                                    "social" to loc("-Social", "-Sosyal", "-社交"),
-                                    "gambling" to loc("-Gambling", "-Bahis", "-赌博"),
+                                val safeSearchChoices = listOf(
+                                    "default" to loc("Default", "Varsayılan", "默认"),
+                                    "force" to loc("Force", "Zorla", "强制"),
+                                    "bypass" to loc("Bypass", "Muaf", "跳过"),
                                 )
-                                Text(loc("Exclude categories", "Hariç tutulan kategoriler", "排除类别"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                ExpressiveFlowMultiToggleGroup(
-                                    options = disableCatToggles,
-                                    selected = disableCatToggles.filter { it.first in cpDisabledCats }.toSet(),
-                                    label = { it.second },
-                                    onToggle = { (cat, _) ->
-                                        if (cat in cpDisabledCats) {
-                                            cpDisabledCats = cpDisabledCats - cat
-                                        } else {
-                                            cpDisabledCats = cpDisabledCats + cat
-                                            cpExtraCats = cpExtraCats - cat
+                                val selectedSafeSearchChoice = when {
+                                    cpForceSafeSearch -> "force"
+                                    cpBypassSafeSearch -> "bypass"
+                                    else -> "default"
+                                }
+                                Text("SafeSearch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                ConnectedChoiceButtonGroup(
+                                    options = safeSearchChoices.map { it.first },
+                                    selected = selectedSafeSearchChoice,
+                                    label = { k -> safeSearchChoices.first { it.first == k }.second },
+                                    enabled = { !isApplying },
+                                    onSelect = { next ->
+                                        when (next) {
+                                            "force" -> { cpForceSafeSearch = true; cpBypassSafeSearch = false }
+                                            "bypass" -> { cpForceSafeSearch = false; cpBypassSafeSearch = true }
+                                            else -> { cpForceSafeSearch = false; cpBypassSafeSearch = false }
                                         }
                                     },
+                                )
+                                ExpressiveCategoryOverridesPicker(
+                                    extraCategories = cpExtraCats,
+                                    disabledCategories = cpDisabledCats,
+                                    onChange = { ex, dis ->
+                                        cpExtraCats = ex
+                                        cpDisabledCats = dis
+                                    },
+                                    enabled = !isApplying,
                                 )
                                 TextButton(
                                     onClick = {
@@ -1568,7 +1574,7 @@ internal fun FirewallPolicySection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
+                        ExpressiveSwitch(
                             checked = r.enabled,
                             onCheckedChange = { checked ->
                                 rules = rules.toMutableList().also { it[idx] = r.copy(enabled = checked) }
@@ -1611,18 +1617,20 @@ internal fun FirewallPolicySection(
                         },
                         scrollable = true,
                     )
-                    Text(loc("Device selection", "Cihaz seçimi", "设备选择"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val deviceOptions = listOf("" to loc("All devices", "Tüm cihazlar", "所有设备")) +
-                        clients.distinctBy { it.mac.lowercase() }.take(8).map { client ->
-                            val m = client.mac.lowercase()
-                            m to (deviceNames[m] ?: client.address)
-                        }
-                    ConnectedChoiceButtonGroup(
+                    val deviceOptions = remember(clients, deviceNames, ruleMac) {
+                        buildDevicePickerOptions(
+                            clients = clients,
+                            deviceNames = deviceNames,
+                            extraMacs = listOfNotNull(ruleMac.takeIf { it.isNotBlank() }),
+                        )
+                    }
+                    ExpressiveDeviceSinglePicker(
+                        title = loc("Device selection", "Cihaz seçimi", "设备选择"),
                         options = deviceOptions,
-                        selected = deviceOptions.firstOrNull { it.first == ruleMac },
-                        label = { it.second },
-                        onSelect = { (m, _) -> ruleMac = m },
-                        scrollable = true,
+                        selectedId = ruleMac,
+                        enabled = !isApplying,
+                        allOptionLabel = loc("All devices", "Tüm cihazlar", "所有设备"),
+                        onSelect = { ruleMac = it.id },
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -1747,7 +1755,7 @@ internal fun QosPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             ExpressiveDropdownSelector(
                 options = NetworkPolicyManager.QosProfile.entries,
@@ -1776,11 +1784,12 @@ internal fun QosPolicySection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = totalDownText,
                     onValueChange = { totalDownText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(loc("Total download (Mbit/s)", "Toplam indirme (Mbit/s)", "总下载 (Mbit/s)")) },
+                    label = { Text(loc("Total download", "Toplam indirme", "总下载")) },
+                    suffix = { Text("Mbit/s") },
                     singleLine = true,
                     isError = parsedDown == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1789,7 +1798,8 @@ internal fun QosPolicySection(
                 OutlinedTextField(
                     value = totalUpText,
                     onValueChange = { totalUpText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(loc("Total upload (Mbit/s)", "Toplam yükleme (Mbit/s)", "总上传 (Mbit/s)")) },
+                    label = { Text(loc("Total upload", "Toplam yükleme", "总上传")) },
+                    suffix = { Text("Mbit/s") },
                     singleLine = true,
                     isError = parsedUp == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1799,22 +1809,44 @@ internal fun QosPolicySection(
             OutlinedTextField(
                 value = minPctText,
                 onValueChange = { minPctText = it.filter(Char::isDigit).take(3) },
-                label = { Text(loc("HTB minimum rate guarantee (%) — 10–100", "HTB minimum hız garantisi (%) — 10–100", "HTB 最低速率保障 (%) — 10–100")) },
+                label = { Text(loc("HTB minimum rate guarantee", "HTB minimum hız garantisi", "HTB 最低速率保障")) },
+                suffix = { Text("%") },
+                supportingText = { Text(loc("Range: 10–100%", "Aralık: 10–100%", "范围：10–100%")) },
                 singleLine = true,
                 isError = parsedMinPct == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .toggleable(
+                        value = fairQueue,
+                        enabled = !isApplying,
+                        role = Role.Checkbox,
+                        onValueChange = { fairQueue = it },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Checkbox(
+                    checked = fairQueue,
+                    onCheckedChange = null,
+                    enabled = !isApplying,
+                )
                 Column(Modifier.weight(1f)) {
-                    Text(loc("fq_codel fair queueing", "fq_codel adil kuyruklama", "fq_codel 公平队列"), style = MaterialTheme.typography.bodyMediumEmphasized)
+                    Text(
+                        loc("fq_codel fair queueing", "fq_codel adil kuyruklama", "fq_codel 公平队列"),
+                        style = MaterialTheme.typography.bodyMediumEmphasized,
+                    )
                     Text(
                         loc("Reduces bufferbloat and latency spikes.", "Bufferbloat ve ping artışlarını azaltır.", "减少缓冲膨胀和延迟尖峰。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = fairQueue, onCheckedChange = { fairQueue = it }, enabled = !isApplying)
             }
             if (status != null) {
                 val activeLabel = buildString {
@@ -1888,7 +1920,7 @@ internal fun VpnPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             Text(loc("VPN interface", "VPN arayüzü", "VPN 接口"), style = MaterialTheme.typography.labelLarge)
             val ifaceOptions = listOf(
@@ -1922,7 +1954,7 @@ internal fun VpnPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = killSwitch, onCheckedChange = { killSwitch = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = killSwitch, onCheckedChange = { killSwitch = it }, enabled = !isApplying)
             }
             if (status != null) {
                 val label = when {
@@ -2028,7 +2060,7 @@ internal fun WireGuardSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(
@@ -2124,7 +2156,7 @@ internal fun WireGuardSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = autoRoute, onCheckedChange = { autoRoute = it }, enabled = !isApplying)
+                    ExpressiveSwitch(checked = autoRoute, onCheckedChange = { autoRoute = it }, enabled = !isApplying)
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2497,11 +2529,13 @@ internal fun CaptivePortalSection(
         parsedSessionMin != portal.sessionMinutes ||
         bypassMacs != portal.bypassMacs ||
         vouchers != portal.vouchers
-    val knownMacs = remember(clients, deviceNames, bypassMacs) {
-        val map = linkedMapOf<String, String>()
-        clients.forEach { map[it.mac.lowercase()] = deviceNames[it.mac.lowercase()] ?: it.displayName ?: it.mac }
-        bypassMacs.forEach { m -> map.putIfAbsent(m.lowercase(), deviceNames[m.lowercase()] ?: m) }
-        map.entries.toList()
+    val knownDevices = remember(clients, deviceNames, bypassMacs) {
+        buildDevicePickerOptions(
+            clients = clients,
+            deviceNames = deviceNames,
+            extraMacs = bypassMacs,
+            includeAllDeviceNames = false,
+        )
     }
 
     Card(
@@ -2523,7 +2557,7 @@ internal fun CaptivePortalSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(
@@ -2596,16 +2630,13 @@ internal fun CaptivePortalSection(
                 scrollable = true,
             )
 
-            if (knownMacs.isNotEmpty()) {
-                Text(loc("Exempt devices (skip portal)", "Muaf cihazlar (portal sormaz)", "豁免设备（跳过认证门户）"), style = MaterialTheme.typography.labelLarge)
-                val bypassOptions = knownMacs.map { it.key to it.value }
-                ExpressiveFlowMultiToggleGroup(
-                    options = bypassOptions,
-                    selected = bypassOptions.filter { it.first in bypassMacs }.toSet(),
-                    label = { it.second },
-                    onToggle = { (mac, _) ->
-                        bypassMacs = if (mac in bypassMacs) bypassMacs - mac else (bypassMacs + mac).distinct().sorted()
-                    },
+            if (knownDevices.isNotEmpty()) {
+                ExpressiveDeviceMultiPicker(
+                    title = loc("Exempt devices (skip portal)", "Muaf cihazlar (portal sormaz)", "豁免设备（跳过认证门户）"),
+                    options = knownDevices,
+                    selectedIds = bypassMacs.map { it.lowercase() }.toSet(),
+                    onSelectionChange = { bypassMacs = it.sorted() },
+                    enabled = !isApplying,
                 )
             }
 
@@ -2817,7 +2848,7 @@ internal fun WanPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2833,7 +2864,7 @@ internal fun WanPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = failoverEnabled, onCheckedChange = { failoverEnabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = failoverEnabled, onCheckedChange = { failoverEnabled = it }, enabled = !isApplying)
             }
             ExpressiveExpandable(visible = failoverEnabled, verticalSpacing = 8.dp) {
                 ExpressiveDropdownSelector(
@@ -2972,7 +3003,7 @@ internal fun PortForwardSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
+                        ExpressiveSwitch(
                             checked = rule.enabled,
                             onCheckedChange = { checked ->
                                 onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
@@ -3000,14 +3031,21 @@ internal fun PortForwardSection(
                 OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text(loc("Target port", "Hedef port", "目标端口")) }, singleLine = true, modifier = Modifier.weight(1f))
             }
             if (knownMacs.isNotEmpty()) {
-                val targetDeviceOptions = listOf("" to loc("By IP", "IP ile", "按 IP")) +
-                    knownMacs.entries.take(6).map { (mac, label) -> mac to label.take(18) }
-                ConnectedChoiceButtonGroup(
+                val targetDeviceOptions = remember(knownMacs, targetMac) {
+                    buildDevicePickerOptions(
+                        clients = emptyList(),
+                        deviceNames = knownMacs,
+                        extraMacs = knownMacs.keys + listOfNotNull(targetMac.takeIf { it.isNotBlank() }),
+                        includeAllDeviceNames = true,
+                    )
+                }
+                ExpressiveDeviceSinglePicker(
+                    title = loc("Target device", "Hedef cihaz", "目标设备"),
                     options = targetDeviceOptions,
-                    selected = targetDeviceOptions.firstOrNull { it.first == targetMac },
-                    label = { it.second },
-                    onSelect = { (mac, _) -> targetMac = mac },
-                    scrollable = true,
+                    selectedId = targetMac,
+                    enabled = !isApplying,
+                    allOptionLabel = loc("By IP", "IP ile", "按 IP"),
+                    onSelect = { targetMac = it.id },
                 )
             }
             OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) }, label = { Text(loc("or Target IPv4 / IPv6", "veya Hedef IPv4 / IPv6", "或目标 IPv4 / IPv6")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -3080,7 +3118,7 @@ internal fun StaticRoutesSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
+                        ExpressiveSwitch(
                             checked = route.enabled,
                             onCheckedChange = { checked ->
                                 onSave(rules.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item })
@@ -3166,7 +3204,7 @@ internal fun DhcpPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             if (status != null) {
                 val summary = buildString {
@@ -3259,18 +3297,21 @@ internal fun DhcpPolicySection(
             ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (clients.isNotEmpty()) {
-                        val dhcpClientOptions = clients.distinctBy { it.mac.lowercase() }.take(8)
-                        ConnectedChoiceButtonGroup(
+                        val dhcpClientOptions = remember(clients, deviceNames) {
+                            buildDevicePickerOptions(clients = clients, deviceNames = deviceNames)
+                        }
+                        ExpressiveDeviceSinglePicker(
+                            title = loc("Pick known device", "Bilinen cihaz seç", "选择已知设备"),
                             options = dhcpClientOptions,
-                            selected = dhcpClientOptions.firstOrNull { it.mac.equals(resMac, ignoreCase = true) },
-                            label = { c -> deviceNames[c.mac.lowercase()] ?: c.address },
-                            onSelect = { c ->
-                                val m = c.mac.lowercase()
+                            selectedId = resMac.takeIf { it.isNotBlank() },
+                            enabled = !isApplying,
+                            onSelect = { opt ->
+                                val m = opt.id
+                                val client = clients.firstOrNull { it.mac.equals(m, ignoreCase = true) }
                                 resMac = m
-                                if (resIp.isBlank()) resIp = c.address
+                                if (resIp.isBlank() && client != null) resIp = client.address
                                 if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
                             },
-                            scrollable = true,
                         )
                     }
                     OutlinedTextField(value = resMac, onValueChange = { resMac = it.trim().take(17) }, label = { Text(loc("MAC address", "MAC adresi", "MAC 地址")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -3603,17 +3644,19 @@ internal fun LiveConnectionsScreen(
                         onSelect = { (key, _) -> protoFilter = key },
                     )
                     if (clients.isNotEmpty()) {
-                        val clientFilterOptions = listOf("" to loc("All devices", "Tüm cihazlar", "所有设备")) +
-                            clients.take(8).map { client ->
-                                val mac = client.mac.lowercase()
-                                mac to (deviceNames[mac] ?: client.displayName ?: client.address)
-                            }
-                        ConnectedChoiceButtonGroup(
+                        val clientFilterOptions = remember(clients, deviceNames, macFilter) {
+                            buildDevicePickerOptions(
+                                clients = clients,
+                                deviceNames = deviceNames,
+                                extraMacs = listOfNotNull(macFilter.takeIf { it.isNotBlank() }),
+                            )
+                        }
+                        ExpressiveDeviceSinglePicker(
+                            title = loc("Filter by device", "Cihaza göre filtrele", "按设备筛选"),
                             options = clientFilterOptions,
-                            selected = clientFilterOptions.firstOrNull { it.first == macFilter },
-                            label = { it.second },
-                            onSelect = { (mac, _) -> macFilter = mac },
-                            scrollable = true,
+                            selectedId = macFilter,
+                            allOptionLabel = loc("All devices", "Tüm cihazlar", "所有设备"),
+                            onSelect = { macFilter = it.id },
                         )
                     }
                 }
@@ -3767,7 +3810,7 @@ internal fun AlertPolicySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
             ExpressiveExpandable(visible = enabled, verticalSpacing = 8.dp) {
                 OutlinedTextField(
@@ -3794,19 +3837,19 @@ internal fun AlertPolicySection(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(loc("Quota 80% alert", "Kota %80 uyarısı", "配额达到 80% 时提醒"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = notifyQuota80, onCheckedChange = { notifyQuota80 = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = notifyQuota80, onCheckedChange = { notifyQuota80 = it }, enabled = !isApplying)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(loc("Quota 100% reached alert", "Kota %100 doldu uyarısı", "配额达到 100% 时提醒"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = notifyQuota100, onCheckedChange = { notifyQuota100 = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = notifyQuota100, onCheckedChange = { notifyQuota100 = it }, enabled = !isApplying)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(loc("Unknown new device", "Bilinmeyen yeni cihaz", "未知新设备"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = notifyUnknown, onCheckedChange = { notifyUnknown = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = notifyUnknown, onCheckedChange = { notifyUnknown = it }, enabled = !isApplying)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(loc("WAN failover / recovery", "WAN failover / kurtarma", "WAN 故障切换 / 恢复"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = notifyFailover, onCheckedChange = { notifyFailover = it }, enabled = !isApplying)
+                ExpressiveSwitch(checked = notifyFailover, onCheckedChange = { notifyFailover = it }, enabled = !isApplying)
             }
             FilledTonalButton(
                 onClick = {
@@ -3869,7 +3912,28 @@ internal fun AlertPolicySection(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+private data class GroupEditorDraft(
+    val name: String,
+    val downText: String,
+    val upText: String,
+    val schedEnabled: Boolean,
+    val schedMode: String,
+    val schedStart: String,
+    val schedEnd: String,
+    val schedDays: String,
+    val schedThrottleText: String,
+    val dnsMode: NetworkPolicyManager.DnsClientMode,
+    val dnsServerText: String,
+    val bypassAdBlock: Boolean,
+    val bypassSafeSearch: Boolean,
+    val forceSafeSearch: Boolean,
+    val extraCats: Set<String>,
+    val disabledCats: Set<String>,
+    val qosPriority: NetworkPolicyManager.QosPriority,
+    val selectedMembers: Set<String>,
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun DeviceGroupsSection(
     networkState: NetworkPolicyManager.NetworkState?,
@@ -3882,6 +3946,10 @@ internal fun DeviceGroupsSection(
     val status = networkState?.status
     var editingGroupId by remember { mutableStateOf<String?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var templateMenuExpanded by remember { mutableStateOf(false) }
+    var attemptedSave by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    var initialDraft by remember { mutableStateOf<GroupEditorDraft?>(null) }
 
     var nameText by remember { mutableStateOf("") }
     var downText by remember { mutableStateOf("0") }
@@ -3902,15 +3970,13 @@ internal fun DeviceGroupsSection(
     var qosPrio by remember { mutableStateOf(NetworkPolicyManager.QosPriority.NORMAL) }
     var selectedMembers by remember { mutableStateOf(setOf<String>()) }
 
-    val knownMacs = remember(clients, deviceNames, savedGroups) {
-        buildMap {
-            clients.forEach { c ->
-                val m = c.mac.lowercase()
-                put(m, deviceNames[m] ?: c.address)
-            }
-            deviceNames.forEach { (m, name) -> putIfAbsent(m.lowercase(), name) }
-            savedGroups.forEach { g -> g.members.forEach { m -> putIfAbsent(m.lowercase(), m) } }
-        }.toList().sortedBy { it.second.lowercase() }
+    val knownDevices = remember(clients, deviceNames, savedGroups, selectedMembers) {
+        buildDevicePickerOptions(
+            clients = clients,
+            deviceNames = deviceNames,
+            extraMacs = savedGroups.flatMap { it.members } + selectedMembers,
+            includeAllDeviceNames = true,
+        )
     }
 
     fun slugifyGroupId(raw: String): String {
@@ -3923,25 +3989,48 @@ internal fun DeviceGroupsSection(
     }
 
     fun openEditor(group: NetworkPolicyManager.DeviceGroup?) {
+        val draft = GroupEditorDraft(
+            name = group?.name.orEmpty(),
+            downText = (group?.downMbps ?: 0L).toString(),
+            upText = (group?.upMbps ?: 0L).toString(),
+            schedEnabled = group?.schedule?.enabled == true,
+            schedMode = group?.schedule?.mode?.takeIf { it == "block" || it == "throttle" } ?: "block",
+            schedStart = group?.schedule?.startTime?.ifBlank { "22:00" } ?: "22:00",
+            schedEnd = group?.schedule?.endTime?.ifBlank { "07:00" } ?: "07:00",
+            schedDays = group?.schedule?.days?.ifBlank { "1234567" } ?: "1234567",
+            schedThrottleText = (group?.schedule?.throttleMbps ?: 1).toString(),
+            dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT,
+            dnsServerText = group?.dnsServer.orEmpty(),
+            bypassAdBlock = group?.bypassAdBlock == true,
+            bypassSafeSearch = group?.bypassSafeSearch == true,
+            forceSafeSearch = group?.forceSafeSearch == true,
+            extraCats = group?.extraCategories?.toSet().orEmpty(),
+            disabledCats = group?.disabledCategories?.toSet().orEmpty(),
+            qosPriority = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL,
+            selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty(),
+        )
         editingGroupId = group?.id
-        nameText = group?.name.orEmpty()
-        downText = (group?.downMbps ?: 0L).toString()
-        upText = (group?.upMbps ?: 0L).toString()
-        schedEnabled = group?.schedule?.enabled == true
-        schedMode = group?.schedule?.mode?.takeIf { it == "block" || it == "throttle" } ?: "block"
-        schedStart = group?.schedule?.startTime?.ifBlank { "22:00" } ?: "22:00"
-        schedEnd = group?.schedule?.endTime?.ifBlank { "07:00" } ?: "07:00"
-        schedDays = group?.schedule?.days?.ifBlank { "1234567" } ?: "1234567"
-        schedThrottleText = (group?.schedule?.throttleMbps ?: 1).toString()
-        dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT
-        dnsServerText = group?.dnsServer.orEmpty()
-        grpBypassAdBlock = group?.bypassAdBlock == true
-        grpBypassSafeSearch = group?.bypassSafeSearch == true
-        grpForceSafeSearch = group?.forceSafeSearch == true
-        grpExtraCats = group?.extraCategories?.toSet().orEmpty()
-        grpDisabledCats = group?.disabledCategories?.toSet().orEmpty()
-        qosPrio = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL
-        selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty()
+        nameText = draft.name
+        downText = draft.downText
+        upText = draft.upText
+        schedEnabled = draft.schedEnabled
+        schedMode = draft.schedMode
+        schedStart = draft.schedStart
+        schedEnd = draft.schedEnd
+        schedDays = draft.schedDays
+        schedThrottleText = draft.schedThrottleText
+        dnsMode = draft.dnsMode
+        dnsServerText = draft.dnsServerText
+        grpBypassAdBlock = draft.bypassAdBlock
+        grpBypassSafeSearch = draft.bypassSafeSearch
+        grpForceSafeSearch = draft.forceSafeSearch
+        grpExtraCats = draft.extraCats
+        grpDisabledCats = draft.disabledCats
+        qosPrio = draft.qosPriority
+        selectedMembers = draft.selectedMembers
+        initialDraft = draft
+        attemptedSave = false
+        showDiscardDialog = false
         showForm = true
     }
 
@@ -3967,7 +4056,32 @@ internal fun DeviceGroupsSection(
     val upVal = upText.toLongOrNull()?.takeIf { it in 0L..1000L }
     val throttleVal = schedThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
     val dnsValid = dnsMode != NetworkPolicyManager.DnsClientMode.CUSTOM || NetworkPolicyManager.isValidDnsIpv4(dnsServerText)
-    val schedValid = !schedEnabled || (ClientSchedule.isValidClock(schedStart) && ClientSchedule.isValidClock(schedEnd) && schedStart.trim() != schedEnd.trim() && schedDays.isNotBlank() && (schedMode != "throttle" || throttleVal != null))
+    val schedTimesSame = schedStart.trim() == schedEnd.trim()
+    val schedValid = !schedEnabled || (ClientSchedule.isValidClock(schedStart) && ClientSchedule.isValidClock(schedEnd) && !schedTimesSame && schedDays.isNotBlank() && (schedMode != "throttle" || throttleVal != null))
+    val currentDraft = GroupEditorDraft(
+        name = nameText,
+        downText = downText,
+        upText = upText,
+        schedEnabled = schedEnabled,
+        schedMode = schedMode,
+        schedStart = schedStart,
+        schedEnd = schedEnd,
+        schedDays = schedDays,
+        schedThrottleText = schedThrottleText,
+        dnsMode = dnsMode,
+        dnsServerText = dnsServerText,
+        bypassAdBlock = grpBypassAdBlock,
+        bypassSafeSearch = grpBypassSafeSearch,
+        forceSafeSearch = grpForceSafeSearch,
+        extraCats = grpExtraCats,
+        disabledCats = grpDisabledCats,
+        qosPriority = qosPrio,
+        selectedMembers = selectedMembers,
+    )
+    val isDirty = initialDraft != null && currentDraft != initialDraft
+    val requestDismiss: () -> Unit = {
+        if (isDirty) showDiscardDialog = true else showForm = false
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -3975,85 +4089,188 @@ internal fun DeviceGroupsSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            loc(
+                "Use device groups to assign shared speed limits, schedules, DNS, and QoS priorities in bulk. Per-device settings always override group settings.",
+                "Cihaz grupları ile ortak hız sınırı, zaman planı, DNS ve QoS önceliğini toplu olarak atayabilirsin. Bireysel cihaz ayarları her zaman grup ayarlarından önceliklidir.",
+                "使用设备分组，可批量分配共享的限速、计划、DNS 和 QoS 优先级。单个设备的设置始终优先于分组设置。",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val statusText = when {
+                status != null && status.groupsCount > 0 -> loc(
+                    "Active: ${status.groupsCount} groups · ${status.groupMembersCount} assigned devices",
+                    "Aktif: ${status.groupsCount} grup · ${status.groupMembersCount} atanmış cihaz",
+                    "已启用：${status.groupsCount} 个分组 · 已分配 ${status.groupMembersCount} 台设备",
+                )
+                savedGroups.isNotEmpty() -> loc(
+                    "${savedGroups.size} groups",
+                    "${savedGroups.size} grup",
+                    "${savedGroups.size} 个分组",
+                )
+                else -> loc("0 groups", "0 grup", "0 个分组")
+            }
+            val statusColor = if (status != null && status.groupsCount > 0) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = statusColor,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                val arrowRotation by animateFloatAsState(
+                    targetValue = if (templateMenuExpanded) 180f else 0f,
+                    animationSpec = MotionScheme.standard().fastSpatialSpec(),
+                    label = "group_template_arrow",
+                )
+                SplitButtonLayout(
+                    leadingButton = {
+                        SplitButtonDefaults.TonalLeadingButton(
+                            onClick = { openEditor(null) },
+                            enabled = !isApplying,
+                        ) {
+                            Icon(
+                                Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(SplitButtonDefaults.leadingButtonIconSizeFor(SplitButtonDefaults.SmallContainerHeight)),
+                            )
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text(loc("New group", "Yeni grup", "新建分组"), maxLines = 1, softWrap = false)
+                        }
+                    },
+                    trailingButton = {
+                        SplitButtonDefaults.TonalTrailingButton(
+                            checked = templateMenuExpanded,
+                            onCheckedChange = { templateMenuExpanded = it },
+                            enabled = !isApplying,
+                            modifier = Modifier.semantics {
+                                stateDescription = if (templateMenuExpanded) {
+                                    loc("Expanded", "Açık", "已展开")
+                                } else {
+                                    loc("Collapsed", "Kapalı", "已收起")
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = loc("Quick templates", "Hazır şablonlar", "快捷模板"),
+                                modifier = Modifier
+                                    .size(SplitButtonDefaults.SmallTrailingButtonIconSize)
+                                    .rotate(arrowRotation),
+                            )
+                        }
+                    },
+                )
+                DropdownMenuPopup(
+                    expanded = templateMenuExpanded,
+                    onDismissRequest = { templateMenuExpanded = false },
+                ) {
+                    DropdownMenuGroup(
+                        shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    ) {
+                        DropdownMenuItem(
+                            onClick = {
+                                templateMenuExpanded = false
+                                addTemplate(
+                                    id = "cocuklar",
+                                    name = loc("Kids", "Çocuklar", "儿童"),
+                                    down = 5L,
+                                    up = 2L,
+                                    schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
+                                    dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                                    server = "1.1.1.3",
+                                    qos = NetworkPolicyManager.QosPriority.LOW,
+                                )
+                            },
+                            text = { Text(loc("Kids", "Çocuklar", "儿童"), maxLines = 1, softWrap = false) },
+                            supportingText = {
+                                Text(
+                                    loc("5/2 Mbit/s · 22:00–07:00 · 1.1.1.3", "5/2 Mbit/s · 22:00–07:00 · 1.1.1.3", "5/2 Mbit/s · 22:00–07:00 · 1.1.1.3"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            shape = MenuDefaults.itemShape(index = 0, count = 3).shape,
+                        )
+                        DropdownMenuItem(
+                            onClick = {
+                                templateMenuExpanded = false
+                                addTemplate(
+                                    id = "misafirler",
+                                    name = loc("Guests", "Misafirler", "访客"),
+                                    down = 10L,
+                                    up = 5L,
+                                    schedule = ClientSchedule(),
+                                    dns = NetworkPolicyManager.DnsClientMode.INHERIT,
+                                    server = "",
+                                    qos = NetworkPolicyManager.QosPriority.LOW,
+                                )
+                            },
+                            text = { Text(loc("Guests", "Misafirler", "访客"), maxLines = 1, softWrap = false) },
+                            supportingText = {
+                                Text(
+                                    loc("10/5 Mbit/s · Low QoS", "10/5 Mbit/s · Düşük QoS", "10/5 Mbit/s · 低 QoS"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            shape = MenuDefaults.itemShape(index = 1, count = 3).shape,
+                        )
+                        DropdownMenuItem(
+                            onClick = {
+                                templateMenuExpanded = false
+                                addTemplate(
+                                    id = "is",
+                                    name = loc("Work", "İş", "工作"),
+                                    down = 0L,
+                                    up = 0L,
+                                    schedule = ClientSchedule(),
+                                    dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
+                                    server = "1.1.1.1",
+                                    qos = NetworkPolicyManager.QosPriority.HIGH,
+                                )
+                            },
+                            text = { Text(loc("Work", "İş", "工作"), maxLines = 1, softWrap = false) },
+                            supportingText = {
+                                Text(
+                                    loc("Unlimited · 1.1.1.1 · High QoS", "Limitsiz · 1.1.1.1 · Yüksek QoS", "不限速 · 1.1.1.1 · 高 QoS"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            shape = MenuDefaults.itemShape(index = 2, count = 3).shape,
+                        )
+                    }
+                }
+            }
+        }
+        if (savedGroups.isEmpty()) {
             Text(
                 loc(
-                    "Use device groups to assign shared speed limits, schedules, DNS, and QoS priorities in bulk. Per-device settings always override group settings.",
-                    "Cihaz grupları ile ortak hız sınırı, zaman planı, DNS ve QoS önceliğini toplu olarak atayabilirsin. Bireysel cihaz ayarları her zaman grup ayarlarından önceliklidir.",
-                    "使用设备分组，可批量分配共享的限速、计划、DNS 和 QoS 优先级。单个设备的设置始终优先于分组设置。",
+                    "No device groups configured yet. Create a group or choose a quick template above.",
+                    "Henüz tanımlı cihaz grubu yok. Yukarıdan yeni grup oluşturabilir veya hazır şablon seçebilirsin.",
+                    "尚未配置设备分组。可在上方新建分组或选择快捷模板。",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val templateActions: List<Pair<String, () -> Unit>> = listOf(
-                loc("+ Kids", "+ Çocuklar", "+ 儿童") to {
-                    addTemplate(
-                        id = "cocuklar",
-                        name = loc("Kids", "Çocuklar", "儿童"),
-                        down = 5L,
-                        up = 2L,
-                        schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
-                        dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                        server = "1.1.1.3",
-                        qos = NetworkPolicyManager.QosPriority.LOW,
-                    )
-                },
-                loc("+ Guests", "+ Misafirler", "+ 访客") to {
-                    addTemplate(
-                        id = "misafirler",
-                        name = loc("Guests", "Misafirler", "访客"),
-                        down = 10L,
-                        up = 5L,
-                        schedule = ClientSchedule(),
-                        dns = NetworkPolicyManager.DnsClientMode.INHERIT,
-                        server = "",
-                        qos = NetworkPolicyManager.QosPriority.LOW,
-                    )
-                },
-                loc("+ Work", "+ İş", "+ 工作") to {
-                    addTemplate(
-                        id = "is",
-                        name = loc("Work", "İş", "工作"),
-                        down = 0L,
-                        up = 0L,
-                        schedule = ClientSchedule(),
-                        dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                        server = "1.1.1.1",
-                        qos = NetworkPolicyManager.QosPriority.HIGH,
-                    )
-                },
-                loc("+ Custom group", "+ Özel grup", "+ 自定义分组") to {
-                    if (showForm && editingGroupId == null) showForm = false else openEditor(null)
-                },
-            )
-            ScrollableConnectedActionButtonGroup(
-                options = templateActions,
-                label = { it.first },
-                enabled = !isApplying,
-                onClick = { it.second() },
-            )
-            if (status != null && status.groupsCount > 0) {
-                Text(
-                    loc(
-                        "Active: ${status.groupsCount} groups · ${status.groupMembersCount} assigned devices",
-                        "Aktif: ${status.groupsCount} grup · ${status.groupMembersCount} atanmış cihaz",
-                        "已启用：${status.groupsCount} 个分组 · 已分配 ${status.groupMembersCount} 台设备",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (savedGroups.isEmpty()) {
-                Text(
-                    loc(
-                        "No device groups configured yet. You can add a preset template above.",
-                        "Henüz tanımlı cihaz grubu yok. Yukarıdan hazır şablon ekleyebilirsin.",
-                        "尚未配置设备分组。可以在上方添加预设模板。",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                savedGroups.forEach { group ->
+        } else {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                savedGroups.forEachIndexed { idx, group ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                     val summary = buildList {
                         if (group.downMbps > 0 || group.upMbps > 0) add("↓${group.downMbps}/↑${group.upMbps} Mbit/s")
                         if (group.schedule.enabled) add("${group.schedule.startTime}–${group.schedule.endTime} ${if (group.schedule.mode == "block") loc("block", "engel", "阻断") else "${group.schedule.throttleMbps} Mbit/s"}")
@@ -4062,77 +4279,278 @@ internal fun DeviceGroupsSection(
                         if (group.bypassAdBlock) add(loc("AdBlock off", "AdBlock muaf", "跳过 AdBlock"))
                         if (group.bypassSafeSearch) add(loc("SafeSearch off", "SafeSearch muaf", "跳过安全搜索"))
                         if (group.forceSafeSearch) add("SafeSearch")
-                        if (group.extraCategories.isNotEmpty()) add("+${group.extraCategories.joinToString(",")}")
-                        if (group.disabledCategories.isNotEmpty()) add("-${group.disabledCategories.joinToString(",")}")
+                        summarizeCategoryOverrides(
+                            group.extraCategories.toSet(),
+                            group.disabledCategories.toSet(),
+                            defaultLabel = "",
+                        ).takeIf { it.isNotEmpty() }?.let { add(it) }
                         if (group.qosPriority != NetworkPolicyManager.QosPriority.NORMAL) add("QoS ${group.qosPriority.label}")
                     }.joinToString(" · ").ifBlank { loc("Default profile", "Varsayılan profil", "默认配置") }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        shape = MaterialTheme.shapes.medium,
+                    val membersLine = if (group.members.isEmpty()) {
+                        loc("0 devices", "0 cihaz", "0 台设备")
+                    } else {
+                        val memberNames = group.members.joinToString(", ") { deviceNames[it.lowercase()] ?: it }
+                        loc("${group.members.size} devices · $memberNames", "${group.members.size} cihaz · $memberNames", "${group.members.size} 台设备 · $memberNames")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .clickable(enabled = !isApplying) { openEditor(group) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("${group.name} (${group.members.size} devices)", "${group.name} (${group.members.size} cihaz)", "${group.name} (${group.members.size} 台设备)"), style = MaterialTheme.typography.titleSmallEmphasized)
-                                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                TextButton(onClick = { openEditor(group) }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) { Text(loc("Edit", "Düzenle", "编辑")) }
-                                TextButton(
-                                    onClick = { onSave(savedGroups.filterNot { it.id == group.id }) },
-                                    enabled = !isApplying,
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
-                            }
-                            if (group.members.isNotEmpty()) {
-                                Text(
-                                    loc("Members: ", "Üyeler: ", "成员：") + group.members.joinToString(", ") { deviceNames[it.lowercase()] ?: it },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                membersLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                group.name,
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                summary,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onSave(savedGroups.filterNot { it.id == group.id }) },
+                            enabled = !isApplying,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = loc("Delete group", "Grubu sil", "删除分组"),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 }
             }
-            ExpressiveExpandable(visible = showForm, verticalSpacing = 0.dp) {
-                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        }
+    }
+
+    if (showForm) {
+        val safeSearchConflict = grpForceSafeSearch && dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT
+        val memberSafeSearchConflict = (
+            grpForceSafeSearch && (
+                networkState?.dns?.clients.orEmpty().any { it.mode != NetworkPolicyManager.DnsClientMode.INHERIT && it.mac.lowercase() in selectedMembers } ||
+                    networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.bypassSafeSearch && it.mac.lowercase() in selectedMembers }
+                )
+            ) || (
+            dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT &&
+                networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.forceSafeSearch && it.mac.lowercase() in selectedMembers }
+            )
+        val anySafeSearchConflict = safeSearchConflict || memberSafeSearchConflict
+        val isFormValid = nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid && !anySafeSearchConflict
+        val saveGroupAction: () -> Unit = saveGroup@{
+            if (anySafeSearchConflict) return@saveGroup
+            val id = editingGroupId ?: slugifyGroupId(nameText)
+            val newGroup = NetworkPolicyManager.DeviceGroup(
+                id = id,
+                name = nameText.trim().ifBlank { id },
+                members = selectedMembers.sorted(),
+                downMbps = downVal ?: 0L,
+                upMbps = upVal ?: 0L,
+                schedule = ClientSchedule(
+                    enabled = schedEnabled,
+                    mode = schedMode,
+                    startTime = schedStart.trim(),
+                    endTime = schedEnd.trim(),
+                    days = schedDays,
+                    throttleMbps = throttleVal ?: 1,
+                ),
+                dnsMode = dnsMode,
+                dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
+                qosPriority = qosPrio,
+                bypassAdBlock = grpBypassAdBlock,
+                bypassSafeSearch = grpBypassSafeSearch && !grpForceSafeSearch,
+                forceSafeSearch = grpForceSafeSearch,
+                extraCategories = grpExtraCats.sorted(),
+                disabledCategories = grpDisabledCats.filterNot { it in grpExtraCats }.sorted(),
+            )
+            val updated = savedGroups.mapNotNull { existing ->
+                if (existing.id == id) null
+                else existing.copy(members = existing.members.filterNot { it.lowercase() in selectedMembers })
+            } + newGroup
+            onSave(updated)
+            showForm = false
+        }
+
+        Dialog(
+            onDismissRequest = requestDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        navigationIcon = {
+                            IconButton(
+                                onClick = requestDismiss,
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = loc("Close", "Kapat", "关闭"))
+                            }
+                        },
+                        title = {
+                            Text(
+                                if (editingGroupId == null) loc("New device group", "Yeni cihaz grubu", "新建设备分组")
+                                else loc("Edit group", "Grubu düzenle", "编辑分组"),
+                                style = MaterialTheme.typography.titleLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        actions = {
+                            TextButton(
+                                onClick = {
+                                    attemptedSave = true
+                                    if (isFormValid) saveGroupAction()
+                                },
+                                enabled = !isApplying,
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
+                                Text(loc("Save", "Kaydet", "保存"), maxLines = 1, softWrap = false)
+                            }
+                        },
+                    )
+                },
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // 1) General & members
                     Text(
-                        if (editingGroupId == null) loc("New device group", "Yeni cihaz grubu", "新建设备分组") else loc("Edit group", "Grubu düzenle", "编辑分组"),
+                        loc("General & members", "Genel ve üyeler", "常规与成员"),
                         style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     OutlinedTextField(
                         value = nameText,
                         onValueChange = { nameText = it.take(32) },
                         label = { Text(loc("Group name", "Grup adı", "分组名称")) },
                         singleLine = true,
+                        isError = attemptedSave && nameText.isBlank(),
+                        supportingText = if (attemptedSave && nameText.isBlank()) {
+                            { Text(loc("Enter a group name", "Bir grup adı gir", "请输入分组名称")) }
+                        } else null,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (knownDevices.isNotEmpty()) {
+                        ExpressiveDeviceMultiPicker(
+                            title = loc("Member devices", "Üye cihazlar", "成员设备"),
+                            options = knownDevices,
+                            selectedIds = selectedMembers,
+                            onSelectionChange = { selectedMembers = it },
+                            enabled = !isApplying,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        )
+                    }
+                    Text(
+                        loc("QoS priority", "QoS önceliği", "QoS 优先级"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ConnectedChoiceButtonGroup(
+                        options = NetworkPolicyManager.QosPriority.entries,
+                        selected = qosPrio,
+                        label = { it.label },
+                        enabled = { !isApplying },
+                        onSelect = { qosPrio = it },
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+
+                    // 2) Speed & schedule
+                    Text(
+                        loc("Speed & schedule", "Hız ve zaman planı", "限速与计划"),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedTextField(
                             value = downText,
                             onValueChange = { downText = it.filter(Char::isDigit).take(4) },
-                            label = { Text(loc("Download (Mbit/s, 0=unlimited)", "İndirme (Mbit/s, 0=limitsiz)", "下载 (Mbit/s，0=不限速)")) },
+                            label = { Text(loc("Download", "İndirme", "下载")) },
+                            suffix = { Text("Mbit/s") },
                             singleLine = true,
                             isError = downVal == null,
+                            supportingText = if (downVal == null) {
+                                { Text("0–1000") }
+                            } else null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = upText,
                             onValueChange = { upText = it.filter(Char::isDigit).take(4) },
-                            label = { Text(loc("Upload (Mbit/s, 0=unlimited)", "Yükleme (Mbit/s, 0=limitsiz)", "上传 (Mbit/s，0=不限速)")) },
+                            label = { Text(loc("Upload", "Yükleme", "上传")) },
+                            suffix = { Text("Mbit/s") },
                             singleLine = true,
                             isError = upVal == null,
+                            supportingText = if (upVal == null) {
+                                { Text("0–1000") }
+                            } else null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(loc("Schedule", "Zaman planı", "计划"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        Switch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = !isApplying)
+                    Text(
+                        loc("Enter 0 for unlimited speed.", "Limitsiz hız için 0 gir.", "输入 0 表示不限速。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SegmentedListItem(
+                        selected = schedEnabled,
+                        onClick = { schedEnabled = !schedEnabled },
+                        enabled = !isApplying,
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                        leadingContent = {
+                            Checkbox(
+                                checked = schedEnabled,
+                                onCheckedChange = null,
+                                enabled = !isApplying,
+                            )
+                        },
+                        supportingContent = {
+                            Text(loc("Block or throttle during selected hours", "Belirli saatlerde engelle veya yavaşlat", "在选定时段内阻断或限速"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { role = Role.Checkbox },
+                    ) {
+                        Text(loc("Schedule", "Zaman planı", "计划"))
                     }
-                    if (schedEnabled) {
+                    ExpressiveExpandable(visible = schedEnabled, verticalSpacing = 12.dp) {
                         ConnectedChoiceButtonGroup(
                             options = listOf("block", "throttle"),
                             selected = schedMode,
@@ -4140,31 +4558,52 @@ internal fun DeviceGroupsSection(
                             enabled = { !isApplying },
                             onSelect = { schedMode = it },
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val startInvalid = !ClientSchedule.isValidClock(schedStart)
+                        val endInvalid = !ClientSchedule.isValidClock(schedEnd)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
                                 value = schedStart,
                                 onValueChange = { schedStart = it.take(5) },
-                                label = { Text(loc("Start (HH:MM)", "Başlangıç (SS:DD)", "开始 (HH:MM)")) },
+                                label = { Text(loc("Start", "Başlangıç", "开始")) },
+                                placeholder = { Text("22:00") },
                                 singleLine = true,
-                                isError = !ClientSchedule.isValidClock(schedStart),
+                                isError = startInvalid || (attemptedSave && schedTimesSame),
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedTextField(
                                 value = schedEnd,
                                 onValueChange = { schedEnd = it.take(5) },
-                                label = { Text(loc("End (HH:MM)", "Bitiş (SS:DD)", "结束 (HH:MM)")) },
+                                label = { Text(loc("End", "Bitiş", "结束")) },
+                                placeholder = { Text("07:00") },
                                 singleLine = true,
-                                isError = !ClientSchedule.isValidClock(schedEnd),
+                                isError = endInvalid || (attemptedSave && schedTimesSame),
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (startInvalid || endInvalid) {
+                            Text(
+                                loc("Use HH:MM format (e.g. 22:00).", "SS:DD biçimi kullan (örn. 22:00).", "请使用 HH:MM 格式（例如 22:00）。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else if (attemptedSave && schedTimesSame) {
+                            Text(
+                                loc("Start and end times must differ.", "Başlangıç ve bitiş saatleri farklı olmalı.", "开始时间与结束时间不能相同。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                         if (schedMode == "throttle") {
                             OutlinedTextField(
                                 value = schedThrottleText,
                                 onValueChange = { schedThrottleText = it.filter(Char::isDigit).take(4) },
-                                label = { Text(loc("Scheduled speed limit (Mbit/s)", "Planlı hız sınırı (Mbit/s)", "计划限速 (Mbit/s)")) },
+                                label = { Text(loc("Speed limit", "Hız sınırı", "限速")) },
+                                suffix = { Text("Mbit/s") },
                                 singleLine = true,
                                 isError = throttleVal == null,
+                                supportingText = if (throttleVal == null) {
+                                    { Text("1–1000") }
+                                } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -4178,113 +4617,178 @@ internal fun DeviceGroupsSection(
                             '6' to loc("Sat", "Cmt", "周六"),
                             '7' to loc("Sun", "Paz", "周日"),
                         )
-                        ExpressiveFlowMultiToggleGroup(
-                            options = groupDayEntries,
-                            selected = groupDayEntries.filter { it.first in schedDays }.toSet(),
-                            label = { it.second },
-                            onToggle = { (d, _) ->
-                                schedDays = if (d in schedDays) schedDays.filterNot { it == d } else (schedDays + d).toList().sorted().joinToString("")
-                            },
+                        Text(
+                            loc("Active days", "Aktif günler", "生效星期"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            groupDayEntries.forEach { (dayCode, dayLabel) ->
+                                val selected = dayCode in schedDays
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        schedDays = if (selected) schedDays.filterNot { it == dayCode }
+                                        else (schedDays + dayCode).toList().sorted().joinToString("")
+                                    },
+                                    enabled = !isApplying,
+                                    label = { Text(dayLabel, maxLines = 1, softWrap = false) },
+                                    leadingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                            )
+                                        }
+                                    } else null,
+                                )
+                            }
+                        }
+                        if (attemptedSave && schedDays.isBlank()) {
+                            Text(
+                                loc("Select at least one active day.", "En az bir aktif gün seç.", "请至少选择一个生效星期。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
-                    Text(loc("DNS policy", "DNS politikası", "DNS 策略"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+
+                    // 3) DNS & filtering
+                    Text(
+                        loc("DNS & filtering", "DNS ve filtreleme", "DNS 与过滤"),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        loc("DNS policy", "DNS politikası", "DNS 策略"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     ConnectedChoiceButtonGroup(
                         options = NetworkPolicyManager.DnsClientMode.entries,
                         selected = dnsMode,
                         label = { it.shortLabel },
                         enabled = { !isApplying },
-                        onSelect = { dnsMode = it },
+                        onSelect = { next ->
+                            dnsMode = next
+                            if (next != NetworkPolicyManager.DnsClientMode.INHERIT) {
+                                grpForceSafeSearch = false
+                            }
+                        },
                     )
                     if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) {
+                        val showDnsError = !dnsValid && (attemptedSave || dnsServerText.isNotBlank())
                         OutlinedTextField(
                             value = dnsServerText,
                             onValueChange = { dnsServerText = it.trim().take(15) },
-                            label = { Text(loc("Group DNS IPv4 (e.g. 1.1.1.3)", "Grup DNS IPv4 (ör. 1.1.1.3)", "分组 DNS IPv4（例如 1.1.1.3）")) },
+                            label = { Text(loc("DNS server (IPv4)", "DNS sunucusu (IPv4)", "DNS 服务器 (IPv4)")) },
+                            placeholder = { Text("1.1.1.3") },
                             singleLine = true,
-                            isError = !dnsValid,
+                            isError = showDnsError,
+                            supportingText = if (showDnsError) {
+                                { Text(loc("Enter a valid IPv4 address (e.g. 1.1.1.3).", "Geçerli bir IPv4 adresi gir (örn. 1.1.1.3).", "请输入有效的 IPv4 地址（例如 1.1.1.3）。")) }
+                            } else null,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Text(loc("AdBlock & SafeSearch policy", "AdBlock & SafeSearch politikası", "AdBlock 与安全搜索策略"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val grpDnsToggles = listOf(
-                        "bypass_ab" to loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"),
-                        "force_ss" to loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"),
-                        "bypass_ss" to loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"),
-                        "cat_ads" to loc("+Ads", "+Reklam", "+广告"),
-                        "cat_malware" to loc("+Malware", "+Zararlı", "+恶意软件"),
-                        "cat_adult" to loc("+Adult", "+Yetişkin", "+成人"),
-                        "cat_social" to loc("+Social", "+Sosyal", "+社交"),
-                        "cat_gambling" to loc("+Gambling", "+Bahis", "+赌博"),
-                    )
-                    val grpDnsSel = buildSet {
-                        if (grpBypassAdBlock) add(grpDnsToggles[0])
-                        if (grpForceSafeSearch) add(grpDnsToggles[1])
-                        if (grpBypassSafeSearch) add(grpDnsToggles[2])
-                        if ("ads" in grpExtraCats) add(grpDnsToggles[3])
-                        if ("malware" in grpExtraCats) add(grpDnsToggles[4])
-                        if ("adult" in grpExtraCats) add(grpDnsToggles[5])
-                        if ("social" in grpExtraCats) add(grpDnsToggles[6])
-                        if ("gambling" in grpExtraCats) add(grpDnsToggles[7])
-                    }
-                    val safeSearchConflict = grpForceSafeSearch && dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT
-                    val memberSafeSearchConflict = (
-                        grpForceSafeSearch && (
-                            networkState?.dns?.clients.orEmpty().any { it.mode != NetworkPolicyManager.DnsClientMode.INHERIT && it.mac.lowercase() in selectedMembers } ||
-                                networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.bypassSafeSearch && it.mac.lowercase() in selectedMembers }
+                    if (dnsMode == NetworkPolicyManager.DnsClientMode.INHERIT) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        ) {
+                            SegmentedListItem(
+                                selected = grpBypassAdBlock,
+                                onClick = { grpBypassAdBlock = !grpBypassAdBlock },
+                                enabled = !isApplying,
+                                shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
+                                colors = ListItemDefaults.segmentedColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                ),
+                                leadingContent = {
+                                    Checkbox(
+                                        checked = grpBypassAdBlock,
+                                        onCheckedChange = null,
+                                        enabled = !isApplying,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(loc("Skip AdBlock filtering for group members", "Grup üyeleri için AdBlock filtresini atla", "为分组成员跳过 AdBlock 过滤"))
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { role = Role.Checkbox },
+                            ) {
+                                Text(loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"))
+                            }
+                            ExpressiveCategoryOverridesPicker(
+                                extraCategories = grpExtraCats,
+                                disabledCategories = grpDisabledCats,
+                                onChange = { ex, dis ->
+                                    grpExtraCats = ex
+                                    grpDisabledCats = dis
+                                },
+                                enabled = !isApplying,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
                             )
-                        ) || (
-                        dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT &&
-                            networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.forceSafeSearch && it.mac.lowercase() in selectedMembers }
+                        }
+                        val grpSsChoices = listOf(
+                            "default" to loc("Default", "Varsayılan", "默认"),
+                            "force" to loc("Force", "Zorla", "强制"),
+                            "bypass" to loc("Bypass", "Muaf", "跳过"),
                         )
-                    val anySafeSearchConflict = safeSearchConflict || memberSafeSearchConflict
-                    ExpressiveFlowMultiToggleGroup(
-                        options = grpDnsToggles,
-                        selected = grpDnsSel,
-                        label = { it.second },
-                        onToggle = { (k, _) ->
-                            when (k) {
-                                "bypass_ab" -> grpBypassAdBlock = !grpBypassAdBlock
-                                "force_ss" -> {
-                                    grpForceSafeSearch = !grpForceSafeSearch
-                                    if (grpForceSafeSearch) grpBypassSafeSearch = false
+                        val grpSsSelected = when {
+                            grpForceSafeSearch -> "force"
+                            grpBypassSafeSearch -> "bypass"
+                            else -> "default"
+                        }
+                        Text(
+                            "SafeSearch",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ConnectedChoiceButtonGroup(
+                            options = grpSsChoices.map { it.first },
+                            selected = grpSsSelected,
+                            label = { k -> grpSsChoices.first { it.first == k }.second },
+                            enabled = { !isApplying },
+                            onSelect = { next ->
+                                when (next) {
+                                    "force" -> { grpForceSafeSearch = true; grpBypassSafeSearch = false }
+                                    "bypass" -> { grpForceSafeSearch = false; grpBypassSafeSearch = true }
+                                    else -> { grpForceSafeSearch = false; grpBypassSafeSearch = false }
                                 }
-                                "bypass_ss" -> {
-                                    grpBypassSafeSearch = !grpBypassSafeSearch
-                                    if (grpBypassSafeSearch) grpForceSafeSearch = false
-                                }
-                                else -> {
-                                    val cat = k.removePrefix("cat_")
-                                    if (cat in grpExtraCats) {
-                                        grpExtraCats = grpExtraCats - cat
-                                    } else {
-                                        grpExtraCats = grpExtraCats + cat
-                                        grpDisabledCats = grpDisabledCats - cat
-                                    }
-                                }
-                            }
-                        },
-                    )
-                    val grpDisableCatToggles = listOf(
-                        "ads" to loc("-Ads", "-Reklam", "-广告"),
-                        "malware" to loc("-Malware", "-Zararlı", "-恶意软件"),
-                        "adult" to loc("-Adult", "-Yetişkin", "-成人"),
-                        "social" to loc("-Social", "-Sosyal", "-社交"),
-                        "gambling" to loc("-Gambling", "-Bahis", "-赌博"),
-                    )
-                    Text(loc("Exclude categories", "Hariç tutulan kategoriler", "排除类别"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ExpressiveFlowMultiToggleGroup(
-                        options = grpDisableCatToggles,
-                        selected = grpDisableCatToggles.filter { it.first in grpDisabledCats }.toSet(),
-                        label = { it.second },
-                        onToggle = { (cat, _) ->
-                            if (cat in grpDisabledCats) {
-                                grpDisabledCats = grpDisabledCats - cat
-                            } else {
-                                grpDisabledCats = grpDisabledCats + cat
-                                grpExtraCats = grpExtraCats - cat
-                            }
-                        },
-                    )
+                            },
+                        )
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                loc(
+                                    "Local AdBlock and SafeSearch apply only in Global DNS mode.",
+                                    "Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.",
+                                    "本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
                     if (safeSearchConflict) {
                         Text(
                             text = loc(
@@ -4306,98 +4810,39 @@ internal fun DeviceGroupsSection(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Text(loc("QoS priority", "QoS önceliği", "QoS 优先级"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ConnectedChoiceButtonGroup(
-                        options = NetworkPolicyManager.QosPriority.entries,
-                        selected = qosPrio,
-                        label = { it.label },
-                        enabled = { !isApplying },
-                        onSelect = { qosPrio = it },
-                    )
-                    if (knownMacs.isNotEmpty()) {
-                        Text(loc("Member devices", "Üye cihazlar", "成员设备"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        ExpressiveFlowMultiToggleGroup(
-                            options = knownMacs,
-                            selected = knownMacs.filter { it.first in selectedMembers }.toSet(),
-                            label = { it.second },
-                            onToggle = { (mac, _) ->
-                                selectedMembers = if (mac in selectedMembers) selectedMembers - mac else selectedMembers + mac
-                            },
-                        )
-                    }
-                    val saveGroupAction: () -> Unit = saveGroup@{
-                        if (anySafeSearchConflict) return@saveGroup
-                        val id = editingGroupId ?: slugifyGroupId(nameText)
-                        val existingGroup = savedGroups.firstOrNull { it.id == id }
-                        val newGroup = NetworkPolicyManager.DeviceGroup(
-                            id = id,
-                            name = nameText.trim().ifBlank { id },
-                            members = selectedMembers.sorted(),
-                            downMbps = downVal ?: 0L,
-                            upMbps = upVal ?: 0L,
-                            schedule = ClientSchedule(
-                                enabled = schedEnabled,
-                                mode = schedMode,
-                                startTime = schedStart.trim(),
-                                endTime = schedEnd.trim(),
-                                days = schedDays,
-                                throttleMbps = throttleVal ?: 1,
-                            ),
-                            dnsMode = dnsMode,
-                            dnsServer = if (dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) dnsServerText.trim() else "",
-                            qosPriority = qosPrio,
-                            bypassAdBlock = grpBypassAdBlock,
-                            bypassSafeSearch = grpBypassSafeSearch && !grpForceSafeSearch,
-                            forceSafeSearch = grpForceSafeSearch,
-                            extraCategories = grpExtraCats.sorted(),
-                            disabledCategories = grpDisabledCats.filterNot { it in grpExtraCats }.sorted(),
-                        )
-                        val updated = savedGroups.mapNotNull { existing ->
-                            if (existing.id == id) null
-                            else existing.copy(members = existing.members.filterNot { it.lowercase() in selectedMembers })
-                        } + newGroup
-                        onSave(updated)
-                        showForm = false
-                    }
-                    ExpressiveButtonGroup {
-                        customItem(
-                            buttonGroupContent = {
-                                val interactionSource = remember { MutableInteractionSource() }
-                                TextButton(
-                                    onClick = { showForm = false },
-                                    interactionSource = interactionSource,
-                                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text(loc("Cancel", "İptal", "取消"), maxLines = 1, softWrap = false) }
-                            },
-                            menuContent = { state ->
-                                DropdownMenuItem(
-                                    text = { Text(loc("Cancel", "İptal", "取消")) },
-                                    onClick = { state.dismiss(); showForm = false },
-                                )
-                            },
-                        )
-                        customItem(
-                            buttonGroupContent = {
-                                val interactionSource = remember { MutableInteractionSource() }
-                                FilledTonalButton(
-                                    onClick = saveGroupAction,
-                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid && !anySafeSearchConflict,
-                                    interactionSource = interactionSource,
-                                    modifier = Modifier.weight(1.5f).animateWidth(interactionSource),
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text(loc("Save group", "Grubu kaydet", "保存分组"), maxLines = 1, softWrap = false) }
-                            },
-                            menuContent = { state ->
-                                DropdownMenuItem(
-                                    text = { Text(loc("Save group", "Grubu kaydet", "保存分组")) },
-                                    enabled = !isApplying && nameText.isNotBlank() && downVal != null && upVal != null && dnsValid && schedValid && !anySafeSearchConflict,
-                                    onClick = { state.dismiss(); saveGroupAction() },
-                                )
-                            },
-                        )
-                    }
+                    Spacer(Modifier.padding(bottom = 16.dp))
                 }
+            }
+            if (showDiscardDialog) {
+                AlertDialog(
+                    onDismissRequest = { showDiscardDialog = false },
+                    title = { Text(loc("Discard changes?", "Değişikliklerden vazgeçilsin mi?", "放弃更改？")) },
+                    text = {
+                        Text(
+                            loc(
+                                "Your unsaved edits to this device group will be lost.",
+                                "Bu cihaz grubundaki kaydedilmemiş düzenlemeler kaybolacak.",
+                                "此设备分组的未保存更改将会丢失。",
+                            ),
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDiscardDialog = false }, shapes = ButtonDefaults.shapes()) {
+                            Text(loc("Keep editing", "Düzenlemeye devam et", "继续编辑"))
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showDiscardDialog = false
+                                showForm = false
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(loc("Discard", "Vazgeç", "放弃"), color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                )
             }
         }
     }

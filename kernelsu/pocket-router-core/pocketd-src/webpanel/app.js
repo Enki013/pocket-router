@@ -28,6 +28,8 @@ const ICONS = {
   ticket: '<path d="M22 10V6c0-1.11-.9-2-2-2H4c-1.1 0-1.99.89-1.99 2v4c1.1 0 1.99.9 1.99 2s-.89 2-2 2v4c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2v-4c-1.1 0-2-.9-2-2s.9-2 2-2zm-9 7.5h-2v-2h2v2zm0-4.5h-2v-2h2v2zm0-4.5h-2v-2h2v2z"/>',
   download: '<path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>',
   lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
+  add: '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>',
+  trash: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
 };
 function ico(name, cls = '') {
   return `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -99,6 +101,7 @@ const S = {
   toolBusy: false,
   toolRes: null,
   wgOutConf: '',
+  groupSheet: null, // { editingId, initial, draft, search, attemptedSave, errorMsg }
 };
 
 /* Helpers */
@@ -976,6 +979,7 @@ function onClientSearch(v) {
 
 /* M3 Side Sheet */
 function openSheet(mac) {
+  S.groupSheet = null;
   S.sheetMac = mac;
   S.sheetTab = 'control';
   renderSheet();
@@ -999,6 +1003,7 @@ function updateSheetLiveMetrics() {
 function renderSheet() {
   const root = g('sheet-root');
   if (!root) return;
+  if (S.groupSheet) { renderGroupSheet(); return; }
   if (!S.sheetMac || !S.data) { root.innerHTML = ''; return; }
   const mc = (S.data.clients || []).find(c => c.mac === S.sheetMac);
   if (!mc) { root.innerHTML = ''; return; }
@@ -1258,10 +1263,10 @@ function renderSheet() {
       <button class="m3-cg-btn ${S.sheetTab === 'flows' ? 'active' : ''}" type="button" onclick="setSheetTab('flows')">${L('Connections', 'Bağlantılar', '连接')}</button>
     </div>`;
 
-  const sheetEl = root.querySelector('.m3-side-sheet');
+  const sheetEl = root.querySelector('.m3-side-sheet[data-kind="client"]');
   if (!sheetEl) {
     root.innerHTML = `<div class="sheet-scrim" onclick="if(event.target===this)closeSheet()">
-      <aside class="m3-side-sheet" role="dialog" aria-label="${esc(mc.displayName)}" data-mac="${esc(S.sheetMac)}" data-tab="${esc(S.sheetTab)}">
+      <aside class="m3-side-sheet" data-kind="client" role="dialog" aria-label="${esc(mc.displayName)}" data-mac="${esc(S.sheetMac)}" data-tab="${esc(S.sheetTab)}">
         <div class="sheet-header">
           <div style="min-width:0;flex:1">
             <h2 id="sheet-title" class="m3-title-lg" style="word-break:break-word">${esc(mc.displayName)}</h2>
@@ -1539,7 +1544,7 @@ function renderWifiPage(d) {
     <div class="row">
       <select id="pt_gmac" class="grow">
         <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
-        ${clients.map(c => `<option value="${esc(c.mac)}">${esc(c.displayName)} (${esc(c.mac)})</option>`).join('')}
+        ${renderDeviceSelectOptions(d)}
       </select>
       <input id="pt_gdur" type="number" min="5" max="43200" value="60" style="width:120px" placeholder="${esc(L('Min', 'Dk', '分钟'))}">
       <button class="m3-btn tonal" type="button" onclick="grantPortalSession()">${L('Grant', 'İzin Ver', '授权')}</button>
@@ -1852,12 +1857,6 @@ function syncPolicyCatExclusion(kind, cat, checked) {
   const opp = document.querySelector(oppSel);
   if (opp) opp.checked = false;
 }
-function syncGroupCatExclusion(kind, cat, checked) {
-  if (!checked) return;
-  const oppSel = kind === 'extra' ? `.grp_dcat[value="${cat}"]` : `.grp_ecat[value="${cat}"]`;
-  const opp = document.querySelector(oppSel);
-  if (opp) opp.checked = false;
-}
 function onSelectDnsClientPolicyMac(rawMac) {
   const mac = (rawMac || '').trim().toLowerCase();
   const existing = (S.data?.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === mac);
@@ -2040,19 +2039,10 @@ function renderSecurityPage(d) {
   const blSources = df.blocklists || [];
   const blStatusById = Object.fromEntries(((S.dnsLog && S.dnsLog.blocklists) || []).map(b => [b.id, b]));
   const clientPolicies = df.clientPolicies || [];
-  const clients = d.clients || [];
-  const allDeviceOpts = [];
-  const seenMac = new Set();
-  for (const c of clients) {
-    const m = (c.mac || '').toLowerCase();
-    if (m && !seenMac.has(m)) { seenMac.add(m); allDeviceOpts.push({ mac: m, name: c.displayName || m }); }
-  }
   if (!d.clients) d.clients = [];
-  for (const cp of clientPolicies) {
-    const m = (cp.mac || '').toLowerCase();
-    if (m && !seenMac.has(m)) { seenMac.add(m); allDeviceOpts.push({ mac: m, name: m }); }
-  }
-  const nameByMac = Object.fromEntries(allDeviceOpts.map(x => [x.mac, x.name]));
+  const dcpExtraMacs = clientPolicies.map(cp => cp.mac).filter(Boolean);
+  const dcpDeviceOpts = buildGroupDeviceOptions(d, dcpExtraMacs);
+  const nameByMac = Object.fromEntries(dcpDeviceOpts.map(x => [x.mac, x.title]));
   const unk = !!d.unknownClientBlock;
   const dnsLogRows = renderDnsLogRows();
 
@@ -2168,7 +2158,7 @@ function renderSecurityPage(d) {
             ...(cp.disabledCategories || []).map(c => `-${c}`),
           ].filter(Boolean).join(' · ');
           return `<div class="m3-list-item static">
-            <span class="m3-item-body"><span class="m3-item-title">${esc(nameByMac[mac] || mac)}</span><span class="m3-item-sub tnum">${esc(mac)} · ${esc(tags)}</span></span>
+            <span class="m3-item-body"><span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span><span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span></span>
             <div class="row" style="gap:6px">
               <button class="m3-btn outlined sm" type="button" onclick="editDnsClientPolicy('${esc(mac)}')" ${blMutDisabled}>${L('Edit', 'Düzenle', '编辑')}</button>
               <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Delete', 'Sil', '删除')}</button>
@@ -2177,9 +2167,9 @@ function renderSecurityPage(d) {
         }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
-        <select id="dcp_mac" style="min-width:180px" onchange="onSelectDnsClientPolicyMac(this.value)">
+        <select id="dcp_mac" style="min-width:220px" onchange="onSelectDnsClientPolicyMac(this.value)">
           <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
-          ${allDeviceOpts.map(dev => `<option value="${esc(dev.mac)}">${esc(dev.name)} (${esc(dev.mac)})</option>`).join('')}
+          ${renderDeviceSelectOptions(d, { extraMacs: dcpExtraMacs })}
         </select>
         <label class="check-chip"><input id="dcp_byp_ab" type="checkbox" onchange="if(this.checked && g('dcp_frc_ab')) g('dcp_frc_ab').checked=false">${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
         <label class="check-chip"><input id="dcp_frc_ab" type="checkbox" onchange="if(this.checked && g('dcp_byp_ab')) g('dcp_byp_ab').checked=false">${L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock')}</label>
@@ -2284,7 +2274,7 @@ function renderSecurityPage(d) {
       <input id="fwr_name" type="text" placeholder="${esc(L('Rule name', 'Kural adı', '规则名称'))}">
       <select id="fwr_act"><option value="drop">${L('Block', 'Engelle', '拦截')}</option><option value="accept">${L('Allow', 'İzin ver', '允许')}</option></select>
       <select id="fwr_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option><option value="icmp">ICMP</option><option value="any">${L('Any', 'Herhangi', '任意')}</option></select>
-      <select id="fwr_mac"><option value="">${L('All devices', 'Tüm cihazlar', '所有设备')}</option>${clients.map(c => `<option value="${esc(c.mac)}">${esc(c.displayName)}</option>`).join('')}</select>
+      <select id="fwr_mac"><option value="">${L('All devices', 'Tüm cihazlar', '所有设备')}</option>${renderDeviceSelectOptions(d)}</select>
       <input id="fwr_dest" type="text" placeholder="${esc(L('Target IP / CIDR', 'Hedef IP / CIDR', '目标 IP / CIDR'))}">
       <input id="fwr_port" type="text" placeholder="${esc(L('Port / 8000:8080', 'Port / 8000:8080', '端口 / 8000:8080'))}">
     </div>
@@ -2512,6 +2502,12 @@ function renderRoutingPage(d) {
         <button class="m3-btn danger sm" type="button" onclick="removeDhcpRes(${i})">${L('Delete', 'Sil', '删除')}</button>
       </div>`).join('') || `<div class="mut sm">${L('No reservations.', 'Rezervasyon yok.', '暂无保留地址。')}</div>`}
     </div>
+    <div class="row">
+      <select id="dh_rdev" class="grow" onchange="onPickDhcpDevice(this)">
+        <option value="">${L('Pick device (optional)…', 'Cihaz seç (opsiyonel)…', '选择设备（可选）…')}</option>
+        ${renderDeviceSelectOptions(d, { extraMacs: (ns.dhcpLeases || []).map(l => l.mac) })}
+      </select>
+    </div>
     <div class="grid-4">
       <input id="dh_rmac" type="text" placeholder="MAC">
       <input id="dh_rip" type="text" placeholder="${esc(L('Static IPv4', 'Sabit IPv4', '静态 IPv4'))}">
@@ -2540,7 +2536,7 @@ function renderRoutingPage(d) {
         <select id="pf_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option></select>
         <input id="pf_ext" type="number" min="1" max="65535" placeholder="${esc(L('External port', 'Dış port', '外部端口'))}">
         <input id="pf_tgt" type="number" min="1" max="65535" placeholder="${esc(L('Target port', 'Hedef port', '目标端口'))}">
-        <select id="pf_mac"><option value="">${L('Select MAC', 'MAC seç', '选择 MAC')}</option>${clients.map(c => `<option value="${esc(c.mac)}">${esc(c.displayName)}</option>`).join('')}</select>
+        <select id="pf_mac"><option value="">${L('Select device (MAC)', 'Cihaz seç (MAC)', '选择设备 (MAC)')}</option>${renderDeviceSelectOptions(d)}</select>
         <input id="pf_ip" type="text" placeholder="${esc(L('or IPv4', 'veya IPv4', '或 IPv4'))}">
         <input id="pf_src" type="text" placeholder="${esc(L('Source iface (opt.)', 'Kaynak arayüz (ops.)', '来源接口（可选）'))}">
       </div>
@@ -2763,75 +2759,218 @@ function renderQosPage(d) {
 
   <section class="m3-card">
     <div class="m3-card-header">
-      <div><h2 class="m3-title-lg">${L('Device Groups', 'Cihaz Grupları', '设备分组')}</h2><div class="mut sm">${L('Bulk speed limits, schedules, DNS, and priority profiles', 'Toplu hız sınırı, zaman planı, DNS ve öncelik profilleri', '批量限速、日程、DNS 和优先级配置')}</div></div>
-      <div class="row">
-        <button class="m3-btn outlined sm" type="button" onclick="addGroupTemplate('cocuklar')">+ ${L('Kids', 'Çocuklar', '儿童')}</button>
-        <button class="m3-btn outlined sm" type="button" onclick="addGroupTemplate('misafirler')">+ ${L('Guests', 'Misafirler', '访客')}</button>
-        <button class="m3-btn outlined sm" type="button" onclick="addGroupTemplate('is')">+ ${L('Work', 'İş', '工作')}</button>
+      <div>
+        <h2 class="m3-title-lg">${L('Device Groups', 'Cihaz Grupları', '设备分组')}</h2>
+        <div class="mut sm">${L('Bulk speed limits, schedules, DNS, and priority profiles. Per-device settings take precedence.', 'Toplu hız sınırı, zaman planı, DNS ve öncelik profilleri. Bireysel cihaz ayarları önceliklidir.', '批量限速、日程、DNS 和优先级配置。单个设备设置优先。')}</div>
+      </div>
+      <div class="row" style="gap:10px;align-items:center">
+        ${(net.groups || []).length ? `<span class="m3-pill pri tnum">${esc(L(`${(net.groups || []).length} groups · ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)} assigned`, `${(net.groups || []).length} grup · ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)} atanmış`, `${(net.groups || []).length} 个分组 · 已分配 ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)}`))}</span>` : ''}
+        <div class="m3-split-btn">
+          <button class="m3-split-lead" type="button" onclick="openGroupSheet(null)">${ico('add', 'ico-sm')}<span>${L('New group', 'Yeni grup', '新建分组')}</span></button>
+          <button class="m3-split-trail" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(L('Quick templates', 'Hazır şablonlar', '快捷模板'))}" onclick="toggleGroupTemplatesMenu(this)">${ico('expandMore', 'ico-sm')}</button>
+        </div>
       </div>
     </div>
-    <div class="m3-segmented-list">
-      ${(net.groups || []).map(gr => `<div class="m3-list-item static">
-        <span class="m3-item-body">
-          <span class="m3-item-title">${esc(gr.name)} (${L(`${(gr.members || []).length} devices`, `${(gr.members || []).length} cihaz`, `${(gr.members || []).length} 台设备`)})</span>
-          <span class="m3-item-sub">${esc([gr.downMbps || gr.upMbps ? `↓${gr.downMbps}/↑${gr.upMbps} Mbit/s` : '', gr.schedule?.enabled ? `${gr.schedule.startTime}–${gr.schedule.endTime}` : '', gr.dnsMode === 'custom' ? `DNS ${gr.dnsServer}` : (gr.dnsMode === 'bypass' ? L('DNS Bypass', 'DNS Muaf', 'DNS 直连') : ''), gr.bypassAdBlock ? L('AdBlock Off', 'AdBlock Muaf', '跳过 AdBlock') : '', gr.bypassSafeSearch ? L('SafeSearch Off', 'SafeSearch Muaf', '跳过安全搜索') : '', gr.forceSafeSearch ? 'SafeSearch' : '', (gr.extraCategories || []).length ? `+${gr.extraCategories.join(',')}` : '', (gr.disabledCategories || []).length ? `-${gr.disabledCategories.join(',')}` : '', gr.qosPriority && gr.qosPriority !== 'normal' ? `QoS ${gr.qosPriority}` : ''].filter(Boolean).join(' · ') || L('Default profile', 'Varsayılan profil', '默认配置'))}</span>
-        </span>
-        <div class="row" style="gap:6px">
-          <button class="m3-btn outlined sm" type="button" onclick="editGroup('${esc(gr.id)}')">${L('Edit', 'Düzenle', '编辑')}</button>
-          <button class="m3-btn danger sm" type="button" onclick="removeGroup('${esc(gr.id)}')">${L('Delete', 'Sil', '删除')}</button>
-        </div>
-      </div>`).join('') || `<div class="mut sm">${L('No groups yet.', 'Henüz grup yok.', '暂无分组。')}</div>`}
-    </div>
-    <div class="grid-3">
-      <input id="grp_name" type="text" value="${esc(S.groupDraft?.name ?? '')}" placeholder="${esc(L('Group name', 'Grup adı', '分组名称'))}">
-      <input id="grp_down" type="number" min="0" max="1000" value="${esc(S.groupDraft?.downMbps ?? 0)}" placeholder="↓ Mbit/s">
-      <input id="grp_up" type="number" min="0" max="1000" value="${esc(S.groupDraft?.upMbps ?? 0)}" placeholder="↑ Mbit/s">
-      <select id="grp_dns_m">
-        <option value="inherit" ${(S.groupDraft?.dnsMode || 'inherit') === 'inherit' ? 'selected' : ''}>${L('DNS: Global', 'DNS: Genel', 'DNS：全局')}</option>
-        <option value="custom" ${S.groupDraft?.dnsMode === 'custom' ? 'selected' : ''}>${L('DNS: Custom', 'DNS: Özel', 'DNS：自定义')}</option>
-        <option value="bypass" ${S.groupDraft?.dnsMode === 'bypass' ? 'selected' : ''}>${L('DNS: Bypass', 'DNS: Muaf', 'DNS：直连')}</option>
-      </select>
-      <input id="grp_dns_s" type="text" value="${esc(S.groupDraft?.dnsServer ?? '')}" placeholder="${esc(L('Group DNS IPv4', 'Grup DNS IPv4', '分组 DNS IPv4'))}">
-      <select id="grp_qos">
-        <option value="normal" ${(S.groupDraft?.qosPriority || 'normal') === 'normal' ? 'selected' : ''}>${L('QoS: Normal', 'QoS: Normal', 'QoS：普通')}</option>
-        <option value="high" ${S.groupDraft?.qosPriority === 'high' ? 'selected' : ''}>${L('QoS: High', 'QoS: Yüksek', 'QoS：高')}</option>
-        <option value="low" ${S.groupDraft?.qosPriority === 'low' ? 'selected' : ''}>${L('QoS: Low', 'QoS: Düşük', 'QoS：低')}</option>
-      </select>
-    </div>
-    <div class="row">
-      <label class="check-chip"><input id="grp_sc_en" type="checkbox" ${S.groupDraft?.schedule?.enabled ? 'checked' : ''}> ${L('Schedule', 'Zaman planı', '日程')}</label>
-      <select id="grp_sc_m" style="width:auto">
-        <option value="block" ${(S.groupDraft?.schedule?.mode || 'block') === 'block' ? 'selected' : ''}>${L('Block', 'Engelle', '拦截')}</option>
-        <option value="throttle" ${S.groupDraft?.schedule?.mode === 'throttle' ? 'selected' : ''}>${L('Throttle', 'Hız düşür', '限速')}</option>
-      </select>
-      <input id="grp_sc_s" type="time" value="${esc(S.groupDraft?.schedule?.startTime || '22:00')}" style="width:auto">
-      <input id="grp_sc_e" type="time" value="${esc(S.groupDraft?.schedule?.endTime || '07:00')}" style="width:auto">
-    </div>
-    <div class="row" style="gap:6px;flex-wrap:wrap">
-      <label class="check-chip"><input id="grp_byp_ab" type="checkbox" ${S.groupDraft?.bypassAdBlock ? 'checked' : ''}>${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
-      <label class="check-chip"><input id="grp_frc_ss" type="checkbox" ${S.groupDraft?.forceSafeSearch ? 'checked' : ''} onchange="if(this.checked && g('grp_byp_ss')) g('grp_byp_ss').checked=false">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
-      <label class="check-chip"><input id="grp_byp_ss" type="checkbox" ${S.groupDraft?.bypassSafeSearch ? 'checked' : ''} onchange="if(this.checked && g('grp_frc_ss')) g('grp_frc_ss').checked=false">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
-      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="ads" ${(S.groupDraft?.extraCategories || []).includes('ads') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','ads',this.checked)">+${L('Ads', 'Reklam', '广告')}</label>
-      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="malware" ${(S.groupDraft?.extraCategories || []).includes('malware') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','malware',this.checked)">+${L('Malware', 'Zararlı', '恶意软件')}</label>
-      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="adult" ${(S.groupDraft?.extraCategories || []).includes('adult') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','adult',this.checked)">+${L('Adult', 'Yetişkin', '成人')}</label>
-      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="social" ${(S.groupDraft?.extraCategories || []).includes('social') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','social',this.checked)">+${L('Social', 'Sosyal', '社交')}</label>
-      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="gambling" ${(S.groupDraft?.extraCategories || []).includes('gambling') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','gambling',this.checked)">+${L('Gambling', 'Bahis', '赌博')}</label>
-    </div>
-    <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-      <span class="mut sm">${L('Exclude:', 'Hariç:', '排除：')}</span>
-      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="ads" ${(S.groupDraft?.disabledCategories || []).includes('ads') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','ads',this.checked)">-${L('Ads', 'Reklam', '广告')}</label>
-      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="malware" ${(S.groupDraft?.disabledCategories || []).includes('malware') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','malware',this.checked)">-${L('Malware', 'Zararlı', '恶意软件')}</label>
-      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="adult" ${(S.groupDraft?.disabledCategories || []).includes('adult') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','adult',this.checked)">-${L('Adult', 'Yetişkin', '成人')}</label>
-      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="social" ${(S.groupDraft?.disabledCategories || []).includes('social') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','social',this.checked)">-${L('Social', 'Sosyal', '社交')}</label>
-      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="gambling" ${(S.groupDraft?.disabledCategories || []).includes('gambling') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','gambling',this.checked)">-${L('Gambling', 'Bahis', '赌博')}</label>
-    </div>
-    ${clients.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${clients.map(c => `<label class="check-chip"><input class="grp_m" type="checkbox" value="${esc(c.mac)}" ${(S.groupDraft?.members || []).includes((c.mac || '').toLowerCase()) ? 'checked' : ''}>${esc(c.displayName)}</label>`).join('')}</div>` : ''}
-    <div class="row" style="gap:8px">
-      <button class="m3-btn tonal sm" type="button" onclick="addCustomGroup()">${S.editingGroupId ? L('Update Group', 'Grubu Güncelle', '更新分组') : L('Add / Update Group', 'Grup Ekle / Güncelle', '添加 / 更新分组')}</button>
-      ${S.editingGroupId ? `<button class="m3-btn text sm" type="button" onclick="cancelEditGroup()">${L('Cancel', 'İptal', '取消')}</button>` : ''}
-    </div>
+    ${(net.groups || []).length ? `<div class="m3-segmented-list">
+      ${(net.groups || []).map(gr => {
+        const mems = (gr.members || []).map(m => (m || '').toLowerCase()).filter(Boolean);
+        const memLine = mems.length
+          ? `${L(`${mems.length} devices`, `${mems.length} cihaz`, `${mems.length} 台设备`)} · ${mems.map(m => shortDeviceLabel(m, d)).join(', ')}`
+          : L('0 devices', '0 cihaz', '0 台设备');
+        const catSum = summarizeGroupCategories(gr.extraCategories, gr.disabledCategories);
+        const summary = [
+          (gr.downMbps || gr.upMbps) ? `↓${gr.downMbps}/↑${gr.upMbps} Mbit/s` : '',
+          gr.schedule?.enabled ? `${gr.schedule.startTime}–${gr.schedule.endTime} ${gr.schedule.mode === 'throttle' ? `${gr.schedule.throttleMbps || 1} Mbit/s` : L('block', 'engel', '阻断')}` : '',
+          gr.dnsMode === 'custom' ? `DNS ${gr.dnsServer}` : (gr.dnsMode === 'bypass' ? L('DNS Bypass', 'DNS Muaf', 'DNS 直连') : ''),
+          gr.bypassAdBlock ? L('AdBlock Off', 'AdBlock Muaf', '跳过 AdBlock') : '',
+          gr.bypassSafeSearch ? L('SafeSearch Off', 'SafeSearch Muaf', '跳过安全搜索') : '',
+          gr.forceSafeSearch ? 'SafeSearch' : '',
+          catSum,
+          gr.qosPriority && gr.qosPriority !== 'normal' ? `QoS ${gr.qosPriority === 'high' ? L('High', 'Yüksek', '高') : L('Low', 'Düşük', '低')}` : '',
+        ].filter(Boolean).join(' · ') || L('Default profile', 'Varsayılan profil', '默认配置');
+        return `<div class="m3-list-item" role="button" tabindex="0" onclick="openGroupSheet('${esc(gr.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGroupSheet('${esc(gr.id)}');}">
+          <span class="m3-item-body">
+            <span class="m3-item-overline tnum">${esc(memLine)}</span>
+            <span class="m3-item-title">${esc(gr.name)}</span>
+            <span class="m3-item-sub tnum">${esc(summary)}</span>
+          </span>
+          <span class="m3-item-trail">
+            <button class="m3-icon-btn danger" type="button" aria-label="${esc(L('Delete group', 'Grubu sil', '删除分组'))}" onclick="event.stopPropagation();removeGroup('${esc(gr.id)}')">${ico('trash', 'ico-sm')}</button>
+            ${ico('chevronRight', 'ico-sm')}
+          </span>
+        </div>`;
+      }).join('')}
+    </div>` : `<div class="mut sm">${L('No device groups yet. Create a group or pick a quick template from the menu.', 'Henüz cihaz grubu yok. Yeni grup oluşturabilir veya menüden hazır şablon seçebilirsin.', '暂无设备分组。可新建分组或从菜单选择快捷模板。')}</div>`}
   </section>`;
 }
+
+function dnsCategoryLabel(cat) {
+  switch (String(cat || '').trim().toLowerCase()) {
+    case 'ads': return L('Ads', 'Reklam', '广告');
+    case 'malware': return L('Malware', 'Zararlı', '恶意软件');
+    case 'adult': return L('Adult', 'Yetişkin', '成人');
+    case 'social': return L('Social', 'Sosyal', '社交');
+    case 'gambling': return L('Gambling', 'Bahis', '赌博');
+    default: return String(cat || '').trim().toLowerCase();
+  }
+}
+function summarizeGroupCategories(extra, disabled) {
+  const ex = [...new Set((extra || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean))].sort();
+  const exSet = new Set(ex);
+  const dis = [...new Set((disabled || []).map(c => String(c || '').trim().toLowerCase()).filter(c => c && !exSet.has(c)))].sort();
+  const parts = [...ex.map(c => `+${dnsCategoryLabel(c)}`), ...dis.map(c => `-${dnsCategoryLabel(c)}`)];
+  if (!parts.length) return '';
+  return parts.length <= 3 ? parts.join(', ') : `${parts.slice(0, 3).join(', ')} +${parts.length - 3}`;
+}
+function resolveDeviceName(c, leaseHost = '') {
+  const mac = String(c?.mac || '').trim().toLowerCase();
+  const addr = String(c?.address || '').trim().toLowerCase();
+  const candidates = [c?.customName, c?.name, c?.displayName, leaseHost];
+  for (const raw of candidates) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    const low = s.toLowerCase();
+    if (mac && low === mac) continue;
+    if (addr && low === addr) continue;
+    if (isValidIpv4Str(s)) continue;
+    return s;
+  }
+  return '';
+}
+function buildGroupDeviceOptions(d, extraMacs) {
+  const leaseHostByMac = new Map();
+  (d?.network?.status?.dhcpLeases || []).forEach(l => {
+    const mac = String(l.mac || '').trim().toLowerCase();
+    const host = String(l.hostname || '').trim();
+    if (mac && host && host.toLowerCase() !== mac && !isValidIpv4Str(host) && !leaseHostByMac.has(mac)) {
+      leaseHostByMac.set(mac, host);
+    }
+  });
+  const byMac = new Map();
+  (d?.clients || []).forEach(c => {
+    const mac = String(c.mac || '').trim().toLowerCase();
+    if (!mac || byMac.has(mac)) return;
+    const resolved = resolveDeviceName(c, leaseHostByMac.get(mac) || '');
+    const isUnnamed = !resolved;
+    const online = c.presenceKnown !== false && !!c.isOnline;
+    const presenceKnown = c.presenceKnown !== false;
+    byMac.set(mac, {
+      mac,
+      realName: resolved,
+      title: isUnnamed ? L('Unnamed device', 'Adsız cihaz', '未命名设备') : resolved,
+      shortLabel: isUnnamed ? (mac.length >= 5 ? L(`Unnamed (${mac.slice(-5)})`, `Adsız (${mac.slice(-5)})`, `未命名 (${mac.slice(-5)})`) : mac) : resolved,
+      isUnnamed,
+      isOnline: online,
+      presenceKnown,
+      groupId: c.groupId || '',
+      groupName: c.groupName || '',
+    });
+  });
+  (extraMacs || []).forEach(raw => {
+    const mac = String(raw || '').trim().toLowerCase();
+    if (!mac || byMac.has(mac)) return;
+    const leaseName = leaseHostByMac.get(mac) || '';
+    const isUnnamed = !leaseName;
+    byMac.set(mac, {
+      mac,
+      realName: leaseName,
+      title: isUnnamed ? L('Unnamed device', 'Adsız cihaz', '未命名设备') : leaseName,
+      shortLabel: isUnnamed ? (mac.length >= 5 ? L(`Unnamed (${mac.slice(-5)})`, `Adsız (${mac.slice(-5)})`, `未命名 (${mac.slice(-5)})`) : mac) : leaseName,
+      isUnnamed,
+      isOnline: false,
+      presenceKnown: false,
+      groupId: '',
+      groupName: '',
+    });
+  });
+  return [...byMac.values()].sort((a, b) => {
+    if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+    if (a.isUnnamed !== b.isUnnamed) return a.isUnnamed ? 1 : -1;
+    const t = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+    if (t !== 0) return t;
+    return a.mac.localeCompare(b.mac);
+  });
+}
+function renderDeviceSelectOptions(d, opts = {}) {
+  const selectedMac = String(opts.selectedMac || '').trim().toLowerCase();
+  const extraMacs = opts.extraMacs || [];
+  return buildGroupDeviceOptions(d, extraMacs).map(o => {
+    const sel = selectedMac && o.mac === selectedMac ? ' selected' : '';
+    const onlineAttr = o.presenceKnown ? (o.isOnline ? '1' : '0') : '';
+    return `<option value="${esc(o.mac)}" data-title="${esc(o.title)}" data-name="${esc(o.realName || '')}" data-sub="${esc(o.mac)}" data-online="${onlineAttr}"${sel}>${esc(o.title)} · ${esc(o.mac)}</option>`;
+  }).join('');
+}
+function onPickDhcpDevice(sel) {
+  const mac = String(sel?.value || '').trim().toLowerCase();
+  const macEl = g('dh_rmac');
+  if (macEl) macEl.value = mac;
+  const hostEl = g('dh_rhost');
+  const opt = sel?.options?.[sel.selectedIndex];
+  const realName = opt?.dataset?.name || '';
+  if (hostEl && !hostEl.value.trim() && realName) hostEl.value = realName;
+}
+function shortDeviceLabel(mac, d) {
+  const m = String(mac || '').trim().toLowerCase();
+  const c = (d?.clients || []).find(x => String(x.mac || '').trim().toLowerCase() === m);
+  const resolved = resolveDeviceName(c);
+  if (resolved) return resolved;
+  return m.length >= 5 ? L(`Unnamed (${m.slice(-5)})`, `Adsız (${m.slice(-5)})`, `未命名 (${m.slice(-5)})`) : m;
+}
+function isValidIpv4Str(v) {
+  const parts = String(v || '').trim().split('.');
+  if (parts.length !== 4) return false;
+  return parts.every(p => /^\d{1,3}$/.test(p) && +p >= 0 && +p <= 255);
+}
+
+let grpTplMenu = null; // { btn, el }
+function closeGroupTemplatesMenu() {
+  if (!grpTplMenu) return;
+  grpTplMenu.btn.setAttribute('aria-expanded', 'false');
+  grpTplMenu.el.remove();
+  grpTplMenu = null;
+}
+function toggleGroupTemplatesMenu(btn) {
+  if (grpTplMenu?.btn === btn) { closeGroupTemplatesMenu(); return; }
+  closeSelectMenu();
+  closeGroupTemplatesMenu();
+  const el = document.createElement('div');
+  el.className = 'm3-menu';
+  el.setAttribute('role', 'menu');
+  const items = [
+    { kind: 'cocuklar', title: L('Kids', 'Çocuklar', '儿童'), sub: '5/2 Mbit/s · 22:00–07:00 · 1.1.1.3' },
+    { kind: 'misafirler', title: L('Guests', 'Misafirler', '访客'), sub: L('10/5 Mbit/s · Low QoS', '10/5 Mbit/s · Düşük QoS', '10/5 Mbit/s · 低 QoS') },
+    { kind: 'is', title: L('Work', 'İş', '工作'), sub: L('Unlimited · 1.1.1.1 · High QoS', 'Limitsiz · 1.1.1.1 · Yüksek QoS', '不限速 · 1.1.1.1 · 高 QoS') },
+  ];
+  items.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'm3-menu-item two-line';
+    row.setAttribute('role', 'menuitem');
+    row.innerHTML = `<span>${esc(it.title)}</span><span class="m3-menu-item-sub">${esc(it.sub)}</span>`;
+    row.addEventListener('click', () => { closeGroupTemplatesMenu(); addGroupTemplate(it.kind); });
+    el.appendChild(row);
+  });
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect();
+  const wrap = btn.closest('.m3-split-btn')?.getBoundingClientRect() || r;
+  const below = window.innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const up = below < el.offsetHeight && above > below;
+  el.style.minWidth = `${Math.max(220, wrap.width)}px`;
+  el.style.maxWidth = `${window.innerWidth - 16}px`;
+  el.style.left = `${Math.max(8, Math.min(r.right - el.offsetWidth, window.innerWidth - el.offsetWidth - 8))}px`;
+  if (up) el.style.bottom = `${window.innerHeight - wrap.top + 4}px`;
+  else el.style.top = `${wrap.bottom + 4}px`;
+  el.style.transformOrigin = up ? 'bottom right' : 'top right';
+  btn.setAttribute('aria-expanded', 'true');
+  grpTplMenu = { btn, el };
+}
+document.addEventListener('mousedown', e => {
+  if (grpTplMenu && !grpTplMenu.el.contains(e.target) && !grpTplMenu.btn.contains(e.target)) {
+    closeGroupTemplatesMenu();
+  }
+}, true);
+window.addEventListener('resize', closeGroupTemplatesMenu);
+window.addEventListener('scroll', e => { if (grpTplMenu && !grpTplMenu.el.contains(e.target)) closeGroupTemplatesMenu(); }, true);
 
 function saveGlobal() {
   const enabled = g('gp_en').checked, period = g('gp_per').value, startDate = g('gp_start').value, endDate = g('gp_end').value;
@@ -2859,93 +2998,476 @@ function addGroupTemplate(kind) {
     is: { id: 'is', name: L('Work', 'İş', '工作'), members: [], downMbps: 0, upMbps: 0, schedule: { enabled: false, mode: 'block', startTime: '22:00', endTime: '07:00', days: '1234567', throttleMbps: 1 }, dnsMode: 'custom', dnsServer: '1.1.1.1', qosPriority: 'high' },
   };
   const tpl = tpls[kind];
-  if (!tpl || list.some(x => x.id === tpl.id)) { toast(L('Group already exists', 'Grup zaten mevcut', '分组已存在'), true); return; }
+  if (!tpl) return;
+  if (list.some(x => x.id === tpl.id)) { openGroupSheet(tpl.id); return; }
   act('/api/network/groups', { groups: [...list, tpl] }, L(`${tpl.name} group added`, `${tpl.name} grubu eklendi`, `已添加分组 ${tpl.name}`));
 }
-function editGroup(id) {
-  const gr = (S.data?.network?.groups || []).find(x => x.id === id);
-  if (!gr) return;
-  S.editingGroupId = gr.id;
-  S.groupDraft = {
-    name: gr.name || '',
-    downMbps: gr.downMbps || 0,
-    upMbps: gr.upMbps || 0,
-    dnsMode: gr.dnsMode || 'inherit',
-    dnsServer: gr.dnsServer || '',
-    qosPriority: gr.qosPriority || 'normal',
-    schedule: { ...(gr.schedule || { enabled: false, mode: 'block', startTime: '22:00', endTime: '07:00', days: '1234567', throttleMbps: 1 }) },
-    bypassAdBlock: !!gr.bypassAdBlock,
-    bypassSafeSearch: !!gr.bypassSafeSearch,
-    forceSafeSearch: !!gr.forceSafeSearch,
-    extraCategories: [...(gr.extraCategories || [])].map(c => (c || '').toLowerCase().trim()),
-    disabledCategories: [...(gr.disabledCategories || [])].map(c => (c || '').toLowerCase().trim()),
-    members: [...(gr.members || [])].map(m => (m || '').toLowerCase().trim()),
+function makeGroupDraft(gr) {
+  return {
+    name: gr?.name || '',
+    downMbps: Number(gr?.downMbps || 0),
+    upMbps: Number(gr?.upMbps || 0),
+    dnsMode: gr?.dnsMode || 'inherit',
+    dnsServer: gr?.dnsServer || '',
+    qosPriority: gr?.qosPriority || 'normal',
+    schedule: {
+      enabled: !!gr?.schedule?.enabled,
+      mode: gr?.schedule?.mode === 'throttle' ? 'throttle' : 'block',
+      startTime: gr?.schedule?.startTime || '22:00',
+      endTime: gr?.schedule?.endTime || '07:00',
+      days: gr?.schedule?.days || '1234567',
+      throttleMbps: Number(gr?.schedule?.throttleMbps || 1),
+    },
+    bypassAdBlock: !!gr?.bypassAdBlock,
+    bypassSafeSearch: !!gr?.bypassSafeSearch,
+    forceSafeSearch: !!gr?.forceSafeSearch,
+    extraCategories: [...new Set((gr?.extraCategories || []).map(c => String(c || '').toLowerCase().trim()).filter(Boolean))].sort(),
+    disabledCategories: [...new Set((gr?.disabledCategories || []).map(c => String(c || '').toLowerCase().trim()).filter(Boolean))].sort(),
+    members: [...new Set((gr?.members || []).map(m => String(m || '').toLowerCase().trim()).filter(Boolean))].sort(),
   };
-  renderPage();
-  const inp = g('grp_name');
-  if (inp) { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); inp.focus(); }
 }
-function cancelEditGroup() {
-  S.editingGroupId = null;
-  S.groupDraft = null;
-  renderPage();
+function openGroupSheet(id) {
+  const gr = id ? (S.data?.network?.groups || []).find(x => x.id === id) : null;
+  if (id && !gr) return;
+  const draft = makeGroupDraft(gr);
+  S.sheetMac = null;
+  S.groupSheet = {
+    editingId: gr ? gr.id : null,
+    initial: JSON.stringify(draft),
+    draft,
+    search: '',
+    attemptedSave: false,
+    errorMsg: '',
+  };
+  renderGroupSheet();
 }
-async function addCustomGroup() {
-  const name = (g('grp_name')?.value || '').trim();
-  if (!name) { toast(L('Group name is required', 'Grup adı gerekli', '必须填写分组名称'), true); return; }
-  const id = S.editingGroupId || name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || `grup-${Date.now() % 10000}`;
-  const members = [...document.querySelectorAll('.grp_m:checked')].map(el => el.value);
-  const dnsMode = g('grp_dns_m').value;
-  const forceSafeSearch = !!g('grp_frc_ss')?.checked;
-  const bypassSafeSearch = !forceSafeSearch && !!g('grp_byp_ss')?.checked;
-  if (forceSafeSearch && dnsMode !== 'inherit') {
-    toast(L('Force SafeSearch requires Inherit DNS mode (uses local DNS filter).', 'SafeSearch Zorla için DNS modu Varsayılan (Miras) olmalıdır.', '强制安全搜索需要继承 DNS 模式（使用本地 DNS 过滤器）。'), true);
-    return;
+function editGroup(id) { openGroupSheet(id); }
+function isGroupSheetDirty() {
+  return !!(S.groupSheet && JSON.stringify(S.groupSheet.draft) !== S.groupSheet.initial);
+}
+async function requestCloseGroupSheet() {
+  if (!S.groupSheet) return;
+  if (isGroupSheetDirty()) {
+    const ok = await confirmDialog(
+      L('Discard unsaved changes to this group?', 'Bu gruptaki kaydedilmemiş değişikliklerden vazgeçilsin mi?', '要放弃对此分组的未保存更改吗？'),
+      L('Discard', 'Vazgeç', '放弃'),
+    );
+    if (!ok) return;
   }
+  S.groupSheet = null;
+  const root = g('sheet-root');
+  if (root) root.innerHTML = '';
+}
+function renderGroupDevicePickerItems() {
+  const gs = S.groupSheet;
+  if (!gs || !S.data) return '';
+  const opts = buildGroupDeviceOptions(S.data, gs.draft.members);
+  const q = (gs.search || '').trim().toLowerCase();
+  const filtered = q
+    ? opts.filter(o => o.title.toLowerCase().includes(q) || o.mac.includes(q))
+    : opts;
+  if (!filtered.length) return `<div class="mut sm" style="padding:14px 4px">${L('No matching devices.', 'Eşleşen cihaz yok.', '没有匹配的设备。')}</div>`;
+  const sel = new Set(gs.draft.members);
+  return filtered.map(o => {
+    const checked = sel.has(o.mac);
+    const otherGrp = o.groupId && o.groupId !== gs.editingId ? o.groupName : '';
+    return `<button class="m3-list-item picker-item ${checked ? 'selected' : ''}" type="button" role="checkbox" aria-checked="${checked}" onclick="toggleGroupMember('${esc(o.mac)}')">
+      <span class="picker-check" aria-hidden="true">${checked ? '✓' : ''}</span>
+      <span class="m3-item-body">
+        <span class="m3-item-title">${esc(o.title)}</span>
+        <span class="m3-item-sub mono tnum">${esc(o.mac)}</span>
+      </span>
+      <span class="m3-item-trail" style="gap:6px">
+        ${otherGrp ? `<span class="m3-pill">${esc(otherGrp.slice(0, 12))}</span>` : ''}
+        ${o.presenceKnown ? `<span class="picker-status ${o.isOnline ? 'online' : ''}">${o.isOnline ? L('Online', 'Bağlı', '在线') : L('Offline', 'Çevrimdışı', '离线')}</span>` : ''}
+      </span>
+    </button>`;
+  }).join('');
+}
+function onGroupDeviceSearch(v) {
+  if (!S.groupSheet) return;
+  S.groupSheet.search = v;
+  const listEl = g('grp_dev_list');
+  if (listEl) listEl.innerHTML = renderGroupDevicePickerItems();
+}
+function clearGroupErrBanner() {
+  const gs = S.groupSheet;
+  if (gs) gs.errorMsg = '';
+  const el = g('grp_err_banner');
+  if (el) el.remove();
+}
+function updateGroupMemberPickerDom() {
+  const gs = S.groupSheet;
+  if (!gs || !S.data) return;
+  const listEl = g('grp_dev_list');
+  if (listEl) {
+    const prevListScroll = listEl.scrollTop;
+    listEl.innerHTML = renderGroupDevicePickerItems();
+    listEl.scrollTop = prevListScroll;
+  }
+  const opts = buildGroupDeviceOptions(S.data, gs.draft.members);
+  const countEl = g('grp_mem_count');
+  if (countEl) countEl.textContent = `${gs.draft.members.length}/${opts.length}`;
+  const allBtn = g('grp_mem_all_btn');
+  if (allBtn) {
+    const allSelected = opts.length > 0 && opts.every(o => gs.draft.members.includes(o.mac));
+    allBtn.textContent = allSelected ? L('Clear', 'Temizle', '清除') : L('Select all', 'Tümü', '全选');
+  }
+  clearGroupErrBanner();
+}
+function toggleGroupMember(mac) {
+  const gs = S.groupSheet;
+  if (!gs) return;
+  const m = String(mac || '').trim().toLowerCase();
+  const s = new Set(gs.draft.members);
+  if (s.has(m)) s.delete(m); else s.add(m);
+  gs.draft.members = [...s].sort();
+  updateGroupMemberPickerDom();
+}
+function toggleAllGroupMembers() {
+  const gs = S.groupSheet;
+  if (!gs || !S.data) return;
+  const all = buildGroupDeviceOptions(S.data, gs.draft.members).map(o => o.mac);
+  const sel = new Set(gs.draft.members);
+  const allSelected = all.length > 0 && all.every(m => sel.has(m));
+  gs.draft.members = allSelected ? [] : [...all].sort();
+  updateGroupMemberPickerDom();
+}
+function setGroupDraftField(key, value, rerender = false) {
+  if (!S.groupSheet) return;
+  S.groupSheet.draft[key] = value;
+  clearGroupErrBanner();
+  if (rerender) renderGroupSheet(true);
+}
+function setGroupQosPriority(val) {
+  if (!S.groupSheet) return;
+  S.groupSheet.draft.qosPriority = val;
+  clearGroupErrBanner();
+  const grp = g('grp_qos_group');
+  if (grp) {
+    grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.val === val);
+    });
+  }
+}
+function setGroupScheduleField(key, value, rerender = false) {
+  if (!S.groupSheet) return;
+  S.groupSheet.draft.schedule[key] = value;
+  clearGroupErrBanner();
+  if (rerender) renderGroupSheet(true);
+}
+function toggleGroupScheduleDay(day) {
+  if (!S.groupSheet) return;
+  const cur = new Set(String(S.groupSheet.draft.schedule.days || '').split('').filter(Boolean));
+  if (cur.has(day)) cur.delete(day); else cur.add(day);
+  const next = [...cur].sort().join('');
+  S.groupSheet.draft.schedule.days = next;
+  const daysErr = g('grp_days_err');
+  if (daysErr) daysErr.hidden = !S.groupSheet.attemptedSave || !!next;
+  clearGroupErrBanner();
+}
+function setGroupDnsMode(mode) {
+  if (!S.groupSheet) return;
+  S.groupSheet.draft.dnsMode = mode;
+  if (mode !== 'inherit') S.groupSheet.draft.forceSafeSearch = false;
+  clearGroupErrBanner();
+  renderGroupSheet(true);
+}
+function setGroupSafeSearchMode(mode) {
+  if (!S.groupSheet) return;
+  S.groupSheet.draft.forceSafeSearch = mode === 'force';
+  S.groupSheet.draft.bypassSafeSearch = mode === 'bypass';
+  clearGroupErrBanner();
+  const grp = g('grp_ss_group');
+  if (grp) {
+    grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.val === mode);
+    });
+  }
+}
+function updateGroupCategoryRowDom(cat) {
+  const gs = S.groupSheet;
+  if (!gs) return;
+  const dr = gs.draft;
+  const mode = dr.extraCategories.includes(cat) ? 'extra' : (dr.disabledCategories.includes(cat) ? 'disabled' : 'default');
+  const row = document.querySelector(`.cat-override-row[data-cat="${cat}"]`);
+  if (row) {
+    row.querySelectorAll('.m3-cg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.val === mode);
+    });
+  }
+  const resetBtn = g('grp_cat_reset_btn');
+  if (resetBtn) {
+    const hasStd = DNS_POLICY_CATEGORIES.some(c => dr.extraCategories.includes(c) || dr.disabledCategories.includes(c));
+    resetBtn.hidden = !hasStd;
+  }
+}
+function setGroupCatOverride(cat, mode) {
+  if (!S.groupSheet) return;
+  const ex = new Set(S.groupSheet.draft.extraCategories);
+  const dis = new Set(S.groupSheet.draft.disabledCategories);
+  ex.delete(cat); dis.delete(cat);
+  if (mode === 'extra') ex.add(cat);
+  else if (mode === 'disabled') dis.add(cat);
+  S.groupSheet.draft.extraCategories = [...ex].sort();
+  S.groupSheet.draft.disabledCategories = [...dis].sort();
+  updateGroupCategoryRowDom(cat);
+}
+function resetGroupStdCategories() {
+  if (!S.groupSheet) return;
+  const std = new Set(DNS_POLICY_CATEGORIES);
+  S.groupSheet.draft.extraCategories = S.groupSheet.draft.extraCategories.filter(c => !std.has(c));
+  S.groupSheet.draft.disabledCategories = S.groupSheet.draft.disabledCategories.filter(c => !std.has(c));
+  DNS_POLICY_CATEGORIES.forEach(updateGroupCategoryRowDom);
+}
+function renderGroupSheet(preserveScroll = false) {
+  const root = g('sheet-root');
+  if (!root) return;
+  const gs = S.groupSheet;
+  if (!gs || !S.data) { root.innerHTML = ''; return; }
+  const prevBody = preserveScroll ? g('grp-sheet-body') : null;
+  const prevScroll = prevBody ? prevBody.scrollTop : 0;
+  const prevListEl = preserveScroll ? g('grp_dev_list') : null;
+  const prevListScroll = prevListEl ? prevListEl.scrollTop : 0;
+  const dr = gs.draft;
+  const sc = dr.schedule;
+  const opts = buildGroupDeviceOptions(S.data, dr.members);
+  const allSelected = opts.length > 0 && opts.every(o => dr.members.includes(o.mac));
+  const dayLabels = [['1', L('Mon', 'Pzt', '周一')], ['2', L('Tue', 'Sal', '周二')], ['3', L('Wed', 'Çar', '周三')], ['4', L('Thu', 'Per', '周四')], ['5', L('Fri', 'Cum', '周五')], ['6', L('Sat', 'Cmt', '周六')], ['7', L('Sun', 'Paz', '周日')]];
+  const ssMode = dr.forceSafeSearch ? 'force' : (dr.bypassSafeSearch ? 'bypass' : 'default');
+  const hasStdOverride = DNS_POLICY_CATEGORIES.some(c => dr.extraCategories.includes(c) || dr.disabledCategories.includes(c));
+  const nameErr = gs.attemptedSave && !dr.name.trim();
+  const dnsErr = dr.dnsMode === 'custom' && !isValidIpv4Str(dr.dnsServer) && (gs.attemptedSave || !!dr.dnsServer.trim());
+  const timeValid = /^\d{2}:\d{2}$/.test(sc.startTime) && /^\d{2}:\d{2}$/.test(sc.endTime);
+  const timeSame = sc.startTime === sc.endTime;
+  const schedDaysErr = gs.attemptedSave && sc.enabled && !sc.days;
+  const schedTimeErr = gs.attemptedSave && sc.enabled && (!timeValid || timeSame);
+  const titleText = gs.editingId ? L('Edit device group', 'Grubu düzenle', '编辑设备分组') : L('New device group', 'Yeni cihaz grubu', '新建设备分组');
+
+  const bodyHtml = `
+        ${gs.errorMsg ? `<div id="grp_err_banner" class="sheet-section blocked"><div class="sm">${esc(gs.errorMsg)}</div></div>` : ''}
+        <div class="sheet-section">
+          <div class="m3-title-md">${L('General & QoS', 'Genel ve QoS', '常规与 QoS')}</div>
+          <div class="field">
+            <label for="grp_name">${L('Group name', 'Grup adı', '分组名称')}</label>
+            <input id="grp_name" type="text" maxlength="32" class="${nameErr ? 'is-error' : ''}" value="${esc(dr.name)}" placeholder="${esc(L('e.g. Kids', 'örn. Çocuklar', '例如：儿童'))}" oninput="setGroupDraftField('name', this.value, false)">
+            ${nameErr ? `<span class="field-err">${L('Group name is required.', 'Grup adı gerekli.', '必须填写分组名称。')}</span>` : ''}
+          </div>
+          <div class="col-sm">
+            <span class="m3-label">${L('QoS priority', 'QoS önceliği', 'QoS 优先级')}</span>
+            <div id="grp_qos_group" class="m3-connected-group full">
+              <button class="m3-cg-btn ${dr.qosPriority === 'low' ? 'active' : ''}" data-val="low" type="button" onclick="setGroupQosPriority('low')">${L('Low', 'Düşük', '低')}</button>
+              <button class="m3-cg-btn ${dr.qosPriority === 'normal' ? 'active' : ''}" data-val="normal" type="button" onclick="setGroupQosPriority('normal')">${L('Normal', 'Normal', '普通')}</button>
+              <button class="m3-cg-btn ${dr.qosPriority === 'high' ? 'active' : ''}" data-val="high" type="button" onclick="setGroupQosPriority('high')">${L('High', 'Yüksek', '高')}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sheet-section">
+          <div class="row between" style="align-items:center">
+            <div class="row" style="gap:8px;align-items:center">
+              <span class="m3-title-md">${L('Member devices', 'Üye cihazlar', '成员设备')}</span>
+              <span id="grp_mem_count" class="m3-pill pri tnum">${dr.members.length}/${opts.length}</span>
+            </div>
+            ${opts.length ? `<button id="grp_mem_all_btn" class="m3-btn text sm" type="button" onclick="toggleAllGroupMembers()">${allSelected ? L('Clear', 'Temizle', '清除') : L('Select all', 'Tümü', '全选')}</button>` : ''}
+          </div>
+          ${opts.length >= 4 ? `<div class="search-box">${ico('search')}<input id="grp_dev_search" type="text" value="${esc(gs.search)}" placeholder="${esc(L('Search device or MAC…', 'Cihaz veya MAC ara…', '搜索设备或 MAC…'))}" oninput="onGroupDeviceSearch(this.value)"></div>` : ''}
+          ${opts.length ? `<div id="grp_dev_list" class="m3-segmented-list picker-list">${renderGroupDevicePickerItems()}</div>` : `<div class="mut sm">${L('No devices discovered yet.', 'Henüz cihaz bulunamadı.', '尚未发现设备。')}</div>`}
+        </div>
+
+        <div class="sheet-section">
+          <div class="m3-title-md">${L('Speed & Schedule', 'Hız ve Zaman Planı', '限速与日程')}</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="grp_down">${L('Download (Mbit/s)', 'İndirme (Mbit/s)', '下载 (Mbit/s)')}</label>
+              <input id="grp_down" type="number" min="0" max="1000" value="${esc(dr.downMbps)}" oninput="setGroupDraftField('downMbps', this.value, false)">
+            </div>
+            <div class="field">
+              <label for="grp_up">${L('Upload (Mbit/s)', 'Yükleme (Mbit/s)', '上传 (Mbit/s)')}</label>
+              <input id="grp_up" type="number" min="0" max="1000" value="${esc(dr.upMbps)}" oninput="setGroupDraftField('upMbps', this.value, false)">
+            </div>
+          </div>
+          <div class="mut sm">${L('Enter 0 for unlimited speed.', 'Limitsiz hız için 0 gir.', '输入 0 表示不限速。')}</div>
+          <div class="divider"></div>
+          <label class="m3-switch-row">
+            <span>${L('Enable schedule', 'Zaman planını etkinleştir', '启用日程')}</span>
+            <input id="grp_sc_en" type="checkbox" ${sc.enabled ? 'checked' : ''} onchange="setGroupScheduleField('enabled', this.checked, true)">
+            <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+          </label>
+          ${sc.enabled ? `
+            <div class="m3-connected-group full">
+              <button class="m3-cg-btn ${sc.mode === 'block' ? 'active' : ''}" type="button" onclick="setGroupScheduleField('mode','block',true)">${L('Block', 'Engelle', '阻断')}</button>
+              <button class="m3-cg-btn ${sc.mode === 'throttle' ? 'active' : ''}" type="button" onclick="setGroupScheduleField('mode','throttle',true)">${L('Throttle', 'Hızı düşür', '限速')}</button>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="grp_sc_s">${L('Start', 'Başlangıç', '开始')}</label>
+                <input id="grp_sc_s" type="time" class="${schedTimeErr ? 'is-error' : ''}" value="${esc(sc.startTime)}" oninput="setGroupScheduleField('startTime', this.value, false)">
+              </div>
+              <div class="field">
+                <label for="grp_sc_e">${L('End', 'Bitiş', '结束')}</label>
+                <input id="grp_sc_e" type="time" class="${schedTimeErr ? 'is-error' : ''}" value="${esc(sc.endTime)}" oninput="setGroupScheduleField('endTime', this.value, false)">
+              </div>
+            </div>
+            ${schedTimeErr ? `<span class="field-err">${timeSame ? L('Start and end times must differ.', 'Başlangıç ve bitiş saatleri farklı olmalı.', '开始时间与结束时间不能相同。') : L('Enter valid HH:MM times.', 'Geçerli SS:DD saatleri gir.', '请输入有效的 HH:MM 时间。')}</span>` : ''}
+            ${sc.mode === 'throttle' ? `<div class="field"><label for="grp_sc_thr">${L('Throttle limit (Mbit/s)', 'Hız sınırı (Mbit/s)', '限速上限 (Mbit/s)')}</label><input id="grp_sc_thr" type="number" min="1" max="1000" value="${esc(sc.throttleMbps)}" oninput="setGroupScheduleField('throttleMbps', this.value, false)"></div>` : ''}
+            <div class="col-sm">
+              <span class="m3-label">${L('Active days', 'Aktif günler', '生效星期')}</span>
+              <div class="row" style="gap:6px;flex-wrap:wrap">${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input type="checkbox" ${sc.days.includes(v) ? 'checked' : ''} onchange="toggleGroupScheduleDay('${v}')">${lbl}</label>`).join('')}</div>
+              <span id="grp_days_err" class="field-err"${schedDaysErr ? '' : ' hidden'}>${L('Select at least one day.', 'En az bir gün seç.', '请至少选择一天。')}</span>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="sheet-section">
+          <div class="m3-title-md">${L('DNS & Filtering', 'DNS ve Filtreleme', 'DNS 与过滤')}</div>
+          <div class="m3-connected-group full">
+            <button class="m3-cg-btn ${dr.dnsMode === 'inherit' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('inherit')">${L('Global', 'Genel', '全局')}</button>
+            <button class="m3-cg-btn ${dr.dnsMode === 'custom' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('custom')">${L('Custom', 'Özel', '自定义')}</button>
+            <button class="m3-cg-btn ${dr.dnsMode === 'bypass' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('bypass')">${L('Bypass', 'Muaf', '直连')}</button>
+          </div>
+          ${dr.dnsMode === 'custom' ? `
+            <div class="field">
+              <label for="grp_dns_s">${L('DNS server (IPv4)', 'DNS sunucusu (IPv4)', 'DNS 服务器 (IPv4)')}</label>
+              <input id="grp_dns_s" type="text" class="${dnsErr ? 'is-error' : ''}" value="${esc(dr.dnsServer)}" placeholder="1.1.1.3" oninput="setGroupDraftField('dnsServer', this.value, false)">
+              ${dnsErr ? `<span class="field-err">${L('Enter a valid IPv4 address.', 'Geçerli bir IPv4 adresi gir.', '请输入有效的 IPv4 地址。')}</span>` : ''}
+            </div>
+          ` : ''}
+          ${dr.dnsMode === 'inherit' ? `
+            <div class="divider"></div>
+            <label class="m3-switch-row">
+              <span>${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</span>
+              <input id="grp_byp_ab" type="checkbox" ${dr.bypassAdBlock ? 'checked' : ''} onchange="setGroupDraftField('bypassAdBlock', this.checked, false)">
+              <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+            </label>
+            <div class="col-sm">
+              <span class="m3-label">SafeSearch</span>
+              <div id="grp_ss_group" class="m3-connected-group full">
+                <button class="m3-cg-btn ${ssMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setGroupSafeSearchMode('default')">${L('Default', 'Varsayılan', '默认')}</button>
+                <button class="m3-cg-btn ${ssMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setGroupSafeSearchMode('force')">${L('Force', 'Zorla', '强制')}</button>
+                <button class="m3-cg-btn ${ssMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setGroupSafeSearchMode('bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+              </div>
+            </div>
+            <div class="row between" style="align-items:center">
+              <span class="m3-label">${L('Category overrides', 'Kategori kuralları', '类别规则')}</span>
+              <button id="grp_cat_reset_btn" class="m3-btn text sm" type="button"${hasStdOverride ? '' : ' hidden'} onclick="resetGroupStdCategories()">${L('Reset', 'Sıfırla', '重置')}</button>
+            </div>
+            <div class="cat-override-list">
+              ${DNS_POLICY_CATEGORIES.map(cat => {
+                const mode = dr.extraCategories.includes(cat) ? 'extra' : (dr.disabledCategories.includes(cat) ? 'disabled' : 'default');
+                return `<div class="cat-override-row" data-cat="${cat}">
+                  <span class="cat-override-title">${esc(dnsCategoryLabel(cat))}</span>
+                  <div class="m3-connected-group full">
+                    <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setGroupCatOverride('${cat}','default')">${L('Default', 'Genel', '默认')}</button>
+                    <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" data-val="extra" type="button" onclick="setGroupCatOverride('${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
+                    <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" data-val="disabled" type="button" onclick="setGroupCatOverride('${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+          ` : `<div class="sheet-notice">${L('Local AdBlock and SafeSearch apply only in Global DNS mode.', 'Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.', '本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。')}</div>`}
+        </div>`;
+
+  const sheetEl = root.querySelector('.m3-side-sheet[data-kind="group"]');
+  if (!sheetEl) {
+    root.innerHTML = `<div class="sheet-scrim" onclick="if(event.target===this)requestCloseGroupSheet()">
+      <aside class="m3-side-sheet" data-kind="group" role="dialog" aria-modal="true" aria-label="${esc(titleText)}">
+        <div class="sheet-header">
+          <div style="min-width:0;flex:1">
+            <h2 id="grp-sheet-title" class="m3-title-lg">${titleText}</h2>
+            <div class="mut sm">${L('Per-device rules always take precedence over group settings.', 'Bireysel cihaz kuralları her zaman grup ayarlarından önceliklidir.', '单个设备规则始终优先于分组设置。')}</div>
+          </div>
+          <button class="m3-icon-btn" type="button" onclick="requestCloseGroupSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
+        </div>
+        <div id="grp-sheet-body" class="sheet-body">${bodyHtml}</div>
+        <div class="sheet-footer">
+          <button class="m3-btn text" type="button" onclick="requestCloseGroupSheet()">${L('Cancel', 'İptal', '取消')}</button>
+          <button class="m3-btn" type="button" onclick="saveGroupSheet()">${L('Save', 'Kaydet', '保存')}</button>
+        </div>
+      </aside>
+    </div>`;
+  } else {
+    sheetEl.setAttribute('aria-label', titleText);
+    const titleEl = g('grp-sheet-title');
+    if (titleEl) titleEl.textContent = titleText;
+    const bodyEl = g('grp-sheet-body');
+    if (bodyEl) {
+      bodyEl.innerHTML = bodyHtml;
+      if (preserveScroll) bodyEl.scrollTop = prevScroll;
+    }
+    if (preserveScroll && prevListScroll > 0) {
+      const nextListEl = g('grp_dev_list');
+      if (nextListEl) nextListEl.scrollTop = prevListScroll;
+    }
+  }
+}
+async function saveGroupSheet() {
+  const gs = S.groupSheet;
+  if (!gs) return;
+  gs.attemptedSave = true;
+  gs.errorMsg = '';
+  const dr = gs.draft;
+  const name = String(dr.name || '').trim();
+  const downMbps = Math.max(0, Math.min(1000, Number(dr.downMbps) || 0));
+  const upMbps = Math.max(0, Math.min(1000, Number(dr.upMbps) || 0));
+  const dnsMode = dr.dnsMode || 'inherit';
+  const dnsServer = dnsMode === 'custom' ? String(dr.dnsServer || '').trim() : '';
+  const sc = dr.schedule;
+  const throttleMbps = Math.max(1, Math.min(1000, Number(sc.throttleMbps) || 1));
+
+  if (!name) { renderGroupSheet(true); return; }
+  if (dnsMode === 'custom' && !isValidIpv4Str(dnsServer)) { renderGroupSheet(true); return; }
+  if (sc.enabled) {
+    const timeValid = /^\d{2}:\d{2}$/.test(sc.startTime) && /^\d{2}:\d{2}$/.test(sc.endTime);
+    if (!timeValid || sc.startTime === sc.endTime || !sc.days) { renderGroupSheet(true); return; }
+  }
+
+  const members = [...new Set((dr.members || []).map(m => String(m || '').toLowerCase().trim()).filter(Boolean))];
+  const forceSafeSearch = dnsMode === 'inherit' && !!dr.forceSafeSearch;
+  const bypassSafeSearch = !forceSafeSearch && !!dr.bypassSafeSearch;
+
   if (forceSafeSearch) {
     const clientRules = S.data?.network?.dns?.clients || [];
     const conflict = clientRules.find(r => r.mode && r.mode !== 'inherit' && members.includes((r.mac || '').toLowerCase()));
     if (conflict) {
-      toast(L(`Force SafeSearch requires members to inherit DNS (${conflict.mac} uses ${conflict.mode}).`, `SafeSearch Zorla için üyelerin DNS modu Miras olmalıdır (${conflict.mac}: ${conflict.mode}).`, `强制安全搜索要求成员继承 DNS（${conflict.mac} 使用 ${conflict.mode}）。`), true);
-      return;
+      const msg = L(`Force SafeSearch requires members to inherit DNS (${conflict.mac} uses ${conflict.mode}).`, `SafeSearch Zorla için üyelerin DNS modu Genel olmalıdır (${conflict.mac}: ${conflict.mode}).`, `强制安全搜索要求成员继承 DNS（${conflict.mac} 使用 ${conflict.mode}）。`);
+      gs.errorMsg = msg; toast(msg, true); renderGroupSheet(true); return;
     }
     const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
     const bpConflict = clientPolicies.find(cp => cp.bypassSafeSearch && members.includes((cp.mac || '').toLowerCase()));
     if (bpConflict) {
-      toast(L(`Force SafeSearch conflicts with Bypass SafeSearch on ${bpConflict.mac}.`, `SafeSearch Zorla, ${bpConflict.mac} üzerindeki SafeSearch Muaf kuralıyla çakışıyor.`, `强制安全搜索与 ${bpConflict.mac} 上的跳过安全搜索冲突。`), true);
-      return;
+      const msg = L(`Force SafeSearch conflicts with Bypass SafeSearch on ${bpConflict.mac}.`, `SafeSearch Zorla, ${bpConflict.mac} üzerindeki SafeSearch Muaf kuralıyla çakışıyor.`, `强制安全搜索与 ${bpConflict.mac} 上的跳过安全搜索冲突。`);
+      gs.errorMsg = msg; toast(msg, true); renderGroupSheet(true); return;
     }
   }
   if (dnsMode !== 'inherit') {
     const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
     const devForce = clientPolicies.find(cp => cp.forceSafeSearch && members.includes((cp.mac || '').toLowerCase()));
     if (devForce) {
-      toast(L(`Device ${devForce.mac} enforces SafeSearch and requires Inherit DNS mode.`, `${devForce.mac} cihazı SafeSearch zorunlu kıldığı için grup DNS modu Miras olmalıdır.`, `设备 ${devForce.mac} 强制启用安全搜索，要求分组使用继承 DNS 模式。`), true);
-      return;
+      const msg = L(`Device ${devForce.mac} enforces SafeSearch and requires Global DNS mode.`, `${devForce.mac} cihazı SafeSearch zorunlu kıldığı için grup DNS modu Genel olmalıdır.`, `设备 ${devForce.mac} 强制启用安全搜索，要求分组使用全局 DNS 模式。`);
+      gs.errorMsg = msg; toast(msg, true); renderGroupSheet(true); return;
     }
   }
-  const existing = (S.data?.network?.groups || []).find(gr => gr.id === id);
-  const chipCats = new Set(DNS_POLICY_CATEGORIES);
-  const checkedExtra = [...document.querySelectorAll('.grp_ecat:checked')].map(el => el.value);
-  const checkedDisabled = [...document.querySelectorAll('.grp_dcat:checked')].map(el => el.value);
-  const hiddenExtra = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-  const hiddenDisabled = (existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-  const extraCategories = [...new Set([...checkedExtra, ...hiddenExtra])].sort();
+
+  const id = gs.editingId || name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || `grup-${Date.now() % 10000}`;
+  const extraCategories = [...new Set(dr.extraCategories)].sort();
   const extraSet = new Set(extraCategories);
-  const disabledCategories = [...new Set([...checkedDisabled, ...hiddenDisabled])].filter(c => !extraSet.has(c)).sort();
-  const list = [...(S.data?.network?.groups || [])].map(gr => ({ ...gr, members: (gr.members || []).filter(m => !members.includes(m)) })).filter(gr => gr.id !== id);
+  const disabledCategories = [...new Set(dr.disabledCategories)].filter(c => !extraSet.has(c)).sort();
+  const list = [...(S.data?.network?.groups || [])]
+    .map(gr => ({ ...gr, members: (gr.members || []).filter(m => !members.includes(String(m || '').toLowerCase())) }))
+    .filter(gr => gr.id !== id);
   list.push({
-    id, name, members, downMbps: +g('grp_down').value || 0, upMbps: +g('grp_up').value || 0,
+    id, name, members, downMbps, upMbps,
     schedule: {
-      enabled: g('grp_sc_en').checked,
-      mode: g('grp_sc_m').value,
-      startTime: g('grp_sc_s').value || '22:00',
-      endTime: g('grp_sc_e').value || '07:00',
-      days: existing?.schedule?.days || '1234567',
-      throttleMbps: existing?.schedule?.throttleMbps || 1,
+      enabled: !!sc.enabled,
+      mode: sc.mode === 'throttle' ? 'throttle' : 'block',
+      startTime: sc.startTime || '22:00',
+      endTime: sc.endTime || '07:00',
+      days: sc.days || '1234567',
+      throttleMbps,
     },
-    dnsMode, dnsServer: dnsMode === 'custom' ? (g('grp_dns_s')?.value || '').trim() : '', qosPriority: g('grp_qos').value,
-    bypassAdBlock: !!g('grp_byp_ab')?.checked,
+    dnsMode, dnsServer, qosPriority: dr.qosPriority || 'normal',
+    bypassAdBlock: !!dr.bypassAdBlock,
     bypassSafeSearch,
     forceSafeSearch,
     extraCategories,
@@ -2953,13 +3475,18 @@ async function addCustomGroup() {
   });
   const ok = await act('/api/network/groups', { groups: list }, L(`${name} group saved`, `${name} grubu kaydedildi`, `分组 ${name} 已保存`));
   if (ok) {
-    S.editingGroupId = null;
-    S.groupDraft = null;
+    S.groupSheet = null;
+    const root = g('sheet-root');
+    if (root) root.innerHTML = '';
     renderPage();
   }
 }
 function removeGroup(id) {
-  if (S.editingGroupId === id) { S.editingGroupId = null; S.groupDraft = null; }
+  if (S.groupSheet?.editingId === id) {
+    S.groupSheet = null;
+    const root = g('sheet-root');
+    if (root) root.innerHTML = '';
+  }
   act('/api/network/groups', { groups: (S.data?.network?.groups || []).filter(gr => gr.id !== id) }, L('Group deleted', 'Grup silindi', '分组已删除'));
 }
 
@@ -3010,9 +3537,9 @@ function renderToolsPage(d) {
         <button class="m3-cg-btn ${S.ctProto === 'tcp' ? 'active' : ''}" type="button" onclick="S.ctProto='tcp';renderPage()">TCP</button>
         <button class="m3-cg-btn ${S.ctProto === 'udp' ? 'active' : ''}" type="button" onclick="S.ctProto='udp';renderPage()">UDP</button>
       </div>
-      <select style="width:180px" onchange="loadConntrack(this.value)">
+      <select style="min-width:220px;width:auto;max-width:100%" onchange="loadConntrack(this.value)">
         <option value="" ${!S.ctMac ? 'selected' : ''}>${L('All devices', 'Tüm cihazlar', '所有设备')}</option>
-        ${clients.map(c => `<option value="${esc(c.mac)}" ${S.ctMac === c.mac ? 'selected' : ''}>${esc(c.displayName)}</option>`).join('')}
+        ${renderDeviceSelectOptions(d, { selectedMac: S.ctMac, extraMacs: S.ctMac ? [S.ctMac] : [] })}
       </select>
     </div>
     <div class="table-wrap"><table class="m3-table"><thead><tr><th>${L('Destination', 'Hedef', '目标地址')}</th><th>${L('Client', 'İstemci', '客户端')}</th><th>${L('Protocol', 'Protokol', '协议')}</th><th>${L('Traffic', 'Trafik', '流量')}</th><th></th></tr></thead><tbody id="ct_tbody">${ctRows}</tbody></table></div>
@@ -3029,10 +3556,13 @@ function renderToolsPage(d) {
       </div>
     </div>
     <div class="row">
+      <select id="tl_dev" style="min-width:220px;width:auto;max-width:100%" onchange="const v=this.value;if(v){S.toolMac=v;if(g('tl_mac'))g('tl_mac').value=v;}">
+        <option value="">${L('Pick device…', 'Cihaz seç…', '选择设备…')}</option>
+        ${renderDeviceSelectOptions(d, { selectedMac: S.toolMac, extraMacs: S.toolMac ? [S.toolMac] : [] })}
+      </select>
       <input id="tl_mac" type="text" value="${esc(S.toolMac)}" placeholder="${esc(L('Wake-on-LAN MAC', 'Wake-on-LAN MAC', '网络唤醒 MAC'))}" class="grow" oninput="S.toolMac=this.value">
       <button class="m3-btn tonal sm" type="button" onclick="sendWol('')">${L('Wake (WoL)', 'Uyandır (WoL)', '唤醒（WoL）')}</button>
     </div>
-    ${clients.length ? `<div class="row" style="gap:6px">${clients.slice(0, 6).map(c => `<button class="m3-btn outlined sm" type="button" onclick="S.toolMac='${esc(c.mac)}';if(g('tl_mac'))g('tl_mac').value='${esc(c.mac)}'">${esc(c.displayName)}</button>`).join('')}</div>` : ''}
     ${S.toolRes ? `<div class="stat-tile"><div class="row between"><strong>${esc(S.toolRes.title)}</strong><span class="mut sm tnum">${S.toolRes.durationMs || 0} ms</span></div><div class="sm ${S.toolRes.ok ? 'ok-text' : 'err-text'}">${esc(S.toolRes.message || '')}</div>${S.toolRes.output ? `<pre class="term">${esc(S.toolRes.output)}</pre>` : ''}</div>` : ''}
   </section>
 
@@ -3411,7 +3941,28 @@ function openSelectMenu(select) {
     item.setAttribute('role', 'option');
     item.setAttribute('aria-selected', String(i === select.selectedIndex));
     if (opt.disabled) item.setAttribute('aria-disabled', 'true');
-    item.textContent = opt.textContent;
+    if (opt.dataset && opt.dataset.sub) {
+      const main = document.createElement('span');
+      main.className = 'm3-menu-item-main';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'm3-menu-item-title';
+      titleEl.textContent = opt.dataset.title || opt.textContent;
+      const subEl = document.createElement('span');
+      subEl.className = 'm3-menu-item-sub mono tnum';
+      subEl.textContent = opt.dataset.sub;
+      main.appendChild(titleEl);
+      main.appendChild(subEl);
+      item.appendChild(main);
+      if (opt.dataset.online === '1' || opt.dataset.online === '0') {
+        const isOn = opt.dataset.online === '1';
+        const st = document.createElement('span');
+        st.className = `picker-status${isOn ? ' online' : ''}`;
+        st.textContent = isOn ? L('Online', 'Bağlı', '在线') : L('Offline', 'Çevrimdışı', '离线');
+        item.appendChild(st);
+      }
+    } else {
+      item.textContent = opt.textContent;
+    }
     item.addEventListener('click', () => chooseOption(i));
     el.appendChild(item);
   });
@@ -3482,7 +4033,9 @@ new MutationObserver(() => { if (selMenu && !selMenu.select.isConnected) closeSe
 
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  if (S.customDialog) closeCustomDialog();
+  if (grpTplMenu) closeGroupTemplatesMenu();
+  else if (S.customDialog) closeCustomDialog();
+  else if (S.groupSheet) requestCloseGroupSheet();
   else if (S.sheetMac) closeSheet();
   else if (S.drawerOpen) toggleDrawer(false);
 });

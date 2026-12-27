@@ -25,16 +25,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
@@ -42,6 +48,7 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroupScope
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -56,10 +63,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -68,6 +78,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -374,7 +386,7 @@ internal fun <T> ConnectedMultiChoiceButtonGroup(
     modifier: Modifier = Modifier,
     enabled: (T) -> Boolean = { true },
     scrollable: Boolean = false,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
 ) {
     Row(
         modifier = if (scrollable) modifier.horizontalScroll(rememberScrollState()) else modifier.fillMaxWidth(),
@@ -392,7 +404,7 @@ internal fun <T> ConnectedMultiChoiceButtonGroup(
                 onCheckedChange = { onToggle(option) },
                 enabled = enabled(option),
                 shapes = shapes,
-                modifier = (if (scrollable) Modifier.widthIn(min = 52.dp) else Modifier.weight(1f))
+                modifier = (if (scrollable) Modifier.widthIn(min = 48.dp) else Modifier.weight(1f))
                     .semantics { role = Role.Checkbox },
                 contentPadding = contentPadding,
             ) {
@@ -645,6 +657,705 @@ internal fun <T> ExpressiveFlowMultiToggleGroup(
                 modifier = Modifier.semantics { role = Role.Checkbox },
             ) {
                 Text(label(option), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Immutable
+internal data class DevicePickerOption(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val isOnline: Boolean = false,
+    val isPresenceKnown: Boolean = false,
+    val isUnnamed: Boolean = false,
+    val summaryLabel: String = title,
+)
+
+internal fun buildDevicePickerOptions(
+    clients: List<HotspotClient>,
+    deviceNames: Map<String, String>,
+    extraMacs: Collection<String> = emptyList(),
+    dhcpLeases: List<NetworkPolicyManager.DhcpLeaseInfo> = emptyList(),
+    includeAllDeviceNames: Boolean = false,
+): List<DevicePickerOption> {
+    val clientsByMac = linkedMapOf<String, HotspotClient>()
+    clients.forEach { client ->
+        val mac = client.mac.trim().lowercase(Locale.ROOT)
+        if (mac.isNotEmpty() && mac !in clientsByMac) clientsByMac[mac] = client
+    }
+    val leasesByMac = linkedMapOf<String, NetworkPolicyManager.DhcpLeaseInfo>()
+    dhcpLeases.forEach { lease ->
+        val mac = lease.mac.trim().lowercase(Locale.ROOT)
+        if (mac.isNotEmpty() && mac !in leasesByMac) leasesByMac[mac] = lease
+    }
+    val namesByMac = linkedMapOf<String, String>()
+    deviceNames.forEach { (rawMac, rawName) ->
+        val mac = rawMac.trim().lowercase(Locale.ROOT)
+        val name = rawName.trim()
+        if (mac.isNotEmpty() && name.isNotEmpty() && !name.equals(mac, ignoreCase = true) && mac !in namesByMac) {
+            namesByMac[mac] = name
+        }
+    }
+    val allMacs = linkedSetOf<String>()
+    allMacs.addAll(clientsByMac.keys)
+    allMacs.addAll(leasesByMac.keys)
+    extraMacs.forEach { raw ->
+        val mac = raw.trim().lowercase(Locale.ROOT)
+        if (mac.isNotEmpty()) allMacs.add(mac)
+    }
+    if (includeAllDeviceNames) {
+        allMacs.addAll(namesByMac.keys)
+    }
+    return allMacs.map { mac ->
+        val client = clientsByMac[mac]
+        val lease = leasesByMac[mac]
+        val resolvedName = namesByMac[mac]
+            ?: client?.displayName?.takeIf { it.isNotBlank() && !it.equals(mac, ignoreCase = true) }
+            ?: lease?.hostname?.takeIf { it.isNotBlank() && !it.equals(mac, ignoreCase = true) }
+        val isUnnamed = resolvedName == null
+        val title = resolvedName ?: loc("Unnamed device", "Adsız cihaz", "未命名设备")
+        val summaryLabel = resolvedName
+            ?: if (mac.length >= 5) loc("Unnamed (${mac.takeLast(5)})", "Adsız (${mac.takeLast(5)})", "未命名 (${mac.takeLast(5)})") else mac
+        val isPresenceKnown = client?.isPresenceKnown == true
+        val isOnline = client != null && client.isPresenceKnown && client.isOnline
+        val subtitle = mac
+        DevicePickerOption(
+            id = mac,
+            title = title,
+            subtitle = subtitle,
+            isOnline = isOnline,
+            isPresenceKnown = isPresenceKnown,
+            isUnnamed = isUnnamed,
+            summaryLabel = summaryLabel,
+        )
+    }.sortedWith(
+        compareByDescending<DevicePickerOption> { it.isOnline }
+            .thenBy { it.isUnnamed }
+            .thenBy { it.title.lowercase(Locale.ROOT) }
+            .thenBy { it.id },
+    )
+}
+
+internal fun summarizeDeviceSelection(
+    options: List<DevicePickerOption>,
+    selectedIds: Set<String>,
+    emptyLabel: String,
+): String {
+    val normalized = selectedIds.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+    if (normalized.isEmpty()) return emptyLabel
+    val seen = linkedSetOf<String>()
+    val labels = mutableListOf<String>()
+    options.forEach { opt ->
+        val key = opt.id.trim().lowercase(Locale.ROOT)
+        if (key in normalized && seen.add(key)) {
+            labels += opt.summaryLabel
+        }
+    }
+    normalized.filterNot { it in seen }.sorted().forEach { labels += it }
+    return if (labels.size <= 3) {
+        labels.joinToString(", ")
+    } else {
+        labels.take(3).joinToString(", ") + " +${labels.size - 3}"
+    }
+}
+
+/** M3 Expressive multi-device picker using a compact segmented trigger and a modal bottom sheet of checkbox list items. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveDeviceMultiPicker(
+    title: String,
+    options: List<DevicePickerOption>,
+    selectedIds: Set<String>,
+    onSelectionChange: (Set<String>) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    emptySummary: String = loc("None selected", "Seçili cihaz yok", "未选择设备"),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+) {
+    val normalizedSelected = remember(selectedIds) {
+        selectedIds.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+    }
+    var showSheet by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val summary = remember(options, normalizedSelected, emptySummary) {
+        summarizeDeviceSelection(options, normalizedSelected, emptySummary)
+    }
+
+    SegmentedListItem(
+        onClick = {
+            searchQuery = ""
+            showSheet = true
+        },
+        enabled = enabled,
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+        colors = ListItemDefaults.segmentedColors(containerColor = containerColor),
+        leadingContent = {
+            Icon(Icons.Outlined.Devices, contentDescription = null)
+        },
+        supportingContent = {
+            Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (normalizedSelected.isNotEmpty()) {
+                    Text(
+                        "${normalizedSelected.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+            }
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    if (showSheet) {
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        val filtered = remember(options, searchQuery) {
+            val q = searchQuery.trim().lowercase(Locale.ROOT)
+            if (q.isEmpty()) options
+            else options.filter { opt ->
+                opt.title.lowercase(Locale.ROOT).contains(q) ||
+                    opt.id.lowercase(Locale.ROOT).contains(q) ||
+                    opt.subtitle?.lowercase(Locale.ROOT)?.contains(q) == true
+            }
+        }
+        val allIds = remember(options) { options.map { it.id.trim().lowercase(Locale.ROOT) }.toSet() }
+        val allSelected = allIds.isNotEmpty() && allIds.all { it in normalizedSelected }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            onClick = { showSheet = false },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(loc("Done", "Tamam", "完成"), maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            loc(
+                                "${normalizedSelected.size} of ${options.size} selected",
+                                "${options.size} cihazdan ${normalizedSelected.size} seçili",
+                                "已选择 ${normalizedSelected.size}/${options.size}",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (options.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    onSelectionChange(if (allSelected) emptySet() else allIds)
+                                },
+                                enabled = enabled,
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(if (allSelected) loc("Clear", "Temizle", "清除") else loc("Select all", "Tümü", "全选"), maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+                if (options.size >= 5) {
+                    ExpressiveSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it.take(64) },
+                        placeholder = loc("Search device or MAC…", "Cihaz veya MAC ara…", "搜索设备或 MAC…"),
+                    )
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        loc("No matching devices", "Eşleşen cihaz yok", "没有匹配的设备"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        itemsIndexed(filtered, key = { _, opt -> opt.id }) { idx, opt ->
+                            val key = opt.id.trim().lowercase(Locale.ROOT)
+                            val isSelected = key in normalizedSelected
+                            SegmentedListItem(
+                                selected = isSelected,
+                                onClick = {
+                                    val next = if (isSelected) normalizedSelected - key else normalizedSelected + key
+                                    onSelectionChange(next)
+                                },
+                                enabled = enabled,
+                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = filtered.size),
+                                colors = ListItemDefaults.segmentedColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                ),
+                                leadingContent = {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = null,
+                                        enabled = enabled,
+                                    )
+                                },
+                                supportingContent = opt.subtitle?.let { sub ->
+                                    {
+                                        Text(
+                                            sub,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                },
+                                trailingContent = if (opt.isPresenceKnown) {
+                                    {
+                                        Text(
+                                            if (opt.isOnline) loc("Online", "Bağlı", "在线") else loc("Offline", "Çevrimdışı", "离线"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (opt.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.semantics { role = Role.Checkbox },
+                            ) {
+                                Text(opt.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** M3 Expressive single-device picker using a compact segmented trigger and a modal bottom sheet of radio list items. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveDeviceSinglePicker(
+    title: String,
+    options: List<DevicePickerOption>,
+    selectedId: String?,
+    onSelect: (DevicePickerOption) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    placeholder: String = loc("Select a device", "Cihaz seç", "选择设备"),
+    allOptionLabel: String? = null,
+    allOptionSubtitle: String? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+) {
+    val fullOptions = remember(options, allOptionLabel, allOptionSubtitle) {
+        if (allOptionLabel != null) {
+            listOf(DevicePickerOption(id = "", title = allOptionLabel, subtitle = allOptionSubtitle)) + options
+        } else {
+            options
+        }
+    }
+    val normalizedSelected = selectedId?.trim()?.lowercase(Locale.ROOT)
+    val selectedOpt = remember(fullOptions, normalizedSelected) {
+        if (normalizedSelected == null) null
+        else fullOptions.firstOrNull { it.id.trim().lowercase(Locale.ROOT) == normalizedSelected }
+    }
+    val selectedSummary = when {
+        selectedOpt != null && !selectedOpt.subtitle.isNullOrBlank() -> "${selectedOpt.title} · ${selectedOpt.subtitle}"
+        selectedOpt != null -> selectedOpt.title
+        !normalizedSelected.isNullOrBlank() -> normalizedSelected
+        else -> placeholder
+    }
+    var showSheet by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    SegmentedListItem(
+        onClick = {
+            searchQuery = ""
+            showSheet = true
+        },
+        enabled = enabled,
+        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+        colors = ListItemDefaults.segmentedColors(containerColor = containerColor),
+        leadingContent = {
+            Icon(Icons.Outlined.Devices, contentDescription = null)
+        },
+        supportingContent = {
+            Text(selectedSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailingContent = {
+            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    if (showSheet) {
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        val filtered = remember(fullOptions, searchQuery) {
+            val q = searchQuery.trim().lowercase(Locale.ROOT)
+            if (q.isEmpty()) fullOptions
+            else fullOptions.filter { opt ->
+                opt.title.lowercase(Locale.ROOT).contains(q) ||
+                    opt.id.lowercase(Locale.ROOT).contains(q) ||
+                    opt.subtitle?.lowercase(Locale.ROOT)?.contains(q) == true
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { showSheet = false },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = loc("Close", "Kapat", "关闭"))
+                    }
+                }
+                if (fullOptions.size >= 5) {
+                    ExpressiveSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it.take(64) },
+                        placeholder = loc("Search device or MAC…", "Cihaz veya MAC ara…", "搜索设备或 MAC…"),
+                    )
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        loc("No matching devices", "Eşleşen cihaz yok", "没有匹配的设备"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        itemsIndexed(filtered, key = { _, opt -> opt.id.ifEmpty { "__all__" } }) { idx, opt ->
+                            val optKey = opt.id.trim().lowercase(Locale.ROOT)
+                            val isSelected = normalizedSelected != null && optKey == normalizedSelected
+                            SegmentedListItem(
+                                selected = isSelected,
+                                onClick = {
+                                    onSelect(opt)
+                                    showSheet = false
+                                },
+                                enabled = enabled,
+                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = filtered.size),
+                                colors = ListItemDefaults.segmentedColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                ),
+                                leadingContent = {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = null,
+                                        enabled = enabled,
+                                    )
+                                },
+                                supportingContent = opt.subtitle?.let { sub ->
+                                    {
+                                        Text(
+                                            sub,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                },
+                                trailingContent = if (opt.isPresenceKnown) {
+                                    {
+                                        Text(
+                                            if (opt.isOnline) loc("Online", "Bağlı", "在线") else loc("Offline", "Çevrimdışı", "离线"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (opt.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.semantics { role = Role.RadioButton },
+                            ) {
+                                Text(opt.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun dnsCategoryLabel(key: String): String = when (key.trim().lowercase(Locale.ROOT)) {
+    "ads" -> loc("Ads", "Reklam", "广告")
+    "malware" -> loc("Malware", "Zararlı", "恶意软件")
+    "adult" -> loc("Adult", "Yetişkin", "成人")
+    "social" -> loc("Social", "Sosyal", "社交")
+    "gambling" -> loc("Gambling", "Bahis", "赌博")
+    else -> key.trim().lowercase(Locale.ROOT)
+}
+
+internal fun summarizeCategoryOverrides(
+    extraCategories: Set<String>,
+    disabledCategories: Set<String>,
+    defaultLabel: String = loc("Use global categories", "Genel kategorileri kullan", "使用全局类别"),
+): String {
+    val cleanExtra = extraCategories.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSortedSet()
+    val cleanDisabled = disabledCategories.map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotEmpty() && it !in cleanExtra }
+        .toSortedSet()
+    val parts = buildList {
+        cleanExtra.forEach { add("+${dnsCategoryLabel(it)}") }
+        cleanDisabled.forEach { add("-${dnsCategoryLabel(it)}") }
+    }
+    return when {
+        parts.isEmpty() -> defaultLabel
+        parts.size <= 3 -> parts.joinToString(", ")
+        else -> parts.take(3).joinToString(", ") + " +${parts.size - 3}"
+    }
+}
+
+private val STANDARD_DNS_OVERRIDE_CATEGORIES = listOf("ads", "malware", "adult", "social", "gambling")
+
+/** M3 Expressive category override picker opening a modal bottom sheet with 3-state connected groups per category. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveCategoryOverridesPicker(
+    extraCategories: Set<String>,
+    disabledCategories: Set<String>,
+    onChange: (extra: Set<String>, disabled: Set<String>) -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = loc("Category overrides", "Kategori kuralları", "类别规则"),
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shapes: ListItemShapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+) {
+    var showSheet by remember { mutableStateOf(false) }
+    val cleanExtra = remember(extraCategories) {
+        extraCategories.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+    }
+    val cleanDisabled = remember(disabledCategories, cleanExtra) {
+        disabledCategories.map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() && it !in cleanExtra }
+            .toSet()
+    }
+    val overrideCount = cleanExtra.size + cleanDisabled.size
+    val summary = remember(cleanExtra, cleanDisabled) {
+        summarizeCategoryOverrides(cleanExtra, cleanDisabled)
+    }
+    val hasStandardOverride = remember(cleanExtra, cleanDisabled) {
+        STANDARD_DNS_OVERRIDE_CATEGORIES.any { it in cleanExtra || it in cleanDisabled }
+    }
+
+    SegmentedListItem(
+        onClick = { showSheet = true },
+        enabled = enabled,
+        shapes = shapes,
+        colors = ListItemDefaults.segmentedColors(containerColor = containerColor),
+        leadingContent = {
+            Icon(Icons.Outlined.Tune, contentDescription = null)
+        },
+        supportingContent = {
+            Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (overrideCount > 0) {
+                    Text(
+                        "$overrideCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+            }
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    if (showSheet) {
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        val choices = listOf(
+            "default" to loc("Default", "Genel", "默认"),
+            "extra" to loc("Block", "Engelle", "拦截"),
+            "disabled" to loc("Allow", "İzin ver", "放行"),
+        )
+        val standardSet = remember { STANDARD_DNS_OVERRIDE_CATEGORIES.toSet() }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            onClick = { showSheet = false },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(loc("Done", "Tamam", "完成"), maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            loc(
+                                "Override global AdBlock categories",
+                                "Genel AdBlock kategorilerini geçersiz kıl",
+                                "覆盖全局 AdBlock 类别",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (hasStandardOverride) {
+                            TextButton(
+                                onClick = {
+                                    onChange(cleanExtra - standardSet, cleanDisabled - standardSet)
+                                },
+                                enabled = enabled,
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(loc("Reset", "Sıfırla", "重置"), maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    STANDARD_DNS_OVERRIDE_CATEGORIES.forEach { cat ->
+                        val selectedKey = when {
+                            cat in cleanExtra -> "extra"
+                            cat in cleanDisabled -> "disabled"
+                            else -> "default"
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(dnsCategoryLabel(cat), style = MaterialTheme.typography.titleSmall)
+                                ConnectedChoiceButtonGroup(
+                                    options = choices.map { it.first },
+                                    selected = selectedKey,
+                                    label = { k -> choices.first { it.first == k }.second },
+                                    enabled = { enabled },
+                                    onSelect = { next ->
+                                        when (next) {
+                                            "extra" -> onChange(cleanExtra + cat, cleanDisabled - cat)
+                                            "disabled" -> onChange(cleanExtra - cat, cleanDisabled + cat)
+                                            else -> onChange(cleanExtra - cat, cleanDisabled - cat)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
