@@ -79,6 +79,8 @@ const S = {
   radioBandDraft: 'auto',
   radioBwDraft: 0,
   dnsDraftMode: null,
+  dnsFormDraft: null,
+  dnsFilterMutating: false,
   dnsLog: null,
   dnsLogBusy: false,
   dnsLogQuery: '',
@@ -439,7 +441,7 @@ function setPage(id) {
   if (id === 'tools' && S.ctAuto && !S.ctAutoTimer) {
     S.ctAutoTimer = setInterval(() => { if (S.page === 'tools' && !S.ctBusy) loadConntrack(); }, 3000);
   }
-  if (id !== 'security') S.dnsDraftMode = null;
+  if (id !== 'security') { S.dnsDraftMode = null; S.dnsFormDraft = null; }
   if (id === 'security' && !S.dnsLog) loadDnsLog();
   if (id === 'tools' && !S.ctData) loadConntrack();
   if (id === 'system' && !S.alertsData) loadAlerts();
@@ -1626,50 +1628,357 @@ function getHotspotDnsMode(net) {
   if (net?.dns?.enabled) return 'custom';
   return 'default';
 }
+function isDnsFormDraftDirty(net, draft) {
+  if (!draft) return false;
+  const pf = net?.dns?.filter || {};
+  const srvMode = getHotspotDnsMode(net);
+  if ((S.dnsDraftMode || srvMode) !== srvMode) return true;
+  if ((draft.server || '').trim() !== (net?.dns?.server || '1.1.1.1').trim()) return true;
+  if (!!draft.enforce !== (net?.dns?.enforce !== false)) return true;
+  if ((draft.upstreamMode || 'udp') !== (pf.upstreamMode || 'udp')) return true;
+  if ((draft.upstreamUrl || '').trim() !== (pf.upstreamUrl || '').trim()) return true;
+  const sortStr = a => [...(a || [])].sort().join(',');
+  if (sortStr(draft.categories) !== sortStr(pf.categories || ['ads', 'malware'])) return true;
+  if ((draft.customBlockText || '').trim() !== (pf.customBlock || []).join('\n').trim()) return true;
+  if ((draft.customAllowText || '').trim() !== (pf.customAllow || []).join('\n').trim()) return true;
+  const savedLoc = (pf.localRecords || []).map(r => `${r.domain} ${r.ipv4}`).join('\n').trim();
+  if ((draft.localRecordsText || '').trim() !== savedLoc) return true;
+  if (!!draft.autoRouterLan !== (pf.autoRouterLan !== false)) return true;
+  if (!!draft.autoDhcpLan !== !!pf.autoDhcpLan) return true;
+  const pss = pf.safeSearch || { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' };
+  const dss = draft.safeSearch || pss;
+  if (!!dss.enabled !== !!pss.enabled) return true;
+  if ((dss.google !== false) !== (pss.google !== false)) return true;
+  if ((dss.youtube !== false) !== (pss.youtube !== false)) return true;
+  if ((dss.bing !== false) !== (pss.bing !== false)) return true;
+  if ((dss.youtubeMode || 'strict') !== (pss.youtubeMode || 'strict')) return true;
+  return false;
+}
+function captureDnsFormDraft() {
+  const net = S.data?.network || {};
+  const pf = net.dns?.filter || {};
+  const prev = S.dnsFormDraft || {};
+  const pss = prev.safeSearch || pf.safeSearch || { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' };
+  const draft = {
+    server: g('dns_srv') ? g('dns_srv').value : (prev.server ?? (net.dns?.server || '1.1.1.1')),
+    enforce: g('dns_enf') ? g('dns_enf').checked : (prev.enforce ?? (net.dns?.enforce !== false)),
+    upstreamMode: g('df_mode') ? g('df_mode').value : (prev.upstreamMode ?? (pf.upstreamMode || 'udp')),
+    upstreamUrl: g('df_url') ? g('df_url').value : (prev.upstreamUrl ?? (pf.upstreamUrl || '')),
+    categories: g('df_en_marker') ? [...document.querySelectorAll('.df_cat:checked')].map(el => el.value) : (prev.categories ?? [...(pf.categories || ['ads', 'malware'])]),
+    customBlockText: g('df_blk') ? g('df_blk').value : (prev.customBlockText ?? (pf.customBlock || []).join('\n')),
+    customAllowText: g('df_alw') ? g('df_alw').value : (prev.customAllowText ?? (pf.customAllow || []).join('\n')),
+    localRecordsText: g('df_loc') ? g('df_loc').value : (prev.localRecordsText ?? (pf.localRecords || []).map(r => `${r.domain} ${r.ipv4}`).join('\n')),
+    autoRouterLan: g('df_lan') ? g('df_lan').checked : (prev.autoRouterLan ?? (pf.autoRouterLan !== false)),
+    autoDhcpLan: g('df_dhcplan') ? g('df_dhcplan').checked : (prev.autoDhcpLan ?? !!pf.autoDhcpLan),
+    safeSearch: g('df_ss_en') ? {
+      enabled: g('df_ss_en').checked,
+      google: g('df_ss_g') ? g('df_ss_g').checked : true,
+      youtube: g('df_ss_yt') ? g('df_ss_yt').checked : true,
+      bing: g('df_ss_b') ? g('df_ss_b').checked : true,
+      youtubeMode: g('df_ss_ytm')?.value || 'strict',
+    } : { ...pss },
+  };
+  S.dnsFormDraft = isDnsFormDraftDirty(net, draft) ? draft : null;
+}
 function setHotspotDnsMode(mode) {
+  captureDnsFormDraft();
   S.dnsDraftMode = mode;
   renderPage();
 }
 function discardDnsDraft() {
   S.dnsDraftMode = null;
+  S.dnsFormDraft = null;
   renderPage();
 }
-async function saveDnsSection() {
-  const net = S.data?.network || {};
-  const mode = S.dnsDraftMode || getHotspotDnsMode(net);
-  const dns = {
-    enabled: mode === 'custom',
-    server: g('dns_srv')?.value.trim() || net.dns?.server || '1.1.1.1',
-    enforce: g('dns_enf') ? g('dns_enf').checked : (net.dns?.enforce !== false),
-    filter: {
-      ...(net.dns?.filter || {}),
-      enabled: mode === 'adblock',
-      upstreamMode: g('df_mode')?.value || net.dns?.filter?.upstreamMode || 'udp',
-      upstreamUrl: g('df_url')?.value.trim() ?? (net.dns?.filter?.upstreamUrl || ''),
-      categories: g('df_en_marker') ? [...document.querySelectorAll('.df_cat:checked')].map(el => el.value) : (net.dns?.filter?.categories || ['ads', 'malware']),
-      customBlock: g('df_blk') ? parseDomainLines(g('df_blk').value) : (net.dns?.filter?.customBlock || []),
-      customAllow: g('df_alw') ? parseDomainLines(g('df_alw').value) : (net.dns?.filter?.customAllow || []),
-      localRecords: g('df_loc') ? parseLocalRecordLines(g('df_loc').value) : (net.dns?.filter?.localRecords || []),
-      autoRouterLan: g('df_lan') ? g('df_lan').checked : (net.dns?.filter?.autoRouterLan !== false),
-    },
-  };
-  const r = await act('/api/network', { dns }, L('DNS settings saved', 'DNS ayarları kaydedildi', 'DNS 设置已保存'));
-  if (r) {
-    S.dnsDraftMode = null;
+function saveDnsSection() {
+  return runDnsFilterMutation(async () => {
+    const net = S.data?.network || {};
+    const mode = S.dnsDraftMode || getHotspotDnsMode(net);
+    const prevFilter = net.dns?.filter || {};
+    const d = S.dnsFormDraft;
+    const prevSS = prevFilter.safeSearch || {};
+    const ssMarker = g('df_ss_en');
+    const dns = {
+      enabled: mode === 'custom',
+      server: (g('dns_srv') ? g('dns_srv').value : (d?.server ?? net.dns?.server ?? '1.1.1.1')).trim() || '1.1.1.1',
+      enforce: g('dns_enf') ? g('dns_enf').checked : (d?.enforce ?? (net.dns?.enforce !== false)),
+      filter: {
+        ...prevFilter,
+        enabled: mode === 'adblock',
+        upstreamMode: g('df_mode')?.value || d?.upstreamMode || prevFilter.upstreamMode || 'udp',
+        upstreamUrl: (g('df_url') ? g('df_url').value : (d?.upstreamUrl ?? prevFilter.upstreamUrl ?? '')).trim(),
+        categories: g('df_en_marker') ? [...document.querySelectorAll('.df_cat:checked')].map(el => el.value) : (d?.categories ?? prevFilter.categories ?? ['ads', 'malware']),
+        customBlock: g('df_blk') ? parseDomainLines(g('df_blk').value) : (d ? parseDomainLines(d.customBlockText) : (prevFilter.customBlock || [])),
+        customAllow: g('df_alw') ? parseDomainLines(g('df_alw').value) : (d ? parseDomainLines(d.customAllowText) : (prevFilter.customAllow || [])),
+        localRecords: g('df_loc') ? parseLocalRecordLines(g('df_loc').value) : (d ? parseLocalRecordLines(d.localRecordsText) : (prevFilter.localRecords || [])),
+        autoRouterLan: g('df_lan') ? g('df_lan').checked : (d?.autoRouterLan ?? (prevFilter.autoRouterLan !== false)),
+        autoDhcpLan: g('df_dhcplan') ? g('df_dhcplan').checked : (d?.autoDhcpLan ?? !!prevFilter.autoDhcpLan),
+        safeSearch: ssMarker ? {
+          enabled: ssMarker.checked,
+          google: g('df_ss_g') ? g('df_ss_g').checked : true,
+          youtube: g('df_ss_yt') ? g('df_ss_yt').checked : true,
+          bing: g('df_ss_b') ? g('df_ss_b').checked : true,
+          youtubeMode: g('df_ss_ytm')?.value || prevSS.youtubeMode || 'strict',
+        } : (d?.safeSearch ?? prevFilter.safeSearch ?? { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' }),
+        blocklists: prevFilter.blocklists || [],
+        clientPolicies: prevFilter.clientPolicies || [],
+      },
+    };
+    const r = await act('/api/network', { dns }, L('DNS settings saved', 'DNS ayarları kaydedildi', 'DNS 设置已保存'));
+    if (r) {
+      S.dnsDraftMode = null;
+      S.dnsFormDraft = null;
+    }
+  });
+}
+const DNS_BLOCKLIST_PRESETS = [
+  { id: 'oisd-small', name: 'OISD Small', url: 'https://small.oisd.nl' },
+  { id: 'hagezi-light', name: 'HaGeZi Light', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt' },
+  { id: 'stevenblack', name: 'StevenBlack', url: 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts' },
+  { id: 'adguard-dns', name: 'AdGuard DNS', url: 'https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt' },
+];
+let _dnsFilterQueue = Promise.resolve();
+let _dnsFilterPending = 0;
+function runDnsFilterMutation(fn) {
+  captureDnsFormDraft();
+  _dnsFilterPending++;
+  S.dnsFilterMutating = true;
+  renderPage();
+  const job = _dnsFilterQueue.then(async () => {
+    try {
+      return await fn();
+    } finally {
+      _dnsFilterPending = Math.max(0, _dnsFilterPending - 1);
+      if (_dnsFilterPending === 0) S.dnsFilterMutating = false;
+      renderPage();
+    }
+  });
+  _dnsFilterQueue = job.catch(() => {});
+  return job;
+}
+async function saveDnsFilterPatch(patch, msg) {
+  const net = S.data?.network;
+  if (!net) return false;
+  const f = { ...(net.dns?.filter || {}), ...patch };
+  return await act('/api/network', { dns: { ...(net.dns || {}), filter: f } }, msg);
+}
+async function syncBlocklistsInner() {
+  captureDnsFormDraft();
+  S.blBusy = true;
+  renderPage();
+  try {
+    const r = await api('/api/dns/blocklists/refresh', {});
+    if (r.ok) toast(r.message || L('Blocklists updated', 'Blok listeleri güncellendi', '拦截列表已更新'));
+    else toast(r.error || L('Blocklist sync failed', 'Liste eşitleme başarısız', '列表同步失败'), true);
+    await loadDnsLog();
+    if (typeof refresh === 'function') await refresh(false, true);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    S.blBusy = false;
     renderPage();
   }
 }
-async function quickDnsDomainRule(domain, listType) {
-  const net = S.data?.network;
-  if (!net) return;
-  const f = { ...(net.dns?.filter || {}) };
-  const blk = new Set(f.customBlock || []);
-  const alw = new Set(f.customAllow || []);
-  if (listType === 'block') { blk.add(domain); alw.delete(domain); }
-  else { alw.add(domain); blk.delete(domain); }
-  f.customBlock = [...blk];
-  f.customAllow = [...alw];
-  await act('/api/network', { dns: { ...net.dns, filter: f } }, listType === 'block' ? L(`${domain} blocked`, `${domain} engellendi`, `${domain} 已拦截`) : L(`${domain} allowed`, `${domain} izin verildi`, `${domain} 已放行`));
+function addBlocklistPreset(id) {
+  return runDnsFilterMutation(async () => {
+    const preset = DNS_BLOCKLIST_PRESETS.find(p => p.id === id);
+    if (!preset) return;
+    const list = [...(S.data?.network?.dns?.filter?.blocklists || [])];
+    if (list.some(x => x.id === preset.id || x.url === preset.url)) {
+      toast(L('Blocklist already added', 'Liste zaten ekli', '拦截列表已存在'), true);
+      return;
+    }
+    if (list.length >= 8) {
+      toast(L('Maximum 8 blocklists allowed', 'En fazla 8 liste eklenebilir', '最多允许添加 8 个列表'), true);
+      return;
+    }
+    list.push({ id: preset.id, name: preset.name, url: preset.url, enabled: true });
+    const ok = await saveDnsFilterPatch({ blocklists: list }, L(`${preset.name} added`, `${preset.name} eklendi`, `已添加 ${preset.name}`));
+    if (ok) await syncBlocklistsInner();
+  });
+}
+function addCustomBlocklist() {
+  const name = (g('bl_name')?.value || '').trim();
+  const url = (g('bl_url')?.value || '').trim();
+  if (!url.startsWith('https://')) {
+    toast(L('Blocklist URL must start with https://', 'Blok listesi URL\'si https:// ile başlamalı', '拦截列表 URL 必须以 https:// 开头'), true);
+    return;
+  }
+  return runDnsFilterMutation(async () => {
+    const list = [...(S.data?.network?.dns?.filter?.blocklists || [])];
+    if (list.length >= 8) {
+      toast(L('Maximum 8 blocklists allowed', 'En fazla 8 liste eklenebilir', '最多允许添加 8 个列表'), true);
+      return;
+    }
+    const rawId = (name || url.replace(/^https:\/\//, '').split('/')[0] || 'list')
+      .toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'list';
+    let id = rawId;
+    let n = 2;
+    while (list.some(x => x.id === id)) { id = `${rawId.slice(0, 22)}-${n++}`; }
+    list.push({ id, name: (name || id).slice(0, 40), url, enabled: true });
+    const ok = await saveDnsFilterPatch({ blocklists: list }, L('Blocklist added', 'Blok listesi eklendi', '拦截列表已添加'));
+    if (ok) await syncBlocklistsInner();
+  });
+}
+function toggleBlocklist(idx) {
+  return runDnsFilterMutation(async () => {
+    const list = [...(S.data?.network?.dns?.filter?.blocklists || [])];
+    if (!list[idx]) return;
+    list[idx] = { ...list[idx], enabled: !list[idx].enabled };
+    await saveDnsFilterPatch({ blocklists: list }, L('Blocklist updated', 'Blok listesi güncellendi', '拦截列表已更新'));
+  });
+}
+function removeBlocklist(idx) {
+  return runDnsFilterMutation(async () => {
+    const list = [...(S.data?.network?.dns?.filter?.blocklists || [])].filter((_, i) => i !== idx);
+    await saveDnsFilterPatch({ blocklists: list }, L('Blocklist removed', 'Blok listesi silindi', '拦截列表已删除'));
+  });
+}
+function syncBlocklists() {
+  return runDnsFilterMutation(syncBlocklistsInner);
+}
+function effectiveClientDnsMode(net, mac) {
+  const m = (mac || '').trim().toLowerCase();
+  const explicit = (net?.dns?.clients || []).find(r => (r.mac || '').toLowerCase() === m && r.mode && r.mode !== 'inherit');
+  if (explicit) return explicit.mode;
+  const grp = (net?.groups || []).find(gr => gr.dnsMode && gr.dnsMode !== 'inherit' && (gr.members || []).some(gm => (gm || '').toLowerCase() === m));
+  if (grp) return grp.dnsMode;
+  return 'inherit';
+}
+const DNS_POLICY_CATEGORIES = ['ads', 'malware', 'adult', 'social', 'gambling'];
+function syncPolicyCatExclusion(kind, cat, checked) {
+  if (!checked) return;
+  const oppSel = kind === 'extra' ? `.dcp_dcat[value="${cat}"]` : `.dcp_ecat[value="${cat}"]`;
+  const opp = document.querySelector(oppSel);
+  if (opp) opp.checked = false;
+}
+function syncGroupCatExclusion(kind, cat, checked) {
+  if (!checked) return;
+  const oppSel = kind === 'extra' ? `.grp_dcat[value="${cat}"]` : `.grp_ecat[value="${cat}"]`;
+  const opp = document.querySelector(oppSel);
+  if (opp) opp.checked = false;
+}
+function onSelectDnsClientPolicyMac(rawMac) {
+  const mac = (rawMac || '').trim().toLowerCase();
+  const existing = (S.data?.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === mac);
+  if (g('dcp_byp_ab')) g('dcp_byp_ab').checked = !!existing?.bypassAdBlock;
+  if (g('dcp_frc_ab')) g('dcp_frc_ab').checked = !!existing?.forceAdBlock;
+  if (g('dcp_frc_ss')) g('dcp_frc_ss').checked = !!existing?.forceSafeSearch;
+  if (g('dcp_byp_ss')) g('dcp_byp_ss').checked = !!existing?.bypassSafeSearch;
+  const extra = new Set((existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()));
+  const disabled = new Set((existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()));
+  document.querySelectorAll('.dcp_ecat').forEach(el => { el.checked = extra.has(el.value); });
+  document.querySelectorAll('.dcp_dcat').forEach(el => { el.checked = disabled.has(el.value) && !extra.has(el.value); });
+}
+function editDnsClientPolicy(rawMac) {
+  const mac = (rawMac || '').trim().toLowerCase();
+  const sel = g('dcp_mac');
+  if (sel) {
+    sel.value = mac;
+    onSelectDnsClientPolicyMac(mac);
+    sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    sel.focus();
+  }
+}
+function addDnsClientPolicy() {
+  const mac = (g('dcp_mac')?.value || '').trim().toLowerCase();
+  if (!mac) { toast(L('Select a device', 'Bir cihaz seçin', '请选择设备'), true); return; }
+  const curPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+  const existing = curPolicies.find(p => (p.mac || '').toLowerCase() === mac);
+  if (!existing && curPolicies.length >= 64) {
+    toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
+    return;
+  }
+  const bypassAdBlock = !!g('dcp_byp_ab')?.checked;
+  const forceAdBlock = !!g('dcp_frc_ab')?.checked;
+  const forceSafeSearch = !!g('dcp_frc_ss')?.checked;
+  const bypassSafeSearch = !!g('dcp_byp_ss')?.checked;
+  const chipCats = new Set(DNS_POLICY_CATEGORIES);
+  const checkedChipCats = [...document.querySelectorAll('.dcp_ecat:checked')].map(el => el.value);
+  const checkedDisCats = [...document.querySelectorAll('.dcp_dcat:checked')].map(el => el.value);
+  const preservedHiddenCats = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const preservedHiddenDis = (existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const extraCategories = [...new Set([...checkedChipCats, ...preservedHiddenCats])].sort();
+  const extraSet = new Set(extraCategories);
+  const disabledCategories = [...new Set([...checkedDisCats, ...preservedHiddenDis])].filter(c => !extraSet.has(c)).sort();
+  if (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length && !disabledCategories.length) {
+    toast(L('Select at least one rule', 'En az bir kural seçin', '请至少选择一条规则'), true);
+    return;
+  }
+  if (bypassAdBlock && forceAdBlock) {
+    toast(L('Cannot combine Bypass AdBlock and Force AdBlock.', 'AdBlock Muaf ve AdBlock Zorla birlikte seçilemez.', '不能同时选择跳过 AdBlock 和强制 AdBlock。'), true);
+    return;
+  }
+  if (forceSafeSearch && bypassSafeSearch) {
+    toast(L('Cannot combine Force SafeSearch and Bypass SafeSearch.', 'SafeSearch Zorla ve SafeSearch Muaf birlikte seçilemez.', '不能同时选择强制安全搜索和跳过安全搜索。'), true);
+    return;
+  }
+  if (forceSafeSearch) {
+    const effMode = effectiveClientDnsMode(S.data?.network, mac);
+    if (effMode !== 'inherit') {
+      toast(L(`Force SafeSearch requires Inherit DNS route (${mac} uses ${effMode}).`, `SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (${mac}: ${effMode}).`, `强制安全搜索要求设备继承 DNS（${mac} 使用 ${effMode}）。`), true);
+      return;
+    }
+  }
+  if (bypassSafeSearch) {
+    const forcedGrp = (S.data?.network?.groups || []).find(gr => gr.forceSafeSearch && (gr.members || []).some(m => (m || '').toLowerCase() === mac));
+    if (forcedGrp) {
+      toast(L(`Group ${forcedGrp.name || forcedGrp.id} enforces SafeSearch; cannot enable Bypass SafeSearch.`, `${forcedGrp.name || forcedGrp.id} grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.`, `分组 ${forcedGrp.name || forcedGrp.id} 强制启用安全搜索，不能选择跳过安全搜索。`), true);
+      return;
+    }
+  }
+  return runDnsFilterMutation(async () => {
+    const cur = S.data?.network?.dns?.filter?.clientPolicies || [];
+    const prev = cur.find(p => (p.mac || '').toLowerCase() === mac);
+    if (!prev && cur.length >= 64) {
+      toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
+      return;
+    }
+    const hiddenCats = (prev?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+    const hiddenDis = (prev?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+    const mergedExtra = [...new Set([...checkedChipCats, ...hiddenCats])].sort();
+    const mergedExtraSet = new Set(mergedExtra);
+    const mergedDis = [...new Set([...checkedDisCats, ...hiddenDis])].filter(c => !mergedExtraSet.has(c)).sort();
+    const list = cur.filter(p => (p.mac || '').toLowerCase() !== mac);
+    list.push({ mac, bypassAdBlock, forceAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories: mergedExtra, disabledCategories: mergedDis });
+    await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule saved', 'Cihaz DNS kuralı kaydedildi', '设备 DNS 规则已保存'));
+  });
+}
+function removeDnsClientPolicy(idx) {
+  return runDnsFilterMutation(async () => {
+    const list = [...(S.data?.network?.dns?.filter?.clientPolicies || [])].filter((_, i) => i !== idx);
+    await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule removed', 'Cihaz DNS kuralı silindi', '设备 DNS 规则已删除'));
+  });
+}
+function setDnsLogAction(action) {
+  if (S.page === 'security') captureDnsFormDraft();
+  S.dnsLogAction = action;
+  renderPage();
+}
+function quickDnsDomainRule(domain, listType) {
+  return runDnsFilterMutation(async () => {
+    const net = S.data?.network;
+    if (!net) return;
+    const f = { ...(net.dns?.filter || {}) };
+    const blk = new Set(f.customBlock || []);
+    const alw = new Set(f.customAllow || []);
+    if (listType === 'block') { blk.add(domain); alw.delete(domain); }
+    else { alw.add(domain); blk.delete(domain); }
+    f.customBlock = [...blk];
+    f.customAllow = [...alw];
+    const r = await act('/api/network', { dns: { ...net.dns, filter: f } }, listType === 'block' ? L(`${domain} blocked`, `${domain} engellendi`, `${domain} 已拦截`) : L(`${domain} allowed`, `${domain} izin verildi`, `${domain} 已放行`));
+    if (r && S.dnsFormDraft) {
+      const dBlk = new Set(parseDomainLines(S.dnsFormDraft.customBlockText || ''));
+      const dAlw = new Set(parseDomainLines(S.dnsFormDraft.customAllowText || ''));
+      if (listType === 'block') { dBlk.add(domain); dAlw.delete(domain); }
+      else { dAlw.add(domain); dBlk.delete(domain); }
+      S.dnsFormDraft.customBlockText = [...dBlk].join('\n');
+      S.dnsFormDraft.customAllowText = [...dAlw].join('\n');
+      if (!isDnsFormDraftDirty(S.data?.network || {}, S.dnsFormDraft)) {
+        S.dnsFormDraft = null;
+      }
+    }
+  });
 }
 function renderDnsLogRows() {
   if (!S.dnsLog) return `<tr><td colspan="5" class="mut">${L('Loading queries…', 'Sorgular yükleniyor…', '正在加载查询…')}</td></tr>`;
@@ -1681,7 +1990,7 @@ function renderDnsLogRows() {
   ).slice(0, 60);
   if (!list.length) return `<tr><td colspan="5" class="mut">${L('No DNS queries match your filter.', 'Filtreye uyan DNS sorgusu yok.', '没有符合筛选条件的 DNS 查询。')}</td></tr>`;
   return list.map(e => {
-    const cls = e.action === 'blocked' ? 'err' : (e.action === 'local' ? 'warn' : (e.action === 'cached' ? 'pri' : 'ok'));
+    const cls = e.action === 'blocked' ? 'err' : (e.action === 'rewritten' ? 'pri' : (e.action === 'local' ? 'warn' : (e.action === 'cached' ? 'pri' : 'ok')));
     return `<tr>
       <td><span class="m3-pill ${cls}">${esc(e.action)}</span></td>
       <td class="mono" style="word-break:break-all">${esc(e.domain)} <span class="mut">(${esc(e.qtype)})</span></td>
@@ -1689,8 +1998,8 @@ function renderDnsLogRows() {
       <td class="tnum mut sm">${e.latencyMs || 0} ms</td>
       <td style="text-align:right;white-space:nowrap">
         ${e.action === 'blocked'
-          ? `<button class="m3-btn tonal sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','allow')">${L('Allow', 'İzin ver', '允许')}</button>`
-          : `<button class="m3-btn danger sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','block')">${L('Block', 'Engelle', '拦截')}</button>`}
+          ? `<button class="m3-btn tonal sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','allow')" ${(S.blBusy || S.dnsFilterMutating) ? 'disabled' : ''}>${L('Allow', 'İzin ver', '允许')}</button>`
+          : `<button class="m3-btn danger sm" type="button" onclick="quickDnsDomainRule('${esc(e.domain)}','block')" ${(S.blBusy || S.dnsFilterMutating) ? 'disabled' : ''}>${L('Block', 'Engelle', '拦截')}</button>`}
       </td>
     </tr>`;
   }).join('');
@@ -1707,7 +2016,18 @@ function renderSecurityPage(d) {
   const df = net.dns?.filter || { categories: ['ads', 'malware'], customBlock: [], customAllow: [], localRecords: [], autoRouterLan: true };
   const serverMode = getHotspotDnsMode(net);
   const mode = S.dnsDraftMode || serverMode;
-  const dnsDirty = S.dnsDraftMode !== null && S.dnsDraftMode !== serverMode;
+  const fDraft = S.dnsFormDraft;
+  const dnsDirty = (S.dnsDraftMode !== null && S.dnsDraftMode !== serverMode) || !!fDraft;
+  const effServer = fDraft?.server ?? (net.dns?.server || '1.1.1.1');
+  const effEnforce = fDraft ? fDraft.enforce : (net.dns?.enforce !== false);
+  const effUpMode = fDraft?.upstreamMode ?? (df.upstreamMode || 'udp');
+  const effUpUrl = fDraft?.upstreamUrl ?? (df.upstreamUrl || '');
+  const effCats = fDraft?.categories ?? (df.categories || []);
+  const effBlkTxt = fDraft?.customBlockText ?? (df.customBlock || []).join('\n');
+  const effAlwTxt = fDraft?.customAllowText ?? (df.customAllow || []).join('\n');
+  const effAutoRouterLan = fDraft ? fDraft.autoRouterLan : (df.autoRouterLan !== false);
+  const effAutoDhcpLan = fDraft ? fDraft.autoDhcpLan : !!df.autoDhcpLan;
+  const blMutDisabled = (S.blBusy || S.dnsFilterMutating) ? 'disabled' : '';
   const catDefs = [
     ['ads', L('Ads & Trackers', 'Reklam & İzleyici', '广告与追踪器')],
     ['malware', L('Malware / Miners', 'Zararlı / Madenci', '恶意软件 / 挖矿程序')],
@@ -1715,8 +2035,24 @@ function renderSecurityPage(d) {
     ['social', L('Social Media', 'Sosyal Medya', '社交媒体')],
     ['gambling', L('Gambling', 'Bahis', '赌博')],
   ];
-  const locTxt = (df.localRecords || []).map(r => `${r.domain} ${r.ipv4}`).join('\n');
+  const locTxt = fDraft?.localRecordsText ?? (df.localRecords || []).map(r => `${r.domain} ${r.ipv4}`).join('\n');
+  const ss = fDraft?.safeSearch || df.safeSearch || { enabled: false, google: true, youtube: true, bing: true, youtubeMode: 'strict' };
+  const blSources = df.blocklists || [];
+  const blStatusById = Object.fromEntries(((S.dnsLog && S.dnsLog.blocklists) || []).map(b => [b.id, b]));
+  const clientPolicies = df.clientPolicies || [];
   const clients = d.clients || [];
+  const allDeviceOpts = [];
+  const seenMac = new Set();
+  for (const c of clients) {
+    const m = (c.mac || '').toLowerCase();
+    if (m && !seenMac.has(m)) { seenMac.add(m); allDeviceOpts.push({ mac: m, name: c.displayName || m }); }
+  }
+  if (!d.clients) d.clients = [];
+  for (const cp of clientPolicies) {
+    const m = (cp.mac || '').toLowerCase();
+    if (m && !seenMac.has(m)) { seenMac.add(m); allDeviceOpts.push({ mac: m, name: m }); }
+  }
+  const nameByMac = Object.fromEntries(allDeviceOpts.map(x => [x.mac, x.name]));
   const unk = !!d.unknownClientBlock;
   const dnsLogRows = renderDnsLogRows();
 
@@ -1736,7 +2072,7 @@ function renderSecurityPage(d) {
     </div>
     ${mode === 'custom' ? `
       <div class="row">
-        <input id="dns_srv" type="text" value="${esc(net.dns?.server || '1.1.1.1')}" placeholder="${esc(L('e.g. 1.1.1.1', 'Örn: 1.1.1.1', '例如 1.1.1.1'))}" class="grow">
+        <input id="dns_srv" type="text" value="${esc(effServer)}" placeholder="${esc(L('e.g. 1.1.1.1', 'Örn: 1.1.1.1', '例如 1.1.1.1'))}" class="grow">
         <button class="m3-btn tonal sm" type="button" onclick="testDns()">${L('Test', 'Test Et', '测试')}</button>
       </div>
       <div class="row" style="gap:6px">
@@ -1751,34 +2087,130 @@ function renderSecurityPage(d) {
       <span id="df_en_marker" class="hidden"></span>
       <div class="row">
         <select id="df_mode" style="width:170px">
-          <option value="udp" ${!df.upstreamMode || df.upstreamMode === 'udp' ? 'selected' : ''}>${L('Standard UDP', 'Standart UDP', '标准 UDP')}</option>
-          <option value="dot" ${df.upstreamMode === 'dot' ? 'selected' : ''}>DoT (TLS 853)</option>
-          <option value="doh" ${df.upstreamMode === 'doh' ? 'selected' : ''}>DoH (HTTPS)</option>
+          <option value="udp" ${!effUpMode || effUpMode === 'udp' ? 'selected' : ''}>${L('Standard UDP', 'Standart UDP', '标准 UDP')}</option>
+          <option value="dot" ${effUpMode === 'dot' ? 'selected' : ''}>DoT (TLS 853)</option>
+          <option value="doh" ${effUpMode === 'doh' ? 'selected' : ''}>DoH (HTTPS)</option>
         </select>
-        <input id="df_url" type="text" value="${esc(df.upstreamUrl || '')}" placeholder="${esc(L('https://cloudflare-dns.com/dns-query or 1.1.1.1', 'https://cloudflare-dns.com/dns-query veya 1.1.1.1', 'https://cloudflare-dns.com/dns-query 或 1.1.1.1'))}" class="grow">
+        <input id="df_url" type="text" value="${esc(effUpUrl)}" placeholder="${esc(L('https://cloudflare-dns.com/dns-query or 1.1.1.1', 'https://cloudflare-dns.com/dns-query veya 1.1.1.1', 'https://cloudflare-dns.com/dns-query 或 1.1.1.1'))}" class="grow">
       </div>
-      <div class="row" style="gap:6px">${catDefs.map(([k, lbl]) => `<label class="check-chip"><input class="df_cat" type="checkbox" value="${k}" ${(df.categories || []).includes(k) ? 'checked' : ''}>${lbl}</label>`).join('')}</div>
+      <div class="row" style="gap:6px">${catDefs.map(([k, lbl]) => `<label class="check-chip"><input class="df_cat" type="checkbox" value="${k}" ${effCats.includes(k) ? 'checked' : ''}>${lbl}</label>`).join('')}</div>
+      <div class="divider"></div>
+      <label class="m3-switch-row">
+        <span>${L('Enforce SafeSearch (Google / YouTube / Bing)', 'SafeSearch zorla (Google / YouTube / Bing)', '强制启用安全搜索（Google / YouTube / Bing）')}</span>
+        <input id="df_ss_en" type="checkbox" ${ss.enabled ? 'checked' : ''}>
+        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+      </label>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <label class="check-chip"><input id="df_ss_g" type="checkbox" ${ss.google !== false ? 'checked' : ''}>Google</label>
+        <label class="check-chip"><input id="df_ss_yt" type="checkbox" ${ss.youtube !== false ? 'checked' : ''}>YouTube</label>
+        <label class="check-chip"><input id="df_ss_b" type="checkbox" ${ss.bing !== false ? 'checked' : ''}>Bing</label>
+        <select id="df_ss_ytm" style="width:auto">
+          <option value="strict" ${ss.youtubeMode !== 'moderate' ? 'selected' : ''}>${L('YouTube: Strict', 'YouTube: Katı', 'YouTube：严格')}</option>
+          <option value="moderate" ${ss.youtubeMode === 'moderate' ? 'selected' : ''}>${L('YouTube: Moderate', 'YouTube: Orta', 'YouTube：适度')}</option>
+        </select>
+      </div>
+      <div class="divider"></div>
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div>
+          <h3 class="m3-title-md">${L('External Blocklists', 'Harici Blok Listeleri', '外部拦截列表')} (${blSources.length}/8)</h3>
+          <div class="mut sm tnum">${ns.dnsFilterExternalRulesCount ? L(`${ns.dnsFilterExternalRulesCount} external domains active`, `${ns.dnsFilterExternalRulesCount} harici alan adı aktif`, `${ns.dnsFilterExternalRulesCount} 个外部域名已生效`) : L('Subscribe to HTTPS lists (OISD, HaGeZi, hosts, AdGuard)', 'HTTPS listelere abone olun (OISD, HaGeZi, hosts, AdGuard)', '订阅 HTTPS 拦截列表（OISD、HaGeZi、hosts、AdGuard）')}</div>
+        </div>
+        <button class="m3-btn tonal sm" type="button" onclick="syncBlocklists()" ${blMutDisabled}>${ico('refresh', 'ico-sm')} ${S.blBusy ? L('Syncing…', 'Eşitleniyor…', '同步中…') : L('Sync Lists', 'Listeleri Eşitle', '同步列表')}</button>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        ${DNS_BLOCKLIST_PRESETS.map(p => `<button class="m3-btn outlined sm" type="button" onclick="addBlocklistPreset('${esc(p.id)}')" ${blMutDisabled}>+ ${esc(p.name)}</button>`).join('')}
+      </div>
+      <div class="m3-segmented-list">
+        ${blSources.map((b, i) => {
+          const st = blStatusById[b.id] || {};
+          const sub = st.lastError
+            ? `${b.url} · ${st.lastError}`
+            : `${b.url}${st.domainCount ? ` · ${st.domainCount} ${L('domains', 'alan', '个域名')}` : ''}${st.lastUpdatedMillis ? ` · ${formatRelativeLastSeen(st.lastUpdatedMillis)}` : ''}`;
+          return `<div class="m3-list-item static">
+            <span class="m3-item-body"><span class="m3-item-title">${esc(b.name)}</span><span class="m3-item-sub tnum" style="word-break:break-all">${esc(sub)}</span></span>
+            <button class="m3-btn tonal sm" type="button" onclick="toggleBlocklist(${i})" ${blMutDisabled}>${b.enabled ? L('On', 'Açık', '已开启') : L('Off', 'Kapalı', '已关闭')}</button>
+            <button class="m3-btn danger sm" type="button" onclick="removeBlocklist(${i})" ${blMutDisabled}>${L('Delete', 'Sil', '删除')}</button>
+          </div>`;
+        }).join('') || `<div class="mut sm">${L('No external blocklists subscribed.', 'Abone olunan harici blok listesi yok.', '暂无订阅的外部拦截列表。')}</div>`}
+      </div>
+      <div class="row">
+        <input id="bl_name" type="text" placeholder="${esc(L('List name', 'Liste adı', '列表名称'))}" style="max-width:180px">
+        <input id="bl_url" type="text" placeholder="https://example.com/blocklist.txt" class="grow">
+        <button class="m3-btn tonal sm" type="button" onclick="addCustomBlocklist()" ${blMutDisabled}>${L('+ Add', '+ Ekle', '+ 添加')}</button>
+      </div>
+      <div class="divider"></div>
       <div class="grid-2">
-        <div class="field"><label for="df_blk">${L('Custom blocklist', 'Özel engel listesi', '自定义黑名单')}</label><textarea id="df_blk" rows="3" placeholder="${esc(L('ads.example.com', 'ornek-reklam.com', 'ads.example.com'))}">${esc((df.customBlock || []).join('\n'))}</textarea></div>
-        <div class="field"><label for="df_alw">${L('Allowlist', 'İzin listesi (allowlist)', '白名单')}</label><textarea id="df_alw" rows="3" placeholder="${esc(L('allowed.example.com', 'izinli.ornek.com', 'allowed.example.com'))}">${esc((df.customAllow || []).join('\n'))}</textarea></div>
+        <div class="field"><label for="df_blk">${L('Custom blocklist', 'Özel engel listesi', '自定义黑名单')}</label><textarea id="df_blk" rows="3" placeholder="${esc(L('ads.example.com', 'ornek-reklam.com', 'ads.example.com'))}">${esc(effBlkTxt)}</textarea></div>
+        <div class="field"><label for="df_alw">${L('Allowlist', 'İzin listesi (allowlist)', '白名单')}</label><textarea id="df_alw" rows="3" placeholder="${esc(L('allowed.example.com', 'izinli.ornek.com', 'allowed.example.com'))}">${esc(effAlwTxt)}</textarea></div>
       </div>
       <label class="m3-switch-row">
         <span>${L('Auto-resolve router.lan → hotspot gateway', 'router.lan → hotspot geçidine otomatik çöz', '自动解析 router.lan → 热点网关')}</span>
-        <input id="df_lan" type="checkbox" ${df.autoRouterLan !== false ? 'checked' : ''}>
+        <input id="df_lan" type="checkbox" ${effAutoRouterLan ? 'checked' : ''}>
+        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+      </label>
+      <label class="m3-switch-row">
+        <span>${L('Auto-resolve DHCP device hostnames (*.lan)', 'DHCP cihaz adlarını otomatik çöz (*.lan)', '自动解析 DHCP 设备主机名（*.lan）')}${ns.dnsFilterDhcpLanCount ? ` <span class="m3-pill pri">${ns.dnsFilterDhcpLanCount}</span>` : ''}</span>
+        <input id="df_dhcplan" type="checkbox" ${effAutoDhcpLan ? 'checked' : ''}>
         <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
       </label>
       <div class="field"><label for="df_loc">${L('Custom local records (domain IPv4)', 'Özel yerel kayıtlar (domain IPv4)', '自定义本地记录（域名 IPv4）')}</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50">${esc(locTxt)}</textarea></div>
+      <div class="divider"></div>
+      <h3 class="m3-title-md">${L('Per-Device AdBlock & SafeSearch Exceptions', 'Cihaz Bazlı AdBlock & SafeSearch İstisnaları', '按设备 AdBlock 与安全搜索例外')} (${clientPolicies.length})</h3>
+      <div class="m3-segmented-list">
+        ${clientPolicies.map((cp, i) => {
+          const mac = (cp.mac || '').toLowerCase();
+          const tags = [
+            cp.bypassAdBlock ? L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock') : '',
+            cp.forceAdBlock ? L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock') : '',
+            cp.forceSafeSearch ? L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索') : '',
+            cp.bypassSafeSearch ? L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索') : '',
+            ...(cp.extraCategories || []).map(c => `+${c}`),
+            ...(cp.disabledCategories || []).map(c => `-${c}`),
+          ].filter(Boolean).join(' · ');
+          return `<div class="m3-list-item static">
+            <span class="m3-item-body"><span class="m3-item-title">${esc(nameByMac[mac] || mac)}</span><span class="m3-item-sub tnum">${esc(mac)} · ${esc(tags)}</span></span>
+            <div class="row" style="gap:6px">
+              <button class="m3-btn outlined sm" type="button" onclick="editDnsClientPolicy('${esc(mac)}')" ${blMutDisabled}>${L('Edit', 'Düzenle', '编辑')}</button>
+              <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Delete', 'Sil', '删除')}</button>
+            </div>
+          </div>`;
+        }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <select id="dcp_mac" style="min-width:180px" onchange="onSelectDnsClientPolicyMac(this.value)">
+          <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
+          ${allDeviceOpts.map(dev => `<option value="${esc(dev.mac)}">${esc(dev.name)} (${esc(dev.mac)})</option>`).join('')}
+        </select>
+        <label class="check-chip"><input id="dcp_byp_ab" type="checkbox" onchange="if(this.checked && g('dcp_frc_ab')) g('dcp_frc_ab').checked=false">${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
+        <label class="check-chip"><input id="dcp_frc_ab" type="checkbox" onchange="if(this.checked && g('dcp_byp_ab')) g('dcp_byp_ab').checked=false">${L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock')}</label>
+        <label class="check-chip"><input id="dcp_frc_ss" type="checkbox" onchange="if(this.checked && g('dcp_byp_ss')) g('dcp_byp_ss').checked=false">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
+        <label class="check-chip"><input id="dcp_byp_ss" type="checkbox" onchange="if(this.checked && g('dcp_frc_ss')) g('dcp_frc_ss').checked=false">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
+        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="ads" onchange="syncPolicyCatExclusion('extra','ads',this.checked)">+${L('Ads', 'Reklam', '广告')}</label>
+        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="malware" onchange="syncPolicyCatExclusion('extra','malware',this.checked)">+${L('Malware', 'Zararlı', '恶意软件')}</label>
+        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="adult" onchange="syncPolicyCatExclusion('extra','adult',this.checked)">+${L('Adult', 'Yetişkin', '成人')}</label>
+        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="social" onchange="syncPolicyCatExclusion('extra','social',this.checked)">+${L('Social', 'Sosyal', '社交')}</label>
+        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="gambling" onchange="syncPolicyCatExclusion('extra','gambling',this.checked)">+${L('Gambling', 'Bahis', '赌博')}</label>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="mut sm">${L('Exclude:', 'Hariç:', '排除：')}</span>
+        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="ads" onchange="syncPolicyCatExclusion('disabled','ads',this.checked)">-${L('Ads', 'Reklam', '广告')}</label>
+        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="malware" onchange="syncPolicyCatExclusion('disabled','malware',this.checked)">-${L('Malware', 'Zararlı', '恶意软件')}</label>
+        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="adult" onchange="syncPolicyCatExclusion('disabled','adult',this.checked)">-${L('Adult', 'Yetişkin', '成人')}</label>
+        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="social" onchange="syncPolicyCatExclusion('disabled','social',this.checked)">-${L('Social', 'Sosyal', '社交')}</label>
+        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="gambling" onchange="syncPolicyCatExclusion('disabled','gambling',this.checked)">-${L('Gambling', 'Bahis', '赌博')}</label>
+        <button class="m3-btn tonal sm" type="button" onclick="addDnsClientPolicy()" ${blMutDisabled}>${L('+ Save Rule', '+ Kural Ekle', '+ 保存规则')}</button>
+      </div>
     ` : ''}
     ${mode !== 'default' ? `
       <label class="m3-switch-row">
         <span>${L('Block DoT (853) and IPv6 DNS (53) bypass', 'DoT (853) ve IPv6 DNS (53) atlamalarını engelle', '阻止 DoT（853）和 IPv6 DNS（53）绕过')}</span>
-        <input id="dns_enf" type="checkbox" ${net.dns?.enforce !== false ? 'checked' : ''}>
+        <input id="dns_enf" type="checkbox" ${effEnforce ? 'checked' : ''}>
         <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
       </label>
     ` : ''}
     <div class="row">
-      <button class="m3-btn" type="button" onclick="saveDnsSection()">${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
-      ${dnsDirty ? `<button class="m3-btn text" type="button" onclick="discardDnsDraft()">${L('Discard', 'Vazgeç', '放弃')}</button>` : ''}
+      <button class="m3-btn" type="button" onclick="saveDnsSection()" ${blMutDisabled}>${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
+      ${dnsDirty ? `<button class="m3-btn text" type="button" onclick="discardDnsDraft()" ${blMutDisabled}>${L('Discard', 'Vazgeç', '放弃')}</button>` : ''}
     </div>
   </section>
 
@@ -1786,7 +2218,7 @@ function renderSecurityPage(d) {
     <div class="m3-card-header">
       <div>
         <h2 class="m3-title-lg">${L('DNS Query Log', 'DNS Sorgu Günlüğü', 'DNS 查询日志')}</h2>
-        <div class="mut sm tnum">${S.dnsLog?.ok ? L(`Total ${S.dnsLog.totalQueries || 0} · Blocked ${S.dnsLog.blockedQueries || 0} · Local ${S.dnsLog.localQueries || 0} · Cached ${S.dnsLog.cachedQueries || 0}`, `Toplam ${S.dnsLog.totalQueries || 0} · Engellenen ${S.dnsLog.blockedQueries || 0} · Yerel ${S.dnsLog.localQueries || 0} · Önbellek ${S.dnsLog.cachedQueries || 0}`, `总计 ${S.dnsLog.totalQueries || 0} · 已拦截 ${S.dnsLog.blockedQueries || 0} · 本地 ${S.dnsLog.localQueries || 0} · 已缓存 ${S.dnsLog.cachedQueries || 0}`) : L('AdGuard Home-style one-click block/allow', 'AdGuard Home tarzı tek tık engelleme/izin verme', '类似 AdGuard Home 的一键拦截/放行')}</div>
+        <div class="mut sm tnum">${S.dnsLog?.ok ? L(`Total ${S.dnsLog.totalQueries || 0} · Blocked ${S.dnsLog.blockedQueries || 0} · SafeSearch ${S.dnsLog.rewrittenQueries || 0} · Local ${S.dnsLog.localQueries || 0} · Cached ${S.dnsLog.cachedQueries || 0}`, `Toplam ${S.dnsLog.totalQueries || 0} · Engellenen ${S.dnsLog.blockedQueries || 0} · SafeSearch ${S.dnsLog.rewrittenQueries || 0} · Yerel ${S.dnsLog.localQueries || 0} · Önbellek ${S.dnsLog.cachedQueries || 0}`, `总计 ${S.dnsLog.totalQueries || 0} · 已拦截 ${S.dnsLog.blockedQueries || 0} · 安全搜索 ${S.dnsLog.rewrittenQueries || 0} · 本地 ${S.dnsLog.localQueries || 0} · 已缓存 ${S.dnsLog.cachedQueries || 0}`) : L('AdGuard Home-style one-click block/allow', 'AdGuard Home tarzı tek tık engelleme/izin verme', '类似 AdGuard Home 的一键拦截/放行')}</div>
       </div>
       <div class="row">
         <button class="m3-btn tonal sm" type="button" onclick="loadDnsLog()" ${S.dnsLogBusy ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Refresh', 'Yenile', '刷新')}</button>
@@ -1799,10 +2231,11 @@ function renderSecurityPage(d) {
         <input type="text" value="${esc(S.dnsLogQuery)}" placeholder="${esc(L('Search domain or device…', 'Alan adı veya cihaz ara…', '搜索域名或设备…'))}" oninput="onDnsLogSearch(this.value)">
       </div>
       <div class="m3-connected-group">
-        <button class="m3-cg-btn ${S.dnsLogAction === 'all' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='all';renderPage()">${L('All', 'Tümü', '全部')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'blocked' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='blocked';renderPage()">${L('Blocked', 'Engellenen', '已拦截')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'local' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='local';renderPage()">${L('Local', 'Yerel', '本地')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'cached' ? 'active' : ''}" type="button" onclick="S.dnsLogAction='cached';renderPage()">${L('Cached', 'Önbellek', '已缓存')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'all' ? 'active' : ''}" type="button" onclick="setDnsLogAction('all')">${L('All', 'Tümü', '全部')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'blocked' ? 'active' : ''}" type="button" onclick="setDnsLogAction('blocked')">${L('Blocked', 'Engellenen', '已拦截')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'rewritten' ? 'active' : ''}" type="button" onclick="setDnsLogAction('rewritten')">SafeSearch</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'local' ? 'active' : ''}" type="button" onclick="setDnsLogAction('local')">${L('Local', 'Yerel', '本地')}</button>
+        <button class="m3-cg-btn ${S.dnsLogAction === 'cached' ? 'active' : ''}" type="button" onclick="setDnsLogAction('cached')">${L('Cached', 'Önbellek', '已缓存')}</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -1886,13 +2319,19 @@ async function testDns() {
   }
 }
 async function loadDnsLog() {
+  if (S.page === 'security') captureDnsFormDraft();
   S.dnsLogBusy = true;
   renderPage();
   try { S.dnsLog = await api('/api/dns/queries'); }
   catch (e) { S.dnsLog = { ok: false, entries: [], error: e.message }; }
-  finally { S.dnsLogBusy = false; renderPage(); }
+  finally {
+    if (S.page === 'security') captureDnsFormDraft();
+    S.dnsLogBusy = false;
+    renderPage();
+  }
 }
 async function clearDnsLog() {
+  if (S.page === 'security') captureDnsFormDraft();
   await act('/api/dns/queries/clear', {}, L('DNS log cleared', 'DNS günlüğü temizlendi', 'DNS 日志已清空'));
   await loadDnsLog();
 }
@@ -2335,27 +2774,62 @@ function renderQosPage(d) {
       ${(net.groups || []).map(gr => `<div class="m3-list-item static">
         <span class="m3-item-body">
           <span class="m3-item-title">${esc(gr.name)} (${L(`${(gr.members || []).length} devices`, `${(gr.members || []).length} cihaz`, `${(gr.members || []).length} 台设备`)})</span>
-          <span class="m3-item-sub">${esc([gr.downMbps || gr.upMbps ? `↓${gr.downMbps}/↑${gr.upMbps} Mbit/s` : '', gr.schedule?.enabled ? `${gr.schedule.startTime}–${gr.schedule.endTime}` : '', gr.dnsMode === 'custom' ? `DNS ${gr.dnsServer}` : '', gr.qosPriority && gr.qosPriority !== 'normal' ? `QoS ${gr.qosPriority}` : ''].filter(Boolean).join(' · ') || L('Default profile', 'Varsayılan profil', '默认配置'))}</span>
+          <span class="m3-item-sub">${esc([gr.downMbps || gr.upMbps ? `↓${gr.downMbps}/↑${gr.upMbps} Mbit/s` : '', gr.schedule?.enabled ? `${gr.schedule.startTime}–${gr.schedule.endTime}` : '', gr.dnsMode === 'custom' ? `DNS ${gr.dnsServer}` : (gr.dnsMode === 'bypass' ? L('DNS Bypass', 'DNS Muaf', 'DNS 直连') : ''), gr.bypassAdBlock ? L('AdBlock Off', 'AdBlock Muaf', '跳过 AdBlock') : '', gr.bypassSafeSearch ? L('SafeSearch Off', 'SafeSearch Muaf', '跳过安全搜索') : '', gr.forceSafeSearch ? 'SafeSearch' : '', (gr.extraCategories || []).length ? `+${gr.extraCategories.join(',')}` : '', (gr.disabledCategories || []).length ? `-${gr.disabledCategories.join(',')}` : '', gr.qosPriority && gr.qosPriority !== 'normal' ? `QoS ${gr.qosPriority}` : ''].filter(Boolean).join(' · ') || L('Default profile', 'Varsayılan profil', '默认配置'))}</span>
         </span>
-        <button class="m3-btn danger sm" type="button" onclick="removeGroup('${esc(gr.id)}')">${L('Delete', 'Sil', '删除')}</button>
+        <div class="row" style="gap:6px">
+          <button class="m3-btn outlined sm" type="button" onclick="editGroup('${esc(gr.id)}')">${L('Edit', 'Düzenle', '编辑')}</button>
+          <button class="m3-btn danger sm" type="button" onclick="removeGroup('${esc(gr.id)}')">${L('Delete', 'Sil', '删除')}</button>
+        </div>
       </div>`).join('') || `<div class="mut sm">${L('No groups yet.', 'Henüz grup yok.', '暂无分组。')}</div>`}
     </div>
     <div class="grid-3">
-      <input id="grp_name" type="text" placeholder="${esc(L('Group name', 'Grup adı', '分组名称'))}">
-      <input id="grp_down" type="number" min="0" max="1000" value="0" placeholder="↓ Mbit/s">
-      <input id="grp_up" type="number" min="0" max="1000" value="0" placeholder="↑ Mbit/s">
-      <select id="grp_dns_m"><option value="inherit">${L('DNS: Global', 'DNS: Genel', 'DNS：全局')}</option><option value="custom">${L('DNS: Custom', 'DNS: Özel', 'DNS：自定义')}</option><option value="bypass">${L('DNS: Bypass', 'DNS: Muaf', 'DNS：直连')}</option></select>
-      <input id="grp_dns_s" type="text" placeholder="${esc(L('Group DNS IPv4', 'Grup DNS IPv4', '分组 DNS IPv4'))}">
-      <select id="grp_qos"><option value="normal">${L('QoS: Normal', 'QoS: Normal', 'QoS：普通')}</option><option value="high">${L('QoS: High', 'QoS: Yüksek', 'QoS：高')}</option><option value="low">${L('QoS: Low', 'QoS: Düşük', 'QoS：低')}</option></select>
+      <input id="grp_name" type="text" value="${esc(S.groupDraft?.name ?? '')}" placeholder="${esc(L('Group name', 'Grup adı', '分组名称'))}">
+      <input id="grp_down" type="number" min="0" max="1000" value="${esc(S.groupDraft?.downMbps ?? 0)}" placeholder="↓ Mbit/s">
+      <input id="grp_up" type="number" min="0" max="1000" value="${esc(S.groupDraft?.upMbps ?? 0)}" placeholder="↑ Mbit/s">
+      <select id="grp_dns_m">
+        <option value="inherit" ${(S.groupDraft?.dnsMode || 'inherit') === 'inherit' ? 'selected' : ''}>${L('DNS: Global', 'DNS: Genel', 'DNS：全局')}</option>
+        <option value="custom" ${S.groupDraft?.dnsMode === 'custom' ? 'selected' : ''}>${L('DNS: Custom', 'DNS: Özel', 'DNS：自定义')}</option>
+        <option value="bypass" ${S.groupDraft?.dnsMode === 'bypass' ? 'selected' : ''}>${L('DNS: Bypass', 'DNS: Muaf', 'DNS：直连')}</option>
+      </select>
+      <input id="grp_dns_s" type="text" value="${esc(S.groupDraft?.dnsServer ?? '')}" placeholder="${esc(L('Group DNS IPv4', 'Grup DNS IPv4', '分组 DNS IPv4'))}">
+      <select id="grp_qos">
+        <option value="normal" ${(S.groupDraft?.qosPriority || 'normal') === 'normal' ? 'selected' : ''}>${L('QoS: Normal', 'QoS: Normal', 'QoS：普通')}</option>
+        <option value="high" ${S.groupDraft?.qosPriority === 'high' ? 'selected' : ''}>${L('QoS: High', 'QoS: Yüksek', 'QoS：高')}</option>
+        <option value="low" ${S.groupDraft?.qosPriority === 'low' ? 'selected' : ''}>${L('QoS: Low', 'QoS: Düşük', 'QoS：低')}</option>
+      </select>
     </div>
     <div class="row">
-      <label class="check-chip"><input id="grp_sc_en" type="checkbox"> ${L('Schedule', 'Zaman planı', '日程')}</label>
-      <select id="grp_sc_m" style="width:auto"><option value="block">${L('Block', 'Engelle', '拦截')}</option><option value="throttle">${L('Throttle', 'Hız düşür', '限速')}</option></select>
-      <input id="grp_sc_s" type="time" value="22:00" style="width:auto">
-      <input id="grp_sc_e" type="time" value="07:00" style="width:auto">
+      <label class="check-chip"><input id="grp_sc_en" type="checkbox" ${S.groupDraft?.schedule?.enabled ? 'checked' : ''}> ${L('Schedule', 'Zaman planı', '日程')}</label>
+      <select id="grp_sc_m" style="width:auto">
+        <option value="block" ${(S.groupDraft?.schedule?.mode || 'block') === 'block' ? 'selected' : ''}>${L('Block', 'Engelle', '拦截')}</option>
+        <option value="throttle" ${S.groupDraft?.schedule?.mode === 'throttle' ? 'selected' : ''}>${L('Throttle', 'Hız düşür', '限速')}</option>
+      </select>
+      <input id="grp_sc_s" type="time" value="${esc(S.groupDraft?.schedule?.startTime || '22:00')}" style="width:auto">
+      <input id="grp_sc_e" type="time" value="${esc(S.groupDraft?.schedule?.endTime || '07:00')}" style="width:auto">
     </div>
-    ${clients.length ? `<div class="row" style="gap:6px">${clients.map(c => `<label class="check-chip"><input class="grp_m" type="checkbox" value="${esc(c.mac)}">${esc(c.displayName)}</label>`).join('')}</div>` : ''}
-    <div><button class="m3-btn tonal sm" type="button" onclick="addCustomGroup()">${L('Add / Update Group', 'Grup Ekle / Güncelle', '添加 / 更新分组')}</button></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      <label class="check-chip"><input id="grp_byp_ab" type="checkbox" ${S.groupDraft?.bypassAdBlock ? 'checked' : ''}>${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
+      <label class="check-chip"><input id="grp_frc_ss" type="checkbox" ${S.groupDraft?.forceSafeSearch ? 'checked' : ''} onchange="if(this.checked && g('grp_byp_ss')) g('grp_byp_ss').checked=false">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
+      <label class="check-chip"><input id="grp_byp_ss" type="checkbox" ${S.groupDraft?.bypassSafeSearch ? 'checked' : ''} onchange="if(this.checked && g('grp_frc_ss')) g('grp_frc_ss').checked=false">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
+      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="ads" ${(S.groupDraft?.extraCategories || []).includes('ads') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','ads',this.checked)">+${L('Ads', 'Reklam', '广告')}</label>
+      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="malware" ${(S.groupDraft?.extraCategories || []).includes('malware') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','malware',this.checked)">+${L('Malware', 'Zararlı', '恶意软件')}</label>
+      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="adult" ${(S.groupDraft?.extraCategories || []).includes('adult') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','adult',this.checked)">+${L('Adult', 'Yetişkin', '成人')}</label>
+      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="social" ${(S.groupDraft?.extraCategories || []).includes('social') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','social',this.checked)">+${L('Social', 'Sosyal', '社交')}</label>
+      <label class="check-chip"><input class="grp_ecat" type="checkbox" value="gambling" ${(S.groupDraft?.extraCategories || []).includes('gambling') ? 'checked' : ''} onchange="syncGroupCatExclusion('extra','gambling',this.checked)">+${L('Gambling', 'Bahis', '赌博')}</label>
+    </div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+      <span class="mut sm">${L('Exclude:', 'Hariç:', '排除：')}</span>
+      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="ads" ${(S.groupDraft?.disabledCategories || []).includes('ads') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','ads',this.checked)">-${L('Ads', 'Reklam', '广告')}</label>
+      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="malware" ${(S.groupDraft?.disabledCategories || []).includes('malware') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','malware',this.checked)">-${L('Malware', 'Zararlı', '恶意软件')}</label>
+      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="adult" ${(S.groupDraft?.disabledCategories || []).includes('adult') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','adult',this.checked)">-${L('Adult', 'Yetişkin', '成人')}</label>
+      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="social" ${(S.groupDraft?.disabledCategories || []).includes('social') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','social',this.checked)">-${L('Social', 'Sosyal', '社交')}</label>
+      <label class="check-chip"><input class="grp_dcat" type="checkbox" value="gambling" ${(S.groupDraft?.disabledCategories || []).includes('gambling') ? 'checked' : ''} onchange="syncGroupCatExclusion('disabled','gambling',this.checked)">-${L('Gambling', 'Bahis', '赌博')}</label>
+    </div>
+    ${clients.length ? `<div class="row" style="gap:6px;flex-wrap:wrap">${clients.map(c => `<label class="check-chip"><input class="grp_m" type="checkbox" value="${esc(c.mac)}" ${(S.groupDraft?.members || []).includes((c.mac || '').toLowerCase()) ? 'checked' : ''}>${esc(c.displayName)}</label>`).join('')}</div>` : ''}
+    <div class="row" style="gap:8px">
+      <button class="m3-btn tonal sm" type="button" onclick="addCustomGroup()">${S.editingGroupId ? L('Update Group', 'Grubu Güncelle', '更新分组') : L('Add / Update Group', 'Grup Ekle / Güncelle', '添加 / 更新分组')}</button>
+      ${S.editingGroupId ? `<button class="m3-btn text sm" type="button" onclick="cancelEditGroup()">${L('Cancel', 'İptal', '取消')}</button>` : ''}
+    </div>
   </section>`;
 }
 
@@ -2388,21 +2862,104 @@ function addGroupTemplate(kind) {
   if (!tpl || list.some(x => x.id === tpl.id)) { toast(L('Group already exists', 'Grup zaten mevcut', '分组已存在'), true); return; }
   act('/api/network/groups', { groups: [...list, tpl] }, L(`${tpl.name} group added`, `${tpl.name} grubu eklendi`, `已添加分组 ${tpl.name}`));
 }
-function addCustomGroup() {
+function editGroup(id) {
+  const gr = (S.data?.network?.groups || []).find(x => x.id === id);
+  if (!gr) return;
+  S.editingGroupId = gr.id;
+  S.groupDraft = {
+    name: gr.name || '',
+    downMbps: gr.downMbps || 0,
+    upMbps: gr.upMbps || 0,
+    dnsMode: gr.dnsMode || 'inherit',
+    dnsServer: gr.dnsServer || '',
+    qosPriority: gr.qosPriority || 'normal',
+    schedule: { ...(gr.schedule || { enabled: false, mode: 'block', startTime: '22:00', endTime: '07:00', days: '1234567', throttleMbps: 1 }) },
+    bypassAdBlock: !!gr.bypassAdBlock,
+    bypassSafeSearch: !!gr.bypassSafeSearch,
+    forceSafeSearch: !!gr.forceSafeSearch,
+    extraCategories: [...(gr.extraCategories || [])].map(c => (c || '').toLowerCase().trim()),
+    disabledCategories: [...(gr.disabledCategories || [])].map(c => (c || '').toLowerCase().trim()),
+    members: [...(gr.members || [])].map(m => (m || '').toLowerCase().trim()),
+  };
+  renderPage();
+  const inp = g('grp_name');
+  if (inp) { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); inp.focus(); }
+}
+function cancelEditGroup() {
+  S.editingGroupId = null;
+  S.groupDraft = null;
+  renderPage();
+}
+async function addCustomGroup() {
   const name = (g('grp_name')?.value || '').trim();
   if (!name) { toast(L('Group name is required', 'Grup adı gerekli', '必须填写分组名称'), true); return; }
-  const id = name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || `grup-${Date.now() % 10000}`;
+  const id = S.editingGroupId || name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || `grup-${Date.now() % 10000}`;
   const members = [...document.querySelectorAll('.grp_m:checked')].map(el => el.value);
   const dnsMode = g('grp_dns_m').value;
+  const forceSafeSearch = !!g('grp_frc_ss')?.checked;
+  const bypassSafeSearch = !forceSafeSearch && !!g('grp_byp_ss')?.checked;
+  if (forceSafeSearch && dnsMode !== 'inherit') {
+    toast(L('Force SafeSearch requires Inherit DNS mode (uses local DNS filter).', 'SafeSearch Zorla için DNS modu Varsayılan (Miras) olmalıdır.', '强制安全搜索需要继承 DNS 模式（使用本地 DNS 过滤器）。'), true);
+    return;
+  }
+  if (forceSafeSearch) {
+    const clientRules = S.data?.network?.dns?.clients || [];
+    const conflict = clientRules.find(r => r.mode && r.mode !== 'inherit' && members.includes((r.mac || '').toLowerCase()));
+    if (conflict) {
+      toast(L(`Force SafeSearch requires members to inherit DNS (${conflict.mac} uses ${conflict.mode}).`, `SafeSearch Zorla için üyelerin DNS modu Miras olmalıdır (${conflict.mac}: ${conflict.mode}).`, `强制安全搜索要求成员继承 DNS（${conflict.mac} 使用 ${conflict.mode}）。`), true);
+      return;
+    }
+    const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+    const bpConflict = clientPolicies.find(cp => cp.bypassSafeSearch && members.includes((cp.mac || '').toLowerCase()));
+    if (bpConflict) {
+      toast(L(`Force SafeSearch conflicts with Bypass SafeSearch on ${bpConflict.mac}.`, `SafeSearch Zorla, ${bpConflict.mac} üzerindeki SafeSearch Muaf kuralıyla çakışıyor.`, `强制安全搜索与 ${bpConflict.mac} 上的跳过安全搜索冲突。`), true);
+      return;
+    }
+  }
+  if (dnsMode !== 'inherit') {
+    const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+    const devForce = clientPolicies.find(cp => cp.forceSafeSearch && members.includes((cp.mac || '').toLowerCase()));
+    if (devForce) {
+      toast(L(`Device ${devForce.mac} enforces SafeSearch and requires Inherit DNS mode.`, `${devForce.mac} cihazı SafeSearch zorunlu kıldığı için grup DNS modu Miras olmalıdır.`, `设备 ${devForce.mac} 强制启用安全搜索，要求分组使用继承 DNS 模式。`), true);
+      return;
+    }
+  }
+  const existing = (S.data?.network?.groups || []).find(gr => gr.id === id);
+  const chipCats = new Set(DNS_POLICY_CATEGORIES);
+  const checkedExtra = [...document.querySelectorAll('.grp_ecat:checked')].map(el => el.value);
+  const checkedDisabled = [...document.querySelectorAll('.grp_dcat:checked')].map(el => el.value);
+  const hiddenExtra = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const hiddenDisabled = (existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const extraCategories = [...new Set([...checkedExtra, ...hiddenExtra])].sort();
+  const extraSet = new Set(extraCategories);
+  const disabledCategories = [...new Set([...checkedDisabled, ...hiddenDisabled])].filter(c => !extraSet.has(c)).sort();
   const list = [...(S.data?.network?.groups || [])].map(gr => ({ ...gr, members: (gr.members || []).filter(m => !members.includes(m)) })).filter(gr => gr.id !== id);
   list.push({
     id, name, members, downMbps: +g('grp_down').value || 0, upMbps: +g('grp_up').value || 0,
-    schedule: { enabled: g('grp_sc_en').checked, mode: g('grp_sc_m').value, startTime: g('grp_sc_s').value || '22:00', endTime: g('grp_sc_e').value || '07:00', days: '1234567', throttleMbps: 1 },
+    schedule: {
+      enabled: g('grp_sc_en').checked,
+      mode: g('grp_sc_m').value,
+      startTime: g('grp_sc_s').value || '22:00',
+      endTime: g('grp_sc_e').value || '07:00',
+      days: existing?.schedule?.days || '1234567',
+      throttleMbps: existing?.schedule?.throttleMbps || 1,
+    },
     dnsMode, dnsServer: dnsMode === 'custom' ? (g('grp_dns_s')?.value || '').trim() : '', qosPriority: g('grp_qos').value,
+    bypassAdBlock: !!g('grp_byp_ab')?.checked,
+    bypassSafeSearch,
+    forceSafeSearch,
+    extraCategories,
+    disabledCategories,
   });
-  act('/api/network/groups', { groups: list }, L(`${name} group saved`, `${name} grubu kaydedildi`, `分组 ${name} 已保存`));
+  const ok = await act('/api/network/groups', { groups: list }, L(`${name} group saved`, `${name} grubu kaydedildi`, `分组 ${name} 已保存`));
+  if (ok) {
+    S.editingGroupId = null;
+    S.groupDraft = null;
+    renderPage();
+  }
 }
 function removeGroup(id) {
+  if (S.editingGroupId === id) { S.editingGroupId = null; S.groupDraft = null; }
   act('/api/network/groups', { groups: (S.data?.network?.groups || []).filter(gr => gr.id !== id) }, L('Group deleted', 'Grup silindi', '分组已删除'));
 }
 

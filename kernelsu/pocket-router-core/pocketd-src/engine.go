@@ -96,7 +96,7 @@ type Engine struct {
 	ttlCaps           ttlCapabilities
 	activeWANIface        string
 	activeCustomGatewayIP string
-	runMu                 sync.Mutex
+	runSlot               chan struct{}
 	capsMu            sync.RWMutex
 	shaperChecked     bool
 	shaperCaps        shaperCapabilities
@@ -130,10 +130,11 @@ func newEngine(base, module string) *Engine {
 		module:         module,
 		netDevPath:     "/proc/net/dev",
 		runner:         systemRunner{},
-		dnsProxy:       newDNSProxy(),
+		dnsProxy:       newDNSProxy(base),
 		dhcpServer:     newDHCPServer(base),
 		portalServer:   newPortalServer(base),
 		alerts:         newAlertManager(base),
+		runSlot:        make(chan struct{}, 1),
 		htbShapedMACs:  map[string]bool{},
 		v6PrevCounters: map[string][2]int64{},
 	}
@@ -197,13 +198,37 @@ func (e *Engine) triggerAsyncReconcile(timeout time.Duration) {
 	}()
 }
 
+func (e *Engine) reconcileBeforeBlocklistRefresh(ctx context.Context) {
+	if e.dnsProxy == nil {
+		return
+	}
+	cfg, err := loadNetworkConfig(e.base)
+	if err != nil {
+		return
+	}
+	if !e.dnsProxy.MatchesActiveBlocklists(cfg.DNS.Filter.Blocklists) {
+		syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		// Publish the saved sources; the caller owns the download.
+		e.reconcile(syncCtx, true)
+	}
+}
+
 func (e *Engine) waitBackgroundTasks() {
 	e.bgTasks.Wait()
 }
 
 func (e *Engine) runOnce(ctx context.Context) {
-	e.runMu.Lock()
-	defer e.runMu.Unlock()
+	e.reconcile(ctx, false)
+}
+
+func (e *Engine) reconcile(ctx context.Context, skipAutoBlocklistRefresh bool) {
+	select {
+	case e.runSlot <- struct{}{}:
+		defer func() { <-e.runSlot }()
+	case <-ctx.Done():
+		return
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -212,6 +237,10 @@ func (e *Engine) runOnce(ctx context.Context) {
 		return
 	}
 	hotspotInterface, tetheringOutput := e.discoverHotspotState(ctx)
+	// Discovery can return an empty interface when a command is canceled.
+	if ctx.Err() != nil {
+		return
+	}
 	e.disableBpfTetheringOffload(ctx, hotspotInterface, tetheringOutput)
 	e.syncTTL(ctx, hotspotInterface)
 	dt := e.now(ctx)
@@ -253,7 +282,7 @@ func (e *Engine) runOnce(ctx context.Context) {
 			shaperTargets = append(shaperTargets, shaperClientTarget{MAC: prof.MAC, DownMbps: effD})
 		}
 	}
-	e.syncNetworkPolicy(ctx, hotspotInterface, shaperTargets...)
+	e.syncNetworkPolicyWithOptions(ctx, hotspotInterface, skipAutoBlocklistRefresh, shaperTargets...)
 	for _, path := range profiles {
 		if err := ctx.Err(); err != nil {
 			return

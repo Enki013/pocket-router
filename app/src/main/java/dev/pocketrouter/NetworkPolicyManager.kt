@@ -9,7 +9,10 @@ import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -29,6 +32,84 @@ object NetworkPolicyManager {
     private const val MAX_FIREWALL_RULES = 64
     private const val MAX_DEVICE_GROUPS = 16
     private const val MAX_GROUP_MEMBERS = 64
+    internal const val MAX_DNS_CLIENT_POLICIES = 64
+    internal val VISIBLE_DNS_POLICY_CATEGORY_CHIPS = setOf("ads", "malware", "adult", "social", "gambling")
+
+    @Immutable
+    internal data class DnsClientPolicyEditorDraft(
+        val mac: String = "",
+        val bypassAdBlock: Boolean = false,
+        val forceAdBlock: Boolean = false,
+        val forceSafeSearch: Boolean = false,
+        val bypassSafeSearch: Boolean = false,
+        val extraCategories: Set<String> = emptySet(),
+        val disabledCategories: Set<String> = emptySet(),
+    )
+
+    internal fun loadDnsClientPolicyDraft(
+        mac: String,
+        policies: List<DnsClientFilterPolicy>,
+    ): DnsClientPolicyEditorDraft {
+        val trimmed = mac.trim().lowercase()
+        val existing = policies.firstOrNull { it.mac.equals(trimmed, ignoreCase = true) }
+        return if (existing != null) {
+            DnsClientPolicyEditorDraft(
+                mac = mac,
+                bypassAdBlock = existing.bypassAdBlock,
+                forceAdBlock = existing.forceAdBlock,
+                forceSafeSearch = existing.forceSafeSearch,
+                bypassSafeSearch = existing.bypassSafeSearch,
+                extraCategories = existing.extraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet(),
+                disabledCategories = existing.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet(),
+            )
+        } else {
+            DnsClientPolicyEditorDraft(mac = mac)
+        }
+    }
+
+    internal fun buildDnsClientFilterPolicy(
+        mac: String,
+        bypassAdBlock: Boolean,
+        forceAdBlock: Boolean,
+        forceSafeSearch: Boolean,
+        bypassSafeSearch: Boolean,
+        selectedExtraCategories: Set<String>,
+        existingPolicy: DnsClientFilterPolicy?,
+        selectedDisabledCategories: Set<String> = emptySet(),
+        visibleCategoryChips: Set<String> = VISIBLE_DNS_POLICY_CATEGORY_CHIPS,
+    ): DnsClientFilterPolicy {
+        val preservedHiddenCats = existingPolicy?.extraCategories.orEmpty()
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() && it !in visibleCategoryChips }
+        val mergedExtra = (selectedExtraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() } + preservedHiddenCats)
+            .toSet()
+            .sorted()
+        val mergedExtraSet = mergedExtra.toSet()
+        val preservedHiddenDisabled = existingPolicy?.disabledCategories.orEmpty()
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() && it !in visibleCategoryChips }
+        val mergedDisabled = (selectedDisabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() } + preservedHiddenDisabled)
+            .filterNot { it in mergedExtraSet }
+            .toSet()
+            .sorted()
+        return DnsClientFilterPolicy(
+            mac = mac.trim().lowercase(),
+            bypassAdBlock = bypassAdBlock,
+            forceAdBlock = forceAdBlock,
+            forceSafeSearch = forceSafeSearch,
+            bypassSafeSearch = bypassSafeSearch,
+            extraCategories = mergedExtra,
+            disabledCategories = mergedDisabled,
+        )
+    }
+
+    internal fun resolveGroupBypassSafeSearch(
+        existingGroup: DeviceGroup?,
+        forceSafeSearch: Boolean,
+    ): Boolean = !forceSafeSearch && existingGroup?.bypassSafeSearch == true && !existingGroup.forceSafeSearch
+
+    internal fun hasConflictingGroupSafeSearch(group: DeviceGroup): Boolean =
+        group.bypassSafeSearch && group.forceSafeSearch
     private const val MAX_DHCP_RESERVATIONS = 64
     private const val MAX_WG_PEERS = 32
     private const val MAX_PORTAL_VOUCHERS = 64
@@ -111,6 +192,56 @@ object NetworkPolicyManager {
     }
 
     @Immutable
+    data class DnsBlocklistSource(
+        val id: String,
+        val name: String,
+        val url: String,
+        val enabled: Boolean = true,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id.lowercase().trim())
+            .put("name", name.trim().take(40))
+            .put("url", url.trim())
+            .put("enabled", enabled)
+    }
+
+    @Immutable
+    data class DnsSafeSearchPolicy(
+        val enabled: Boolean = false,
+        val google: Boolean = true,
+        val youtube: Boolean = true,
+        val bing: Boolean = true,
+        val youtubeMode: String = "strict",
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("enabled", enabled)
+            .put("google", google)
+            .put("youtube", youtube)
+            .put("bing", bing)
+            .put("youtubeMode", if (youtubeMode == "moderate") "moderate" else "strict")
+    }
+
+    @Immutable
+    data class DnsClientFilterPolicy(
+        val mac: String,
+        val bypassAdBlock: Boolean = false,
+        val forceAdBlock: Boolean = false,
+        val bypassSafeSearch: Boolean = false,
+        val forceSafeSearch: Boolean = false,
+        val extraCategories: List<String> = emptyList(),
+        val disabledCategories: List<String> = emptyList(),
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("mac", mac.lowercase().trim())
+            .put("bypassAdBlock", bypassAdBlock)
+            .put("forceAdBlock", forceAdBlock)
+            .put("bypassSafeSearch", bypassSafeSearch)
+            .put("forceSafeSearch", forceSafeSearch)
+            .put("extraCategories", JSONArray().apply { extraCategories.distinct().sorted().forEach { put(it) } })
+            .put("disabledCategories", JSONArray().apply { disabledCategories.distinct().sorted().forEach { put(it) } })
+    }
+
+    @Immutable
     data class DnsFilterPolicy(
         val enabled: Boolean = false,
         val upstreamMode: DnsUpstreamMode = DnsUpstreamMode.UDP,
@@ -120,9 +251,15 @@ object NetworkPolicyManager {
         val customAllow: List<String> = emptyList(),
         val localRecords: List<LocalDnsRecord> = emptyList(),
         val autoRouterLan: Boolean = true,
+        val autoDhcpLan: Boolean = false,
+        val safeSearch: DnsSafeSearchPolicy = DnsSafeSearchPolicy(),
+        val blocklists: List<DnsBlocklistSource> = emptyList(),
+        val clientPolicies: List<DnsClientFilterPolicy> = emptyList(),
     ) {
         val isDefault: Boolean
-            get() = !enabled && upstreamUrl.isBlank() && customBlock.isEmpty() && customAllow.isEmpty() && localRecords.isEmpty()
+            get() = !enabled && upstreamUrl.isBlank() && customBlock.isEmpty() && customAllow.isEmpty() &&
+                localRecords.isEmpty() && !autoDhcpLan && !safeSearch.enabled &&
+                blocklists.isEmpty() && clientPolicies.isEmpty()
 
         fun toJson(): JSONObject = JSONObject()
             .put("enabled", enabled)
@@ -133,6 +270,10 @@ object NetworkPolicyManager {
             .put("customAllow", JSONArray().apply { customAllow.distinct().sorted().forEach { put(it) } })
             .put("localRecords", JSONArray().apply { localRecords.forEach { put(it.toJson()) } })
             .put("autoRouterLan", autoRouterLan)
+            .put("autoDhcpLan", autoDhcpLan)
+            .put("safeSearch", safeSearch.toJson())
+            .put("blocklists", JSONArray().apply { blocklists.take(8).forEach { put(it.toJson()) } })
+            .put("clientPolicies", JSONArray().apply { clientPolicies.take(MAX_DNS_CLIENT_POLICIES).forEach { put(it.toJson()) } })
     }
 
     @Immutable
@@ -271,6 +412,11 @@ object NetworkPolicyManager {
         val dnsMode: DnsClientMode = DnsClientMode.INHERIT,
         val dnsServer: String = "",
         val qosPriority: QosPriority = QosPriority.NORMAL,
+        val bypassAdBlock: Boolean = false,
+        val bypassSafeSearch: Boolean = false,
+        val forceSafeSearch: Boolean = false,
+        val extraCategories: List<String> = emptyList(),
+        val disabledCategories: List<String> = emptyList(),
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("id", id.lowercase().trim())
@@ -284,6 +430,11 @@ object NetworkPolicyManager {
             .put("dnsMode", dnsMode.key)
             .put("dnsServer", if (dnsMode == DnsClientMode.CUSTOM) dnsServer.trim() else "")
             .put("qosPriority", qosPriority.key)
+            .put("bypassAdBlock", bypassAdBlock)
+            .put("bypassSafeSearch", bypassSafeSearch)
+            .put("forceSafeSearch", forceSafeSearch)
+            .put("extraCategories", JSONArray().apply { extraCategories.distinct().sorted().forEach { put(it) } })
+            .put("disabledCategories", JSONArray().apply { disabledCategories.distinct().sorted().forEach { put(it) } })
     }
 
     enum class QosProfile(val key: String) {
@@ -867,6 +1018,8 @@ object NetworkPolicyManager {
         val dnsFilterActive: Boolean = false,
         val dnsFilterPort: Int = 0,
         val dnsFilterRulesCount: Int = 0,
+        val dnsFilterExternalRulesCount: Int = 0,
+        val dnsFilterDhcpLanCount: Int = 0,
         val isolationApplied: Boolean = false,
         val routerGuardApplied: Boolean = false,
         val ipv6BlockedApplied: Boolean = false,
@@ -1458,6 +1611,15 @@ object NetworkPolicyManager {
                     if (members.size >= MAX_GROUP_MEMBERS) break
                 }
             }
+            fun readStrList(obj: JSONObject, key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                val out = mutableListOf<String>()
+                for (k in 0 until arr.length()) {
+                    val v = arr.optString(k).trim().lowercase()
+                    if (v.isNotEmpty()) out += v
+                }
+                return out.distinct().sorted()
+            }
             list += DeviceGroup(
                 id = id,
                 name = name,
@@ -1468,6 +1630,11 @@ object NetworkPolicyManager {
                 dnsMode = effectiveDnsMode,
                 dnsServer = if (effectiveDnsMode == DnsClientMode.CUSTOM) dnsServer else "",
                 qosPriority = QosPriority.fromKey(item.optString("qosPriority", "normal")),
+                bypassAdBlock = item.optBoolean("bypassAdBlock", false),
+                bypassSafeSearch = item.optBoolean("bypassSafeSearch", false),
+                forceSafeSearch = item.optBoolean("forceSafeSearch", false),
+                extraCategories = readStrList(item, "extraCategories"),
+                disabledCategories = readStrList(item, "disabledCategories"),
             )
             if (list.size >= MAX_DEVICE_GROUPS) break
         }
@@ -1496,6 +1663,69 @@ object NetworkPolicyManager {
         .sorted()
         .take(256)
 
+    private val ipv4LiteralRegex = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val ipv6LiteralRegex = Regex("^[0-9a-fA-F:.]+$")
+
+    private fun isPublicUnicastIpv4Bytes(b: ByteArray): Boolean {
+        if (b.size != 4) return false
+        val o0 = b[0].toInt() and 0xFF
+        val o1 = b[1].toInt() and 0xFF
+        val o2 = b[2].toInt() and 0xFF
+        if (o0 == 0 || o0 == 10 || o0 == 127) return false
+        if (o0 == 100 && o1 in 64..127) return false
+        if (o0 == 169 && o1 == 254) return false
+        if (o0 == 172 && o1 in 16..31) return false
+        if (o0 == 192 && o1 == 0 && o2 == 2) return false
+        if (o0 == 192 && o1 == 168) return false
+        if (o0 == 198 && (o1 == 18 || o1 == 19)) return false
+        if (o0 == 198 && o1 == 51 && o2 == 100) return false
+        if (o0 == 203 && o1 == 0 && o2 == 113) return false
+        if (o0 >= 224) return false // multicast 224/4 + reserved 240/4
+        return true
+    }
+
+    internal fun isValidBlocklistUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 512) return false
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) return false
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
+        val rawHost = uri.host?.trim().orEmpty()
+        if (rawHost.isEmpty()) return false
+        val host = rawHost.removePrefix("[").removeSuffix("]")
+        val lower = host.lowercase()
+        if (lower == "localhost" || lower.endsWith(".local") || lower.endsWith(".lan")) return false
+        val v4Match = ipv4LiteralRegex.matchEntire(host)
+        if (v4Match != null) {
+            val octets = v4Match.groupValues.drop(1).map { it.toIntOrNull() ?: return false }
+            if (octets.any { it !in 0..255 }) return false
+            return isPublicUnicastIpv4Bytes(octets.map { it.toByte() }.toByteArray())
+        }
+        if (host.contains(':')) {
+            if (!ipv6LiteralRegex.matches(host)) return false
+            val addr = try {
+                InetAddress.getByName(host)
+            } catch (_: Exception) {
+                return false
+            }
+            if (addr is Inet4Address) return isPublicUnicastIpv4Bytes(addr.address)
+            if (addr !is Inet6Address) return false
+            if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress || addr.isMulticastAddress
+            ) return false
+            val bytes = addr.address
+            if ((bytes[0].toInt() and 0xFE) == 0xFC) return false // ULA fc00::/7
+            return true
+        }
+        if (!lower.contains('.')) return false
+        return true
+    }
+
     fun parseDnsFilter(json: JSONObject?): DnsFilterPolicy {
         if (json == null) return DnsFilterPolicy()
         fun readStrings(key: String): List<String> {
@@ -1518,6 +1748,54 @@ object NetworkPolicyManager {
                 }
             }
         }
+        val blocklistSources = mutableListOf<DnsBlocklistSource>()
+        json.optJSONArray("blocklists")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val id = item.optString("id").trim().lowercase()
+                val url = item.optString("url").trim()
+                if (!id.matches(Regex("^[a-z0-9_-]{1,32}$")) || !isValidBlocklistUrl(url)) continue
+                blocklistSources += DnsBlocklistSource(
+                    id = id,
+                    name = item.optString("name").trim().ifBlank { id }.take(40),
+                    url = url,
+                    enabled = item.optBoolean("enabled", true),
+                )
+            }
+        }
+        val ssObj = json.optJSONObject("safeSearch")
+        val safeSearch = if (ssObj != null) {
+            DnsSafeSearchPolicy(
+                enabled = ssObj.optBoolean("enabled", false),
+                google = ssObj.optBoolean("google", true),
+                youtube = ssObj.optBoolean("youtube", true),
+                bing = ssObj.optBoolean("bing", true),
+                youtubeMode = if (ssObj.optString("youtubeMode", "strict") == "moderate") "moderate" else "strict",
+            )
+        } else {
+            DnsSafeSearchPolicy()
+        }
+        val clientPols = mutableListOf<DnsClientFilterPolicy>()
+        json.optJSONArray("clientPolicies")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val mac = item.optString("mac").trim().lowercase()
+                if (!macPattern.matches(mac)) continue
+                fun readCats(k: String): List<String> {
+                    val ca = item.optJSONArray(k) ?: return emptyList()
+                    return (0 until ca.length()).map { ca.optString(it).trim().lowercase() }.filter { it.isNotEmpty() }.distinct().sorted()
+                }
+                clientPols += DnsClientFilterPolicy(
+                    mac = mac,
+                    bypassAdBlock = item.optBoolean("bypassAdBlock", false),
+                    forceAdBlock = item.optBoolean("forceAdBlock", false),
+                    bypassSafeSearch = item.optBoolean("bypassSafeSearch", false),
+                    forceSafeSearch = item.optBoolean("forceSafeSearch", false),
+                    extraCategories = readCats("extraCategories"),
+                    disabledCategories = readCats("disabledCategories"),
+                )
+            }
+        }
         return DnsFilterPolicy(
             enabled = json.optBoolean("enabled", false),
             upstreamMode = DnsUpstreamMode.fromKey(json.optString("upstreamMode", "udp")),
@@ -1527,6 +1805,10 @@ object NetworkPolicyManager {
             customAllow = readStrings("customAllow").filter(::isValidDomain).distinct().sorted(),
             localRecords = localList.distinctBy { it.domain }.take(64),
             autoRouterLan = json.optBoolean("autoRouterLan", true),
+            autoDhcpLan = json.optBoolean("autoDhcpLan", false),
+            safeSearch = safeSearch,
+            blocklists = blocklistSources.distinctBy { it.id }.take(8),
+            clientPolicies = clientPols.distinctBy { it.mac }.take(MAX_DNS_CLIENT_POLICIES),
         )
     }
 
@@ -1821,6 +2103,8 @@ object NetworkPolicyManager {
             dnsFilterActive = json.optBoolean("dnsFilterActive", false),
             dnsFilterPort = json.optInt("dnsFilterPort", 0),
             dnsFilterRulesCount = json.optInt("dnsFilterRulesCount", 0),
+            dnsFilterExternalRulesCount = json.optInt("dnsFilterExternalRulesCount", 0),
+            dnsFilterDhcpLanCount = json.optInt("dnsFilterDhcpLanCount", 0),
             isolationApplied = json.optBoolean("isolationApplied", false),
             routerGuardApplied = json.optBoolean("routerGuardApplied", false),
             ipv6BlockedApplied = json.optBoolean("ipv6BlockedApplied", false),
@@ -2046,6 +2330,19 @@ object NetworkPolicyManager {
             if (group.dnsMode == DnsClientMode.CUSTOM && !isValidDnsIpv4(dnsServer)) {
                 return@withContext RateLimitResult(false, loc("Enter a valid DNS IPv4 for group ${group.name}.", "${group.name} grubu için geçerli bir DNS IPv4 gir.", "请输入分组 ${group.name} 的有效 DNS IPv4。"))
             }
+            if (group.forceSafeSearch && group.dnsMode != DnsClientMode.INHERIT) {
+                return@withContext RateLimitResult(false, loc("Force SafeSearch for group ${group.name} requires Inherit DNS mode.", "${group.name} grubunda SafeSearch Zorla için DNS modu Miras olmalıdır.", "分组 ${group.name} 的强制安全搜索需要继承 DNS 模式。"))
+            }
+            if (hasConflictingGroupSafeSearch(group)) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass SafeSearch and Force SafeSearch for group ${group.name}.",
+                        "${group.name} grubunda SafeSearch Muaf ve SafeSearch Zorla birlikte seçilemez.",
+                        "不能在分组 ${group.name} 中同时启用跳过安全搜索和强制安全搜索。",
+                    ),
+                )
+            }
             val members = group.members.mapNotNull { raw ->
                 val m = raw.lowercase().trim()
                 if (!macPattern.matches(m) || !seenGroupMacs.add(m)) null else m
@@ -2057,7 +2354,99 @@ object NetworkPolicyManager {
                 downMbps = group.downMbps.coerceIn(0L, 1000L),
                 upMbps = group.upMbps.coerceIn(0L, 1000L),
                 dnsServer = if (group.dnsMode == DnsClientMode.CUSTOM) dnsServer else "",
+                extraCategories = group.extraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
+                disabledCategories = group.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
             )
+        }
+        val forcedSafeSearchMembers = mutableMapOf<String, String>()
+        cleanedGroups.filter { it.forceSafeSearch }.forEach { grp ->
+            grp.members.forEach { mac -> forcedSafeSearchMembers[mac] = grp.name }
+        }
+        for (clientRule in cleanedClients) {
+            if (clientRule.mode != DnsClientMode.INHERIT) {
+                val grpName = forcedSafeSearchMembers[clientRule.mac]
+                if (grpName != null) {
+                    return@withContext RateLimitResult(
+                        false,
+                        loc(
+                            "Group $grpName enforces SafeSearch, so ${clientRule.mac} must use Inherit DNS mode.",
+                            "$grpName grubu SafeSearch zorunlu kıldığı için ${clientRule.mac} cihazı Miras DNS modunda olmalıdır.",
+                            "分组 $grpName 强制启用安全搜索，因此 ${clientRule.mac} 必须使用继承 DNS 模式。",
+                        ),
+                    )
+                }
+            }
+        }
+        val cleanedBlocklists = dns.filter.blocklists.take(8).map { bl ->
+            val blId = bl.id.lowercase().trim()
+            val blUrl = bl.url.trim()
+            if (!blId.matches(Regex("^[a-z0-9_-]{1,32}$")) || !isValidBlocklistUrl(blUrl)) {
+                return@withContext RateLimitResult(false, loc("Blocklist URL must be a public https:// address (no localhost/.local/.lan or private IPs).", "Blok listesi URL'si genel bir https:// adresi olmalı (localhost/.local/.lan veya özel IP kabul edilmez).", "拦截列表 URL 必须是公网 https:// 地址（不允许 localhost/.local/.lan 或私网 IP）。"))
+            }
+            bl.copy(id = blId, name = bl.name.trim().ifBlank { blId }.take(40), url = blUrl)
+        }.distinctBy { it.id }
+        val cleanedClientPolicies = dns.filter.clientPolicies.take(MAX_DNS_CLIENT_POLICIES).mapNotNull { cp ->
+            val mac = cp.mac.lowercase().trim()
+            if (!macPattern.matches(mac)) null
+            else cp.copy(
+                mac = mac,
+                extraCategories = cp.extraCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
+                disabledCategories = cp.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
+            )
+        }.distinctBy { it.mac }
+        for (cp in cleanedClientPolicies) {
+            if (cp.bypassAdBlock && cp.forceAdBlock) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass AdBlock and Force AdBlock on ${cp.mac}.",
+                        "${cp.mac} cihazında AdBlock Muaf ve AdBlock Zorla birlikte seçilemez.",
+                        "不能在 ${cp.mac} 上同时选择跳过 AdBlock 和强制 AdBlock。",
+                    ),
+                )
+            }
+            if (cp.bypassSafeSearch && cp.forceSafeSearch) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass SafeSearch and Force SafeSearch on ${cp.mac}.",
+                        "${cp.mac} cihazında SafeSearch Muaf ve SafeSearch Zorla birlikte seçilemez.",
+                        "不能在 ${cp.mac} 上同时选择跳过安全搜索和强制安全搜索。",
+                    ),
+                )
+            }
+            if (cp.bypassSafeSearch) {
+                val grpName = forcedSafeSearchMembers[cp.mac]
+                if (grpName != null) {
+                    return@withContext RateLimitResult(
+                        false,
+                        loc(
+                            "Group $grpName enforces SafeSearch; cannot enable Bypass SafeSearch on ${cp.mac}.",
+                            "$grpName grubu SafeSearch zorunlu kıldığı için ${cp.mac} cihazında SafeSearch Muaf seçilemez.",
+                            "分组 $grpName 强制启用安全搜索，不能对 ${cp.mac} 开启跳过安全搜索。",
+                        ),
+                    )
+                }
+            }
+        }
+        val effectiveNonInheritDns = mutableMapOf<String, DnsClientMode>()
+        cleanedClients.filter { it.mode != DnsClientMode.INHERIT }.forEach { effectiveNonInheritDns[it.mac] = it.mode }
+        cleanedGroups.filter { it.dnsMode != DnsClientMode.INHERIT }.forEach { grp ->
+            grp.members.forEach { mac -> effectiveNonInheritDns.putIfAbsent(mac, grp.dnsMode) }
+        }
+        val forcedSafeSearchMacs = (forcedSafeSearchMembers.keys + cleanedClientPolicies.filter { it.forceSafeSearch }.map { it.mac }).toSet()
+        for (mac in forcedSafeSearchMacs) {
+            val mode = effectiveNonInheritDns[mac]
+            if (mode != null) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Force SafeSearch on $mac requires Inherit DNS mode (effective DNS is ${mode.key}).",
+                        "$mac cihazında SafeSearch Zorla için etkin DNS modu Miras olmalıdır (şu an: ${mode.key}).",
+                        "$mac 上的强制安全搜索要求有效 DNS 模式为继承（当前：${mode.key}）。",
+                    ),
+                )
+            }
         }
         val cleanedDhcpSubnet = dhcp.customSubnet.trim()
         if (cleanedDhcpSubnet.isNotEmpty() && !isValidHostIpv4Cidr(cleanedDhcpSubnet)) {
@@ -2098,7 +2487,14 @@ object NetworkPolicyManager {
             return@withContext RateLimitResult(false, loc("A valid tunnel IP/CIDR address is required for enabled WireGuard.", "Etkin WireGuard için geçerli tünel IP/CIDR adresi gerekli.", "启用 WireGuard 时需要有效的隧道 IP/CIDR 地址。"))
         }
         val payload = NetworkState(
-            dns = dns.copy(server = cleanedServer, clients = cleanedClients),
+            dns = dns.copy(
+                server = cleanedServer,
+                clients = cleanedClients,
+                filter = dns.filter.copy(
+                    blocklists = cleanedBlocklists,
+                    clientPolicies = cleanedClientPolicies,
+                ),
+            ),
             firewall = firewall.copy(
                 blockedPorts = firewall.blockedPorts.distinct().sorted(),
                 allowlistClients = cleanedAllowlistClients,

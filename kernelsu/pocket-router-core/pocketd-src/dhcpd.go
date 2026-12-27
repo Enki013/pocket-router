@@ -429,6 +429,19 @@ func (s *DHCPServer) configureStateLocked(cfg DHCPConfig, iface string, gatewayI
 		s.resByMAC[r.MAC] = r
 		s.resByIP[r.IPv4] = r.MAC
 	}
+	leasesChanged := false
+	for mac, l := range s.leasesByMAC {
+		res, ok := s.resByMAC[mac]
+		stillReserved := ok && res.IPv4 == l.IPv4
+		if l.Reserved != stillReserved {
+			l.Reserved = stillReserved
+			s.leasesByMAC[mac] = l
+			leasesChanged = true
+		}
+	}
+	if leasesChanged {
+		s.saveLeasesLocked()
+	}
 }
 
 func (s *DHCPServer) lookupIfIndex(iface string) int {
@@ -495,8 +508,14 @@ func (s *DHCPServer) ActiveLeases() []DHCPLeaseInfo {
 	now := s.nowFn().Unix()
 	var out []DHCPLeaseInfo
 	for _, l := range s.leasesByMAC {
-		if l.Reserved || l.ExpiresAtEpoch > now {
-			out = append(out, DHCPLeaseInfo{MAC: l.MAC, IPv4: l.IPv4, Hostname: l.Hostname})
+		res, ok := s.resByMAC[l.MAC]
+		isRes := ok && res.IPv4 == l.IPv4
+		if isRes || l.ExpiresAtEpoch > now {
+			resHost := ""
+			if isRes {
+				resHost = strings.TrimSpace(res.Hostname)
+			}
+			out = append(out, DHCPLeaseInfo{MAC: l.MAC, IPv4: l.IPv4, Hostname: l.Hostname, Reserved: isRes, ReservedHostname: resHost})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
@@ -509,7 +528,10 @@ func (s *DHCPServer) DetailedLeases() []DHCPManagedLease {
 	now := s.nowFn().Unix()
 	var out []DHCPManagedLease
 	for _, l := range s.leasesByMAC {
-		if l.Reserved || l.ExpiresAtEpoch > now {
+		res, ok := s.resByMAC[l.MAC]
+		isRes := ok && res.IPv4 == l.IPv4
+		if isRes || l.ExpiresAtEpoch > now {
+			l.Reserved = isRes
 			out = append(out, l)
 		}
 	}
