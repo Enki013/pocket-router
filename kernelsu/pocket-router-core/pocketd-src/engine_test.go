@@ -68,6 +68,37 @@ func TestReconcileKeepsServicesWhenDiscoveryIsCanceled(t *testing.T) {
 	}
 }
 
+func TestNetworkReconcileKeepsServicesWhenAddressDiscoveryIsCanceled(t *testing.T) {
+	e := newEngine(t.TempDir(), t.TempDir())
+	cfg := defaultNetworkConfig()
+	cfg.DNS.Filter.Enabled = true
+	cfg.DHCP.Enabled = true
+	cfg.DHCP.Mode = "full"
+	if err := writeNetworkConfig(e.base, cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.dnsProxy.running = true
+	e.dhcpServer.running = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.runner = reconcileTestRunner(func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "ip" && strings.Join(args, " ") == "-o -4 addr show dev ap0" {
+			cancel()
+			return "", ctx.Err()
+		}
+		return "", nil
+	})
+
+	e.syncNetworkPolicy(ctx, "ap0")
+
+	if ctx.Err() == nil {
+		t.Fatal("address discovery was not reached")
+	}
+	if !e.dnsProxy.running || !e.dhcpServer.running {
+		t.Fatal("canceled address discovery stopped hotspot services")
+	}
+}
+
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	call := append([]string{name}, args...)
 	f.calls = append(f.calls, call)

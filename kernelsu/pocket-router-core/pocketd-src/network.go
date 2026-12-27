@@ -877,6 +877,10 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 			}
 		}
 	}
+	// A canceled lookup does not mean the hotspot lost its address.
+	if ctx.Err() != nil {
+		return
+	}
 	if primaryIP == "" && firstIP != "" {
 		primaryIP = firstIP
 		primaryNet = firstNet
