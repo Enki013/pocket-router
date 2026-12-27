@@ -25,6 +25,7 @@ internal fun mergeKnownDevices(
     context: Context,
     discovered: List<HotspotClient>,
     discoverySucceeded: Boolean = true,
+    daemonKnown: List<HotspotClient> = emptyList(),
 ): List<HotspotClient> {
     val preferences = context.getSharedPreferences(DEVICE_PRESENCE_PREFERENCES, Context.MODE_PRIVATE)
     val records = linkedMapOf<String, DevicePresenceRecord>()
@@ -39,12 +40,28 @@ internal fun mergeKnownDevices(
         records[mac] = DevicePresenceRecord(mac, address, item.optString("name").takeIf(String::isNotBlank), firstSeen, lastSeen)
     }
 
+    daemonKnown.forEach { entry ->
+        val mac = entry.mac.lowercase()
+        val lastSeen = entry.lastSeenAtMillis ?: 0L
+        if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || entry.address.isBlank() || lastSeen <= 0L) return@forEach
+        val firstSeen = (entry.firstSeenAtMillis ?: lastSeen).takeIf { it > 0L } ?: lastSeen
+        val previous = records[mac]
+        if (previous == null) {
+            records[mac] = DevicePresenceRecord(mac, entry.address, entry.name, firstSeen, lastSeen)
+        } else {
+            val mergedFirst = minOf(previous.firstSeenAtMillis, firstSeen)
+            val mergedLast = maxOf(previous.lastSeenAtMillis, lastSeen)
+            val mergedAddr = if (lastSeen > previous.lastSeenAtMillis) entry.address else previous.address
+            records[mac] = DevicePresenceRecord(mac, mergedAddr, previous.name ?: entry.name, mergedFirst, mergedLast)
+        }
+    }
+
     val now = System.currentTimeMillis()
     if (discoverySucceeded) discovered.forEach { client ->
         val mac = client.mac.lowercase()
         if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || client.address.isBlank()) return@forEach
         val previous = records[mac]
-        records[mac] = DevicePresenceRecord(mac, client.address, client.name, previous?.firstSeenAtMillis ?: now, now)
+        records[mac] = DevicePresenceRecord(mac, client.address, client.name ?: previous?.name, previous?.firstSeenAtMillis ?: now, now)
     }
 
     val retained = records.values.sortedByDescending { it.lastSeenAtMillis }.take(MAX_KNOWN_DEVICES)

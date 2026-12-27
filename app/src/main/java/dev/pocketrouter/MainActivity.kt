@@ -285,6 +285,7 @@ private fun PocketRouterApp() {
                     context,
                     scan.hotspotClients,
                     discoverySucceeded = scan.rootGranted,
+                    daemonKnown = scan.daemonKnownDevices,
                 ),
             )
             scanResult = scanned

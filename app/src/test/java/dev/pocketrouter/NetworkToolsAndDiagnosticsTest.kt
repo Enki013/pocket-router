@@ -54,4 +54,66 @@ class NetworkToolsAndDiagnosticsTest {
             AppLocale.overrideForTest(null)
         }
     }
+
+    @Test
+    fun testParsePocketdDhcpLeasesAndKnownDevices() {
+        val statusJson = """
+            {
+              "dhcpLeases": [
+                {"mac": "8E:D2:1B:42:20:E9", "ipv4": "192.168.1.2", "hostname": "mbp", "reservedHostname": "mackbook"},
+                {"mac": "bad-mac", "ipv4": "192.168.1.3", "hostname": "bad"},
+                {"mac": "02:a5:9e:c1:4d:99", "ipv4": "fe80::1", "hostname": "v6only"}
+              ]
+            }
+        """.trimIndent()
+        val leases = RootDiagnostics.parsePocketdDhcpLeases(statusJson)
+        assertEquals(1, leases.size)
+        assertEquals("192.168.1.2" to "mackbook", leases["8e:d2:1b:42:20:e9"])
+
+        val knownJson = """
+            [
+              {"mac":"8E:D2:1B:42:20:E9","address":"192.168.1.2","firstSeenAtMillis":100,"lastSeenAtMillis":200},
+              {"mac":"invalid","address":"192.168.1.9","firstSeenAtMillis":100,"lastSeenAtMillis":200},
+              {"mac":"02:a5:9e:c1:4d:99","address":"","firstSeenAtMillis":100,"lastSeenAtMillis":200}
+            ]
+        """.trimIndent()
+        val known = RootDiagnostics.parsePocketdKnownDevices(knownJson)
+        assertEquals(1, known.size)
+        assertEquals("8e:d2:1b:42:20:e9", known[0].mac)
+        assertEquals("192.168.1.2", known[0].address)
+        assertEquals(100L, known[0].firstSeenAtMillis)
+        assertEquals(200L, known[0].lastSeenAtMillis)
+    }
+
+    @Test
+    fun testParseHotspotClientsFallsBackToNeighborsAndWifiStations() {
+        val leases = mapOf(
+            "8e:d2:1b:42:20:e9" to ("192.168.1.2" to "mackbook"),
+            "02:a5:9e:c1:4d:99" to ("192.168.1.20" to "tablet"),
+            "9c:97:1b:12:d3:88" to ("192.168.1.21" to "offline-pc"),
+        )
+        val neighbors = listOf(
+            NetworkNeighbor("192.168.1.2", "8e:d2:1b:42:20:e9", "ap0", "REACHABLE"),
+            NetworkNeighbor("192.168.1.21", "9c:97:1b:12:d3:88", "ap0", "FAILED"),
+            NetworkNeighbor("192.168.0.5", "aa:bb:cc:dd:ee:11", "wlan0", "REACHABLE"),
+        )
+        val stations = mapOf(
+            "02:a5:9e:c1:4d:99" to WifiStationInfo(mac = "02:a5:9e:c1:4d:99", signalDbm = -60),
+        )
+        val clients = RootDiagnostics.parseHotspotClients(
+            section = "Client Information:",
+            dhcpSection = "",
+            hotspotInterfaceName = "ap0",
+            neighbors = neighbors,
+            wifiStations = stations,
+            pocketdDhcpLeases = leases,
+        )
+        assertEquals(2, clients.size)
+        assertEquals("192.168.1.2", clients[0].address)
+        assertEquals("8e:d2:1b:42:20:e9", clients[0].mac)
+        assertEquals("mackbook", clients[0].name)
+        assertEquals("192.168.1.20", clients[1].address)
+        assertEquals("02:a5:9e:c1:4d:99", clients[1].mac)
+        assertEquals("tablet", clients[1].name)
+    }
 }

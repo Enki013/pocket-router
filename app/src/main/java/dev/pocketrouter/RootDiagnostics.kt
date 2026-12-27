@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -104,6 +106,7 @@ data class RootScanResult(
     val upstreamInterfaceName: String? = null,
     val neighbors: List<NetworkNeighbor>,
     val hotspotClients: List<HotspotClient>,
+    val daemonKnownDevices: List<HotspotClient> = emptyList(),
     val wifiStations: Map<String, WifiStationInfo> = emptyMap(),
     val scannedAt: String,
     val error: String? = null,
@@ -142,6 +145,10 @@ object RootDiagnostics {
         fi
         echo __DHCP_HOSTNAMES__
         dumpsys network_stack 2>/dev/null | grep '\.DHCP.Repository' | grep 'hwAddr:'
+        echo __POCKETD_DHCP_LEASES__
+        [ -r /data/adb/pocket-router/network.status.json ] && cat /data/adb/pocket-router/network.status.json 2>/dev/null || true
+        echo __POCKETD_KNOWN_DEVICES__
+        [ -r /data/adb/pocket-router/known_devices.json ] && cat /data/adb/pocket-router/known_devices.json 2>/dev/null || true
         echo __ROOT_ENV__
         echo "SU_VER=$(su -v 2>/dev/null || true)"
         echo "KSU_VER=$(/data/adb/ksud -V 2>/dev/null || true)"
@@ -188,6 +195,11 @@ object RootDiagnostics {
             val uid = sections["UID"].orEmpty().trim().lineSequence().firstOrNull().orEmpty()
             // Script exit code depends on the last grep; only uid determines root access.
             val rootGranted = uid == "0"
+            val hotspotInterfaceName = parseHotspotInterface(sections["HOTSPOT_CLIENTS"].orEmpty())
+            val neighbors = parseNeighbors(sections["NEIGHBORS"].orEmpty())
+            val wifiStations = parseWifiStations(sections["WIFI_STATIONS"].orEmpty())
+            val pocketdDhcpLeases = parsePocketdDhcpLeases(sections["POCKETD_DHCP_LEASES"].orEmpty())
+            val daemonKnownDevices = parsePocketdKnownDevices(sections["POCKETD_KNOWN_DEVICES"].orEmpty())
 
             RootScanResult(
                 rootGranted = rootGranted,
@@ -195,14 +207,19 @@ object RootDiagnostics {
                 interfaces = parseInterfaces(
                     sections["ADDR4"].orEmpty() + "\n" + sections["ADDR6"].orEmpty()
                 ),
-                hotspotInterfaceName = parseHotspotInterface(sections["HOTSPOT_CLIENTS"].orEmpty()),
+                hotspotInterfaceName = hotspotInterfaceName,
                 upstreamInterfaceName = parseUpstreamInterface(sections["HOTSPOT_CLIENTS"].orEmpty()),
-                neighbors = parseNeighbors(sections["NEIGHBORS"].orEmpty()),
+                neighbors = neighbors,
                 hotspotClients = parseHotspotClients(
                     sections["HOTSPOT_CLIENTS"].orEmpty(),
                     sections["DHCP_HOSTNAMES"].orEmpty(),
+                    hotspotInterfaceName = hotspotInterfaceName,
+                    neighbors = neighbors,
+                    wifiStations = wifiStations,
+                    pocketdDhcpLeases = pocketdDhcpLeases,
                 ),
-                wifiStations = parseWifiStations(sections["WIFI_STATIONS"].orEmpty()),
+                daemonKnownDevices = daemonKnownDevices,
+                wifiStations = wifiStations,
                 scannedAt = timestamp,
                 error = if (rootGranted) null else loc("Root permission denied or su command failed.", "Root izni verilmedi veya su komutu başarısız oldu.", "root 权限被拒绝或 su 命令失败。"),
                 coreModule = if (rootGranted) parseCoreModule(sections["ROOT_ENV"].orEmpty()) else null,
@@ -235,7 +252,19 @@ object RootDiagnostics {
     }
 
     private fun splitSections(output: String): Map<String, String> {
-        val markers = listOf("UID", "TOOLS", "ADDR4", "ADDR6", "NEIGHBORS", "HOTSPOT_CLIENTS", "WIFI_STATIONS", "DHCP_HOSTNAMES", "ROOT_ENV")
+        val markers = listOf(
+            "UID",
+            "TOOLS",
+            "ADDR4",
+            "ADDR6",
+            "NEIGHBORS",
+            "HOTSPOT_CLIENTS",
+            "WIFI_STATIONS",
+            "DHCP_HOSTNAMES",
+            "POCKETD_DHCP_LEASES",
+            "POCKETD_KNOWN_DEVICES",
+            "ROOT_ENV",
+        )
         return markers.mapIndexedNotNull { index, marker ->
             val start = output.indexOf("__${marker}__")
             if (start < 0) return@mapIndexedNotNull null
@@ -291,7 +320,57 @@ object RootDiagnostics {
         .distinctBy { it.address to it.interfaceName }
         .toList()
 
-    private fun parseHotspotClients(section: String, dhcpSection: String): List<HotspotClient> {
+    private val macRegex = Regex("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+    internal fun parsePocketdDhcpLeases(statusJson: String): Map<String, Pair<String, String?>> {
+        if (statusJson.isBlank()) return emptyMap()
+        val leases = runCatching { JSONObject(statusJson).optJSONArray("dhcpLeases") }.getOrNull() ?: return emptyMap()
+        val out = linkedMapOf<String, Pair<String, String?>>()
+        for (i in 0 until leases.length()) {
+            val item = leases.optJSONObject(i) ?: continue
+            val mac = item.optString("mac").trim().lowercase()
+            val ipv4 = item.optString("ipv4").trim()
+            if (!macRegex.matches(mac) || ipv4.isBlank() || ipv4.contains(":")) continue
+            val hostname = item.optString("reservedHostname").trim()
+                .ifBlank { item.optString("hostname").trim() }
+                .takeIf(String::isNotBlank)
+                ?.take(64)
+            out[mac] = ipv4 to hostname
+        }
+        return out
+    }
+
+    internal fun parsePocketdKnownDevices(knownJson: String): List<HotspotClient> {
+        if (knownJson.isBlank()) return emptyList()
+        val arr = runCatching { JSONArray(knownJson) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<HotspotClient>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val mac = item.optString("mac").trim().lowercase()
+            val address = item.optString("address").trim()
+            val lastSeen = item.optLong("lastSeenAtMillis", 0L)
+            val firstSeen = item.optLong("firstSeenAtMillis", lastSeen)
+            if (!macRegex.matches(mac) || address.isBlank() || lastSeen <= 0L) continue
+            out += HotspotClient(
+                address = address,
+                mac = mac,
+                isOnline = false,
+                isPresenceKnown = false,
+                firstSeenAtMillis = firstSeen.takeIf { it > 0L } ?: lastSeen,
+                lastSeenAtMillis = lastSeen,
+            )
+        }
+        return out
+    }
+
+    internal fun parseHotspotClients(
+        section: String,
+        dhcpSection: String,
+        hotspotInterfaceName: String? = null,
+        neighbors: List<NetworkNeighbor> = emptyList(),
+        wifiStations: Map<String, WifiStationInfo> = emptyMap(),
+        pocketdDhcpLeases: Map<String, Pair<String, String?>> = emptyMap(),
+    ): List<HotspotClient> {
         val clientPattern = Regex("client:\\s*/([0-9.]+)\\s+\\(([0-9a-fA-F:]{17})\\)")
         val hostnamePattern = Regex("hwAddr:\\s*([0-9a-fA-F:]{17}),.*?hostname:\\s*([^,\\s]+)")
         val hostnamesByMac = hostnamePattern.findAll(dhcpSection)
@@ -302,13 +381,40 @@ object RootDiagnostics {
                 hostname?.let { match.groupValues[1].lowercase() to it }
             }
             .toMap()
-        return clientPattern.findAll(section)
-            .map { match ->
-                val mac = match.groupValues[2].lowercase()
-                HotspotClient(match.groupValues[1], mac, hostnamesByMac[mac])
+            .toMutableMap()
+        pocketdDhcpLeases.forEach { (mac, lease) ->
+            lease.second?.takeIf(String::isNotBlank)?.let { hostnamesByMac[mac] = it }
+        }
+
+        val byMac = linkedMapOf<String, String>()
+        clientPattern.findAll(section).forEach { match ->
+            val mac = match.groupValues[2].lowercase()
+            if (macRegex.matches(mac)) {
+                byMac.putIfAbsent(mac, match.groupValues[1])
             }
-            .distinctBy { it.address to it.mac }
-            .toList()
+        }
+        if (!hotspotInterfaceName.isNullOrBlank()) {
+            neighbors.forEach { neighbor ->
+                if (neighbor.interfaceName != hotspotInterfaceName) return@forEach
+                if (neighbor.address.isBlank() || neighbor.address.contains(":")) return@forEach
+                val stateUpper = neighbor.state.uppercase()
+                if (stateUpper == "FAILED" || stateUpper == "INCOMPLETE") return@forEach
+                val mac = neighbor.mac?.trim()?.lowercase() ?: return@forEach
+                if (!macRegex.matches(mac)) return@forEach
+                if (mac !in byMac) {
+                    byMac[mac] = neighbor.address
+                } else if (pocketdDhcpLeases[mac]?.first == neighbor.address && stateUpper == "REACHABLE") {
+                    byMac[mac] = neighbor.address
+                }
+            }
+        }
+        wifiStations.keys.forEach { rawMac ->
+            val mac = rawMac.lowercase()
+            if (mac in byMac || !macRegex.matches(mac)) return@forEach
+            val leaseIp = pocketdDhcpLeases[mac]?.first?.takeIf(String::isNotBlank) ?: return@forEach
+            byMac[mac] = leaseIp
+        }
+        return byMac.map { (mac, ip) -> HotspotClient(address = ip, mac = mac, name = hostnamesByMac[mac]) }
     }
 
     internal fun parseWifiStations(section: String): Map<String, WifiStationInfo> {
