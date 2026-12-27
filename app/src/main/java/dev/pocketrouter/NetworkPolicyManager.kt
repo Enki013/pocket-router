@@ -2303,6 +2303,21 @@ object NetworkPolicyManager {
                 disabledCategories = cp.disabledCategories.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
             )
         }.distinctBy { it.mac }
+        for (cp in cleanedClientPolicies) {
+            if (cp.bypassSafeSearch) {
+                val grpName = forcedSafeSearchMembers[cp.mac]
+                if (grpName != null) {
+                    return@withContext RateLimitResult(
+                        false,
+                        loc(
+                            "Group $grpName enforces SafeSearch; cannot enable Bypass SafeSearch on ${cp.mac}.",
+                            "$grpName grubu SafeSearch zorunlu kıldığı için ${cp.mac} cihazında SafeSearch Muaf seçilemez.",
+                            "分组 $grpName 强制启用安全搜索，不能对 ${cp.mac} 开启跳过安全搜索。",
+                        ),
+                    )
+                }
+            }
+        }
         val cleanedDhcpSubnet = dhcp.customSubnet.trim()
         if (cleanedDhcpSubnet.isNotEmpty() && !isValidHostIpv4Cidr(cleanedDhcpSubnet)) {
             return@withContext RateLimitResult(false, loc("Custom subnet must be a valid IPv4 CIDR (/16–/30), e.g. 192.168.50.1/24.", "Özel alt ağ geçerli bir IPv4 CIDR (/16–/30) olmalı (ör. 192.168.50.1/24).", "自定义子网必须是有效的 IPv4 CIDR（/16–/30），例如 192.168.50.1/24。"))

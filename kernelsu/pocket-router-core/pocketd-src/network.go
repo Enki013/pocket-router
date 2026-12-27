@@ -296,6 +296,13 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 			return NetworkConfig{}, fmt.Errorf("group %s: Force SafeSearch requires members to inherit DNS (%s uses %s)", gid, c.MAC, c.Mode)
 		}
 	}
+	for _, cp := range out.DNS.Filter.ClientPolicies {
+		if cp.BypassSafeSearch {
+			if gid, ok := forcedMembers[cp.MAC]; ok {
+				return NetworkConfig{}, fmt.Errorf("group %s: Force SafeSearch cannot be combined with Bypass SafeSearch on %s", gid, cp.MAC)
+			}
+		}
+	}
 
 	dhcp, err := normalizeDHCPConfig(cfg.DHCP)
 	if err != nil {

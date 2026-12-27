@@ -216,6 +216,7 @@ type DNSProxy struct {
 	blLastAttempt         map[string]time.Time
 	blDiskMu                   sync.Mutex
 	blPruneWG                  sync.WaitGroup
+	blPrunePending             atomic.Bool
 	hasActiveBlocklistSig      bool
 	activeBlocklistIdentitySig string
 	activeBlocklists           []DNSBlocklistSource
@@ -831,8 +832,19 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 		if !force {
 			return p.BlocklistStatuses(), nil
 		}
-		// Manual refresh operates on the freshly saved configuration; promote its source
-		// identity so the request downloads immediately instead of silently returning ok.
+		// Manual refresh runs after callers read network.json before acquiring blRefreshSem;
+		// re-verify the saved configuration on disk so a superseded request never resurrects
+		// a removed or replaced subscription.
+		if p.base != "" {
+			diskCfg, loadErr := loadNetworkConfig(p.base)
+			if loadErr == nil {
+				if blocklistIdentitySig(diskCfg.DNS.Filter.Blocklists) != idSig {
+					return p.BlocklistStatuses(), []string{"blocklist configuration changed; please retry sync"}
+				}
+			} else if !os.IsNotExist(loadErr) {
+				return p.BlocklistStatuses(), []string{loadErr.Error()}
+			}
+		}
 		p.SetActiveBlocklists(cfg.Blocklists)
 	}
 	client := p.blClient
@@ -868,6 +880,13 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	defer p.blDiskMu.Unlock()
 	curSources, curIDSig, hasActive := p.currentBlocklists()
 	if hasActive && curIDSig != idSig {
+		if p.base != "" {
+			_, _ = pruneRemovedBlocklists(p.base, curSources)
+			p.blCacheMu.Lock()
+			p.blCacheSig = ""
+			p.blCacheGen++
+			p.blCacheMu.Unlock()
+		}
 		return p.BlocklistStatuses(), errs
 	}
 	loadSources := cfg.Blocklists
@@ -902,12 +921,16 @@ func (p *DNSProxy) MaybePruneBlocklists(sources []DNSBlocklistSource) {
 	if p.base == "" || len(sources) > 0 {
 		return
 	}
-	if !hasStaleBlocklistFiles(p.base, sources) || p.blRefreshing.Load() {
+	if !hasStaleBlocklistFiles(p.base, sources) {
+		return
+	}
+	if !p.blPrunePending.CompareAndSwap(false, true) {
 		return
 	}
 	p.blPruneWG.Add(1)
 	go func() {
 		defer p.blPruneWG.Done()
+		defer p.blPrunePending.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if !p.acquireRefreshSlot(ctx) {

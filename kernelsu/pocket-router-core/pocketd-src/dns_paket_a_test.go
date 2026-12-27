@@ -328,7 +328,7 @@ func TestEffectiveDNSFilterPoliciesDeviceOverridesGroup(t *testing.T) {
 		{
 			ID:              "kids",
 			Name:            "Kids",
-			Members:         []string{"aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"},
+			Members:         []string{"aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03", "aa:bb:cc:dd:ee:04"},
 			ForceSafeSearch: true,
 			ExtraCategories: []string{"adult", "social"},
 		},
@@ -336,18 +336,25 @@ func TestEffectiveDNSFilterPoliciesDeviceOverridesGroup(t *testing.T) {
 	filter := DNSFilterConfig{
 		ClientPolicies: []DNSClientFilterPolicy{
 			{MAC: "aa:bb:cc:dd:ee:01", BypassAdBlock: true},
-			{MAC: "aa:bb:cc:dd:ee:03", BypassSafeSearch: true},
+			{MAC: "aa:bb:cc:dd:ee:03", DisabledCategories: []string{"social"}, ExtraCategories: []string{"gambling"}},
+			{MAC: "aa:bb:cc:dd:ee:04", BypassSafeSearch: true},
 		},
 	}
 	merged := effectiveDNSFilterPolicies(filter, groups)
 	if !merged["aa:bb:cc:dd:ee:01"].BypassAdBlock || !merged["aa:bb:cc:dd:ee:01"].ForceSafeSearch {
 		t.Fatalf("expected AdBlock-only device policy to preserve group ForceSafeSearch, got %+v", merged["aa:bb:cc:dd:ee:01"])
 	}
+	if !reflect.DeepEqual(merged["aa:bb:cc:dd:ee:01"].ExtraCategories, []string{"adult", "social"}) {
+		t.Fatalf("expected AdBlock-only device policy to preserve group ExtraCategories, got %+v", merged["aa:bb:cc:dd:ee:01"].ExtraCategories)
+	}
 	if !merged["aa:bb:cc:dd:ee:02"].ForceSafeSearch || len(merged["aa:bb:cc:dd:ee:02"].ExtraCategories) != 2 {
 		t.Fatalf("expected group policy inherited by member 02, got %+v", merged["aa:bb:cc:dd:ee:02"])
 	}
-	if !merged["aa:bb:cc:dd:ee:03"].BypassSafeSearch || merged["aa:bb:cc:dd:ee:03"].ForceSafeSearch {
-		t.Fatalf("expected explicit BypassSafeSearch to override group ForceSafeSearch, got %+v", merged["aa:bb:cc:dd:ee:03"])
+	if !merged["aa:bb:cc:dd:ee:03"].ForceSafeSearch || !reflect.DeepEqual(merged["aa:bb:cc:dd:ee:03"].ExtraCategories, []string{"adult", "gambling"}) || !reflect.DeepEqual(merged["aa:bb:cc:dd:ee:03"].DisabledCategories, []string{"social"}) {
+		t.Fatalf("expected merged categories for member 03, got %+v", merged["aa:bb:cc:dd:ee:03"])
+	}
+	if !merged["aa:bb:cc:dd:ee:04"].ForceSafeSearch || merged["aa:bb:cc:dd:ee:04"].BypassSafeSearch {
+		t.Fatalf("expected group ForceSafeSearch to hold even against unvalidated BypassSafeSearch, got %+v", merged["aa:bb:cc:dd:ee:04"])
 	}
 }
 
@@ -718,6 +725,13 @@ func TestGroupForceSafeSearchRejectsCustomDNSClientMember(t *testing.T) {
 	if _, err := normalizeNetworkConfig(cfg); err == nil {
 		t.Fatal("expected ForceSafeSearch group with bypass-DNS member to be rejected")
 	}
+	cfg.DNS.Clients = nil
+	cfg.DNS.Filter.ClientPolicies = []DNSClientFilterPolicy{
+		{MAC: "aa:bb:cc:dd:ee:01", BypassSafeSearch: true},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected ForceSafeSearch group with BypassSafeSearch member to be rejected")
+	}
 }
 
 func TestDHCPServerReconcilesRemovedReservationFlag(t *testing.T) {
@@ -869,10 +883,15 @@ func TestManualRefreshBeforeSyncDownloadsSavedConfig(t *testing.T) {
 	// Start with no active blocklists.
 	_, _, _ = p.Sync(DNSFilterConfig{Enabled: true}, "1.1.1.1", "", "", nil, nil, nil)
 
-	// User adds a new list and immediately triggers manual refresh (force=true) before Sync runs.
+	// User saves a new list to network.json and immediately triggers manual refresh (force=true) before Sync runs.
 	cfgNew := DNSFilterConfig{
 		Enabled:    true,
 		Blocklists: []DNSBlocklistSource{{ID: "m1", Name: "Manual", URL: "https://example.org/m.txt", Enabled: true}},
+	}
+	netCfg := defaultNetworkConfig()
+	netCfg.DNS.Filter = cfgNew
+	if err := writeNetworkConfig(base, netCfg); err != nil {
+		t.Fatal(err)
 	}
 	statuses, errs := p.RefreshBlocklists(context.Background(), cfgNew, true)
 	if len(errs) != 0 {
@@ -966,5 +985,86 @@ func TestAsyncPrunePreservesReAddedSubscription(t *testing.T) {
 	domains, _ := loadCachedBlocklists(base, src)
 	if domains["keep.example"] != "list:keep" {
 		t.Fatalf("expected re-added subscription cache preserved, got %v", domains)
+	}
+}
+
+func TestQueuedManualRefreshRejectsSupersededSavedConfig(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	p.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("resurrected.example\n")),
+			}, nil
+		}),
+	}
+	// Disk has empty blocklists, active state has empty blocklists.
+	emptyCfg := defaultNetworkConfig()
+	emptyCfg.DNS.Filter.Enabled = true
+	if err := writeNetworkConfig(base, emptyCfg); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = p.Sync(emptyCfg.DNS.Filter, "1.1.1.1", "", "", nil, nil, nil)
+
+	// Stale manual refresh request captured [A] before A was removed.
+	staleCfg := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	_, errs := p.RefreshBlocklists(context.Background(), staleCfg, true)
+	if len(errs) == 0 {
+		t.Fatal("expected queued manual refresh with superseded saved config to return an error")
+	}
+	p.mu.RLock()
+	extCount := len(p.snap.externalBlockMap)
+	activeCount := len(p.activeBlocklists)
+	p.mu.RUnlock()
+	if extCount != 0 || activeCount != 0 {
+		t.Fatalf("expected deleted subscription NOT resurrected, ext=%d active=%d", extCount, activeCount)
+	}
+}
+
+func TestMaybePruneQueuesBehindInFlightRefresh(t *testing.T) {
+	base := t.TempDir()
+	p := newDNSProxy(base)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	p.blClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-release
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("gone.example\n")),
+			}, nil
+		}),
+	}
+	cfgA := DNSFilterConfig{
+		Enabled:    true,
+		Blocklists: []DNSBlocklistSource{{ID: "a", Name: "A", URL: "https://example.org/a.txt", Enabled: true}},
+	}
+	_, _, _ = p.Sync(cfgA, "1.1.1.1", "", "", nil, nil, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.RefreshBlocklists(context.Background(), cfgA, true)
+	}()
+	<-started
+
+	// While refresh is in flight (blRefreshing == true), remove A and schedule prune.
+	p.SetActiveBlocklists(nil)
+	p.MaybePruneBlocklists(nil)
+
+	// Also seed a stale legacy file so hasStaleBlocklistFiles is guaranteed true right now if needed.
+	close(release)
+	<-done
+	p.waitPrune()
+
+	if hasStaleBlocklistFiles(base, nil) {
+		t.Fatal("expected queued prune and post-refresh cancel to remove stale blocklist files")
 	}
 }

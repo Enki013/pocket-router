@@ -1848,6 +1848,13 @@ function addDnsClientPolicy() {
     toast(L('Select at least one rule', 'En az bir kural seçin', '请至少选择一条规则'), true);
     return;
   }
+  if (bypassSafeSearch) {
+    const forcedGrp = (S.data?.network?.groups || []).find(gr => gr.forceSafeSearch && (gr.members || []).some(m => (m || '').toLowerCase() === mac));
+    if (forcedGrp) {
+      toast(L(`Group ${forcedGrp.name || forcedGrp.id} enforces SafeSearch; cannot enable Bypass SafeSearch.`, `${forcedGrp.name || forcedGrp.id} grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.`, `分组 ${forcedGrp.name || forcedGrp.id} 强制启用安全搜索，不能选择跳过安全搜索。`), true);
+      return;
+    }
+  }
   return runDnsFilterMutation(async () => {
     const cur = S.data?.network?.dns?.filter?.clientPolicies || [];
     const prev = cur.find(p => (p.mac || '').toLowerCase() === mac);
@@ -2746,6 +2753,12 @@ function addCustomGroup() {
     const conflict = clientRules.find(r => r.mode && r.mode !== 'inherit' && members.includes((r.mac || '').toLowerCase()));
     if (conflict) {
       toast(L(`Force SafeSearch requires members to inherit DNS (${conflict.mac} uses ${conflict.mode}).`, `SafeSearch Zorla için üyelerin DNS modu Miras olmalıdır (${conflict.mac}: ${conflict.mode}).`, `强制安全搜索要求成员继承 DNS（${conflict.mac} 使用 ${conflict.mode}）。`), true);
+      return;
+    }
+    const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+    const bpConflict = clientPolicies.find(cp => cp.bypassSafeSearch && members.includes((cp.mac || '').toLowerCase()));
+    if (bpConflict) {
+      toast(L(`Force SafeSearch conflicts with Bypass SafeSearch on ${bpConflict.mac}.`, `SafeSearch Zorla, ${bpConflict.mac} üzerindeki SafeSearch Muaf kuralıyla çakışıyor.`, `强制安全搜索与 ${bpConflict.mac} 上的跳过安全搜索冲突。`), true);
       return;
     }
   }

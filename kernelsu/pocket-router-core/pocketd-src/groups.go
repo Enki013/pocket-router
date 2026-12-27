@@ -234,15 +234,45 @@ func effectiveDNSFilterPolicies(filter DNSFilterConfig, groups []DeviceGroup) ma
 		if mac == "" {
 			continue
 		}
-		grp := out[mac]
-		forceSS := p.ForceSafeSearch || (grp.ForceSafeSearch && !p.BypassSafeSearch)
+		grp, hasGrp := out[mac]
+		forceSS := p.ForceSafeSearch || grp.ForceSafeSearch
+		bypassSS := p.BypassSafeSearch && !forceSS
+		var extra, disabled []string
+		if hasGrp {
+			pDisSet := make(map[string]bool, len(p.DisabledCategories))
+			for _, c := range p.DisabledCategories {
+				pDisSet[c] = true
+			}
+			pExtSet := make(map[string]bool, len(p.ExtraCategories))
+			for _, c := range p.ExtraCategories {
+				pExtSet[c] = true
+			}
+			extra = append([]string(nil), p.ExtraCategories...)
+			for _, c := range grp.ExtraCategories {
+				if !pDisSet[c] {
+					extra = append(extra, c)
+				}
+			}
+			extra = normalizeDNSCategories(extra)
+
+			disabled = append([]string(nil), p.DisabledCategories...)
+			for _, c := range grp.DisabledCategories {
+				if !pExtSet[c] {
+					disabled = append(disabled, c)
+				}
+			}
+			disabled = normalizeDNSCategories(disabled)
+		} else {
+			extra = append([]string(nil), p.ExtraCategories...)
+			disabled = append([]string(nil), p.DisabledCategories...)
+		}
 		out[mac] = DNSClientFilterPolicy{
 			MAC:                mac,
 			BypassAdBlock:      p.BypassAdBlock,
-			BypassSafeSearch:   p.BypassSafeSearch,
+			BypassSafeSearch:   bypassSS,
 			ForceSafeSearch:    forceSS,
-			ExtraCategories:    append([]string(nil), p.ExtraCategories...),
-			DisabledCategories: append([]string(nil), p.DisabledCategories...),
+			ExtraCategories:    extra,
+			DisabledCategories: disabled,
 		}
 	}
 	return out
