@@ -104,6 +104,10 @@ const S = {
   groupSheet: null, // { editingId, initial, draft, search, attemptedSave, errorMsg }
   dcpSheet: null,   // { editingMac, initial, draft }
   sheetDcpDraft: null, // { mac, abMode, ssMode, extraCategories, disabledCategories, showCats }
+  editFwIdx: null,
+  editDhcpIdx: null,
+  editPfIdx: null,
+  editSrIdx: null,
 };
 
 /* Helpers */
@@ -466,7 +470,8 @@ function setPage(id) {
   if (id === 'tools' && S.ctAuto && !S.ctAutoTimer) {
     S.ctAutoTimer = setInterval(() => { if (S.page === 'tools' && !S.ctBusy) loadConntrack(); }, 3000);
   }
-  if (id !== 'security') { S.dnsDraftMode = null; S.dnsFormDraft = null; }
+  if (id !== 'security') { S.dnsDraftMode = null; S.dnsFormDraft = null; S.editFwIdx = null; }
+  if (id !== 'routing') { S.editDhcpIdx = null; S.editPfIdx = null; S.editSrIdx = null; }
   if (id === 'security' && !S.dnsLog) loadDnsLog();
   if (id === 'tools' && !S.ctData) loadConntrack();
   if (id === 'system' && !S.alertsData) loadAlerts();
@@ -1487,6 +1492,8 @@ function renderWifiPage(d) {
   const ptMsgDisplay = (!pt.message || PORTAL_DEFAULT_MSGS.has(pt.message)) ? defaultPortalMsg : pt.message;
   const ns = d.network?.status || {};
   const clients = d.clients || [];
+  const bypassMacs = [...new Set((pt.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean))];
+  const ptNameByMac = Object.fromEntries(buildGroupDeviceOptions(d, [...bypassMacs, ...(ns.portalSessions || []).map(s => s.mac)]).map(x => [x.mac, x.title]));
   const scanHtml = (() => {
     if (S.hsScanBusy) return `<div class="mut sm">${L('Scanning channels…', 'Kanallar taranıyor…', '正在扫描信道…')}</div>`;
     if (!S.hsScan) return `<div class="mut sm">${L('Click "Scan Channels" to inspect nearby congestion.', 'Çevredeki yoğunluğu görmek için "Kanalları Tara" butonuna basın.', '点击“扫描信道”查看附近信道拥塞情况。')}</div>`;
@@ -1566,6 +1573,24 @@ function renderWifiPage(d) {
     <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(ptMsgDisplay)}" placeholder="${esc(defaultPortalMsg)}"></div>
     <div><button class="m3-btn" type="button" onclick="savePortal()">${L('Save Portal Settings', 'Portal Ayarlarını Kaydet', '保存门户设置')}</button></div>
     <div class="divider"></div>
+    <h3 class="m3-title-md">${L('Exempt Devices (Skip Portal)', 'Muaf Cihazlar (Portalı Atla)', '免认证设备（跳过门户）')} (${bypassMacs.length})</h3>
+    <div class="m3-segmented-list">
+      ${bypassMacs.map(mac => `<div class="m3-list-item static">
+        <span class="m3-item-body">
+          <span class="m3-item-title">${esc(ptNameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
+          <span class="m3-item-sub mono tnum">${esc(mac)}</span>
+        </span>
+        <button class="m3-btn danger sm" type="button" onclick="removePortalBypass('${esc(mac)}')">${L('Remove', 'Kaldır', '移除')}</button>
+      </div>`).join('') || `<div class="mut sm">${L('No exempt devices configured.', 'Muaf cihaz tanımlı değil.', '暂无免认证设备。')}</div>`}
+    </div>
+    <div class="row">
+      <select id="pt_bmac" class="grow">
+        <option value="">${L('Select device to exempt…', 'Muaf tutulacak cihaz seç…', '选择免认证设备…')}</option>
+        ${renderDeviceSelectOptions(d, { excludeMacs: bypassMacs })}
+      </select>
+      <button class="m3-btn tonal" type="button" onclick="addPortalBypass()">${L('+ Add', '+ Ekle', '+ 添加')}</button>
+    </div>
+    <div class="divider"></div>
     <div class="row between"><h3 class="m3-title-md">${L('Voucher Codes', 'Erişim Kodları', '兑换码')} (${(pt.vouchers || []).length})</h3></div>
     <div class="table-wrap">
       <table class="m3-table">
@@ -1602,13 +1627,17 @@ function renderWifiPage(d) {
     </div>
     ${(ns.portalSessions || []).length ? `
     <div class="m3-segmented-list">
-      ${ns.portalSessions.map(s => `<div class="m3-list-item static">
+      ${ns.portalSessions.map(s => {
+        const smac = String(s.mac || '').toLowerCase();
+        const sname = ptNameByMac[smac] || s.mac;
+        return `<div class="m3-list-item static">
         <span class="m3-item-body">
-          <span class="m3-item-title tnum">${esc(s.mac)}</span>
-          <span class="m3-item-sub tnum">${esc(s.ip || '')}${s.voucherCode ? ` · ${L('Code', 'Kod', '兑换码')}: ${esc(s.voucherCode)}` : ''}</span>
+          <span class="m3-item-title">${esc(sname)}</span>
+          <span class="m3-item-sub mono tnum">${esc([sname !== s.mac ? s.mac : '', s.ip || '', s.voucherCode ? `${L('Code', 'Kod', '兑换码')}: ${s.voucherCode}` : ''].filter(Boolean).join(' · '))}</span>
         </span>
         <button class="m3-btn danger sm" type="button" onclick="act('/api/portal/session/revoke',{mac:'${esc(s.mac)}'},L('Session revoked','Oturum kesildi', '会话已撤销'))">${L('Revoke', 'Kes', '撤销')}</button>
-      </div>`).join('')}
+      </div>`;
+      }).join('')}
     </div>` : ''}
   </section>`;
 }
@@ -1647,6 +1676,38 @@ function savePortal() {
       bypassMacs: cur.bypassMacs || [], vouchers: cur.vouchers || [],
     },
   }, L('Captive portal saved', 'Captive portal kaydedildi', '认证门户已保存'));
+}
+function addPortalBypass() {
+  const mac = String(g('pt_bmac')?.value || '').trim().toLowerCase();
+  if (!mac) { toast(L('Select a device', 'Cihaz seçin', '请选择设备'), true); return; }
+  const cur = S.data?.network?.portal || { enabled: false, mode: 'clickthrough', bypassMacs: [], vouchers: [] };
+  const existing = (cur.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean);
+  if (existing.includes(mac)) { toast(L('Device is already exempt', 'Cihaz zaten muaf', '该设备已在免认证列表中'), true); return; }
+  act('/api/network/portal', { portal: { ...cur, bypassMacs: [...existing, mac] } }, L('Exempt device added', 'Muaf cihaz eklendi', '已添加免认证设备'));
+}
+function removePortalBypass(rawMac) {
+  const mac = String(rawMac || '').trim().toLowerCase();
+  if (!mac) return;
+  const cur = S.data?.network?.portal || {};
+  const list = (cur.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean);
+  const idx = list.indexOf(mac);
+  const next = list.filter(m => m !== mac);
+  act(
+    '/api/network/portal',
+    { portal: { ...cur, bypassMacs: next } },
+    L('Exempt device removed', 'Muaf cihaz kaldırıldı', '已移除免认证设备'),
+    idx >= 0 ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const latest = S.data?.network?.portal || {};
+        const prev = (latest.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean);
+        if (!prev.includes(mac)) {
+          prev.splice(Math.min(idx, prev.length), 0, mac);
+          act('/api/network/portal', { portal: { ...latest, bypassMacs: prev } }, L('Exempt device restored', 'Muaf cihaz geri alındı', '已恢复免认证设备'));
+        }
+      },
+    } : null,
+  );
 }
 function genPortalVoucher() {
   const cur = S.data?.network?.portal || { enabled: false, mode: 'voucher', bypassMacs: [], vouchers: [] };
@@ -2626,25 +2687,36 @@ function renderSecurityPage(d) {
     <div><button class="m3-btn" type="button" onclick="saveFirewall()">${L('Save Firewall', 'Güvenlik Duvarını Kaydet', '保存防火墙')}</button></div>
     <div class="divider"></div>
     <h3 class="m3-title-md">${L('Custom Rules', 'Özel Kurallar', '自定义规则')} (${(fw.rules || []).length})</h3>
-    <div class="m3-segmented-list">
-      ${(fw.rules || []).map((r, i) => `<div class="m3-list-item static">
-        <span class="m3-item-body">
-          <span class="m3-item-title">${esc(r.action === 'accept' ? L('Allow', 'İzin ver', '允许') : L('Block', 'Engelle', '拦截'))} ${esc(r.name || '')}</span>
-          <span class="m3-item-sub tnum">${esc(r.mac || L('All', 'Tümü', '全部'))} → ${esc(r.dest || L('any', 'herhangi', '任意'))} ${esc((r.protocol || 'any').toUpperCase())}${r.port ? `:${esc(r.port)}` : ''}</span>
-        </span>
-        <button class="m3-btn tonal sm" type="button" onclick="toggleFwRule(${i})">${r.enabled ? L('On', 'Açık', '已开启') : L('Off', 'Kapalı', '已关闭')}</button>
-        <button class="m3-btn danger sm" type="button" onclick="removeFwRule(${i})">${L('Delete', 'Sil', '删除')}</button>
-      </div>`).join('') || `<div class="mut sm">${L('No custom rules.', 'Özel kural yok.', '暂无自定义规则。')}</div>`}
-    </div>
-    <div class="grid-3">
-      <input id="fwr_name" type="text" placeholder="${esc(L('Rule name', 'Kural adı', '规则名称'))}">
-      <select id="fwr_act"><option value="drop">${L('Block', 'Engelle', '拦截')}</option><option value="accept">${L('Allow', 'İzin ver', '允许')}</option></select>
-      <select id="fwr_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option><option value="icmp">ICMP</option><option value="any">${L('Any', 'Herhangi', '任意')}</option></select>
-      <select id="fwr_mac"><option value="">${L('All devices', 'Tüm cihazlar', '所有设备')}</option>${renderDeviceSelectOptions(d)}</select>
-      <input id="fwr_dest" type="text" placeholder="${esc(L('Target IP / CIDR', 'Hedef IP / CIDR', '目标 IP / CIDR'))}">
-      <input id="fwr_port" type="text" placeholder="${esc(L('Port / 8000:8080', 'Port / 8000:8080', '端口 / 8000:8080'))}">
-    </div>
-    <div><button class="m3-btn tonal sm" type="button" onclick="addFwRule()">${L('+ Add Rule', '+ Kural Ekle', '+ 添加规则')}</button></div>
+    ${(() => {
+      const fwRules = fw.rules || [];
+      if (S.editFwIdx !== null && (S.editFwIdx < 0 || S.editFwIdx >= fwRules.length)) S.editFwIdx = null;
+      const editFw = S.editFwIdx !== null ? fwRules[S.editFwIdx] : null;
+      return `
+      <div class="m3-segmented-list">
+        ${fwRules.map((r, i) => `<div class="m3-list-item static${S.editFwIdx === i ? ' editing' : ''}">
+          <span class="m3-item-body">
+            <span class="m3-item-title">${esc(r.action === 'accept' ? L('Allow', 'İzin ver', '允许') : L('Block', 'Engelle', '拦截'))} ${esc(r.name || '')}</span>
+            <span class="m3-item-sub tnum">${esc(r.mac || L('All', 'Tümü', '全部'))} → ${esc(r.dest || L('any', 'herhangi', '任意'))} ${esc((r.protocol || 'any').toUpperCase())}${r.port ? `:${esc(r.port)}` : ''}</span>
+          </span>
+          <button class="m3-btn tonal sm" type="button" onclick="toggleFwRule(${i})">${r.enabled ? L('On', 'Açık', '已开启') : L('Off', 'Kapalı', '已关闭')}</button>
+          <button class="m3-btn text sm" type="button" onclick="editFwRule(${i})">${L('Edit', 'Düzenle', '编辑')}</button>
+          <button class="m3-btn danger sm" type="button" onclick="removeFwRule(${i})">${L('Delete', 'Sil', '删除')}</button>
+        </div>`).join('') || `<div class="mut sm">${L('No custom rules.', 'Özel kural yok.', '暂无自定义规则。')}</div>`}
+      </div>
+      <div class="grid-3">
+        <input id="fwr_name" type="text" value="${esc(editFw?.name || '')}" placeholder="${esc(L('Rule name', 'Kural adı', '规则名称'))}">
+        <select id="fwr_act"><option value="drop" ${editFw?.action !== 'accept' ? 'selected' : ''}>${L('Block', 'Engelle', '拦截')}</option><option value="accept" ${editFw?.action === 'accept' ? 'selected' : ''}>${L('Allow', 'İzin ver', '允许')}</option></select>
+        <select id="fwr_proto"><option value="tcp" ${!editFw || editFw.protocol === 'tcp' ? 'selected' : ''}>TCP</option><option value="udp" ${editFw?.protocol === 'udp' ? 'selected' : ''}>UDP</option><option value="both" ${editFw?.protocol === 'both' ? 'selected' : ''}>TCP + UDP</option><option value="icmp" ${editFw?.protocol === 'icmp' ? 'selected' : ''}>ICMP</option><option value="any" ${editFw?.protocol === 'any' ? 'selected' : ''}>${L('Any', 'Herhangi', '任意')}</option></select>
+        <select id="fwr_mac"><option value="">${L('All devices', 'Tüm cihazlar', '所有设备')}</option>${renderDeviceSelectOptions(d, { selectedMac: editFw?.mac || '', extraMacs: editFw?.mac ? [editFw.mac] : [] })}</select>
+        <input id="fwr_dest" type="text" value="${esc(editFw?.dest || '')}" placeholder="${esc(L('Target IP / CIDR', 'Hedef IP / CIDR', '目标 IP / CIDR'))}">
+        <input id="fwr_port" type="text" value="${esc(editFw?.port || '')}" placeholder="${esc(L('Port / 8000:8080', 'Port / 8000:8080', '端口 / 8000:8080'))}">
+      </div>
+      <div class="row">
+        ${editFw
+          ? `<button class="m3-btn sm" type="button" onclick="addFwRule()">${L('Update Rule', 'Kuralı Güncelle', '更新规则')}</button><button class="m3-btn text sm" type="button" onclick="cancelEditFwRule()">${L('Cancel', 'İptal', '取消')}</button>`
+          : `<button class="m3-btn tonal sm" type="button" onclick="addFwRule()">${L('+ Add Rule', '+ Kural Ekle', '+ 添加规则')}</button>`}
+      </div>`;
+    })()}
   </section>
 
   <section class="m3-card">
@@ -2706,15 +2778,42 @@ function saveFirewall() {
     },
   }, L('Firewall saved', 'Güvenlik duvarı kaydedildi', '防火墙已保存'));
 }
+function editFwRule(i) {
+  captureDnsFormDraft();
+  S.editFwIdx = i;
+  renderPage();
+  const el = g('fwr_name');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function cancelEditFwRule() {
+  captureDnsFormDraft();
+  S.editFwIdx = null;
+  renderPage();
+}
 function addFwRule() {
+  captureDnsFormDraft();
   const fw = S.data?.network?.firewall || {};
   const proto = g('fwr_proto').value;
   const port = g('fwr_port')?.value.trim() || '';
   const dest = g('fwr_dest')?.value.trim() || '';
   const mac = g('fwr_mac').value;
   if (!mac && !dest && !port && proto === 'any') { toast(L('Provide at least one selector', 'En az bir seçici girin', '请至少提供一个选择条件'), true); return; }
-  const rules = [...(fw.rules || []), { enabled: true, name: g('fwr_name').value.trim(), mac, action: g('fwr_act').value, protocol: proto, dest, port: (proto === 'tcp' || proto === 'udp' || proto === 'both') ? port : '' }];
-  act('/api/client/firewall', { firewall: { ...fw, rules } }, L('Rule added', 'Kural eklendi', '规则已添加'));
+  const curRules = fw.rules || [];
+  const editing = S.editFwIdx !== null && curRules[S.editFwIdx];
+  const entry = {
+    enabled: editing ? editing.enabled !== false : true,
+    name: g('fwr_name').value.trim(),
+    mac,
+    action: g('fwr_act').value,
+    protocol: proto,
+    dest,
+    port: (proto === 'tcp' || proto === 'udp' || proto === 'both') ? port : '',
+  };
+  const rules = editing
+    ? curRules.map((r, idx) => idx === S.editFwIdx ? entry : r)
+    : [...curRules, entry];
+  S.editFwIdx = null;
+  act('/api/client/firewall', { firewall: { ...fw, rules } }, editing ? L('Rule updated', 'Kural güncellendi', '规则已更新') : L('Rule added', 'Kural eklendi', '规则已添加'));
 }
 function toggleFwRule(i) {
   const fw = S.data?.network?.firewall || {};
@@ -2722,6 +2821,8 @@ function toggleFwRule(i) {
   act('/api/client/firewall', { firewall: { ...fw, rules } }, L('Rule updated', 'Kural güncellendi', '规则已更新'));
 }
 function removeFwRule(i) {
+  if (S.editFwIdx === i) S.editFwIdx = null;
+  else if (S.editFwIdx !== null && i < S.editFwIdx) S.editFwIdx--;
   const fw = S.data?.network?.firewall || {};
   const rules = fw.rules || [];
   const removed = rules[i];
@@ -2752,7 +2853,24 @@ function renderRoutingPage(d) {
   const vpnAvail = ns.vpnAvailableInterfaces || [];
   const wanAvail = ns.wanAvailable || [];
   const wanKindLabel = { cellular: L('Cellular', 'Mobil', '蜂窝网络'), wifi: 'Wi-Fi', usb: 'USB/Eth', other: L('Other', 'Diğer', '其他') };
-  const clients = d.clients || [];
+  const vpnClients = (vpn.clients || []).filter(c => c && c.mac && (c.action === 'vpn' || c.action === 'bypass'));
+  const dhcpRes = dh.reservations || [];
+  const pfRules = net.portForwards || [];
+  const srRules = net.staticRoutes || [];
+  const routingNameByMac = Object.fromEntries(
+    buildGroupDeviceOptions(d, [
+      ...vpnClients.map(c => c.mac),
+      ...dhcpRes.map(r => r.mac),
+      ...(ns.dhcpLeases || []).map(l => l.mac),
+      ...pfRules.map(r => r.targetMac),
+    ]).map(x => [x.mac, x.title]),
+  );
+  if (S.editDhcpIdx !== null && (S.editDhcpIdx < 0 || S.editDhcpIdx >= dhcpRes.length)) S.editDhcpIdx = null;
+  if (S.editPfIdx !== null && (S.editPfIdx < 0 || S.editPfIdx >= pfRules.length)) S.editPfIdx = null;
+  if (S.editSrIdx !== null && (S.editSrIdx < 0 || S.editSrIdx >= srRules.length)) S.editSrIdx = null;
+  const editDhcp = S.editDhcpIdx !== null ? dhcpRes[S.editDhcpIdx] : null;
+  const editPf = S.editPfIdx !== null ? pfRules[S.editPfIdx] : null;
+  const editSr = S.editSrIdx !== null ? srRules[S.editSrIdx] : null;
 
   return `
   <section class="m3-card">
@@ -2811,6 +2929,32 @@ function renderRoutingPage(d) {
     </div>
     <label class="m3-switch-row"><span>${L('Kill-Switch (prevent leaks if VPN drops)', 'Kill-Switch (VPN koparsa sızıntıyı önle)', 'Kill-Switch（VPN 断开时防止泄漏）')}</span><input id="vpn_ks" type="checkbox" ${vpn.killSwitch ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
     <div><button class="m3-btn tonal" type="button" onclick="saveVpnRouting()">${L('Save VPN Routing', 'VPN Yönlendirmeyi Kaydet', '保存 VPN 路由')}</button></div>
+    <div class="divider"></div>
+    <h3 class="m3-title-md">${vpn.mode === 'selected' ? L('Selected VPN Devices', 'Seçili VPN Cihazları', '所选 VPN 设备') : L('Per-Device VPN Rules', 'Cihaz Bazlı VPN Kuralları', '按设备 VPN 规则')} (${vpnClients.length})</h3>
+    <div class="m3-segmented-list">
+      ${vpnClients.map(c => {
+        const cmac = String(c.mac || '').trim().toLowerCase();
+        return `<div class="m3-list-item static">
+          <span class="m3-item-body">
+            <span class="m3-item-title">${esc(routingNameByMac[cmac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
+            <span class="m3-item-sub mono tnum">${esc(cmac)}</span>
+          </span>
+          <span class="m3-pill ${c.action === 'vpn' ? 'pri' : 'warn'}">${c.action === 'vpn' ? L('Route via VPN', "VPN'den geçir", '经 VPN 路由') : L('Bypass VPN', "VPN'den muaf", '绕过 VPN')}</span>
+          <button class="m3-btn danger sm" type="button" onclick="removeVpnClientRule('${esc(cmac)}')">${L('Remove', 'Kaldır', '移除')}</button>
+        </div>`;
+      }).join('') || `<div class="mut sm">${vpn.mode === 'selected' ? L('No devices selected for VPN yet. Add a device below.', 'Henüz VPN için seçili cihaz yok. Aşağıdan cihaz ekleyin.', '尚未选择经 VPN 路由的设备。请在下方添加设备。') : L('No per-device VPN overrides configured.', 'Tanımlı cihaz bazlı VPN kuralı yok.', '暂无按设备 VPN 规则。')}</div>`}
+    </div>
+    <div class="row">
+      <select id="vpn_cmac" class="grow">
+        <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
+        ${renderDeviceSelectOptions(d)}
+      </select>
+      <select id="vpn_cact" style="width:auto;min-width:170px">
+        <option value="vpn" ${vpn.mode === 'selected' ? 'selected' : ''}>${L('Route via VPN', "VPN'den geçir", '经 VPN 路由')}</option>
+        <option value="bypass" ${vpn.mode !== 'selected' ? 'selected' : ''}>${L('Bypass VPN', "VPN'den muaf", '绕过 VPN')}</option>
+      </select>
+      <button class="m3-btn tonal" type="button" onclick="addVpnClientRule()">${L('+ Add', '+ Ekle', '+ 添加')}</button>
+    </div>
   </section>
 
   <section class="m3-card">
@@ -2876,24 +3020,29 @@ function renderRoutingPage(d) {
     </div>
     <div><button class="m3-btn tonal sm" type="button" onclick="saveDhcp()">${L('Save DHCP', 'DHCP Kaydet', '保存 DHCP')}</button></div>
     <div class="divider"></div>
-    <h3 class="m3-title-md">${L('Reservations', 'Rezervasyonlar', '保留地址')} (${(dh.reservations || []).length})</h3>
+    <h3 class="m3-title-md">${L('Reservations', 'Rezervasyonlar', '保留地址')} (${dhcpRes.length})</h3>
     <div class="m3-segmented-list">
-      ${(dh.reservations || []).map((r, i) => `<div class="m3-list-item static">
+      ${dhcpRes.map((r, i) => `<div class="m3-list-item static${S.editDhcpIdx === i ? ' editing' : ''}">
         <span class="m3-item-body"><span class="m3-item-title">${esc(r.hostname || r.mac)}</span><span class="m3-item-sub tnum">${esc(r.mac)} → ${esc(r.ipv4)}</span></span>
+        <button class="m3-btn text sm" type="button" onclick="editDhcpRes(${i})">${L('Edit', 'Düzenle', '编辑')}</button>
         <button class="m3-btn danger sm" type="button" onclick="removeDhcpRes(${i})">${L('Delete', 'Sil', '删除')}</button>
       </div>`).join('') || `<div class="mut sm">${L('No reservations.', 'Rezervasyon yok.', '暂无保留地址。')}</div>`}
     </div>
     <div class="row">
       <select id="dh_rdev" class="grow" onchange="onPickDhcpDevice(this)">
         <option value="">${L('Pick device (optional)…', 'Cihaz seç (opsiyonel)…', '选择设备（可选）…')}</option>
-        ${renderDeviceSelectOptions(d, { extraMacs: (ns.dhcpLeases || []).map(l => l.mac) })}
+        ${renderDeviceSelectOptions(d, { selectedMac: editDhcp?.mac || '', extraMacs: [...(ns.dhcpLeases || []).map(l => l.mac), ...(editDhcp?.mac ? [editDhcp.mac] : [])] })}
       </select>
     </div>
-    <div class="grid-4">
-      <input id="dh_rmac" type="text" placeholder="MAC">
-      <input id="dh_rip" type="text" placeholder="${esc(L('Static IPv4', 'Sabit IPv4', '静态 IPv4'))}">
-      <input id="dh_rhost" type="text" placeholder="${esc(L('Device name', 'Cihaz adı', '设备名称'))}">
-      <button class="m3-btn tonal" type="button" onclick="addDhcpRes()">${L('+ Add', '+ Ekle', '+ 添加')}</button>
+    <div class="grid-3">
+      <input id="dh_rmac" type="text" value="${esc(editDhcp?.mac || '')}" placeholder="MAC">
+      <input id="dh_rip" type="text" value="${esc(editDhcp?.ipv4 || '')}" placeholder="${esc(L('Static IPv4', 'Sabit IPv4', '静态 IPv4'))}">
+      <input id="dh_rhost" type="text" value="${esc(editDhcp?.hostname || '')}" placeholder="${esc(L('Device name', 'Cihaz adı', '设备名称'))}">
+    </div>
+    <div class="row">
+      ${editDhcp
+        ? `<button class="m3-btn sm" type="button" onclick="addDhcpRes()">${L('Update Reservation', 'Rezervasyonu Güncelle', '更新保留地址')}</button><button class="m3-btn text sm" type="button" onclick="cancelEditDhcpRes()">${L('Cancel', 'İptal', '取消')}</button>`
+        : `<button class="m3-btn tonal sm" type="button" onclick="addDhcpRes()">${L('+ Add Reservation', '+ Rezervasyon Ekle', '+ 添加保留地址')}</button>`}
     </div>
     <div class="divider"></div>
     <h3 class="m3-title-md">${L('Active Leases', 'Aktif Kiralar', '活动租约')}</h3>
@@ -2906,40 +3055,50 @@ function renderRoutingPage(d) {
     <div class="m3-card">
       <div class="m3-card-header"><h2 class="m3-title-md">${L('Port Forwarding (DNAT)', 'Port Yönlendirme (DNAT)', '端口转发（DNAT）')}</h2><span class="m3-pill ${ns.portForwardsApplied > 0 ? 'ok' : ''}">${ns.portForwardsApplied || 0} ${L('active', 'aktif', '已启用')}</span></div>
       <div class="m3-segmented-list">
-        ${(net.portForwards || []).map((r, i) => `<div class="m3-list-item static">
+        ${pfRules.map((r, i) => `<div class="m3-list-item static${S.editPfIdx === i ? ' editing' : ''}">
           <span class="m3-item-body"><span class="m3-item-title">${esc(r.name || r.protocol.toUpperCase())}</span><span class="m3-item-sub tnum">${esc(r.protocol.toUpperCase())} ${r.externalPort} → ${esc(r.targetMac || r.targetIp)}:${r.targetPort}</span></span>
           <button class="m3-btn tonal sm" type="button" onclick="togglePortForward(${i})">${r.enabled ? L('On', 'Açık', '已开启') : L('Off', 'Kapalı', '已关闭')}</button>
+          <button class="m3-btn text sm" type="button" onclick="editPortForward(${i})">${L('Edit', 'Düzenle', '编辑')}</button>
           <button class="m3-btn danger sm" type="button" onclick="removePortForward(${i})">${L('Delete', 'Sil', '删除')}</button>
         </div>`).join('') || `<div class="mut sm">${L('No rules.', 'Kural yok.', '暂无规则。')}</div>`}
       </div>
       <div class="grid-2">
-        <input id="pf_name" type="text" placeholder="${esc(L('Name', 'Ad', '名称'))}">
-        <select id="pf_proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option></select>
-        <input id="pf_ext" type="number" min="1" max="65535" placeholder="${esc(L('External port', 'Dış port', '外部端口'))}">
-        <input id="pf_tgt" type="number" min="1" max="65535" placeholder="${esc(L('Target port', 'Hedef port', '目标端口'))}">
-        <select id="pf_mac"><option value="">${L('Select device (MAC)', 'Cihaz seç (MAC)', '选择设备 (MAC)')}</option>${renderDeviceSelectOptions(d)}</select>
-        <input id="pf_ip" type="text" placeholder="${esc(L('or IPv4', 'veya IPv4', '或 IPv4'))}">
-        <input id="pf_src" type="text" placeholder="${esc(L('Source iface (opt.)', 'Kaynak arayüz (ops.)', '来源接口（可选）'))}">
+        <input id="pf_name" type="text" value="${esc(editPf?.name || '')}" placeholder="${esc(L('Name', 'Ad', '名称'))}">
+        <select id="pf_proto"><option value="tcp" ${!editPf || editPf.protocol === 'tcp' ? 'selected' : ''}>TCP</option><option value="udp" ${editPf?.protocol === 'udp' ? 'selected' : ''}>UDP</option><option value="both" ${editPf?.protocol === 'both' ? 'selected' : ''}>TCP + UDP</option></select>
+        <input id="pf_ext" type="number" min="1" max="65535" value="${editPf ? esc(editPf.externalPort) : ''}" placeholder="${esc(L('External port', 'Dış port', '外部端口'))}">
+        <input id="pf_tgt" type="number" min="1" max="65535" value="${editPf ? esc(editPf.targetPort) : ''}" placeholder="${esc(L('Target port', 'Hedef port', '目标端口'))}">
+        <select id="pf_mac"><option value="">${L('Select device (MAC)', 'Cihaz seç (MAC)', '选择设备 (MAC)')}</option>${renderDeviceSelectOptions(d, { selectedMac: editPf?.targetMac || '', extraMacs: editPf?.targetMac ? [editPf.targetMac] : [] })}</select>
+        <input id="pf_ip" type="text" value="${esc(editPf?.targetIp || '')}" placeholder="${esc(L('or IPv4', 'veya IPv4', '或 IPv4'))}">
+        <input id="pf_src" type="text" value="${esc(editPf?.sourceInterface || '')}" placeholder="${esc(L('Source iface (opt.)', 'Kaynak arayüz (ops.)', '来源接口（可选）'))}">
       </div>
-      <div><button class="m3-btn tonal sm" type="button" onclick="addPortForward()">${L('+ Add Port Rule', '+ Port Kuralı Ekle', '+ 添加端口规则')}</button></div>
+      <div class="row">
+        ${editPf
+          ? `<button class="m3-btn sm" type="button" onclick="addPortForward()">${L('Update Rule', 'Kuralı Güncelle', '更新规则')}</button><button class="m3-btn text sm" type="button" onclick="cancelEditPortForward()">${L('Cancel', 'İptal', '取消')}</button>`
+          : `<button class="m3-btn tonal sm" type="button" onclick="addPortForward()">${L('+ Add Port Rule', '+ Port Kuralı Ekle', '+ 添加端口规则')}</button>`}
+      </div>
     </div>
 
     <div class="m3-card">
       <div class="m3-card-header"><h2 class="m3-title-md">${L('Static Routes', 'Statik Rotalar', '静态路由')}</h2><span class="m3-pill ${ns.staticRoutesApplied > 0 ? 'ok' : ''}">${ns.staticRoutesApplied || 0} ${L('active', 'aktif', '已启用')}</span></div>
       <div class="m3-segmented-list">
-        ${(net.staticRoutes || []).map((r, i) => `<div class="m3-list-item static">
+        ${srRules.map((r, i) => `<div class="m3-list-item static${S.editSrIdx === i ? ' editing' : ''}">
           <span class="m3-item-body"><span class="m3-item-title">${esc(r.name || r.destination)}</span><span class="m3-item-sub tnum">${esc(r.destination)}${r.gateway ? ` via ${esc(r.gateway)}` : ''}${r.interface ? ` dev ${esc(r.interface)}` : ''}</span></span>
           <button class="m3-btn tonal sm" type="button" onclick="toggleStaticRoute(${i})">${r.enabled ? L('On', 'Açık', '已开启') : L('Off', 'Kapalı', '已关闭')}</button>
+          <button class="m3-btn text sm" type="button" onclick="editStaticRoute(${i})">${L('Edit', 'Düzenle', '编辑')}</button>
           <button class="m3-btn danger sm" type="button" onclick="removeStaticRoute(${i})">${L('Delete', 'Sil', '删除')}</button>
         </div>`).join('') || `<div class="mut sm">${L('No routes.', 'Rota yok.', '暂无路由。')}</div>`}
       </div>
       <div class="grid-2">
-        <input id="sr_name" type="text" placeholder="${esc(L('Route name', 'Rota adı', '路由名称'))}">
-        <input id="sr_dest" type="text" placeholder="192.168.50.0/24">
-        <input id="sr_gw" type="text" placeholder="${esc(L('Gateway IPv4', 'Ağ geçidi IPv4', '网关 IPv4'))}">
-        <input id="sr_if" type="text" placeholder="${esc(L('Interface (tun0/wlan0)', 'Arayüz (tun0/wlan0)', '接口（tun0/wlan0）'))}">
+        <input id="sr_name" type="text" value="${esc(editSr?.name || '')}" placeholder="${esc(L('Route name', 'Rota adı', '路由名称'))}">
+        <input id="sr_dest" type="text" value="${esc(editSr?.destination || '')}" placeholder="192.168.50.0/24">
+        <input id="sr_gw" type="text" value="${esc(editSr?.gateway || '')}" placeholder="${esc(L('Gateway IPv4', 'Ağ geçidi IPv4', '网关 IPv4'))}">
+        <input id="sr_if" type="text" value="${esc(editSr?.interface || '')}" placeholder="${esc(L('Interface (tun0/wlan0)', 'Arayüz (tun0/wlan0)', '接口（tun0/wlan0）'))}">
       </div>
-      <div><button class="m3-btn tonal sm" type="button" onclick="addStaticRoute()">${L('+ Add Route', '+ Rota Ekle', '+ 添加路由')}</button></div>
+      <div class="row">
+        ${editSr
+          ? `<button class="m3-btn sm" type="button" onclick="addStaticRoute()">${L('Update Route', 'Rotayı Güncelle', '更新路由')}</button><button class="m3-btn text sm" type="button" onclick="cancelEditStaticRoute()">${L('Cancel', 'İptal', '取消')}</button>`
+          : `<button class="m3-btn tonal sm" type="button" onclick="addStaticRoute()">${L('+ Add Route', '+ Rota Ekle', '+ 添加路由')}</button>`}
+      </div>
     </div>
   </section>`;
 }
@@ -2957,6 +3116,26 @@ function saveVpnRouting() {
   act('/api/network', {
     vpn: { enabled: g('vpn_en').checked, interface: g('vpn_if').value, mode: g('vpn_mode').value, killSwitch: g('vpn_ks').checked },
   }, L('VPN routing saved', 'VPN yönlendirme kaydedildi', 'VPN 路由已保存'));
+}
+function addVpnClientRule() {
+  const mac = String(g('vpn_cmac')?.value || '').trim().toLowerCase();
+  if (!mac) { toast(L('Select a device', 'Cihaz seçin', '请选择设备'), true); return; }
+  const action = g('vpn_cact')?.value || 'vpn';
+  act('/api/client/vpn', { mac, action }, L('VPN device rule saved', 'Cihaz VPN kuralı kaydedildi', '设备 VPN 规则已保存'));
+}
+function removeVpnClientRule(rawMac) {
+  const mac = String(rawMac || '').trim().toLowerCase();
+  if (!mac) return;
+  const prev = (S.data?.network?.vpn?.clients || []).find(c => String(c.mac || '').trim().toLowerCase() === mac) || null;
+  act(
+    '/api/client/vpn',
+    { mac, action: 'inherit' },
+    L('VPN device rule removed', 'Cihaz VPN kuralı kaldırıldı', '设备 VPN 规则已移除'),
+    prev ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => act('/api/client/vpn', { mac, action: prev.action }, L('VPN device rule restored', 'Cihaz VPN kuralı geri alındı', '设备 VPN 规则已恢复')),
+    } : null,
+  );
 }
 function importWgConf() {
   const confText = g('wg_conf')?.value.trim() || '';
@@ -3012,15 +3191,39 @@ function saveDhcp() {
     },
   }, L('DHCP saved', 'DHCP kaydedildi', 'DHCP 已保存'));
 }
+function editDhcpRes(i) {
+  S.editDhcpIdx = i;
+  S.editPfIdx = null;
+  S.editSrIdx = null;
+  renderPage();
+  const el = g('dh_rmac');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function cancelEditDhcpRes() {
+  S.editDhcpIdx = null;
+  renderPage();
+}
 function addDhcpRes() {
   const cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
   const mac = (g('dh_rmac')?.value || '').trim().toLowerCase();
   const ipv4 = (g('dh_rip')?.value || '').trim();
   if (!mac || !ipv4) { toast(L('MAC and IPv4 are required', 'MAC ve IPv4 gerekli', '必须填写 MAC 和 IPv4'), true); return; }
-  const list = [...(cur.reservations || []).filter(r => r.mac !== mac && r.ipv4 !== ipv4), { mac, ipv4, hostname: (g('dh_rhost')?.value || '').trim() }];
-  act('/api/network/dhcp', { dhcp: { ...cur, reservations: list } }, L('Reservation added', 'Rezervasyon eklendi', '保留地址已添加'));
+  const entry = { mac, ipv4, hostname: (g('dh_rhost')?.value || '').trim() };
+  const prevList = cur.reservations || [];
+  const editing = S.editDhcpIdx !== null && prevList[S.editDhcpIdx];
+  let list;
+  if (editing) {
+    list = prevList.map((r, idx) => idx === S.editDhcpIdx ? entry : r)
+      .filter((r, idx) => idx === S.editDhcpIdx || (r.mac !== mac && r.ipv4 !== ipv4));
+    S.editDhcpIdx = null;
+  } else {
+    list = [...prevList.filter(r => r.mac !== mac && r.ipv4 !== ipv4), entry];
+  }
+  act('/api/network/dhcp', { dhcp: { ...cur, reservations: list } }, editing ? L('Reservation updated', 'Rezervasyon güncellendi', '保留地址已更新') : L('Reservation added', 'Rezervasyon eklendi', '保留地址已添加'));
 }
 function removeDhcpRes(i) {
+  if (S.editDhcpIdx === i) S.editDhcpIdx = null;
+  else if (S.editDhcpIdx !== null && i < S.editDhcpIdx) S.editDhcpIdx--;
   const cur = S.data?.network?.dhcp || {};
   const list = cur.reservations || [];
   const removed = list[i];
@@ -3039,18 +3242,47 @@ function removeDhcpRes(i) {
     } : null,
   );
 }
+function editPortForward(i) {
+  S.editPfIdx = i;
+  S.editDhcpIdx = null;
+  S.editSrIdx = null;
+  renderPage();
+  const el = g('pf_name');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function cancelEditPortForward() {
+  S.editPfIdx = null;
+  renderPage();
+}
 function addPortForward() {
   const ext = +g('pf_ext').value || 0;
   const targetMac = g('pf_mac').value;
   const targetIp = g('pf_ip').value.trim();
   if (!ext || (!targetMac && !targetIp)) { toast(L('External port and MAC/IP are required', 'Dış port ve MAC/IP gerekli', '必须填写外部端口和 MAC/IP'), true); return; }
-  const list = [...(S.data?.network?.portForwards || []), { enabled: true, name: g('pf_name').value.trim(), protocol: g('pf_proto').value, externalPort: ext, targetMac, targetIp, targetPort: +g('pf_tgt').value || ext, sourceInterface: g('pf_src').value.trim() }];
-  act('/api/network/port-forwards', { rules: list }, L('Port forward added', 'Port yönlendirme eklendi', '端口转发已添加'));
+  const curList = S.data?.network?.portForwards || [];
+  const editing = S.editPfIdx !== null && curList[S.editPfIdx];
+  const entry = {
+    enabled: editing ? editing.enabled !== false : true,
+    name: g('pf_name').value.trim(),
+    protocol: g('pf_proto').value,
+    externalPort: ext,
+    targetMac,
+    targetIp,
+    targetPort: +g('pf_tgt').value || ext,
+    sourceInterface: g('pf_src').value.trim(),
+  };
+  const list = editing
+    ? curList.map((r, idx) => idx === S.editPfIdx ? entry : r)
+    : [...curList, entry];
+  S.editPfIdx = null;
+  act('/api/network/port-forwards', { rules: list }, editing ? L('Rule updated', 'Kural güncellendi', '规则已更新') : L('Port forward added', 'Port yönlendirme eklendi', '端口转发已添加'));
 }
 function togglePortForward(i) {
   act('/api/network/port-forwards', { rules: (S.data?.network?.portForwards || []).map((r, idx) => idx === i ? { ...r, enabled: !r.enabled } : r) }, L('Rule updated', 'Kural güncellendi', '规则已更新'));
 }
 function removePortForward(i) {
+  if (S.editPfIdx === i) S.editPfIdx = null;
+  else if (S.editPfIdx !== null && i < S.editPfIdx) S.editPfIdx--;
   const list = S.data?.network?.portForwards || [];
   const removed = list[i];
   act(
@@ -3067,18 +3299,44 @@ function removePortForward(i) {
     } : null,
   );
 }
+function editStaticRoute(i) {
+  S.editSrIdx = i;
+  S.editDhcpIdx = null;
+  S.editPfIdx = null;
+  renderPage();
+  const el = g('sr_name');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function cancelEditStaticRoute() {
+  S.editSrIdx = null;
+  renderPage();
+}
 function addStaticRoute() {
   const destination = g('sr_dest').value.trim();
   const gateway = g('sr_gw').value.trim();
   const iface = g('sr_if').value.trim();
   if (!destination || (!gateway && !iface)) { toast(L('CIDR and gateway/interface are required', 'CIDR ve ağ geçidi/arayüz gerekli', '必须填写 CIDR 和网关/接口'), true); return; }
-  const list = [...(S.data?.network?.staticRoutes || []), { enabled: true, name: g('sr_name').value.trim(), destination, gateway, interface: iface }];
-  act('/api/network/static-routes', { rules: list }, L('Static route added', 'Statik rota eklendi', '静态路由已添加'));
+  const curList = S.data?.network?.staticRoutes || [];
+  const editing = S.editSrIdx !== null && curList[S.editSrIdx];
+  const entry = {
+    enabled: editing ? editing.enabled !== false : true,
+    name: g('sr_name').value.trim(),
+    destination,
+    gateway,
+    interface: iface,
+  };
+  const list = editing
+    ? curList.map((r, idx) => idx === S.editSrIdx ? entry : r)
+    : [...curList, entry];
+  S.editSrIdx = null;
+  act('/api/network/static-routes', { rules: list }, editing ? L('Route updated', 'Rota güncellendi', '路由已更新') : L('Static route added', 'Statik rota eklendi', '静态路由已添加'));
 }
 function toggleStaticRoute(i) {
   act('/api/network/static-routes', { rules: (S.data?.network?.staticRoutes || []).map((r, idx) => idx === i ? { ...r, enabled: !r.enabled } : r) }, L('Route updated', 'Rota güncellendi', '路由已更新'));
 }
 function removeStaticRoute(i) {
+  if (S.editSrIdx === i) S.editSrIdx = null;
+  else if (S.editSrIdx !== null && i < S.editSrIdx) S.editSrIdx--;
   const list = S.data?.network?.staticRoutes || [];
   const removed = list[i];
   act(
@@ -3318,11 +3576,14 @@ function buildGroupDeviceOptions(d, extraMacs) {
 function renderDeviceSelectOptions(d, opts = {}) {
   const selectedMac = String(opts.selectedMac || '').trim().toLowerCase();
   const extraMacs = opts.extraMacs || [];
-  return buildGroupDeviceOptions(d, extraMacs).map(o => {
-    const sel = selectedMac && o.mac === selectedMac ? ' selected' : '';
-    const onlineAttr = o.presenceKnown ? (o.isOnline ? '1' : '0') : '';
-    return `<option value="${esc(o.mac)}" data-title="${esc(o.title)}" data-name="${esc(o.realName || '')}" data-sub="${esc(o.mac)}" data-online="${onlineAttr}"${sel}>${esc(o.title)} · ${esc(o.mac)}</option>`;
-  }).join('');
+  const exclude = new Set((opts.excludeMacs || []).map(m => String(m || '').trim().toLowerCase()));
+  return buildGroupDeviceOptions(d, extraMacs)
+    .filter(o => !exclude.has(o.mac) || (selectedMac && o.mac === selectedMac))
+    .map(o => {
+      const sel = selectedMac && o.mac === selectedMac ? ' selected' : '';
+      const onlineAttr = o.presenceKnown ? (o.isOnline ? '1' : '0') : '';
+      return `<option value="${esc(o.mac)}" data-title="${esc(o.title)}" data-name="${esc(o.realName || '')}" data-sub="${esc(o.mac)}" data-online="${onlineAttr}"${sel}>${esc(o.title)} · ${esc(o.mac)}</option>`;
+    }).join('');
 }
 function onPickDhcpDevice(sel) {
   const mac = String(sel?.value || '').trim().toLowerCase();

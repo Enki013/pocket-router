@@ -766,6 +766,10 @@ textarea { resize: vertical; line-height: 1.45; }
 .m3-list-item:hover { background: var(--md-surface-highest); }
 .m3-list-item.static { cursor: default; }
 .m3-list-item.static:hover { background: var(--md-surface-high); }
+.m3-list-item.editing {
+  background: color-mix(in srgb, var(--md-primary-container) 38%, var(--md-surface-high));
+  box-shadow: inset 0 0 0 1.5px var(--md-primary);
+}
 .m3-avatar {
   width: 42px; height: 42px;
   border-radius: 50%;
