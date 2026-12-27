@@ -197,6 +197,21 @@ func (e *Engine) triggerAsyncReconcile(timeout time.Duration) {
 	}()
 }
 
+func (e *Engine) reconcileBeforeBlocklistRefresh(ctx context.Context) {
+	if e.dnsProxy == nil {
+		return
+	}
+	cfg, err := loadNetworkConfig(e.base)
+	if err != nil {
+		return
+	}
+	if !e.dnsProxy.MatchesActiveBlocklists(cfg.DNS.Filter.Blocklists) {
+		syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		e.runOnce(syncCtx)
+	}
+}
+
 func (e *Engine) waitBackgroundTasks() {
 	e.bgTasks.Wait()
 }

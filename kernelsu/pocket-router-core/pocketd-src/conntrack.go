@@ -690,13 +690,14 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blocklists": []DNSBlocklistStatus{}, "message": trMsg(lang, "DNS filter unavailable.", "DNS filtresi kullanılamıyor.", "DNS 过滤器不可用。")})
 			return
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		engine.reconcileBeforeBlocklistRefresh(ctx)
 		cfg, err := loadNetworkConfig(engine.base)
 		if err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
-		defer cancel()
 		statuses, errs := engine.dnsProxy.RefreshBlocklists(ctx, cfg.DNS.Filter, true)
 		if len(errs) > 0 {
 			engine.recordAudit("Core", trMsg(lang, "Blocklist sync", "Blok listesi eşitleme", "拦截列表同步"), strings.Join(errs, "; "), false)

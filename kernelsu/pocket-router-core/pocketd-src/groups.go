@@ -109,6 +109,9 @@ func normalizeDeviceGroups(groups []DeviceGroup) ([]DeviceGroup, error) {
 		if g.ForceSafeSearch && dnsMode != "inherit" {
 			return nil, fmt.Errorf("group %s: Force SafeSearch requires Inherit DNS mode", id)
 		}
+		if g.BypassSafeSearch && g.ForceSafeSearch {
+			return nil, fmt.Errorf("group %s: cannot combine Bypass SafeSearch and Force SafeSearch", id)
+		}
 
 		qosPrio := strings.ToLower(strings.TrimSpace(g.QoSPriority))
 		if qosPrio == "" {
@@ -235,8 +238,10 @@ func effectiveDNSFilterPolicies(filter DNSFilterConfig, groups []DeviceGroup) ma
 			continue
 		}
 		grp, hasGrp := out[mac]
+		forceAB := p.ForceAdBlock
+		bypassAB := (p.BypassAdBlock || grp.BypassAdBlock) && !forceAB
 		forceSS := p.ForceSafeSearch || grp.ForceSafeSearch
-		bypassSS := p.BypassSafeSearch && !forceSS
+		bypassSS := (p.BypassSafeSearch || grp.BypassSafeSearch) && !forceSS
 		var extra, disabled []string
 		if hasGrp {
 			pDisSet := make(map[string]bool, len(p.DisabledCategories))
@@ -268,7 +273,8 @@ func effectiveDNSFilterPolicies(filter DNSFilterConfig, groups []DeviceGroup) ma
 		}
 		out[mac] = DNSClientFilterPolicy{
 			MAC:                mac,
-			BypassAdBlock:      p.BypassAdBlock,
+			BypassAdBlock:      bypassAB,
+			ForceAdBlock:       forceAB,
 			BypassSafeSearch:   bypassSS,
 			ForceSafeSearch:    forceSS,
 			ExtraCategories:    extra,

@@ -147,6 +147,7 @@ object NetworkPolicyManager {
     data class DnsClientFilterPolicy(
         val mac: String,
         val bypassAdBlock: Boolean = false,
+        val forceAdBlock: Boolean = false,
         val bypassSafeSearch: Boolean = false,
         val forceSafeSearch: Boolean = false,
         val extraCategories: List<String> = emptyList(),
@@ -155,6 +156,7 @@ object NetworkPolicyManager {
         fun toJson(): JSONObject = JSONObject()
             .put("mac", mac.lowercase().trim())
             .put("bypassAdBlock", bypassAdBlock)
+            .put("forceAdBlock", forceAdBlock)
             .put("bypassSafeSearch", bypassSafeSearch)
             .put("forceSafeSearch", forceSafeSearch)
             .put("extraCategories", JSONArray().apply { extraCategories.distinct().sorted().forEach { put(it) } })
@@ -1708,6 +1710,7 @@ object NetworkPolicyManager {
                 clientPols += DnsClientFilterPolicy(
                     mac = mac,
                     bypassAdBlock = item.optBoolean("bypassAdBlock", false),
+                    forceAdBlock = item.optBoolean("forceAdBlock", false),
                     bypassSafeSearch = item.optBoolean("bypassSafeSearch", false),
                     forceSafeSearch = item.optBoolean("forceSafeSearch", false),
                     extraCategories = readCats("extraCategories"),
@@ -2304,6 +2307,26 @@ object NetworkPolicyManager {
             )
         }.distinctBy { it.mac }
         for (cp in cleanedClientPolicies) {
+            if (cp.bypassAdBlock && cp.forceAdBlock) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass AdBlock and Force AdBlock on ${cp.mac}.",
+                        "${cp.mac} cihazında AdBlock Muaf ve AdBlock Zorla birlikte seçilemez.",
+                        "不能在 ${cp.mac} 上同时选择跳过 AdBlock 和强制 AdBlock。",
+                    ),
+                )
+            }
+            if (cp.bypassSafeSearch && cp.forceSafeSearch) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Cannot combine Bypass SafeSearch and Force SafeSearch on ${cp.mac}.",
+                        "${cp.mac} cihazında SafeSearch Muaf ve SafeSearch Zorla birlikte seçilemez.",
+                        "不能在 ${cp.mac} 上同时选择跳过安全搜索和强制安全搜索。",
+                    ),
+                )
+            }
             if (cp.bypassSafeSearch) {
                 val grpName = forcedSafeSearchMembers[cp.mac]
                 if (grpName != null) {
@@ -2316,6 +2339,25 @@ object NetworkPolicyManager {
                         ),
                     )
                 }
+            }
+        }
+        val effectiveNonInheritDns = mutableMapOf<String, DnsClientMode>()
+        cleanedClients.filter { it.mode != DnsClientMode.INHERIT }.forEach { effectiveNonInheritDns[it.mac] = it.mode }
+        cleanedGroups.filter { it.dnsMode != DnsClientMode.INHERIT }.forEach { grp ->
+            grp.members.forEach { mac -> effectiveNonInheritDns.putIfAbsent(mac, grp.dnsMode) }
+        }
+        val forcedSafeSearchMacs = (forcedSafeSearchMembers.keys + cleanedClientPolicies.filter { it.forceSafeSearch }.map { it.mac }).toSet()
+        for (mac in forcedSafeSearchMacs) {
+            val mode = effectiveNonInheritDns[mac]
+            if (mode != null) {
+                return@withContext RateLimitResult(
+                    false,
+                    loc(
+                        "Force SafeSearch on $mac requires Inherit DNS mode (effective DNS is ${mode.key}).",
+                        "$mac cihazında SafeSearch Zorla için etkin DNS modu Miras olmalıdır (şu an: ${mode.key}).",
+                        "$mac 上的强制安全搜索要求有效 DNS 模式为继承（当前：${mode.key}）。",
+                    ),
+                )
             }
         }
         val cleanedDhcpSubnet = dhcp.customSubnet.trim()

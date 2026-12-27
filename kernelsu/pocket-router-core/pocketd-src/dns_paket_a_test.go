@@ -868,10 +868,12 @@ func TestRefreshSameURLReplacementRollbackOnMetaWriteError(t *testing.T) {
 	}
 }
 
-func TestManualRefreshBeforeSyncDownloadsSavedConfig(t *testing.T) {
+func TestManualRefreshBeforeSyncReconcilesFirst(t *testing.T) {
 	base := t.TempDir()
-	p := newDNSProxy(base)
-	p.blClient = &http.Client{
+	eng := newEngine(base, t.TempDir())
+	eng.runner = noopCmdRunner{}
+	defer eng.stopL2Guard()
+	eng.dnsProxy.blClient = &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -881,9 +883,9 @@ func TestManualRefreshBeforeSyncDownloadsSavedConfig(t *testing.T) {
 		}),
 	}
 	// Start with no active blocklists.
-	_, _, _ = p.Sync(DNSFilterConfig{Enabled: true}, "1.1.1.1", "", "", nil, nil, nil)
+	_, _, _ = eng.dnsProxy.Sync(DNSFilterConfig{Enabled: true}, "1.1.1.1", "", "", nil, nil, nil)
 
-	// User saves a new list to network.json and immediately triggers manual refresh (force=true) before Sync runs.
+	// User saves a new list to network.json.
 	cfgNew := DNSFilterConfig{
 		Enabled:    true,
 		Blocklists: []DNSBlocklistSource{{ID: "m1", Name: "Manual", URL: "https://example.org/m.txt", Enabled: true}},
@@ -893,16 +895,38 @@ func TestManualRefreshBeforeSyncDownloadsSavedConfig(t *testing.T) {
 	if err := writeNetworkConfig(base, netCfg); err != nil {
 		t.Fatal(err)
 	}
-	statuses, errs := p.RefreshBlocklists(context.Background(), cfgNew, true)
-	if len(errs) != 0 {
-		t.Fatalf("expected manual refresh to succeed, got %v", errs)
+	// Direct RefreshBlocklists before reconcile must return retryable error without adopting cfgNew.
+	if _, errs := eng.dnsProxy.RefreshBlocklists(context.Background(), cfgNew, true); len(errs) == 0 {
+		t.Fatal("expected un-reconciled direct RefreshBlocklists to return retryable error")
 	}
-	if len(statuses) != 1 || statuses[0].DomainCount != 1 {
-		t.Fatalf("expected manual refresh to download 1 domain, got %+v", statuses)
+	if eng.dnsProxy.MatchesActiveBlocklists(cfgNew.Blocklists) {
+		t.Fatal("expected RefreshBlocklists NOT to adopt un-reconciled sources")
 	}
-	p.mu.RLock()
-	dom := p.snap.externalBlockMap["manual.example"]
-	p.mu.RUnlock()
+
+	// Control API handler reconciles first, then refreshes cleanly.
+	token := "0123456789abcdef0123456789abcdef"
+	h := newAPIHandler(eng, token)
+	req := httptest.NewRequest(http.MethodPost, "/api/dns/blocklists/refresh", nil)
+	req.Header.Set("X-Pocket-Token", token)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		OK         bool                 `json:"ok"`
+		Blocklists []DNSBlocklistStatus `json:"blocklists"`
+		Error      string               `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || len(resp.Blocklists) != 1 || resp.Blocklists[0].DomainCount != 1 {
+		t.Fatalf("expected reconciled API refresh to download 1 domain, got %+v", resp)
+	}
+	eng.dnsProxy.mu.RLock()
+	dom := eng.dnsProxy.snap.externalBlockMap["manual.example"]
+	eng.dnsProxy.mu.RUnlock()
 	if dom != "list:m1" {
 		t.Fatalf("expected manual.example published, got %q", dom)
 	}
@@ -1055,16 +1079,121 @@ func TestMaybePruneQueuesBehindInFlightRefresh(t *testing.T) {
 	}()
 	<-started
 
+	// Seed a stale legacy file so MaybePruneBlocklists enters the queued-prune path.
+	dir := blocklistsDir(base)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWrite(filepath.Join(dir, "legacy.txt"), "legacy.example\n", 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	// While refresh is in flight (blRefreshing == true), remove A and schedule prune.
 	p.SetActiveBlocklists(nil)
 	p.MaybePruneBlocklists(nil)
+	if !p.blPrunePending.Load() {
+		t.Fatal("expected prune to be queued behind in-flight refresh (blPrunePending=true)")
+	}
 
-	// Also seed a stale legacy file so hasStaleBlocklistFiles is guaranteed true right now if needed.
 	close(release)
 	<-done
 	p.waitPrune()
 
 	if hasStaleBlocklistFiles(base, nil) {
 		t.Fatal("expected queued prune and post-refresh cancel to remove stale blocklist files")
+	}
+}
+
+func TestDeviceForceSafeSearchRejectsEffectiveCustomOrBypassDNS(t *testing.T) {
+	// 1. Device-level ForceSafeSearch + explicit custom DNS client route.
+	cfg := defaultNetworkConfig()
+	cfg.DNS.Filter.Enabled = true
+	cfg.DNS.Filter.ClientPolicies = []DNSClientFilterPolicy{
+		{MAC: "aa:bb:cc:dd:ee:01", ForceSafeSearch: true},
+	}
+	cfg.DNS.Clients = []DNSClientRule{
+		{MAC: "aa:bb:cc:dd:ee:01", Mode: "custom", Server: "1.1.1.1"},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected device-level ForceSafeSearch + custom DNS to be rejected")
+	}
+
+	// 2. Device-level ForceSafeSearch + explicit bypass DNS client route.
+	cfg.DNS.Clients = []DNSClientRule{
+		{MAC: "aa:bb:cc:dd:ee:01", Mode: "bypass"},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected device-level ForceSafeSearch + bypass DNS to be rejected")
+	}
+
+	// 3. Device-level ForceSafeSearch + group-inherited custom DNS route.
+	cfg.DNS.Clients = nil
+	cfg.Groups = []DeviceGroup{
+		{ID: "work", Name: "Work", Members: []string{"aa:bb:cc:dd:ee:01"}, DNSMode: "custom", DNSServer: "8.8.8.8"},
+	}
+	if _, err := normalizeNetworkConfig(cfg); err == nil {
+		t.Fatal("expected device-level ForceSafeSearch + group custom DNS to be rejected")
+	}
+}
+
+func TestEffectiveDNSFilterPoliciesPreservesGroupBypassesAndSupportsForceAdBlock(t *testing.T) {
+	groups := []DeviceGroup{
+		{
+			ID:               "trusted",
+			Name:             "Trusted",
+			Members:          []string{"aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"},
+			BypassAdBlock:    true,
+			BypassSafeSearch: true,
+		},
+	}
+	filter := DNSFilterConfig{
+		ClientPolicies: []DNSClientFilterPolicy{
+			{MAC: "aa:bb:cc:dd:ee:01", ExtraCategories: []string{"social"}}, // omits both bypasses -> keep both
+			{MAC: "aa:bb:cc:dd:ee:02", ForceAdBlock: true},                   // overrides BypassAdBlock, keeps BypassSafeSearch
+			{MAC: "aa:bb:cc:dd:ee:03", ForceSafeSearch: true},                // overrides BypassSafeSearch, keeps BypassAdBlock
+		},
+	}
+	merged := effectiveDNSFilterPolicies(filter, groups)
+	if !merged["aa:bb:cc:dd:ee:01"].BypassAdBlock || !merged["aa:bb:cc:dd:ee:01"].BypassSafeSearch {
+		t.Fatalf("expected both group bypasses preserved, got %+v", merged["aa:bb:cc:dd:ee:01"])
+	}
+	if merged["aa:bb:cc:dd:ee:02"].BypassAdBlock || !merged["aa:bb:cc:dd:ee:02"].ForceAdBlock || !merged["aa:bb:cc:dd:ee:02"].BypassSafeSearch {
+		t.Fatalf("expected ForceAdBlock to override group BypassAdBlock while keeping BypassSafeSearch, got %+v", merged["aa:bb:cc:dd:ee:02"])
+	}
+	if !merged["aa:bb:cc:dd:ee:03"].BypassAdBlock || merged["aa:bb:cc:dd:ee:03"].BypassSafeSearch || !merged["aa:bb:cc:dd:ee:03"].ForceSafeSearch {
+		t.Fatalf("expected ForceSafeSearch to override group BypassSafeSearch while keeping BypassAdBlock, got %+v", merged["aa:bb:cc:dd:ee:03"])
+	}
+}
+
+func TestOfflineReservationHostnameProtectedFromDynamicHijack(t *testing.T) {
+	reservations := []DHCPReservation{
+		{MAC: "aa:bb:cc:dd:ee:10", IPv4: "192.168.1.10", Hostname: "nas"},
+	}
+	activeDynamicOnly := []DHCPLeaseInfo{
+		{MAC: "aa:bb:cc:dd:ee:20", IPv4: "192.168.1.20", Hostname: "nas", Reserved: false},
+	}
+	cfg := DNSFilterConfig{Enabled: true, AutoRouterLan: true, AutoDhcpLan: true}
+	dnsLeases := buildDNSLeases(activeDynamicOnly, reservations)
+	snap := compileDNSSnapshotFull(cfg, "1.1.1.1", "192.168.1.1", nil, dnsLeases, nil, nil, nil)
+	if got := snap.localMap["nas.lan"]; got != nil {
+		t.Fatalf("expected offline reservation nas.lan protected from dynamic hijack, got %v", got)
+	}
+
+	// Manual local record still wins even while owner is offline.
+	cfg.LocalRecords = []LocalDNSRecord{{Domain: "nas.lan", IPv4: "192.168.1.99"}}
+	snapManual := compileDNSSnapshotFull(cfg, "1.1.1.1", "192.168.1.1", nil, dnsLeases, nil, nil, nil)
+	if got := snapManual.localMap["nas.lan"]; got == nil || got.String() != "192.168.1.99" {
+		t.Fatalf("expected manual nas.lan -> 192.168.1.99, got %v", got)
+	}
+
+	// Once owner comes online, reserved IP wins over dynamic claimant.
+	cfg.LocalRecords = nil
+	activeBoth := []DHCPLeaseInfo{
+		{MAC: "aa:bb:cc:dd:ee:20", IPv4: "192.168.1.20", Hostname: "nas", Reserved: false},
+		{MAC: "aa:bb:cc:dd:ee:10", IPv4: "192.168.1.10", Hostname: "client-nas", Reserved: true, ReservedHostname: "nas"},
+	}
+	snapOnline := compileDNSSnapshotFull(cfg, "1.1.1.1", "192.168.1.1", nil, buildDNSLeases(activeBoth, reservations), nil, nil, nil)
+	if got := snapOnline.localMap["nas.lan"]; got == nil || got.String() != "192.168.1.10" {
+		t.Fatalf("expected online reserved nas.lan -> 192.168.1.10, got %v", got)
 	}
 }

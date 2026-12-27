@@ -38,7 +38,8 @@ class DnsPaketATest {
             clientPolicies = listOf(
                 NetworkPolicyManager.DnsClientFilterPolicy(
                     mac = "aa:bb:cc:dd:ee:01",
-                    bypassAdBlock = true,
+                    bypassAdBlock = false,
+                    forceAdBlock = true,
                     bypassSafeSearch = false,
                     forceSafeSearch = true,
                     extraCategories = listOf("social", "adult"),
@@ -62,7 +63,8 @@ class DnsPaketATest {
         assertEquals("https://small.oisd.nl", parsed.blocklists[0].url)
         assertEquals(1, parsed.clientPolicies.size)
         assertEquals("aa:bb:cc:dd:ee:01", parsed.clientPolicies[0].mac)
-        assertTrue(parsed.clientPolicies[0].bypassAdBlock)
+        assertFalse(parsed.clientPolicies[0].bypassAdBlock)
+        assertTrue(parsed.clientPolicies[0].forceAdBlock)
         assertTrue(parsed.clientPolicies[0].forceSafeSearch)
         assertEquals(listOf("adult", "social"), parsed.clientPolicies[0].extraCategories)
         assertEquals(listOf("ads"), parsed.clientPolicies[0].disabledCategories)

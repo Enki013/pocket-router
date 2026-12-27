@@ -2481,13 +2481,14 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "blocklists": []DNSBlocklistStatus{}, "message": trMsg(lang, "DNS filter unavailable.", "DNS filtresi kullanılamıyor.", "DNS 过滤器不可用。")})
 			return
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		wm.engine.reconcileBeforeBlocklistRefresh(ctx)
 		cfg, err := loadNetworkConfig(wm.engine.base)
 		if err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
-		defer cancel()
 		statuses, errs := wm.engine.dnsProxy.RefreshBlocklists(ctx, cfg.DNS.Filter, true)
 		wm.BumpMutation()
 		if len(errs) > 0 {

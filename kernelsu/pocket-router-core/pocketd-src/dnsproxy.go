@@ -107,6 +107,7 @@ type LocalDNSRecord struct {
 type DNSClientFilterPolicy struct {
 	MAC                string   `json:"mac"`
 	BypassAdBlock      bool     `json:"bypassAdBlock,omitempty"`
+	ForceAdBlock       bool     `json:"forceAdBlock,omitempty"`
 	BypassSafeSearch   bool     `json:"bypassSafeSearch,omitempty"`
 	ForceSafeSearch    bool     `json:"forceSafeSearch,omitempty"`
 	ExtraCategories    []string `json:"extraCategories,omitempty"`
@@ -343,12 +344,19 @@ func normalizeDNSClientPolicies(policies []DNSClientFilterPolicy) ([]DNSClientFi
 		seen[mac] = struct{}{}
 		extra := normalizeDNSCategories(p.ExtraCategories)
 		disabled := normalizeDNSCategories(p.DisabledCategories)
-		if !p.BypassAdBlock && !p.BypassSafeSearch && !p.ForceSafeSearch && len(extra) == 0 && len(disabled) == 0 {
+		if p.BypassAdBlock && p.ForceAdBlock {
+			return nil, fmt.Errorf("device %s cannot combine Bypass AdBlock and Force AdBlock", mac)
+		}
+		if p.BypassSafeSearch && p.ForceSafeSearch {
+			return nil, fmt.Errorf("device %s cannot combine Bypass SafeSearch and Force SafeSearch", mac)
+		}
+		if !p.BypassAdBlock && !p.ForceAdBlock && !p.BypassSafeSearch && !p.ForceSafeSearch && len(extra) == 0 && len(disabled) == 0 {
 			continue
 		}
 		out = append(out, DNSClientFilterPolicy{
 			MAC:                mac,
 			BypassAdBlock:      p.BypassAdBlock,
+			ForceAdBlock:       p.ForceAdBlock,
 			BypassSafeSearch:   p.BypassSafeSearch,
 			ForceSafeSearch:    p.ForceSafeSearch,
 			ExtraCategories:    extra,
@@ -512,14 +520,12 @@ func compileDNSSnapshotFull(
 	}
 	dhcpLanCount := 0
 	if cfg.AutoDhcpLan {
-		// Pass 1: register configured reservation hostnames first, rejecting ambiguous collisions.
+		// Pass 1: reserve configured reservation hostnames (even while owner is offline)
+		// and register active ones, rejecting ambiguous collisions.
+		reservedLabels := make(map[string]struct{}, len(leases))
 		resClaims := make(map[string]map[string]net.IP, len(leases))
 		for _, l := range leases {
 			if !l.Reserved || strings.TrimSpace(l.ReservedHostname) == "" {
-				continue
-			}
-			ip := net.ParseIP(l.IPv4).To4()
-			if ip == nil {
 				continue
 			}
 			label, ok := sanitizeLanLabel(l.ReservedHostname)
@@ -527,6 +533,11 @@ func compileDNSSnapshotFull(
 				continue
 			}
 			fqdn := label + ".lan"
+			reservedLabels[fqdn] = struct{}{}
+			ip := net.ParseIP(l.IPv4).To4()
+			if ip == nil {
+				continue
+			}
 			if _, exists := localMap[fqdn]; exists {
 				continue
 			}
@@ -546,7 +557,7 @@ func compileDNSSnapshotFull(
 			}
 		}
 		// Pass 2: count distinct IPv4 claims per client-supplied label (including reserved leases
-		// without a configured hostname); skip ambiguous collisions.
+		// without a configured hostname); skip ambiguous collisions and reserved labels.
 		dynClaims := make(map[string]map[string]net.IP, len(leases))
 		for _, l := range leases {
 			if l.Reserved && strings.TrimSpace(l.ReservedHostname) != "" {
@@ -561,7 +572,7 @@ func compileDNSSnapshotFull(
 				continue
 			}
 			fqdn := label + ".lan"
-			if _, claimed := resClaims[fqdn]; claimed {
+			if _, claimed := reservedLabels[fqdn]; claimed {
 				continue
 			}
 			if _, exists := localMap[fqdn]; exists {
@@ -717,14 +728,25 @@ func (p *DNSProxy) currentBlocklists() ([]DNSBlocklistSource, string, bool) {
 	return cloneBlocklistSources(p.activeBlocklists), p.activeBlocklistIdentitySig, true
 }
 
-func (p *DNSProxy) SetActiveBlocklists(sources []DNSBlocklistSource) {
-	p.blDiskMu.Lock()
-	defer p.blDiskMu.Unlock()
+func (p *DNSProxy) setActiveBlocklistsLocked(sources []DNSBlocklistSource) {
 	p.mu.Lock()
 	p.activeBlocklists = cloneBlocklistSources(sources)
 	p.activeBlocklistIdentitySig = blocklistIdentitySig(sources)
 	p.hasActiveBlocklistSig = true
 	p.mu.Unlock()
+}
+
+func (p *DNSProxy) SetActiveBlocklists(sources []DNSBlocklistSource) {
+	p.blDiskMu.Lock()
+	defer p.blDiskMu.Unlock()
+	p.setActiveBlocklistsLocked(sources)
+}
+
+func (p *DNSProxy) MatchesActiveBlocklists(sources []DNSBlocklistSource) bool {
+	wantSig := blocklistIdentitySig(sources)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.hasActiveBlocklistSig && p.activeBlocklistIdentitySig == wantSig
 }
 
 func (p *DNSProxy) waitPrune() {
@@ -828,24 +850,14 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	defer p.blRefreshing.Store(false)
 
 	idSig := blocklistIdentitySig(cfg.Blocklists)
-	if _, curIDSig, hasActive := p.currentBlocklists(); hasActive && curIDSig != idSig {
+	p.blDiskMu.Lock()
+	_, curIDSig, hasActive := p.currentBlocklists()
+	p.blDiskMu.Unlock()
+	if hasActive && curIDSig != idSig {
 		if !force {
 			return p.BlocklistStatuses(), nil
 		}
-		// Manual refresh runs after callers read network.json before acquiring blRefreshSem;
-		// re-verify the saved configuration on disk so a superseded request never resurrects
-		// a removed or replaced subscription.
-		if p.base != "" {
-			diskCfg, loadErr := loadNetworkConfig(p.base)
-			if loadErr == nil {
-				if blocklistIdentitySig(diskCfg.DNS.Filter.Blocklists) != idSig {
-					return p.BlocklistStatuses(), []string{"blocklist configuration changed; please retry sync"}
-				}
-			} else if !os.IsNotExist(loadErr) {
-				return p.BlocklistStatuses(), []string{loadErr.Error()}
-			}
-		}
-		p.SetActiveBlocklists(cfg.Blocklists)
+		return p.BlocklistStatuses(), []string{"blocklist configuration pending reconciliation; please retry sync"}
 	}
 	client := p.blClient
 	if client == nil {

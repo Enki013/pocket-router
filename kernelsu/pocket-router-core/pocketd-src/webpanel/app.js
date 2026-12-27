@@ -1837,16 +1837,40 @@ function removeBlocklist(idx) {
 function syncBlocklists() {
   return runDnsFilterMutation(syncBlocklistsInner);
 }
+function effectiveClientDnsMode(net, mac) {
+  const m = (mac || '').trim().toLowerCase();
+  const explicit = (net?.dns?.clients || []).find(r => (r.mac || '').toLowerCase() === m && r.mode && r.mode !== 'inherit');
+  if (explicit) return explicit.mode;
+  const grp = (net?.groups || []).find(gr => gr.dnsMode && gr.dnsMode !== 'inherit' && (gr.members || []).some(gm => (gm || '').toLowerCase() === m));
+  if (grp) return grp.dnsMode;
+  return 'inherit';
+}
 function addDnsClientPolicy() {
   const mac = (g('dcp_mac')?.value || '').trim().toLowerCase();
   if (!mac) { toast(L('Select a device', 'Bir cihaz seçin', '请选择设备'), true); return; }
   const bypassAdBlock = !!g('dcp_byp_ab')?.checked;
+  const forceAdBlock = !!g('dcp_frc_ab')?.checked;
   const forceSafeSearch = !!g('dcp_frc_ss')?.checked;
   const bypassSafeSearch = !!g('dcp_byp_ss')?.checked;
   const extraCategories = [...document.querySelectorAll('.dcp_ecat:checked')].map(el => el.value);
-  if (!bypassAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length) {
+  if (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length) {
     toast(L('Select at least one rule', 'En az bir kural seçin', '请至少选择一条规则'), true);
     return;
+  }
+  if (bypassAdBlock && forceAdBlock) {
+    toast(L('Cannot combine Bypass AdBlock and Force AdBlock.', 'AdBlock Muaf ve AdBlock Zorla birlikte seçilemez.', '不能同时选择跳过 AdBlock 和强制 AdBlock。'), true);
+    return;
+  }
+  if (forceSafeSearch && bypassSafeSearch) {
+    toast(L('Cannot combine Force SafeSearch and Bypass SafeSearch.', 'SafeSearch Zorla ve SafeSearch Muaf birlikte seçilemez.', '不能同时选择强制安全搜索和跳过安全搜索。'), true);
+    return;
+  }
+  if (forceSafeSearch) {
+    const effMode = effectiveClientDnsMode(S.data?.network, mac);
+    if (effMode !== 'inherit') {
+      toast(L(`Force SafeSearch requires Inherit DNS route (${mac} uses ${effMode}).`, `SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (${mac}: ${effMode}).`, `强制安全搜索要求设备继承 DNS（${mac} 使用 ${effMode}）。`), true);
+      return;
+    }
   }
   if (bypassSafeSearch) {
     const forcedGrp = (S.data?.network?.groups || []).find(gr => gr.forceSafeSearch && (gr.members || []).some(m => (m || '').toLowerCase() === mac));
@@ -1859,7 +1883,7 @@ function addDnsClientPolicy() {
     const cur = S.data?.network?.dns?.filter?.clientPolicies || [];
     const prev = cur.find(p => (p.mac || '').toLowerCase() === mac);
     const list = cur.filter(p => (p.mac || '').toLowerCase() !== mac);
-    list.push({ mac, bypassAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories, disabledCategories: prev?.disabledCategories || [] });
+    list.push({ mac, bypassAdBlock, forceAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories, disabledCategories: prev?.disabledCategories || [] });
     await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule saved', 'Cihaz DNS kuralı kaydedildi', '设备 DNS 规则已保存'));
   });
 }
@@ -2080,6 +2104,7 @@ function renderSecurityPage(d) {
           const mac = (cp.mac || '').toLowerCase();
           const tags = [
             cp.bypassAdBlock ? L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock') : '',
+            cp.forceAdBlock ? L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock') : '',
             cp.forceSafeSearch ? L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索') : '',
             cp.bypassSafeSearch ? L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索') : '',
             ...(cp.extraCategories || []).map(c => `+${c}`),
@@ -2095,9 +2120,10 @@ function renderSecurityPage(d) {
           <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
           ${allDeviceOpts.map(dev => `<option value="${esc(dev.mac)}">${esc(dev.name)} (${esc(dev.mac)})</option>`).join('')}
         </select>
-        <label class="check-chip"><input id="dcp_byp_ab" type="checkbox">${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
-        <label class="check-chip"><input id="dcp_frc_ss" type="checkbox">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
-        <label class="check-chip"><input id="dcp_byp_ss" type="checkbox">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
+        <label class="check-chip"><input id="dcp_byp_ab" type="checkbox" onchange="if(this.checked && g('dcp_frc_ab')) g('dcp_frc_ab').checked=false">${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
+        <label class="check-chip"><input id="dcp_frc_ab" type="checkbox" onchange="if(this.checked && g('dcp_byp_ab')) g('dcp_byp_ab').checked=false">${L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock')}</label>
+        <label class="check-chip"><input id="dcp_frc_ss" type="checkbox" onchange="if(this.checked && g('dcp_byp_ss')) g('dcp_byp_ss').checked=false">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
+        <label class="check-chip"><input id="dcp_byp_ss" type="checkbox" onchange="if(this.checked && g('dcp_frc_ss')) g('dcp_frc_ss').checked=false">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
         <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="adult">+${L('Adult', 'Yetişkin', '成人')}</label>
         <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="social">+${L('Social', 'Sosyal', '社交')}</label>
         <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="gambling">+${L('Gambling', 'Bahis', '赌博')}</label>
@@ -2759,6 +2785,14 @@ function addCustomGroup() {
     const bpConflict = clientPolicies.find(cp => cp.bypassSafeSearch && members.includes((cp.mac || '').toLowerCase()));
     if (bpConflict) {
       toast(L(`Force SafeSearch conflicts with Bypass SafeSearch on ${bpConflict.mac}.`, `SafeSearch Zorla, ${bpConflict.mac} üzerindeki SafeSearch Muaf kuralıyla çakışıyor.`, `强制安全搜索与 ${bpConflict.mac} 上的跳过安全搜索冲突。`), true);
+      return;
+    }
+  }
+  if (dnsMode !== 'inherit') {
+    const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+    const devForce = clientPolicies.find(cp => cp.forceSafeSearch && members.includes((cp.mac || '').toLowerCase()));
+    if (devForce) {
+      toast(L(`Device ${devForce.mac} enforces SafeSearch and requires Inherit DNS mode.`, `${devForce.mac} cihazı SafeSearch zorunlu kıldığı için grup DNS modu Miras olmalıdır.`, `设备 ${devForce.mac} 强制启用安全搜索，要求分组使用继承 DNS 模式。`), true);
       return;
     }
   }

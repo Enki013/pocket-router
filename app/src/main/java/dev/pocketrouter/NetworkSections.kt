@@ -399,6 +399,7 @@ internal fun HotspotDnsSection(
     var showClientPolicies by remember { mutableStateOf(false) }
     var selectedPolicyMac by remember { mutableStateOf("") }
     var cpBypassAdBlock by remember { mutableStateOf(false) }
+    var cpForceAdBlock by remember { mutableStateOf(false) }
     var cpForceSafeSearch by remember { mutableStateOf(false) }
     var cpBypassSafeSearch by remember { mutableStateOf(false) }
     var cpExtraCats by remember { mutableStateOf(setOf<String>()) }
@@ -922,6 +923,7 @@ internal fun HotspotDnsSection(
                                         clientPolicies.forEachIndexed { idx, cp ->
                                             val tags = buildList {
                                                 if (cp.bypassAdBlock) add(loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"))
+                                                if (cp.forceAdBlock) add(loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"))
                                                 if (cp.forceSafeSearch) add(loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"))
                                                 if (cp.bypassSafeSearch) add(loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"))
                                                 cp.extraCategories.forEach { add("+$it") }
@@ -967,6 +969,7 @@ internal fun HotspotDnsSection(
                                 }
                                 val ruleToggles = listOf(
                                     "bypass_ab" to loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"),
+                                    "force_ab" to loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"),
                                     "force_ss" to loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"),
                                     "bypass_ss" to loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"),
                                     "cat_adult" to loc("+Adult", "+Yetişkin", "+成人"),
@@ -975,11 +978,12 @@ internal fun HotspotDnsSection(
                                 )
                                 val ruleSelected = buildSet {
                                     if (cpBypassAdBlock) add(ruleToggles[0])
-                                    if (cpForceSafeSearch) add(ruleToggles[1])
-                                    if (cpBypassSafeSearch) add(ruleToggles[2])
-                                    if ("adult" in cpExtraCats) add(ruleToggles[3])
-                                    if ("social" in cpExtraCats) add(ruleToggles[4])
-                                    if ("gambling" in cpExtraCats) add(ruleToggles[5])
+                                    if (cpForceAdBlock) add(ruleToggles[1])
+                                    if (cpForceSafeSearch) add(ruleToggles[2])
+                                    if (cpBypassSafeSearch) add(ruleToggles[3])
+                                    if ("adult" in cpExtraCats) add(ruleToggles[4])
+                                    if ("social" in cpExtraCats) add(ruleToggles[5])
+                                    if ("gambling" in cpExtraCats) add(ruleToggles[6])
                                 }
                                 ExpressiveFlowMultiToggleGroup(
                                     options = ruleToggles,
@@ -987,9 +991,22 @@ internal fun HotspotDnsSection(
                                     label = { it.second },
                                     onToggle = { (k, _) ->
                                         when (k) {
-                                            "bypass_ab" -> cpBypassAdBlock = !cpBypassAdBlock
-                                            "force_ss" -> cpForceSafeSearch = !cpForceSafeSearch
-                                            "bypass_ss" -> cpBypassSafeSearch = !cpBypassSafeSearch
+                                            "bypass_ab" -> {
+                                                cpBypassAdBlock = !cpBypassAdBlock
+                                                if (cpBypassAdBlock) cpForceAdBlock = false
+                                            }
+                                            "force_ab" -> {
+                                                cpForceAdBlock = !cpForceAdBlock
+                                                if (cpForceAdBlock) cpBypassAdBlock = false
+                                            }
+                                            "force_ss" -> {
+                                                cpForceSafeSearch = !cpForceSafeSearch
+                                                if (cpForceSafeSearch) cpBypassSafeSearch = false
+                                            }
+                                            "bypass_ss" -> {
+                                                cpBypassSafeSearch = !cpBypassSafeSearch
+                                                if (cpBypassSafeSearch) cpForceSafeSearch = false
+                                            }
                                             "cat_adult" -> cpExtraCats = if ("adult" in cpExtraCats) cpExtraCats - "adult" else cpExtraCats + "adult"
                                             "cat_social" -> cpExtraCats = if ("social" in cpExtraCats) cpExtraCats - "social" else cpExtraCats + "social"
                                             "cat_gambling" -> cpExtraCats = if ("gambling" in cpExtraCats) cpExtraCats - "gambling" else cpExtraCats + "gambling"
@@ -999,10 +1016,15 @@ internal fun HotspotDnsSection(
                                 TextButton(
                                     onClick = {
                                         val mac = selectedPolicyMac.trim().lowercase()
+                                        val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
+                                            ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
+                                            ?: NetworkPolicyManager.DnsClientMode.INHERIT
                                         if (!mac.matches(Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$"))) {
                                             onFeedback(loc("Select a valid device MAC.", "Geçerli bir cihaz MAC seç.", "请选择有效的设备 MAC。"), true)
-                                        } else if (!cpBypassAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty()) {
+                                        } else if (!cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty()) {
                                             onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
+                                        } else if (cpForceSafeSearch && effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
+                                            onFeedback(loc("Force SafeSearch requires Inherit DNS mode (effective: ${effDnsMode.key}).", "SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (etkin: ${effDnsMode.key}).", "强制安全搜索要求设备继承 DNS（当前：${effDnsMode.key}）。"), true)
                                         } else if (cpBypassSafeSearch && networkState?.groups.orEmpty().any { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }) {
                                             val grpName = networkState?.groups.orEmpty().first { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }.name
                                             onFeedback(loc("Group $grpName enforces SafeSearch; remove Bypass SafeSearch.", "$grpName grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.", "分组 $grpName 强制启用安全搜索，不能选择跳过安全搜索。"), true)
@@ -1011,6 +1033,7 @@ internal fun HotspotDnsSection(
                                             val entry = NetworkPolicyManager.DnsClientFilterPolicy(
                                                 mac = mac,
                                                 bypassAdBlock = cpBypassAdBlock,
+                                                forceAdBlock = cpForceAdBlock,
                                                 forceSafeSearch = cpForceSafeSearch,
                                                 bypassSafeSearch = cpBypassSafeSearch,
                                                 extraCategories = cpExtraCats.sorted(),
@@ -1018,6 +1041,7 @@ internal fun HotspotDnsSection(
                                             )
                                             clientPolicies = (clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) } + entry).sortedBy { it.mac }
                                             cpBypassAdBlock = false
+                                            cpForceAdBlock = false
                                             cpForceSafeSearch = false
                                             cpBypassSafeSearch = false
                                             cpExtraCats = emptySet()
@@ -4111,9 +4135,14 @@ internal fun DeviceGroupsSection(
                         if ("gambling" in grpExtraCats) add(grpDnsToggles[4])
                     }
                     val safeSearchConflict = grpForceSafeSearch && dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT
-                    val memberSafeSearchConflict = grpForceSafeSearch && (
-                        networkState?.dns?.clients.orEmpty().any { it.mode != NetworkPolicyManager.DnsClientMode.INHERIT && it.mac.lowercase() in selectedMembers } ||
-                            networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.bypassSafeSearch && it.mac.lowercase() in selectedMembers }
+                    val memberSafeSearchConflict = (
+                        grpForceSafeSearch && (
+                            networkState?.dns?.clients.orEmpty().any { it.mode != NetworkPolicyManager.DnsClientMode.INHERIT && it.mac.lowercase() in selectedMembers } ||
+                                networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.bypassSafeSearch && it.mac.lowercase() in selectedMembers }
+                            )
+                        ) || (
+                        dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT &&
+                            networkState?.dns?.filter?.clientPolicies.orEmpty().any { it.forceSafeSearch && it.mac.lowercase() in selectedMembers }
                         )
                     val anySafeSearchConflict = safeSearchConflict || memberSafeSearchConflict
                     ExpressiveFlowMultiToggleGroup(
@@ -4143,9 +4172,9 @@ internal fun DeviceGroupsSection(
                     } else if (memberSafeSearchConflict) {
                         Text(
                             text = loc(
-                                "Selected member has Custom/Bypass DNS or Bypass SafeSearch; remove that override first.",
-                                "Seçili üyede Özel/Doğrudan DNS veya SafeSearch Muaf kuralı var; önce o kuralı kaldırın.",
-                                "所选成员存在自定义/绕过 DNS 或跳过安全搜索规则，请先移除冲突规则。",
+                                "Selected member conflicts with SafeSearch enforcement (Custom/Bypass DNS, Bypass SafeSearch, or device Force SafeSearch).",
+                                "Seçili üye SafeSearch zorlamasıyla çakışıyor (Özel/Doğrudan DNS, SafeSearch Muaf veya cihaz SafeSearch Zorla).",
+                                "所选成员与安全搜索强制规则冲突（自定义/绕过 DNS、跳过安全搜索或设备强制安全搜索）。",
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,

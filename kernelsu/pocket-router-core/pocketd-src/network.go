@@ -303,6 +303,19 @@ func normalizeNetworkConfig(cfg NetworkConfig) (NetworkConfig, error) {
 			}
 		}
 	}
+	effRoutes := effectiveDNSClients(out.DNS, out.Groups)
+	nonInheritRoute := make(map[string]string, len(effRoutes))
+	for _, r := range effRoutes {
+		nonInheritRoute[r.MAC] = r.Mode
+	}
+	effFilter := effectiveDNSFilterPolicies(out.DNS.Filter, out.Groups)
+	for mac, pol := range effFilter {
+		if pol.ForceSafeSearch {
+			if mode, routedAway := nonInheritRoute[mac]; routedAway {
+				return NetworkConfig{}, fmt.Errorf("Force SafeSearch on %s requires Inherit DNS route (effective DNS mode is %s)", mac, mode)
+			}
+		}
+	}
 
 	dhcp, err := normalizeDHCPConfig(cfg.DHCP)
 	if err != nil {
@@ -624,6 +637,33 @@ func (e *Engine) clearAllNetworkChains(ctx context.Context) {
 	e.clearStaticRoutes(ctx)
 }
 
+func buildDNSLeases(leases []DHCPLeaseInfo, reservations []DHCPReservation) []DHCPLeaseInfo {
+	if len(reservations) == 0 {
+		return leases
+	}
+	out := make([]DHCPLeaseInfo, len(leases), len(leases)+len(reservations))
+	copy(out, leases)
+	matched := make(map[string]bool, len(leases))
+	for _, l := range leases {
+		if l.Reserved && l.MAC != "" {
+			matched[strings.ToLower(strings.TrimSpace(l.MAC))] = true
+		}
+	}
+	for _, r := range reservations {
+		mac := strings.ToLower(strings.TrimSpace(r.MAC))
+		host := strings.TrimSpace(r.Hostname)
+		if mac == "" || host == "" || matched[mac] {
+			continue
+		}
+		out = append(out, DHCPLeaseInfo{
+			MAC:              mac,
+			Reserved:         true,
+			ReservedHostname: host,
+		})
+	}
+	return out
+}
+
 func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string, shaperTargetsOpt ...shaperClientTarget) {
 	status := networkRuntimeStatus{Interface: hotspotInterface}
 	status.WGKernelSupported = e.getWGKernelSupported()
@@ -939,7 +979,7 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
 	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
-	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
+	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && (e.dnsProxy == nil || e.dnsProxy.MatchesActiveBlocklists(cfg.DNS.Filter.Blocklists)) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
 		var dnsRulesChanged bool
 		var snapStats DNSQueriesResponse
 		if e.dnsProxy != nil {
@@ -1083,7 +1123,8 @@ func (e *Engine) syncNetworkPolicy(ctx context.Context, hotspotInterface string,
 	var dnsProxyErr error
 	if e.dnsProxy != nil {
 		effPolicies := effectiveDNSFilterPolicies(cfg.DNS.Filter, cfg.Groups)
-		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, effectiveIP, ipToMAC, leases, effPolicies)
+		dnsLeases := buildDNSLeases(leases, cfg.DHCP.Reservations)
+		dnsRunning, rulesCount, dnsErr := e.dnsProxy.Sync(cfg.DNS.Filter, cfg.DNS.Server, hotspotInterface, effectiveIP, ipToMAC, dnsLeases, effPolicies)
 		dnsProxyErr = dnsErr
 		if dnsErr != nil {
 			errs = append(errs, "DNSProxy: "+dnsErr.Error())
