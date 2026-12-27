@@ -444,6 +444,11 @@ private fun PocketRouterApp() {
                     }
                     if (lastWebMutationRevision == 0L) {
                         lastWebMutationRevision = st.mutationRevision
+                        CoreWebPanelManager.fetchDeviceNames()?.let { remoteNames ->
+                            deviceNames = remoteNames
+                            saveDeviceNames(context, remoteNames)
+                        }
+                        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
                     } else if (st.mutationRevision != lastWebMutationRevision) {
                         lastWebMutationRevision = st.mutationRevision
                         CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }

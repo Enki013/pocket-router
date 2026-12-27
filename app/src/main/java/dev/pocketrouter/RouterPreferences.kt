@@ -13,6 +13,12 @@ private const val DEVICE_PRESENCE_PREFERENCES = "pocket_router_device_presence"
 private const val DEVICE_PRESENCE_KEY = "records"
 private const val MAX_KNOWN_DEVICES = 500
 
+internal fun parsePresenceName(item: JSONObject): String? {
+    if (item.isNull("name")) return null
+    val raw = item.optString("name", "").trim()
+    return raw.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+}
+
 private data class DevicePresenceRecord(
     val mac: String,
     val address: String,
@@ -37,7 +43,7 @@ internal fun mergeKnownDevices(
         val lastSeen = item.optLong("lastSeenAtMillis", 0L)
         val firstSeen = item.optLong("firstSeenAtMillis", lastSeen)
         if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || address.isBlank() || lastSeen <= 0L) continue
-        records[mac] = DevicePresenceRecord(mac, address, item.optString("name").takeIf(String::isNotBlank), firstSeen, lastSeen)
+        records[mac] = DevicePresenceRecord(mac, address, parsePresenceName(item), firstSeen, lastSeen)
     }
 
     daemonKnown.forEach { entry ->
@@ -61,7 +67,8 @@ internal fun mergeKnownDevices(
         val mac = client.mac.lowercase()
         if (!mac.matches(Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) || client.address.isBlank()) return@forEach
         val previous = records[mac]
-        records[mac] = DevicePresenceRecord(mac, client.address, client.name ?: previous?.name, previous?.firstSeenAtMillis ?: now, now)
+        val validName = client.name?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        records[mac] = DevicePresenceRecord(mac, client.address, validName ?: previous?.name, previous?.firstSeenAtMillis ?: now, now)
     }
 
     val retained = records.values.sortedByDescending { it.lastSeenAtMillis }.take(MAX_KNOWN_DEVICES)
@@ -71,7 +78,7 @@ internal fun mergeKnownDevices(
             JSONObject()
                 .put("mac", record.mac)
                 .put("address", record.address)
-                .put("name", record.name ?: JSONObject.NULL)
+                .apply { if (record.name != null) put("name", record.name) }
                 .put("firstSeenAtMillis", record.firstSeenAtMillis)
                 .put("lastSeenAtMillis", record.lastSeenAtMillis),
         )
@@ -83,6 +90,7 @@ internal fun mergeKnownDevices(
         val current = currentByMac[record.mac]
         if (current != null) {
             current.copy(
+                name = current.name?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: record.name,
                 isOnline = true,
                 isPresenceKnown = discoverySucceeded,
                 firstSeenAtMillis = record.firstSeenAtMillis,

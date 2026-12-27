@@ -80,4 +80,15 @@ class QuotaAndPreferencesTest {
         assertEquals(10_485_760L, quotaBytes("10", "MB"))
         assertNull(quotaBytes("0", "GB"))
     }
+
+    @Test
+    fun testParsePresenceNameIgnoresJsonNullAndLiteralNull() {
+        assertNull(parsePresenceName(JSONObject()))
+        assertNull(parsePresenceName(JSONObject().put("name", JSONObject.NULL)))
+        assertNull(parsePresenceName(JSONObject().put("name", "")))
+        assertNull(parsePresenceName(JSONObject().put("name", "   ")))
+        assertNull(parsePresenceName(JSONObject().put("name", "null")))
+        assertNull(parsePresenceName(JSONObject().put("name", "NULL")))
+        assertEquals("mackbook", parsePresenceName(JSONObject().put("name", "mackbook")))
+    }
 }
