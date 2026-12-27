@@ -234,11 +234,13 @@ func effectiveDNSFilterPolicies(filter DNSFilterConfig, groups []DeviceGroup) ma
 		if mac == "" {
 			continue
 		}
+		grp := out[mac]
+		forceSS := p.ForceSafeSearch || (grp.ForceSafeSearch && !p.BypassSafeSearch)
 		out[mac] = DNSClientFilterPolicy{
 			MAC:                mac,
 			BypassAdBlock:      p.BypassAdBlock,
 			BypassSafeSearch:   p.BypassSafeSearch,
-			ForceSafeSearch:    p.ForceSafeSearch,
+			ForceSafeSearch:    forceSS,
 			ExtraCategories:    append([]string(nil), p.ExtraCategories...),
 			DisabledCategories: append([]string(nil), p.DisabledCategories...),
 		}

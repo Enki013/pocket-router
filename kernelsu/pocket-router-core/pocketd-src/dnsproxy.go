@@ -214,6 +214,8 @@ type DNSProxy struct {
 	blRefreshSem          chan struct{}
 	blRefreshing          atomic.Bool
 	blLastAttempt         map[string]time.Time
+	blDiskMu                   sync.Mutex
+	blPruneWG                  sync.WaitGroup
 	hasActiveBlocklistSig      bool
 	activeBlocklistIdentitySig string
 	activeBlocklists           []DNSBlocklistSource
@@ -558,6 +560,9 @@ func compileDNSSnapshotFull(
 				continue
 			}
 			fqdn := label + ".lan"
+			if _, claimed := resClaims[fqdn]; claimed {
+				continue
+			}
 			if _, exists := localMap[fqdn]; exists {
 				continue
 			}
@@ -712,11 +717,17 @@ func (p *DNSProxy) currentBlocklists() ([]DNSBlocklistSource, string, bool) {
 }
 
 func (p *DNSProxy) SetActiveBlocklists(sources []DNSBlocklistSource) {
+	p.blDiskMu.Lock()
+	defer p.blDiskMu.Unlock()
 	p.mu.Lock()
 	p.activeBlocklists = cloneBlocklistSources(sources)
 	p.activeBlocklistIdentitySig = blocklistIdentitySig(sources)
 	p.hasActiveBlocklistSig = true
 	p.mu.Unlock()
+}
+
+func (p *DNSProxy) waitPrune() {
+	p.blPruneWG.Wait()
 }
 
 func (p *DNSProxy) installSnapshotLocked(snap dnsFilterSnapshot, sources []DNSBlocklistSource, gen uint64) {
@@ -817,7 +828,12 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 
 	idSig := blocklistIdentitySig(cfg.Blocklists)
 	if _, curIDSig, hasActive := p.currentBlocklists(); hasActive && curIDSig != idSig {
-		return p.BlocklistStatuses(), nil
+		if !force {
+			return p.BlocklistStatuses(), nil
+		}
+		// Manual refresh operates on the freshly saved configuration; promote its source
+		// identity so the request downloads immediately instead of silently returning ok.
+		p.SetActiveBlocklists(cfg.Blocklists)
 	}
 	client := p.blClient
 	if client == nil {
@@ -828,6 +844,10 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 			return cur
 		}
 		return cfg.Blocklists
+	}, func(fn func()) {
+		p.blDiskMu.Lock()
+		defer p.blDiskMu.Unlock()
+		fn()
 	})
 
 	now := time.Now()
@@ -844,6 +864,8 @@ func (p *DNSProxy) RefreshBlocklists(ctx context.Context, cfg DNSFilterConfig, f
 	p.blCacheGen++
 	p.blCacheMu.Unlock()
 
+	p.blDiskMu.Lock()
+	defer p.blDiskMu.Unlock()
 	curSources, curIDSig, hasActive := p.currentBlocklists()
 	if hasActive && curIDSig != idSig {
 		return p.BlocklistStatuses(), errs
@@ -883,7 +905,9 @@ func (p *DNSProxy) MaybePruneBlocklists(sources []DNSBlocklistSource) {
 	if !hasStaleBlocklistFiles(p.base, sources) || p.blRefreshing.Load() {
 		return
 	}
+	p.blPruneWG.Add(1)
 	go func() {
+		defer p.blPruneWG.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if !p.acquireRefreshSlot(ctx) {
@@ -893,6 +917,8 @@ func (p *DNSProxy) MaybePruneBlocklists(sources []DNSBlocklistSource) {
 		defer func() { <-sem }()
 		p.blRefreshing.Store(true)
 		defer p.blRefreshing.Store(false)
+		p.blDiskMu.Lock()
+		defer p.blDiskMu.Unlock()
 		cur, _, has := p.currentBlocklists()
 		if !has {
 			cur = sources
@@ -965,14 +991,17 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 			bindIP = v4.String()
 		}
 	}
+	p.blDiskMu.Lock()
 	extDomains, blStatuses, gen := p.loadExternalBlocklistsCached(cfg.Blocklists)
 	snap := compileDNSSnapshotFull(cfg, fallbackServer, bindIP, ipToMAC, leases, clientPolicies, extDomains, blStatuses)
 	p.mu.Lock()
 	p.installSnapshotLocked(snap, cfg.Blocklists, gen)
+	rulesCount = p.snap.rulesCount
 	if !cfg.Enabled || bindIP == "" {
 		p.stopLocked()
 		p.mu.Unlock()
-		return false, p.snap.rulesCount, nil
+		p.blDiskMu.Unlock()
+		return false, rulesCount, nil
 	}
 	bindIface := strings.TrimSpace(hotspotIface)
 	curIfIndex := p.lookupIfIndex(bindIface)
@@ -980,12 +1009,13 @@ func (p *DNSProxy) Sync(cfg DNSFilterConfig, fallbackServer, hotspotIface, hotsp
 		p.stopLocked()
 		if startErr := p.startLocked(bindIface, bindIP, curIfIndex); startErr != nil {
 			p.mu.Unlock()
-			return false, p.snap.rulesCount, startErr
+			p.blDiskMu.Unlock()
+			return false, rulesCount, startErr
 		}
 	}
 	running = p.running
-	rulesCount = p.snap.rulesCount
 	p.mu.Unlock()
+	p.blDiskMu.Unlock()
 	return running, rulesCount, nil
 }
 

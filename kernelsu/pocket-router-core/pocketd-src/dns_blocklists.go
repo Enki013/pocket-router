@@ -83,8 +83,8 @@ type blocklistMetaEntry struct {
 	LastAttemptMillis int64  `json:"lastAttemptMillis,omitempty"`
 }
 
-func blocklistCacheFilename(id, rawURL string) string {
-	sum := sha256.Sum256([]byte(rawURL))
+func blocklistCacheFilename(id, rawURL, body string) string {
+	sum := sha256.Sum256([]byte(rawURL + "\x00" + body))
 	return fmt.Sprintf("%s-%s.txt", id, hex.EncodeToString(sum[:6]))
 }
 
@@ -568,7 +568,7 @@ func pruneRemovedBlocklists(base string, sources []DNSBlocklistSource) (changed 
 	return changed, errs
 }
 
-func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool, activeSourcesFn func() []DNSBlocklistSource) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
+func refreshBlocklists(ctx context.Context, base string, client *http.Client, sources []DNSBlocklistSource, force bool, activeSourcesFn func() []DNSBlocklistSource, pruneLockFn func(func())) (changed bool, statuses []DNSBlocklistStatus, errs []string) {
 	if base == "" {
 		_, st := loadCachedBlocklists(base, sources)
 		return false, st, nil
@@ -692,12 +692,15 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 			errs = append(errs, src.Name+": "+msg)
 			continue
 		}
-		newFile := blocklistCacheFilename(src.ID, src.URL)
+		body := strings.Join(parsed, "\n") + "\n"
+		newFile := blocklistCacheFilename(src.ID, src.URL, body)
 		oldFile := metaCacheFilename(src.ID, m)
-		if err := atomicWrite(filepath.Join(dir, newFile), strings.Join(parsed, "\n")+"\n", 0600); err != nil {
-			recordFailure(src.ID, src.URL, err.Error())
-			errs = append(errs, src.Name+": "+err.Error())
-			continue
+		if newFile != oldFile || !blocklistCacheUsable(base, src.ID, m) {
+			if err := atomicWrite(filepath.Join(dir, newFile), body, 0600); err != nil {
+				recordFailure(src.ID, src.URL, err.Error())
+				errs = append(errs, src.Name+": "+err.Error())
+				continue
+			}
 		}
 		if newFile != oldFile {
 			writtenNewFiles = append(writtenNewFiles, newFile)
@@ -719,62 +722,69 @@ func refreshBlocklists(ctx context.Context, base string, client *http.Client, so
 		changed = true
 	}
 
-	// Determine the authoritative active ID set right before pruning so a subscription
-	// re-added concurrently is never deleted.
-	pruneSources := sources
-	if activeSourcesFn != nil {
-		pruneSources = activeSourcesFn()
-	}
-	pruneActiveIDs := map[string]struct{}{}
-	for _, src := range pruneSources {
-		if blocklistIDPattern.MatchString(src.ID) {
-			pruneActiveIDs[src.ID] = struct{}{}
+	// Commit metadata and prune superseded/removed cache files under pruneLockFn
+	// so Sync and cache loading cannot observe a half-pruned cache.
+	runFinalize := func() {
+		pruneSources := sources
+		if activeSourcesFn != nil {
+			pruneSources = activeSourcesFn()
 		}
-	}
-	// Preserve any subscription still referenced in the current config even if not in sources.
-	metaCommitted := true
-	if len(pruneActiveIDs) == 0 && len(meta) == 0 {
-		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
-			errs = append(errs, "metadata: "+remErr.Error())
-			metaCommitted = false
+		pruneActiveIDs := map[string]struct{}{}
+		for _, src := range pruneSources {
+			if blocklistIDPattern.MatchString(src.ID) {
+				pruneActiveIDs[src.ID] = struct{}{}
+			}
 		}
-	} else if metaDirty {
-		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
-			errs = append(errs, "metadata: "+wErr.Error())
-			metaCommitted = false
+		metaCommitted := true
+		if len(pruneActiveIDs) == 0 && len(meta) == 0 {
+			if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
+				errs = append(errs, "metadata: "+remErr.Error())
+				metaCommitted = false
+			}
+		} else if metaDirty {
+			if wErr := writeBlocklistMeta(base, meta); wErr != nil {
+				errs = append(errs, "metadata: "+wErr.Error())
+				metaCommitted = false
+			}
 		}
-	}
 
-	if !metaCommitted {
-		// Roll back newly written content-addressed replacement files so the previously
-		// committed cache file and metadata stay consistent on disk.
-		for _, f := range writtenNewFiles {
-			if _, existed := origFiles[f]; !existed {
-				_ = os.Remove(filepath.Join(dir, f))
+		if !metaCommitted {
+			// Roll back newly written content-addressed replacement files so the previously
+			// committed cache file and metadata stay consistent on disk.
+			for _, f := range writtenNewFiles {
+				if _, existed := origFiles[f]; !existed {
+					_ = os.Remove(filepath.Join(dir, f))
+				}
+			}
+			changed = false
+			_, statuses = loadCachedBlocklists(base, sources)
+			return
+		}
+
+		// Delete superseded cache files only after metadata has been committed cleanly.
+		for _, f := range obsoleteOldFiles {
+			_ = os.Remove(filepath.Join(dir, f))
+		}
+		pruneChanged, pruneDirty, pruneErrs := pruneBlocklistEntries(base, meta, pruneActiveIDs)
+		if pruneChanged {
+			changed = true
+		}
+		errs = append(errs, pruneErrs...)
+		if len(pruneActiveIDs) == 0 && len(meta) == 0 {
+			if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
+				errs = append(errs, "metadata: "+remErr.Error())
+			}
+		} else if pruneDirty {
+			if wErr := writeBlocklistMeta(base, meta); wErr != nil {
+				errs = append(errs, "metadata: "+wErr.Error())
 			}
 		}
 		_, statuses = loadCachedBlocklists(base, sources)
-		return false, statuses, errs
 	}
-
-	// Delete superseded cache files only after metadata has been committed cleanly.
-	for _, f := range obsoleteOldFiles {
-		_ = os.Remove(filepath.Join(dir, f))
+	if pruneLockFn != nil {
+		pruneLockFn(runFinalize)
+	} else {
+		runFinalize()
 	}
-	pruneChanged, pruneDirty, pruneErrs := pruneBlocklistEntries(base, meta, pruneActiveIDs)
-	if pruneChanged {
-		changed = true
-	}
-	errs = append(errs, pruneErrs...)
-	if len(pruneActiveIDs) == 0 && len(meta) == 0 {
-		if remErr := os.Remove(filepath.Join(dir, dnsBlocklistsMetaFile)); remErr != nil && !os.IsNotExist(remErr) {
-			errs = append(errs, "metadata: "+remErr.Error())
-		}
-	} else if pruneDirty {
-		if wErr := writeBlocklistMeta(base, meta); wErr != nil {
-			errs = append(errs, "metadata: "+wErr.Error())
-		}
-	}
-	_, statuses = loadCachedBlocklists(base, sources)
 	return changed, statuses, errs
 }
