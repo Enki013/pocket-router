@@ -166,6 +166,7 @@ svg.ico-lg { width: 26px; height: 26px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 
 /* Boot & Login */
 .boot-screen {
@@ -979,11 +980,29 @@ code.inline {
   font-weight: 600;
   box-shadow: var(--shadow-lg);
   display: none;
-  max-width: min(92vw, 480px);
-  text-align: center;
+  align-items: center;
+  gap: 12px;
+  max-width: min(92vw, 520px);
+  text-align: left;
 }
 .m3-snackbar.ok { background: var(--md-ok-container); color: var(--md-on-ok-container); }
 .m3-snackbar.err { background: var(--md-error-container); color: var(--md-on-error-container); }
+.m3-snackbar.actionable { background: var(--md-surface-highest); color: var(--md-on-surface); padding-right: 12px; }
+.m3-snackbar-msg { flex: 1; min-width: 0; }
+.m3-snackbar-action {
+  border: 0;
+  background: transparent;
+  color: var(--md-primary);
+  font: inherit;
+  font-weight: 700;
+  padding: 4px 10px;
+  margin: -4px 0;
+  border-radius: var(--r-full);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.m3-snackbar-action:hover { background: color-mix(in srgb, var(--md-primary) 14%, transparent); }
 
 /* Channel bar */
 .ch-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
@@ -1269,15 +1288,24 @@ select.is-error { border-color: var(--md-error); }
 .cat-override-row {
   background: var(--md-surface-high);
   border-radius: var(--r-md);
-  padding: 10px 12px;
+  padding: 8px 12px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 .cat-override-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--md-on-surface);
+}
+.cat-override-row .m3-connected-group {
+  flex-shrink: 0;
+}
+.cat-override-row .m3-cg-btn {
+  padding: 6px 10px;
+  font-size: 12px;
 }
 .sheet-notice {
   background: var(--md-surface-high);

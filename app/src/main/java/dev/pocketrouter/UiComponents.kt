@@ -1479,6 +1479,7 @@ internal fun QrCodeDialog(
 internal fun UnsavedChangesBanner(
     visible: Boolean,
     text: String = loc("You have unsaved changes — don't forget to apply.", "Kaydedilmemiş değişiklikler var — uygulamayı unutma.", "有未保存的更改——别忘了应用。"),
+    onDiscard: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     ExpressiveExpandable(
@@ -1492,7 +1493,14 @@ internal fun UnsavedChangesBanner(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 12.dp,
+                        end = if (onDiscard != null) 4.dp else 12.dp,
+                        top = if (onDiscard != null) 4.dp else 10.dp,
+                        bottom = if (onDiscard != null) 4.dp else 10.dp,
+                    ),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1506,7 +1514,21 @@ internal fun UnsavedChangesBanner(
                     text,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.weight(1f),
                 )
+                if (onDiscard != null) {
+                    TextButton(
+                        onClick = onDiscard,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(
+                            loc("Discard", "Vazgeç", "放弃"),
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
     }

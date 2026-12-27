@@ -102,6 +102,8 @@ const S = {
   toolRes: null,
   wgOutConf: '',
   groupSheet: null, // { editingId, initial, draft, search, attemptedSave, errorMsg }
+  dcpSheet: null,   // { editingMac, initial, draft }
+  sheetDcpDraft: null, // { mac, abMode, ssMode, extraCategories, disabledCategories, showCats }
 };
 
 /* Helpers */
@@ -175,14 +177,33 @@ function parseLocalRecordLines(raw) {
     return p.length >= 2 ? { domain: p[0].toLowerCase(), ipv4: p[1] } : null;
   }).filter(Boolean);
 }
-function toast(msg, isErr) {
+function toast(msg, isErr = false, opts = null) {
   const t = g('toast');
   if (!t) return;
+  clearTimeout(t._id);
+  if (opts && opts.actionLabel && typeof opts.onAction === 'function') {
+    const msgSpan = document.createElement('span');
+    msgSpan.className = 'm3-snackbar-msg';
+    msgSpan.textContent = msg;
+    const actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    actBtn.className = 'm3-snackbar-action';
+    actBtn.textContent = opts.actionLabel;
+    actBtn.addEventListener('click', () => {
+      clearTimeout(t._id);
+      t.style.display = 'none';
+      opts.onAction();
+    });
+    t.replaceChildren(msgSpan, actBtn);
+    t.className = 'm3-snackbar actionable';
+    t.style.display = 'inline-flex';
+    t._id = setTimeout(() => { t.style.display = 'none'; }, opts.durationMs || 6500);
+    return;
+  }
   t.textContent = msg;
   t.className = 'm3-snackbar ' + (isErr ? 'err' : 'ok');
-  t.style.display = 'block';
-  clearTimeout(t._id);
-  t._id = setTimeout(() => { t.style.display = 'none'; }, 3500);
+  t.style.display = 'inline-flex';
+  t._id = setTimeout(() => { t.style.display = 'none'; }, (opts && opts.durationMs) || 3500);
 }
 function copyText(text, label) {
   const lbl = label || L('Copied', 'Kopyalandı', '已复制');
@@ -265,10 +286,11 @@ async function api(url, body) {
   if (!r.ok || j.ok === false) throw new Error(j.error || j.message || L('Operation failed', 'İşlem başarısız', '操作失败'));
   return j;
 }
-async function act(url, body, okMsg) {
+async function act(url, body, okMsg, toastOpts = null) {
   try {
     const r = await api(url, body);
-    toast(r.message || okMsg || L('Updated', 'Güncellendi', '已更新'));
+    const msg = toastOpts ? (okMsg || r.message || L('Updated', 'Güncellendi', '已更新')) : (r.message || okMsg || L('Updated', 'Güncellendi', '已更新'));
+    toast(msg, false, toastOpts);
     await refresh(false, true);
     return r;
   } catch (e) {
@@ -980,12 +1002,15 @@ function onClientSearch(v) {
 /* M3 Side Sheet */
 function openSheet(mac) {
   S.groupSheet = null;
+  S.dcpSheet = null;
   S.sheetMac = mac;
   S.sheetTab = 'control';
+  S.sheetDcpDraft = makeDcpDraft(mac);
   renderSheet();
 }
 function closeSheet() {
   S.sheetMac = null;
+  S.sheetDcpDraft = null;
   renderSheet();
 }
 function setSheetTab(tab) {
@@ -1004,6 +1029,7 @@ function renderSheet() {
   const root = g('sheet-root');
   if (!root) return;
   if (S.groupSheet) { renderGroupSheet(); return; }
+  if (S.dcpSheet) { renderDcpSheet(); return; }
   if (!S.sheetMac || !S.data) { root.innerHTML = ''; return; }
   const mc = (S.data.clients || []).find(c => c.mac === S.sheetMac);
   if (!mc) { root.innerHTML = ''; return; }
@@ -1160,6 +1186,30 @@ function renderSheet() {
       <div><button class="m3-btn tonal sm" type="button" onclick="saveClientSchedule('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Save Schedule', 'Zaman Planını Kaydet', '保存日程')}</button></div>
     </div>`;
   } else if (S.sheetTab === 'network') {
+    const adBlockOn = !!S.data.network?.dns?.filter?.enabled;
+    const sheetEffDns = effectiveClientDnsMode(S.data.network, mc.mac);
+    const sheetExistingPol = (S.data.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === String(mc.mac || '').toLowerCase()) || null;
+    if (!S.sheetDcpDraft || S.sheetDcpDraft.mac !== String(mc.mac || '').toLowerCase()) {
+      S.sheetDcpDraft = makeDcpDraft(mc.mac);
+    }
+    const sd = S.sheetDcpDraft;
+    const sheetAbSection = adBlockOn ? `
+    <div class="sheet-section" id="sheet_dcp_section">
+      <div class="col-sm" style="gap:2px">
+        <div class="m3-title-md">${L('AdBlock & SafeSearch', 'AdBlock & SafeSearch', 'AdBlock 与安全搜索')}</div>
+        <div class="mut sm">${esc(formatDcpPolicySummary(sheetExistingPol, sheetEffDns))}</div>
+      </div>
+      ${sheetEffDns !== 'inherit' ? `
+        <div class="sheet-notice">${L('Local AdBlock and SafeSearch apply only in Global DNS mode.', 'Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.', '本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。')}</div>
+        ${sheetExistingPol ? `<div class="row" style="justify-content:flex-end"><button class="m3-btn text sm" style="color:var(--md-error)" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button></div>` : ''}
+      ` : `
+        ${renderDcpControlsHtml('sheet_dcp', sd, 'sheet')}
+        <div class="row" style="justify-content:${sheetExistingPol ? 'space-between' : 'flex-end'};gap:8px">
+          ${sheetExistingPol ? `<button class="m3-btn text sm" style="color:var(--md-error)" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button>` : ''}
+          <button class="m3-btn tonal sm" type="button" onclick="saveSheetDcpPolicy()">${L('Save', 'Kaydet', '保存')}</button>
+        </div>
+      `}
+    </div>` : '';
     bodyHtml = `
     <div class="sheet-section">
       <div class="m3-title-md">${L('Per-Device DNS', 'Cihaza Özel DNS', '按设备 DNS')}</div>
@@ -1173,6 +1223,7 @@ function renderSheet() {
         <button class="m3-btn tonal sm" type="button" onclick="act('/api/client/dns',{mac:'${esc(mc.mac)}',mode:g('m_dns_m').value,server:g('m_dns_s').value.trim()},L('Device DNS saved','Cihaz DNS kaydedildi', '设备 DNS 已保存'))">${L('Save', 'Kaydet', '保存')}</button>
       </div>
     </div>
+    ${sheetAbSection}
     <div class="sheet-section">
       <div class="m3-title-md">${L('Device Priority (QoS)', 'Cihaz Önceliği (QoS)', '设备优先级（QoS）')}</div>
       <div class="row">
@@ -1619,7 +1670,25 @@ async function quickVoucherFromOverview() {
 }
 function removePortalVoucher(code) {
   const cur = S.data?.network?.portal || {};
-  act('/api/network/portal', { portal: { ...cur, vouchers: (cur.vouchers || []).filter(v => v.code !== code) } }, L('Code deleted', 'Kod silindi', '兑换码已删除'));
+  const list = cur.vouchers || [];
+  const idx = list.findIndex(v => v.code === code);
+  const removed = idx >= 0 ? list[idx] : null;
+  act(
+    '/api/network/portal',
+    { portal: { ...cur, vouchers: list.filter(v => v.code !== code) } },
+    L('Code deleted', 'Kod silindi', '兑换码已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const latest = S.data?.network?.portal || {};
+        const prev = [...(latest.vouchers || [])];
+        if (!prev.some(v => v.code === removed.code)) {
+          prev.splice(Math.min(idx, prev.length), 0, removed);
+          act('/api/network/portal', { portal: { ...latest, vouchers: prev } }, L('Code restored', 'Kod geri alındı', '兑换码已恢复'));
+        }
+      },
+    } : null,
+  );
 }
 function grantPortalSession() {
   const mac = g('pt_gmac')?.value || '';
@@ -1761,11 +1830,11 @@ function runDnsFilterMutation(fn) {
   _dnsFilterQueue = job.catch(() => {});
   return job;
 }
-async function saveDnsFilterPatch(patch, msg) {
+async function saveDnsFilterPatch(patch, msg, toastOpts = null) {
   const net = S.data?.network;
   if (!net) return false;
   const f = { ...(net.dns?.filter || {}), ...patch };
-  return await act('/api/network', { dns: { ...(net.dns || {}), filter: f } }, msg);
+  return await act('/api/network', { dns: { ...(net.dns || {}), filter: f } }, msg, toastOpts);
 }
 async function syncBlocklistsInner() {
   captureDnsFormDraft();
@@ -1833,7 +1902,15 @@ function toggleBlocklist(idx) {
     await saveDnsFilterPatch({ blocklists: list }, L('Blocklist updated', 'Blok listesi güncellendi', '拦截列表已更新'));
   });
 }
-function removeBlocklist(idx) {
+async function removeBlocklist(idx) {
+  const bl = (S.data?.network?.dns?.filter?.blocklists || [])[idx];
+  if (!bl) return;
+  const name = bl.name || bl.id || '';
+  const confirmed = await confirmDialog(
+    L(`Delete blocklist "${name}"?`, `"${name}" blok listesi silinsin mi?`, `确定删除拦截列表“${name}”吗？`),
+    L('Delete', 'Sil', '删除'),
+  );
+  if (!confirmed) return;
   return runDnsFilterMutation(async () => {
     const list = [...(S.data?.network?.dns?.filter?.blocklists || [])].filter((_, i) => i !== idx);
     await saveDnsFilterPatch({ blocklists: list }, L('Blocklist removed', 'Blok listesi silindi', '拦截列表已删除'));
@@ -1851,71 +1928,300 @@ function effectiveClientDnsMode(net, mac) {
   return 'inherit';
 }
 const DNS_POLICY_CATEGORIES = ['ads', 'malware', 'adult', 'social', 'gambling'];
-function syncPolicyCatExclusion(kind, cat, checked) {
-  if (!checked) return;
-  const oppSel = kind === 'extra' ? `.dcp_dcat[value="${cat}"]` : `.dcp_ecat[value="${cat}"]`;
-  const opp = document.querySelector(oppSel);
-  if (opp) opp.checked = false;
+function makeDcpDraft(rawMac) {
+  const mac = String(rawMac || '').trim().toLowerCase();
+  const existing = mac
+    ? (S.data?.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === mac)
+    : null;
+  const std = new Set(DNS_POLICY_CATEGORIES);
+  const extra = [...new Set((existing?.extraCategories || []).map(c => String(c || '').toLowerCase().trim()).filter(c => std.has(c)))].sort();
+  const exSet = new Set(extra);
+  const disabled = [...new Set((existing?.disabledCategories || []).map(c => String(c || '').toLowerCase().trim()).filter(c => std.has(c) && !exSet.has(c)))].sort();
+  return {
+    mac,
+    abMode: existing?.forceAdBlock ? 'force' : (existing?.bypassAdBlock ? 'bypass' : 'default'),
+    ssMode: existing?.forceSafeSearch ? 'force' : (existing?.bypassSafeSearch ? 'bypass' : 'default'),
+    extraCategories: extra,
+    disabledCategories: disabled,
+    showCats: extra.length > 0 || disabled.length > 0,
+  };
 }
-function onSelectDnsClientPolicyMac(rawMac) {
-  const mac = (rawMac || '').trim().toLowerCase();
-  const existing = (S.data?.network?.dns?.filter?.clientPolicies || []).find(p => (p.mac || '').toLowerCase() === mac);
-  if (g('dcp_byp_ab')) g('dcp_byp_ab').checked = !!existing?.bypassAdBlock;
-  if (g('dcp_frc_ab')) g('dcp_frc_ab').checked = !!existing?.forceAdBlock;
-  if (g('dcp_frc_ss')) g('dcp_frc_ss').checked = !!existing?.forceSafeSearch;
-  if (g('dcp_byp_ss')) g('dcp_byp_ss').checked = !!existing?.bypassSafeSearch;
-  const extra = new Set((existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()));
-  const disabled = new Set((existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()));
-  document.querySelectorAll('.dcp_ecat').forEach(el => { el.checked = extra.has(el.value); });
-  document.querySelectorAll('.dcp_dcat').forEach(el => { el.checked = disabled.has(el.value) && !extra.has(el.value); });
+function formatDcpPolicySummary(pol, effDnsMode = 'inherit') {
+  if (effDnsMode && effDnsMode !== 'inherit') {
+    return L('Local AdBlock is bypassed by DNS mode', 'Yerel AdBlock, DNS modu nedeniyle atlanıyor', '当前 DNS 模式已绕过本地 AdBlock');
+  }
+  if (!pol) {
+    return L('Using global AdBlock & SafeSearch', 'Genel AdBlock & SafeSearch uygulanıyor', '正在使用全局 AdBlock 与安全搜索');
+  }
+  const catSum = summarizeGroupCategories(pol.extraCategories, pol.disabledCategories);
+  return [
+    pol.bypassAdBlock ? L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock') : '',
+    pol.forceAdBlock ? L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock') : '',
+    pol.forceSafeSearch ? L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索') : '',
+    pol.bypassSafeSearch ? L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索') : '',
+    catSum,
+  ].filter(Boolean).join(' · ') || L('Using global AdBlock & SafeSearch', 'Genel AdBlock & SafeSearch uygulanıyor', '正在使用全局 AdBlock 与安全搜索');
 }
-function editDnsClientPolicy(rawMac) {
-  const mac = (rawMac || '').trim().toLowerCase();
-  const sel = g('dcp_mac');
-  if (sel) {
-    sel.value = mac;
-    onSelectDnsClientPolicyMac(mac);
-    sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    sel.focus();
+function renderDcpControlsHtml(prefix, dr, scope) {
+  const catSum = summarizeGroupCategories(dr.extraCategories, dr.disabledCategories);
+  const hasStd = DNS_POLICY_CATEGORIES.some(c => dr.extraCategories.includes(c) || dr.disabledCategories.includes(c));
+  return `
+    <div class="col-sm">
+      <span class="m3-label">AdBlock</span>
+      <div id="${prefix}_ab_group" class="m3-connected-group full">
+        <button class="m3-cg-btn ${dr.abMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpMode('${scope}','ab','default')">${L('Default', 'Varsayılan', '默认')}</button>
+        <button class="m3-cg-btn ${dr.abMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setDcpMode('${scope}','ab','force')">${L('Force', 'Zorla', '强制')}</button>
+        <button class="m3-cg-btn ${dr.abMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ab','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+      </div>
+    </div>
+    <div class="col-sm">
+      <span class="m3-label">SafeSearch</span>
+      <div id="${prefix}_ss_group" class="m3-connected-group full">
+        <button class="m3-cg-btn ${dr.ssMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpMode('${scope}','ss','default')">${L('Default', 'Varsayılan', '默认')}</button>
+        <button class="m3-cg-btn ${dr.ssMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setDcpMode('${scope}','ss','force')">${L('Force', 'Zorla', '强制')}</button>
+        <button class="m3-cg-btn ${dr.ssMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ss','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+      </div>
+    </div>
+    <div class="col-sm">
+      <div class="row between" style="align-items:center">
+        <button class="m3-btn text sm" type="button" onclick="toggleDcpCats('${scope}')">${L('Category overrides', 'Kategori kuralları', '类别规则')} · <span id="${prefix}_cat_sum">${esc(catSum || L('Default', 'Genel', '默认'))}</span> <span id="${prefix}_cat_ico">${ico(dr.showCats ? 'expandLess' : 'expandMore', 'ico-sm')}</span></button>
+        <button id="${prefix}_cat_reset" class="m3-btn text sm" type="button"${hasStd ? '' : ' hidden'} onclick="resetDcpCats('${scope}')">${L('Reset', 'Sıfırla', '重置')}</button>
+      </div>
+      <div id="${prefix}_cats_wrap" class="cat-override-list"${dr.showCats ? '' : ' hidden'}>
+        ${DNS_POLICY_CATEGORIES.map(cat => {
+          const mode = dr.extraCategories.includes(cat) ? 'extra' : (dr.disabledCategories.includes(cat) ? 'disabled' : 'default');
+          return `<div class="cat-override-row" data-scope="${scope}" data-cat="${cat}">
+            <span class="cat-override-title">${esc(dnsCategoryLabel(cat))}</span>
+            <div class="m3-connected-group">
+              <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpCat('${scope}','${cat}','default')">${L('Default', 'Genel', '默认')}</button>
+              <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" data-val="extra" type="button" onclick="setDcpCat('${scope}','${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
+              <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" data-val="disabled" type="button" onclick="setDcpCat('${scope}','${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+function dcpDraftComparable(dr) {
+  if (!dr) return '';
+  return JSON.stringify({
+    mac: dr.mac || '',
+    abMode: dr.abMode || 'default',
+    ssMode: dr.ssMode || 'default',
+    extraCategories: [...(dr.extraCategories || [])].sort(),
+    disabledCategories: [...(dr.disabledCategories || [])].sort(),
+  });
+}
+function getDcpDraftAndPrefix(scope) {
+  if (scope === 'sheet') return { dr: S.sheetDcpDraft, prefix: 'sheet_dcp' };
+  if (scope === 'dcp_sheet') return { dr: S.dcpSheet?.draft || null, prefix: 'dcp' };
+  return { dr: null, prefix: 'dcp' };
+}
+function setDcpMode(scope, field, val) {
+  const { dr, prefix } = getDcpDraftAndPrefix(scope);
+  if (!dr) return;
+  if (field === 'ab') dr.abMode = val;
+  else dr.ssMode = val;
+  const grp = g(`${prefix}_${field}_group`);
+  if (grp) {
+    grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.val === val);
+    });
   }
 }
-function addDnsClientPolicy() {
-  const mac = (g('dcp_mac')?.value || '').trim().toLowerCase();
+function toggleDcpCats(scope) {
+  const { dr, prefix } = getDcpDraftAndPrefix(scope);
+  if (!dr) return;
+  dr.showCats = !dr.showCats;
+  const wrap = g(`${prefix}_cats_wrap`);
+  if (wrap) wrap.hidden = !dr.showCats;
+  const icoEl = g(`${prefix}_cat_ico`);
+  if (icoEl) icoEl.innerHTML = ico(dr.showCats ? 'expandLess' : 'expandMore', 'ico-sm');
+}
+function updateDcpCatsDom(scope, cat) {
+  const { dr, prefix } = getDcpDraftAndPrefix(scope);
+  if (!dr) return;
+  const mode = dr.extraCategories.includes(cat) ? 'extra' : (dr.disabledCategories.includes(cat) ? 'disabled' : 'default');
+  const row = document.querySelector(`.cat-override-row[data-scope="${scope}"][data-cat="${cat}"]`);
+  if (row) {
+    row.querySelectorAll('.m3-cg-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.val === mode);
+    });
+  }
+  const hasStd = DNS_POLICY_CATEGORIES.some(c => dr.extraCategories.includes(c) || dr.disabledCategories.includes(c));
+  const resetBtn = g(`${prefix}_cat_reset`);
+  if (resetBtn) resetBtn.hidden = !hasStd;
+  const sumEl = g(`${prefix}_cat_sum`);
+  if (sumEl) sumEl.textContent = summarizeGroupCategories(dr.extraCategories, dr.disabledCategories) || L('Default', 'Genel', '默认');
+}
+function setDcpCat(scope, cat, mode) {
+  const { dr } = getDcpDraftAndPrefix(scope);
+  if (!dr) return;
+  const ex = new Set(dr.extraCategories);
+  const dis = new Set(dr.disabledCategories);
+  ex.delete(cat); dis.delete(cat);
+  if (mode === 'extra') ex.add(cat);
+  else if (mode === 'disabled') dis.add(cat);
+  dr.extraCategories = [...ex].sort();
+  dr.disabledCategories = [...dis].sort();
+  updateDcpCatsDom(scope, cat);
+}
+function resetDcpCats(scope) {
+  const { dr } = getDcpDraftAndPrefix(scope);
+  if (!dr) return;
+  const std = new Set(DNS_POLICY_CATEGORIES);
+  dr.extraCategories = dr.extraCategories.filter(c => !std.has(c));
+  dr.disabledCategories = dr.disabledCategories.filter(c => !std.has(c));
+  DNS_POLICY_CATEGORIES.forEach(c => updateDcpCatsDom(scope, c));
+}
+function openDcpSheet(rawMac = '') {
+  if (S.page === 'security') captureDnsFormDraft();
+  S.sheetMac = null;
+  S.groupSheet = null;
+  const mac = String(rawMac || '').trim().toLowerCase();
+  const draft = makeDcpDraft(mac);
+  S.dcpSheet = { editingMac: mac || null, initial: dcpDraftComparable(draft), draft };
+  renderDcpSheet();
+}
+function editDnsClientPolicy(rawMac) {
+  openDcpSheet(rawMac);
+}
+function onSelectDcpSheetMac(rawMac) {
+  if (!S.dcpSheet) return;
+  const draft = makeDcpDraft(rawMac);
+  S.dcpSheet.draft = draft;
+  S.dcpSheet.initial = dcpDraftComparable(draft);
+  renderDcpSheet(true);
+}
+function isDcpSheetDirty() {
+  return !!(S.dcpSheet && dcpDraftComparable(S.dcpSheet.draft) !== S.dcpSheet.initial);
+}
+async function requestCloseDcpSheet() {
+  if (!S.dcpSheet) return;
+  if (isDcpSheetDirty()) {
+    const ok = await confirmDialog(
+      L('Discard unsaved changes to this exception?', 'Bu istisnadaki kaydedilmemiş değişikliklerden vazgeçilsin mi?', '要放弃对此例外的未保存更改吗？'),
+      L('Discard', 'Vazgeç', '放弃'),
+    );
+    if (!ok) return;
+  }
+  S.dcpSheet = null;
+  const root = g('sheet-root');
+  if (root) root.innerHTML = '';
+}
+function renderDcpSheet(preserveScroll = false) {
+  const root = g('sheet-root');
+  if (!root) return;
+  const ds = S.dcpSheet;
+  if (!ds || !S.data) { root.innerHTML = ''; return; }
+  const prevBody = preserveScroll ? g('dcp-sheet-body') : null;
+  const prevScroll = prevBody ? prevBody.scrollTop : 0;
+  const clientPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+  const mac = String(ds.draft.mac || '').trim().toLowerCase();
+  const existing = mac ? clientPolicies.find(p => (p.mac || '').toLowerCase() === mac) : null;
+  const effDns = mac ? effectiveClientDnsMode(S.data?.network, mac) : 'inherit';
+  const blMutDisabled = S.dnsFilterMutating ? 'disabled' : '';
+  const titleText = existing
+    ? L('Edit device exception', 'Cihaz istisnasını düzenle', '编辑设备例外')
+    : L('New device exception', 'Yeni cihaz istisnası', '新建设备例外');
+  const subtitleText = L('Overrides global AdBlock and SafeSearch for a single device.', 'Tek bir cihaz için genel AdBlock ve SafeSearch kurallarını geçersiz kılar.', '为单个设备覆盖全局 AdBlock 和安全搜索规则。');
+  const extraMacs = clientPolicies.map(p => p.mac).filter(Boolean);
+  const devOpts = buildGroupDeviceOptions(S.data, extraMacs);
+  const devTitle = devOpts.find(x => x.mac === mac)?.title || L('Unnamed device', 'Adsız cihaz', '未命名设备');
+
+  const bodyHtml = `
+    <div class="sheet-section">
+      ${ds.editingMac ? `
+        <span class="m3-label">${L('Device', 'Cihaz', '设备')}</span>
+        <div class="m3-list-item static">
+          <span class="m3-item-body">
+            <span class="m3-item-title">${esc(devTitle)}</span>
+            <span class="m3-item-sub mono tnum">${esc(mac)}</span>
+          </span>
+        </div>
+      ` : `
+        <div class="field">
+          <label for="dcp_mac">${L('Device', 'Cihaz', '设备')}</label>
+          <select id="dcp_mac" onchange="onSelectDcpSheetMac(this.value)" ${blMutDisabled}>
+            <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
+            ${renderDeviceSelectOptions(S.data, { selectedMac: mac, extraMacs })}
+          </select>
+        </div>
+      `}
+      ${mac && effDns !== 'inherit' ? `<div class="sheet-notice">${L('Local AdBlock and SafeSearch apply only in Global DNS mode.', 'Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.', '本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。')}</div>` : ''}
+    </div>
+    <div class="sheet-section">
+      ${renderDcpControlsHtml('dcp', ds.draft, 'dcp_sheet')}
+    </div>`;
+
+  const footerHtml = `
+    ${existing ? `<button class="m3-btn text" style="color:var(--md-error);margin-right:auto" type="button" onclick="removeDcpFromSheet()" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+    <button class="m3-btn text" type="button" onclick="requestCloseDcpSheet()">${L('Cancel', 'İptal', '取消')}</button>
+    <button class="m3-btn" type="button" onclick="saveDcpSheet()" ${blMutDisabled}>${existing ? L('Update', 'Güncelle', '更新') : L('Save', 'Kaydet', '保存')}</button>`;
+
+  const sheetEl = root.querySelector('.m3-side-sheet[data-kind="dcp"]');
+  if (!sheetEl) {
+    root.innerHTML = `<div class="sheet-scrim" onclick="if(event.target===this)requestCloseDcpSheet()">
+      <aside class="m3-side-sheet" data-kind="dcp" role="dialog" aria-modal="true" aria-label="${esc(titleText)}">
+        <div class="sheet-header">
+          <div style="min-width:0;flex:1">
+            <h2 id="dcp-sheet-title" class="m3-title-lg">${titleText}</h2>
+            <div class="mut sm">${subtitleText}</div>
+          </div>
+          <button class="m3-icon-btn" type="button" onclick="requestCloseDcpSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
+        </div>
+        <div id="dcp-sheet-body" class="sheet-body">${bodyHtml}</div>
+        <div id="dcp-sheet-footer" class="sheet-footer">${footerHtml}</div>
+      </aside>
+    </div>`;
+  } else {
+    sheetEl.setAttribute('aria-label', titleText);
+    const titleEl = g('dcp-sheet-title');
+    if (titleEl) titleEl.textContent = titleText;
+    const bodyEl = g('dcp-sheet-body');
+    if (bodyEl) {
+      bodyEl.innerHTML = bodyHtml;
+      if (preserveScroll) bodyEl.scrollTop = prevScroll;
+    }
+    const footerEl = g('dcp-sheet-footer');
+    if (footerEl) footerEl.innerHTML = footerHtml;
+  }
+}
+function saveDcpPolicyInternal(dr, onDone) {
+  const mac = String(dr?.mac || '').trim().toLowerCase();
   if (!mac) { toast(L('Select a device', 'Bir cihaz seçin', '请选择设备'), true); return; }
   const curPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
   const existing = curPolicies.find(p => (p.mac || '').toLowerCase() === mac);
-  if (!existing && curPolicies.length >= 64) {
-    toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
-    return;
-  }
-  const bypassAdBlock = !!g('dcp_byp_ab')?.checked;
-  const forceAdBlock = !!g('dcp_frc_ab')?.checked;
-  const forceSafeSearch = !!g('dcp_frc_ss')?.checked;
-  const bypassSafeSearch = !!g('dcp_byp_ss')?.checked;
+  const bypassAdBlock = dr.abMode === 'bypass';
+  const forceAdBlock = dr.abMode === 'force';
+  const forceSafeSearch = dr.ssMode === 'force';
+  const bypassSafeSearch = dr.ssMode === 'bypass';
   const chipCats = new Set(DNS_POLICY_CATEGORIES);
-  const checkedChipCats = [...document.querySelectorAll('.dcp_ecat:checked')].map(el => el.value);
-  const checkedDisCats = [...document.querySelectorAll('.dcp_dcat:checked')].map(el => el.value);
-  const preservedHiddenCats = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-  const preservedHiddenDis = (existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-  const extraCategories = [...new Set([...checkedChipCats, ...preservedHiddenCats])].sort();
+  const hiddenExtra = (existing?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const hiddenDis = (existing?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+  const extraCategories = [...new Set([...dr.extraCategories, ...hiddenExtra])].sort();
   const extraSet = new Set(extraCategories);
-  const disabledCategories = [...new Set([...checkedDisCats, ...preservedHiddenDis])].filter(c => !extraSet.has(c)).sort();
-  if (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length && !disabledCategories.length) {
+  const disabledCategories = [...new Set([...dr.disabledCategories, ...hiddenDis])].filter(c => !extraSet.has(c)).sort();
+  const allDefault = !bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && !extraCategories.length && !disabledCategories.length;
+  if (allDefault) {
+    if (existing) {
+      return runDnsFilterMutation(async () => {
+        const list = (S.data?.network?.dns?.filter?.clientPolicies || []).filter(p => (p.mac || '').toLowerCase() !== mac);
+        const ok = await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule removed', 'Cihaz DNS kuralı kaldırıldı', '设备 DNS 规则已移除'));
+        if (ok && onDone) onDone();
+      });
+    }
     toast(L('Select at least one rule', 'En az bir kural seçin', '请至少选择一条规则'), true);
     return;
   }
-  if (bypassAdBlock && forceAdBlock) {
-    toast(L('Cannot combine Bypass AdBlock and Force AdBlock.', 'AdBlock Muaf ve AdBlock Zorla birlikte seçilemez.', '不能同时选择跳过 AdBlock 和强制 AdBlock。'), true);
-    return;
-  }
-  if (forceSafeSearch && bypassSafeSearch) {
-    toast(L('Cannot combine Force SafeSearch and Bypass SafeSearch.', 'SafeSearch Zorla ve SafeSearch Muaf birlikte seçilemez.', '不能同时选择强制安全搜索和跳过安全搜索。'), true);
+  if (!existing && curPolicies.length >= 64) {
+    toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
     return;
   }
   if (forceSafeSearch) {
     const effMode = effectiveClientDnsMode(S.data?.network, mac);
     if (effMode !== 'inherit') {
-      toast(L(`Force SafeSearch requires Inherit DNS route (${mac} uses ${effMode}).`, `SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (${mac}: ${effMode}).`, `强制安全搜索要求设备继承 DNS（${mac} 使用 ${effMode}）。`), true);
+      toast(L(`Force SafeSearch requires Global DNS route (${mac} uses ${effMode}).`, `SafeSearch Zorla için cihazın DNS modu Genel olmalıdır (${mac}: ${effMode}).`, `强制安全搜索要求设备继承 DNS（${mac} 使用 ${effMode}）。`), true);
       return;
     }
   }
@@ -1933,20 +2239,105 @@ function addDnsClientPolicy() {
       toast(L('Device policy limit reached (64). Remove one before adding another.', 'Cihaz kuralı sınırına (64) ulaşıldı. Yeni bir kural eklemeden önce birini kaldırın.', '设备规则已达上限（64 条）。请先删除一条再添加。'), true);
       return;
     }
-    const hiddenCats = (prev?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-    const hiddenDis = (prev?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
-    const mergedExtra = [...new Set([...checkedChipCats, ...hiddenCats])].sort();
+    const hEx = (prev?.extraCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+    const hDis = (prev?.disabledCategories || []).map(c => (c || '').toLowerCase().trim()).filter(c => c && !chipCats.has(c));
+    const mergedExtra = [...new Set([...dr.extraCategories, ...hEx])].sort();
     const mergedExtraSet = new Set(mergedExtra);
-    const mergedDis = [...new Set([...checkedDisCats, ...hiddenDis])].filter(c => !mergedExtraSet.has(c)).sort();
+    const mergedDis = [...new Set([...dr.disabledCategories, ...hDis])].filter(c => !mergedExtraSet.has(c)).sort();
     const list = cur.filter(p => (p.mac || '').toLowerCase() !== mac);
     list.push({ mac, bypassAdBlock, forceAdBlock, forceSafeSearch, bypassSafeSearch, extraCategories: mergedExtra, disabledCategories: mergedDis });
-    await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule saved', 'Cihaz DNS kuralı kaydedildi', '设备 DNS 规则已保存'));
+    const ok = await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule saved', 'Cihaz DNS kuralı kaydedildi', '设备 DNS 规则已保存'));
+    if (ok && onDone) onDone();
+  });
+}
+function saveDcpSheet() {
+  if (!S.dcpSheet?.draft) return;
+  return saveDcpPolicyInternal(S.dcpSheet.draft, () => {
+    S.dcpSheet = null;
+    const root = g('sheet-root');
+    if (root) root.innerHTML = '';
+  });
+}
+function restoreDnsClientPolicy(entry) {
+  if (!entry || !entry.mac) return;
+  const mac = String(entry.mac).trim().toLowerCase();
+  return runDnsFilterMutation(async () => {
+    const cur = (S.data?.network?.dns?.filter?.clientPolicies || []).filter(p => (p.mac || '').toLowerCase() !== mac);
+    cur.push(entry);
+    const ok = await saveDnsFilterPatch({ clientPolicies: cur }, L('Rule restored', 'Kural geri alındı', '规则已恢复'));
+    if (ok && S.sheetMac && String(S.sheetMac).trim().toLowerCase() === mac) {
+      S.sheetDcpDraft = makeDcpDraft(mac);
+      renderSheet();
+    }
+  });
+}
+function removeDcpFromSheet() {
+  const mac = String(S.dcpSheet?.draft?.mac || '').trim().toLowerCase();
+  if (!mac) return;
+  const curPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+  const removed = curPolicies.find(p => (p.mac || '').toLowerCase() === mac) || null;
+  return runDnsFilterMutation(async () => {
+    const list = (S.data?.network?.dns?.filter?.clientPolicies || []).filter(p => (p.mac || '').toLowerCase() !== mac);
+    const ok = await saveDnsFilterPatch(
+      { clientPolicies: list },
+      L('Device DNS rule removed', 'Cihaz DNS kuralı kaldırıldı', '设备 DNS 规则已移除'),
+      removed ? {
+        actionLabel: L('Undo', 'Geri al', '撤销'),
+        onAction: () => restoreDnsClientPolicy(removed),
+      } : null,
+    );
+    if (ok) {
+      S.dcpSheet = null;
+      const root = g('sheet-root');
+      if (root) root.innerHTML = '';
+    }
+  });
+}
+function saveSheetDcpPolicy() {
+  if (!S.sheetDcpDraft) return;
+  return saveDcpPolicyInternal(S.sheetDcpDraft, () => {
+    S.sheetDcpDraft = makeDcpDraft(S.sheetMac);
+    renderSheet();
+  });
+}
+function removeSheetDcpPolicy() {
+  const mac = String(S.sheetMac || '').trim().toLowerCase();
+  if (!mac) return;
+  const curPolicies = S.data?.network?.dns?.filter?.clientPolicies || [];
+  const removed = curPolicies.find(p => (p.mac || '').toLowerCase() === mac) || null;
+  return runDnsFilterMutation(async () => {
+    const list = (S.data?.network?.dns?.filter?.clientPolicies || []).filter(p => (p.mac || '').toLowerCase() !== mac);
+    const ok = await saveDnsFilterPatch(
+      { clientPolicies: list },
+      L('Device DNS rule removed', 'Cihaz DNS kuralı kaldırıldı', '设备 DNS 规则已移除'),
+      removed ? {
+        actionLabel: L('Undo', 'Geri al', '撤销'),
+        onAction: () => restoreDnsClientPolicy(removed),
+      } : null,
+    );
+    if (ok) {
+      S.sheetDcpDraft = makeDcpDraft(mac);
+      renderSheet();
+    }
   });
 }
 function removeDnsClientPolicy(idx) {
+  const target = (S.data?.network?.dns?.filter?.clientPolicies || [])[idx] || null;
   return runDnsFilterMutation(async () => {
     const list = [...(S.data?.network?.dns?.filter?.clientPolicies || [])].filter((_, i) => i !== idx);
-    await saveDnsFilterPatch({ clientPolicies: list }, L('Device DNS rule removed', 'Cihaz DNS kuralı silindi', '设备 DNS 规则已删除'));
+    const ok = await saveDnsFilterPatch(
+      { clientPolicies: list },
+      L('Device DNS rule removed', 'Cihaz DNS kuralı kaldırıldı', '设备 DNS 规则已移除'),
+      target ? {
+        actionLabel: L('Undo', 'Geri al', '撤销'),
+        onAction: () => restoreDnsClientPolicy(target),
+      } : null,
+    );
+    if (ok && target && S.dcpSheet?.draft?.mac === (target.mac || '').toLowerCase()) {
+      S.dcpSheet = null;
+      const root = g('sheet-root');
+      if (root) root.innerHTML = '';
+    }
   });
 }
 function setDnsLogAction(action) {
@@ -2145,50 +2536,25 @@ function renderSecurityPage(d) {
       </label>
       <div class="field"><label for="df_loc">${L('Custom local records (domain IPv4)', 'Özel yerel kayıtlar (domain IPv4)', '自定义本地记录（域名 IPv4）')}</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50">${esc(locTxt)}</textarea></div>
       <div class="divider"></div>
-      <h3 class="m3-title-md">${L('Per-Device AdBlock & SafeSearch Exceptions', 'Cihaz Bazlı AdBlock & SafeSearch İstisnaları', '按设备 AdBlock 与安全搜索例外')} (${clientPolicies.length})</h3>
+      <div class="row between" style="align-items:center;gap:12px">
+        <h3 class="m3-title-md">${L('Per-Device AdBlock & SafeSearch Exceptions', 'Cihaz Bazlı AdBlock & SafeSearch İstisnaları', '按设备 AdBlock 与安全搜索例外')} (${clientPolicies.length})</h3>
+        <button class="m3-btn tonal sm" type="button" onclick="openDcpSheet('')" ${blMutDisabled}>${ico('add', 'ico-sm')} ${L('Add exception', 'İstisna ekle', '添加例外')}</button>
+      </div>
       <div class="m3-segmented-list">
         ${clientPolicies.map((cp, i) => {
           const mac = (cp.mac || '').toLowerCase();
-          const tags = [
-            cp.bypassAdBlock ? L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock') : '',
-            cp.forceAdBlock ? L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock') : '',
-            cp.forceSafeSearch ? L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索') : '',
-            cp.bypassSafeSearch ? L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索') : '',
-            ...(cp.extraCategories || []).map(c => `+${c}`),
-            ...(cp.disabledCategories || []).map(c => `-${c}`),
-          ].filter(Boolean).join(' · ');
-          return `<div class="m3-list-item static">
-            <span class="m3-item-body"><span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span><span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span></span>
-            <div class="row" style="gap:6px">
-              <button class="m3-btn outlined sm" type="button" onclick="editDnsClientPolicy('${esc(mac)}')" ${blMutDisabled}>${L('Edit', 'Düzenle', '编辑')}</button>
-              <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Delete', 'Sil', '删除')}</button>
-            </div>
+          const tags = formatDcpPolicySummary(cp, 'inherit');
+          return `<div class="m3-list-item" role="button" tabindex="0" onclick="openDcpSheet('${esc(mac)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDcpSheet('${esc(mac)}');}">
+            <span class="m3-item-body">
+              <span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
+              <span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span>
+            </span>
+            <span class="m3-item-trail">
+              <button class="m3-btn danger sm" type="button" onclick="event.stopPropagation();removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>
+              ${ico('chevronRight', 'ico-sm')}
+            </span>
           </div>`;
         }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
-      </div>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        <select id="dcp_mac" style="min-width:220px" onchange="onSelectDnsClientPolicyMac(this.value)">
-          <option value="">${L('Select device…', 'Cihaz seç…', '选择设备…')}</option>
-          ${renderDeviceSelectOptions(d, { extraMacs: dcpExtraMacs })}
-        </select>
-        <label class="check-chip"><input id="dcp_byp_ab" type="checkbox" onchange="if(this.checked && g('dcp_frc_ab')) g('dcp_frc_ab').checked=false">${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</label>
-        <label class="check-chip"><input id="dcp_frc_ab" type="checkbox" onchange="if(this.checked && g('dcp_byp_ab')) g('dcp_byp_ab').checked=false">${L('Force AdBlock', 'AdBlock Zorla', '强制 AdBlock')}</label>
-        <label class="check-chip"><input id="dcp_frc_ss" type="checkbox" onchange="if(this.checked && g('dcp_byp_ss')) g('dcp_byp_ss').checked=false">${L('Force SafeSearch', 'SafeSearch Zorla', '强制安全搜索')}</label>
-        <label class="check-chip"><input id="dcp_byp_ss" type="checkbox" onchange="if(this.checked && g('dcp_frc_ss')) g('dcp_frc_ss').checked=false">${L('Bypass SafeSearch', 'SafeSearch Muaf', '跳过安全搜索')}</label>
-        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="ads" onchange="syncPolicyCatExclusion('extra','ads',this.checked)">+${L('Ads', 'Reklam', '广告')}</label>
-        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="malware" onchange="syncPolicyCatExclusion('extra','malware',this.checked)">+${L('Malware', 'Zararlı', '恶意软件')}</label>
-        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="adult" onchange="syncPolicyCatExclusion('extra','adult',this.checked)">+${L('Adult', 'Yetişkin', '成人')}</label>
-        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="social" onchange="syncPolicyCatExclusion('extra','social',this.checked)">+${L('Social', 'Sosyal', '社交')}</label>
-        <label class="check-chip"><input class="dcp_ecat" type="checkbox" value="gambling" onchange="syncPolicyCatExclusion('extra','gambling',this.checked)">+${L('Gambling', 'Bahis', '赌博')}</label>
-      </div>
-      <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-        <span class="mut sm">${L('Exclude:', 'Hariç:', '排除：')}</span>
-        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="ads" onchange="syncPolicyCatExclusion('disabled','ads',this.checked)">-${L('Ads', 'Reklam', '广告')}</label>
-        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="malware" onchange="syncPolicyCatExclusion('disabled','malware',this.checked)">-${L('Malware', 'Zararlı', '恶意软件')}</label>
-        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="adult" onchange="syncPolicyCatExclusion('disabled','adult',this.checked)">-${L('Adult', 'Yetişkin', '成人')}</label>
-        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="social" onchange="syncPolicyCatExclusion('disabled','social',this.checked)">-${L('Social', 'Sosyal', '社交')}</label>
-        <label class="check-chip"><input class="dcp_dcat" type="checkbox" value="gambling" onchange="syncPolicyCatExclusion('disabled','gambling',this.checked)">-${L('Gambling', 'Bahis', '赌博')}</label>
-        <button class="m3-btn tonal sm" type="button" onclick="addDnsClientPolicy()" ${blMutDisabled}>${L('+ Save Rule', '+ Kural Ekle', '+ 保存规则')}</button>
       </div>
     ` : ''}
     ${mode !== 'default' ? `
@@ -2357,7 +2723,22 @@ function toggleFwRule(i) {
 }
 function removeFwRule(i) {
   const fw = S.data?.network?.firewall || {};
-  act('/api/client/firewall', { firewall: { ...fw, rules: (fw.rules || []).filter((_, idx) => idx !== i) } }, L('Rule deleted', 'Kural silindi', '规则已删除'));
+  const rules = fw.rules || [];
+  const removed = rules[i];
+  act(
+    '/api/client/firewall',
+    { firewall: { ...fw, rules: rules.filter((_, idx) => idx !== i) } },
+    L('Rule deleted', 'Kural silindi', '规则已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const latest = S.data?.network?.firewall || {};
+        const next = [...(latest.rules || [])];
+        next.splice(Math.min(i, next.length), 0, removed);
+        act('/api/client/firewall', { firewall: { ...latest, rules: next } }, L('Rule restored', 'Kural geri alındı', '规则已恢复'));
+      },
+    } : null,
+  );
 }
 
 /* ==================== PAGE 5: VPN & ROUTING ==================== */
@@ -2641,7 +3022,22 @@ function addDhcpRes() {
 }
 function removeDhcpRes(i) {
   const cur = S.data?.network?.dhcp || {};
-  act('/api/network/dhcp', { dhcp: { ...cur, reservations: (cur.reservations || []).filter((_, idx) => idx !== i) } }, L('Reservation deleted', 'Rezervasyon silindi', '保留地址已删除'));
+  const list = cur.reservations || [];
+  const removed = list[i];
+  act(
+    '/api/network/dhcp',
+    { dhcp: { ...cur, reservations: list.filter((_, idx) => idx !== i) } },
+    L('Reservation deleted', 'Rezervasyon silindi', '保留地址已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const latest = S.data?.network?.dhcp || {};
+        const next = (latest.reservations || []).filter(r => r.mac !== removed.mac && r.ipv4 !== removed.ipv4);
+        next.splice(Math.min(i, next.length), 0, removed);
+        act('/api/network/dhcp', { dhcp: { ...latest, reservations: next } }, L('Reservation restored', 'Rezervasyon geri alındı', '保留地址已恢复'));
+      },
+    } : null,
+  );
 }
 function addPortForward() {
   const ext = +g('pf_ext').value || 0;
@@ -2655,7 +3051,21 @@ function togglePortForward(i) {
   act('/api/network/port-forwards', { rules: (S.data?.network?.portForwards || []).map((r, idx) => idx === i ? { ...r, enabled: !r.enabled } : r) }, L('Rule updated', 'Kural güncellendi', '规则已更新'));
 }
 function removePortForward(i) {
-  act('/api/network/port-forwards', { rules: (S.data?.network?.portForwards || []).filter((_, idx) => idx !== i) }, L('Rule deleted', 'Kural silindi', '规则已删除'));
+  const list = S.data?.network?.portForwards || [];
+  const removed = list[i];
+  act(
+    '/api/network/port-forwards',
+    { rules: list.filter((_, idx) => idx !== i) },
+    L('Rule deleted', 'Kural silindi', '规则已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const next = [...(S.data?.network?.portForwards || [])];
+        next.splice(Math.min(i, next.length), 0, removed);
+        act('/api/network/port-forwards', { rules: next }, L('Rule restored', 'Kural geri alındı', '规则已恢复'));
+      },
+    } : null,
+  );
 }
 function addStaticRoute() {
   const destination = g('sr_dest').value.trim();
@@ -2669,7 +3079,21 @@ function toggleStaticRoute(i) {
   act('/api/network/static-routes', { rules: (S.data?.network?.staticRoutes || []).map((r, idx) => idx === i ? { ...r, enabled: !r.enabled } : r) }, L('Route updated', 'Rota güncellendi', '路由已更新'));
 }
 function removeStaticRoute(i) {
-  act('/api/network/static-routes', { rules: (S.data?.network?.staticRoutes || []).filter((_, idx) => idx !== i) }, L('Route deleted', 'Rota silindi', '路由已删除'));
+  const list = S.data?.network?.staticRoutes || [];
+  const removed = list[i];
+  act(
+    '/api/network/static-routes',
+    { rules: list.filter((_, idx) => idx !== i) },
+    L('Route deleted', 'Rota silindi', '路由已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const next = [...(S.data?.network?.staticRoutes || [])];
+        next.splice(Math.min(i, next.length), 0, removed);
+        act('/api/network/static-routes', { rules: next }, L('Route restored', 'Rota geri alındı', '路由已恢复'));
+      },
+    } : null,
+  );
 }
 
 /* ==================== PAGE 6: QoS & GROUPS ==================== */
@@ -3031,6 +3455,7 @@ function openGroupSheet(id) {
   if (id && !gr) return;
   const draft = makeGroupDraft(gr);
   S.sheetMac = null;
+  S.dcpSheet = null;
   S.groupSheet = {
     editingId: gr ? gr.id : null,
     initial: JSON.stringify(draft),
@@ -3357,7 +3782,7 @@ function renderGroupSheet(preserveScroll = false) {
                 const mode = dr.extraCategories.includes(cat) ? 'extra' : (dr.disabledCategories.includes(cat) ? 'disabled' : 'default');
                 return `<div class="cat-override-row" data-cat="${cat}">
                   <span class="cat-override-title">${esc(dnsCategoryLabel(cat))}</span>
-                  <div class="m3-connected-group full">
+                  <div class="m3-connected-group">
                     <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setGroupCatOverride('${cat}','default')">${L('Default', 'Genel', '默认')}</button>
                     <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" data-val="extra" type="button" onclick="setGroupCatOverride('${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
                     <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" data-val="disabled" type="button" onclick="setGroupCatOverride('${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
@@ -3481,13 +3906,20 @@ async function saveGroupSheet() {
     renderPage();
   }
 }
-function removeGroup(id) {
+async function removeGroup(id) {
+  const gr = (S.data?.network?.groups || []).find(x => x.id === id);
+  const name = gr?.name || id;
+  const confirmed = await confirmDialog(
+    L(`Delete group "${name}"?`, `"${name}" grubu silinsin mi?`, `确定删除分组“${name}”吗？`),
+    L('Delete', 'Sil', '删除'),
+  );
+  if (!confirmed) return;
   if (S.groupSheet?.editingId === id) {
     S.groupSheet = null;
     const root = g('sheet-root');
     if (root) root.innerHTML = '';
   }
-  act('/api/network/groups', { groups: (S.data?.network?.groups || []).filter(gr => gr.id !== id) }, L('Group deleted', 'Grup silindi', '分组已删除'));
+  act('/api/network/groups', { groups: (S.data?.network?.groups || []).filter(x => x.id !== id) }, L('Group deleted', 'Grup silindi', '分组已删除'));
 }
 
 /* ==================== PAGE 7: CONNECTIONS & TOOLS ==================== */
@@ -4036,8 +4468,16 @@ document.addEventListener('keydown', e => {
   if (grpTplMenu) closeGroupTemplatesMenu();
   else if (S.customDialog) closeCustomDialog();
   else if (S.groupSheet) requestCloseGroupSheet();
+  else if (S.dcpSheet) requestCloseDcpSheet();
   else if (S.sheetMac) closeSheet();
   else if (S.drawerOpen) toggleDrawer(false);
+  else {
+    const t = g('toast');
+    if (t && t.style.display !== 'none') {
+      clearTimeout(t._id);
+      t.style.display = 'none';
+    }
+  }
 });
 
 init();

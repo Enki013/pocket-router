@@ -221,10 +221,120 @@ private fun PocketRouterApp() {
 
     fun showFeedback(message: String, isError: Boolean = false) {
         scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
                 duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short,
             )
+        }
+    }
+
+    fun showUndoFeedback(message: String, onUndo: () -> Unit) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val res = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = loc("Undo", "Geri al", "撤销"),
+                duration = SnackbarDuration.Long,
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                onUndo()
+            }
+        }
+    }
+
+    fun saveClientDnsFilterAction(
+        mac: String,
+        policy: NetworkPolicyManager.DnsClientFilterPolicy?,
+        offerUndoOnDelete: Boolean = true,
+    ) {
+        if (!isApplyingNetwork) scope.launch {
+            isApplyingNetwork = true
+            val previousPolicy = if (policy == null && offerUndoOnDelete) {
+                networkState?.dns?.filter?.clientPolicies?.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+            } else {
+                null
+            }
+            val result = NetworkPolicyManager.setClientDnsFilterPolicy(mac, policy)
+            if (result.success) {
+                networkState = NetworkPolicyManager.read()
+                logAction(
+                    loc("Device AdBlock", "Cihaz AdBlock", "设备 AdBlock"),
+                    "$mac · ${if (policy == null) loc("removed", "kaldırıldı", "已移除") else loc("updated", "güncellendi", "已更新")}",
+                    true,
+                )
+                if (previousPolicy != null) {
+                    showUndoFeedback(result.message) {
+                        saveClientDnsFilterAction(previousPolicy.mac, previousPolicy, offerUndoOnDelete = false)
+                    }
+                } else {
+                    showFeedback(result.message)
+                }
+            } else {
+                showFeedback(result.message, isError = true)
+                logAction(loc("Device AdBlock", "Cihaz AdBlock", "设备 AdBlock"), "$mac · ${result.message}", false)
+            }
+            isApplyingNetwork = false
+        }
+    }
+
+    fun savePortForwardsAction(
+        rules: List<NetworkPolicyManager.PortForwardRule>,
+        offerUndo: Boolean = true,
+    ) {
+        if (!isApplyingNetwork) scope.launch {
+            isApplyingNetwork = true
+            val prevRules = networkState?.portForwards.orEmpty()
+            val result = NetworkPolicyManager.savePortForwards(rules)
+            if (result.success) {
+                networkState = NetworkPolicyManager.read()
+                logAction(
+                    loc("Port forwarding", "Port yönlendirme", "端口转发"),
+                    loc("${rules.size} rules saved", "${rules.size} kural kaydedildi", "${rules.size} 条规则已保存"),
+                    true,
+                )
+                if (offerUndo && rules.size == prevRules.size - 1) {
+                    showUndoFeedback(loc("Port forward deleted.", "Port yönlendirme silindi.", "端口转发已删除。")) {
+                        savePortForwardsAction(prevRules, offerUndo = false)
+                    }
+                } else {
+                    showFeedback(result.message)
+                }
+            } else {
+                showFeedback(result.message, isError = true)
+                logAction(loc("Port forwarding", "Port yönlendirme", "端口转发"), result.message, false)
+            }
+            isApplyingNetwork = false
+        }
+    }
+
+    fun saveStaticRoutesAction(
+        rules: List<NetworkPolicyManager.StaticRouteRule>,
+        offerUndo: Boolean = true,
+    ) {
+        if (!isApplyingNetwork) scope.launch {
+            isApplyingNetwork = true
+            val prevRules = networkState?.staticRoutes.orEmpty()
+            val result = NetworkPolicyManager.saveStaticRoutes(rules)
+            if (result.success) {
+                networkState = NetworkPolicyManager.read()
+                logAction(
+                    loc("Static routes", "Statik rotalar", "静态路由"),
+                    loc("${rules.size} routes saved", "${rules.size} rota kaydedildi", "${rules.size} 条路由已保存"),
+                    true,
+                )
+                if (offerUndo && rules.size == prevRules.size - 1) {
+                    showUndoFeedback(loc("Static route deleted.", "Statik rota silindi.", "静态路由已删除。")) {
+                        saveStaticRoutesAction(prevRules, offerUndo = false)
+                    }
+                } else {
+                    showFeedback(result.message)
+                }
+            } else {
+                showFeedback(result.message, isError = true)
+                logAction(loc("Static routes", "Statik rotalar", "静态路由"), result.message, false)
+            }
+            isApplyingNetwork = false
         }
     }
 
@@ -1092,6 +1202,9 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveClientDnsFilter = { mac, policy ->
+                    saveClientDnsFilterAction(mac, policy)
+                },
                 onSaveClientQos = { mac, priority ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
@@ -1489,6 +1602,9 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onSaveClientDnsFilter = { mac, policy ->
+                    saveClientDnsFilterAction(mac, policy)
+                },
                 onSaveAlertPolicy = { alerts ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
@@ -1614,42 +1730,10 @@ private fun PocketRouterApp() {
                     }
                 },
                 onSavePortForwards = { rules ->
-                    if (!isApplyingNetwork) scope.launch {
-                        isApplyingNetwork = true
-                        val result = NetworkPolicyManager.savePortForwards(rules)
-                        if (result.success) {
-                            networkState = NetworkPolicyManager.read()
-                            showFeedback(result.message)
-                            logAction(
-                                loc("Port forwarding", "Port yönlendirme", "端口转发"),
-                                loc("${rules.size} rules saved", "${rules.size} kural kaydedildi", "${rules.size} 条规则已保存"),
-                                true,
-                            )
-                        } else {
-                            showFeedback(result.message, isError = true)
-                            logAction(loc("Port forwarding", "Port yönlendirme", "端口转发"), result.message, false)
-                        }
-                        isApplyingNetwork = false
-                    }
+                    savePortForwardsAction(rules)
                 },
                 onSaveStaticRoutes = { rules ->
-                    if (!isApplyingNetwork) scope.launch {
-                        isApplyingNetwork = true
-                        val result = NetworkPolicyManager.saveStaticRoutes(rules)
-                        if (result.success) {
-                            networkState = NetworkPolicyManager.read()
-                            showFeedback(result.message)
-                            logAction(
-                                loc("Static routes", "Statik rotalar", "静态路由"),
-                                loc("${rules.size} routes saved", "${rules.size} rota kaydedildi", "${rules.size} 条路由已保存"),
-                                true,
-                            )
-                        } else {
-                            showFeedback(result.message, isError = true)
-                            logAction(loc("Static routes", "Statik rotalar", "静态路由"), result.message, false)
-                        }
-                        isApplyingNetwork = false
-                    }
+                    saveStaticRoutesAction(rules)
                 },
                 onTestDns = { serverIp ->
                     if (!isTestingDns) scope.launch {
@@ -1731,6 +1815,7 @@ private fun PocketRouterApp() {
                 },
                 onLogAction = ::logAction,
                 onFeedback = ::showFeedback,
+                onUndoFeedback = ::showUndoFeedback,
                 scrollState = systemScrollState,
                 modifier = Modifier.fillMaxSize(),
                 requestedSubScreen = requestedSystemSubScreen,

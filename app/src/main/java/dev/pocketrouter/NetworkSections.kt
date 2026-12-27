@@ -389,6 +389,7 @@ internal fun HotspotDnsSection(
     isApplying: Boolean,
     isTesting: Boolean,
     onSave: (NetworkPolicyManager.DnsPolicy) -> Unit,
+    onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onTest: (String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
 ) {
@@ -419,19 +420,20 @@ internal fun HotspotDnsSection(
     var safeSearchBing by remember(filter.safeSearch.bing) { mutableStateOf(filter.safeSearch.bing) }
     var safeSearchYtMode by remember(filter.safeSearch.youtubeMode) { mutableStateOf(filter.safeSearch.youtubeMode) }
     var blocklists by remember(filter.blocklists) { mutableStateOf(filter.blocklists) }
+    var pendingDeleteBlocklist by remember { mutableStateOf<NetworkPolicyManager.DnsBlocklistSource?>(null) }
     var newBlocklistName by remember { mutableStateOf("") }
     var newBlocklistUrl by remember { mutableStateOf("") }
     var isSyncingBlocklists by remember { mutableStateOf(false) }
     var showBlocklists by remember { mutableStateOf(false) }
-    var clientPolicies by remember(filter.clientPolicies) { mutableStateOf(filter.clientPolicies) }
+    val clientPolicies = filter.clientPolicies
     var showClientPolicies by remember { mutableStateOf(false) }
-    var selectedPolicyMac by remember(filter.clientPolicies) { mutableStateOf("") }
-    var cpBypassAdBlock by remember(filter.clientPolicies) { mutableStateOf(false) }
-    var cpForceAdBlock by remember(filter.clientPolicies) { mutableStateOf(false) }
-    var cpForceSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
-    var cpBypassSafeSearch by remember(filter.clientPolicies) { mutableStateOf(false) }
-    var cpExtraCats by remember(filter.clientPolicies) { mutableStateOf(setOf<String>()) }
-    var cpDisabledCats by remember(filter.clientPolicies) { mutableStateOf(setOf<String>()) }
+    var selectedPolicyMac by remember { mutableStateOf("") }
+    var cpBypassAdBlock by remember { mutableStateOf(false) }
+    var cpForceAdBlock by remember { mutableStateOf(false) }
+    var cpForceSafeSearch by remember { mutableStateOf(false) }
+    var cpBypassSafeSearch by remember { mutableStateOf(false) }
+    var cpExtraCats by remember { mutableStateOf(setOf<String>()) }
+    var cpDisabledCats by remember { mutableStateOf(setOf<String>()) }
 
     fun applyClientPolicyDraft(draft: NetworkPolicyManager.DnsClientPolicyEditorDraft) {
         selectedPolicyMac = draft.mac
@@ -474,8 +476,7 @@ internal fun HotspotDnsSection(
             safeSearchYouTube != filter.safeSearch.youtube ||
             safeSearchBing != filter.safeSearch.bing ||
             safeSearchYtMode != filter.safeSearch.youtubeMode ||
-            blocklists != filter.blocklists ||
-            clientPolicies != filter.clientPolicies
+            blocklists != filter.blocklists
     }
 
     fun buildUpdatedDnsPolicy(): NetworkPolicyManager.DnsPolicy = dns.copy(
@@ -500,9 +501,29 @@ internal fun HotspotDnsSection(
                 youtubeMode = safeSearchYtMode,
             ),
             blocklists = blocklists,
-            clientPolicies = clientPolicies,
+            clientPolicies = filter.clientPolicies,
         ),
     )
+
+    fun discardDnsDraft() {
+        mode = savedMode
+        serverText = dns.server.ifBlank { "1.1.1.1" }
+        enforce = dns.enforce
+        upstreamMode = filter.upstreamMode
+        upstreamUrl = filter.upstreamUrl
+        categories = filter.categories.toSet()
+        customBlockText = filter.customBlock.joinToString("\n")
+        customAllowText = filter.customAllow.joinToString("\n")
+        autoRouterLan = filter.autoRouterLan
+        autoDhcpLan = filter.autoDhcpLan
+        safeSearchEnabled = filter.safeSearch.enabled
+        safeSearchGoogle = filter.safeSearch.google
+        safeSearchYouTube = filter.safeSearch.youtube
+        safeSearchBing = filter.safeSearch.bing
+        safeSearchYtMode = filter.safeSearch.youtubeMode
+        blocklists = filter.blocklists
+        localRecords = filter.localRecords
+    }
 
     val categoryOptions = listOf(
         "ads" to loc("Ads & Trackers", "Reklam & İzleyici", "广告与跟踪器"),
@@ -580,7 +601,7 @@ internal fun HotspotDnsSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            UnsavedChangesBanner(visible = isDirty)
+                            UnsavedChangesBanner(visible = isDirty, onDiscard = ::discardDnsDraft)
                             if (isDirty) {
                                 FilledTonalButton(
                                     onClick = { onSave(buildUpdatedDnsPolicy()) },
@@ -628,7 +649,7 @@ internal fun HotspotDnsSection(
                                 }
                                 ExpressiveSwitch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
                             }
-                            UnsavedChangesBanner(visible = isDirty)
+                            UnsavedChangesBanner(visible = isDirty, onDiscard = ::discardDnsDraft)
                             ExpressiveButtonGroup {
                                 customItem(
                                     buttonGroupContent = {
@@ -882,7 +903,7 @@ internal fun HotspotDnsSection(
                                                             enabled = !isApplying,
                                                         )
                                                         IconButton(
-                                                            onClick = { blocklists = blocklists.filterIndexed { i, _ -> i != idx } },
+                                                            onClick = { pendingDeleteBlocklist = bl },
                                                             enabled = !isApplying,
                                                             shapes = IconButtonDefaults.shapes(),
                                                         ) {
@@ -959,48 +980,75 @@ internal fun HotspotDnsSection(
                                 if (clientPolicies.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                                         clientPolicies.forEachIndexed { idx, cp ->
+                                            val macKey = cp.mac.lowercase()
+                                            val devTitle = deviceNames[macKey]?.takeIf { it.isNotBlank() && !it.equals(macKey, ignoreCase = true) && !NetworkPolicyManager.isValidDnsIpv4(it) }
+                                                ?: loc("Unnamed device", "Adsız cihaz", "未命名设备")
                                             val tags = buildList {
                                                 if (cp.bypassAdBlock) add(loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"))
                                                 if (cp.forceAdBlock) add(loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"))
                                                 if (cp.forceSafeSearch) add(loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"))
                                                 if (cp.bypassSafeSearch) add(loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"))
-                                                cp.extraCategories.forEach { add("+$it") }
-                                                cp.disabledCategories.forEach { add("-$it") }
+                                                summarizeCategoryOverrides(
+                                                    cp.extraCategories.toSet(),
+                                                    cp.disabledCategories.toSet(),
+                                                    defaultLabel = "",
+                                                ).takeIf { it.isNotEmpty() }?.let { add(it) }
                                             }.joinToString(" · ")
                                             SegmentedListItem(
+                                                onClick = {
+                                                    applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(cp.mac, clientPolicies))
+                                                },
+                                                enabled = !isApplying,
                                                 shapes = ListItemDefaults.segmentedShapes(index = idx, count = clientPolicies.size),
                                                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                                supportingContent = {
+                                                    Text(
+                                                        if (tags.isNotBlank()) "$macKey · $tags" else macKey,
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
                                                 trailingContent = {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        IconButton(
-                                                            onClick = {
-                                                                applyClientPolicyDraft(NetworkPolicyManager.loadDnsClientPolicyDraft(cp.mac, clientPolicies))
-                                                            },
-                                                            enabled = !isApplying,
-                                                            shapes = IconButtonDefaults.shapes(),
-                                                        ) {
-                                                            Icon(Icons.Outlined.Edit, contentDescription = loc("Edit rule", "Kuralı düzenle", "编辑规则"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                        }
-                                                        IconButton(
-                                                            onClick = {
-                                                                if (cp.mac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
-                                                                    applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
-                                                                }
-                                                                clientPolicies = clientPolicies.filterIndexed { i, _ -> i != idx }
-                                                            },
-                                                            enabled = !isApplying,
-                                                            shapes = IconButtonDefaults.shapes(),
-                                                        ) {
-                                                            Icon(Icons.Outlined.Close, contentDescription = loc("Delete rule", "Kuralı sil", "删除规则"), tint = MaterialTheme.colorScheme.error)
-                                                        }
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (cp.mac.equals(selectedPolicyMac.trim(), ignoreCase = true)) {
+                                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                                            }
+                                                            onSaveClientDnsFilter(cp.mac, null)
+                                                        },
+                                                        enabled = !isApplying,
+                                                        shapes = IconButtonDefaults.shapes(),
+                                                    ) {
+                                                        Icon(Icons.Outlined.Delete, contentDescription = loc("Remove exception", "İstisnayı kaldır", "移除例外"), tint = MaterialTheme.colorScheme.error)
                                                     }
                                                 },
                                             ) {
-                                                Column {
-                                                    Text(deviceNames[cp.mac.lowercase()] ?: cp.mac, style = MaterialTheme.typography.bodyMediumEmphasized)
-                                                    Text(tags.ifBlank { cp.mac }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
+                                                Text(devTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
+                                        }
+                                    }
+                                }
+                                val trimmedMac = selectedPolicyMac.trim().lowercase()
+                                val existingPolicy = clientPolicies.firstOrNull { it.mac.equals(trimmedMac, ignoreCase = true) }
+                                if (selectedPolicyMac.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (existingPolicy != null) loc("Edit exception", "İstisnayı düzenle", "编辑例外")
+                                            else loc("New exception", "Yeni istisna", "新建例外"),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        IconButton(
+                                            onClick = { applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft()) },
+                                            enabled = !isApplying,
+                                            shapes = IconButtonDefaults.shapes(),
+                                        ) {
+                                            Icon(Icons.Outlined.Close, contentDescription = loc("Cancel", "İptal", "取消"))
                                         }
                                     }
                                 }
@@ -1094,43 +1142,79 @@ internal fun HotspotDnsSection(
                                     },
                                     enabled = !isApplying,
                                 )
-                                TextButton(
-                                    onClick = {
-                                        val mac = selectedPolicyMac.trim().lowercase()
-                                        val existingPolicy = clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
-                                        val policyLimit = NetworkPolicyManager.MAX_DNS_CLIENT_POLICIES
-                                        val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
-                                            ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
-                                            ?: NetworkPolicyManager.DnsClientMode.INHERIT
-                                        if (!mac.matches(Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$"))) {
-                                            onFeedback(loc("Select a valid device MAC.", "Geçerli bir cihaz MAC seç.", "请选择有效的设备 MAC。"), true)
-                                        } else if (existingPolicy == null && clientPolicies.size >= policyLimit) {
-                                            onFeedback(loc("Device policy limit reached ($policyLimit). Remove one before adding another.", "Cihaz kuralı sınırına ($policyLimit) ulaşıldı. Yeni bir kural eklemeden önce birini kaldır.", "设备规则已达上限（$policyLimit 条）。请先删除一条再添加。"), true)
-                                        } else if (!cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty() && cpDisabledCats.isEmpty()) {
-                                            onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
-                                        } else if (cpForceSafeSearch && effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
-                                            onFeedback(loc("Force SafeSearch requires Inherit DNS mode (effective: ${effDnsMode.key}).", "SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (etkin: ${effDnsMode.key}).", "强制安全搜索要求设备继承 DNS（当前：${effDnsMode.key}）。"), true)
-                                        } else if (cpBypassSafeSearch && networkState?.groups.orEmpty().any { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }) {
-                                            val grpName = networkState?.groups.orEmpty().first { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }.name
-                                            onFeedback(loc("Group $grpName enforces SafeSearch; remove Bypass SafeSearch.", "$grpName grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.", "分组 $grpName 强制启用安全搜索，不能选择跳过安全搜索。"), true)
-                                        } else {
-                                            val entry = NetworkPolicyManager.buildDnsClientFilterPolicy(
-                                                mac = mac,
-                                                bypassAdBlock = cpBypassAdBlock,
-                                                forceAdBlock = cpForceAdBlock,
-                                                forceSafeSearch = cpForceSafeSearch,
-                                                bypassSafeSearch = cpBypassSafeSearch,
-                                                selectedExtraCategories = cpExtraCats,
-                                                existingPolicy = existingPolicy,
-                                                selectedDisabledCategories = cpDisabledCats,
+                                val standardCats = remember { setOf("ads", "malware", "adult", "social", "gambling") }
+                                val hasHiddenCats = existingPolicy != null &&
+                                    (existingPolicy.extraCategories + existingPolicy.disabledCategories).any { it.lowercase() !in standardCats }
+                                val allControlsDefault = !cpBypassAdBlock && !cpForceAdBlock && !cpForceSafeSearch && !cpBypassSafeSearch && cpExtraCats.isEmpty() && cpDisabledCats.isEmpty() && !hasHiddenCats
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (existingPolicy != null) Arrangement.SpaceBetween else Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (existingPolicy != null) {
+                                        TextButton(
+                                            onClick = {
+                                                onSaveClientDnsFilter(existingPolicy.mac, null)
+                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                            },
+                                            enabled = !isApplying,
+                                            shapes = ButtonDefaults.shapes(),
+                                        ) {
+                                            Text(
+                                                loc("Remove", "Kaldır", "移除"),
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                softWrap = false,
                                             )
-                                            clientPolicies = (clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) } + entry).sortedBy { it.mac }
-                                            applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
                                         }
-                                    },
-                                    enabled = !isApplying,
-                                    shapes = ButtonDefaults.shapes(),
-                                ) { Text(loc("+ Save device exception", "+ Cihaz istisnası ekle", "+ 保存设备例外")) }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val mac = trimmedMac
+                                            val policyLimit = NetworkPolicyManager.MAX_DNS_CLIENT_POLICIES
+                                            val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
+                                                ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
+                                                ?: NetworkPolicyManager.DnsClientMode.INHERIT
+                                            if (!mac.matches(Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$"))) {
+                                                onFeedback(loc("Select a valid device MAC.", "Geçerli bir cihaz MAC seç.", "请选择有效的设备 MAC。"), true)
+                                            } else if (existingPolicy != null && allControlsDefault) {
+                                                onSaveClientDnsFilter(mac, null)
+                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                            } else if (existingPolicy == null && clientPolicies.size >= policyLimit) {
+                                                onFeedback(loc("Device policy limit reached ($policyLimit). Remove one before adding another.", "Cihaz kuralı sınırına ($policyLimit) ulaşıldı. Yeni bir kural eklemeden önce birini kaldır.", "设备规则已达上限（$policyLimit 条）。请先删除一条再添加。"), true)
+                                            } else if (allControlsDefault) {
+                                                onFeedback(loc("Select at least one rule.", "En az bir kural seç.", "请至少选择一条规则。"), true)
+                                            } else if (cpForceSafeSearch && effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
+                                                onFeedback(loc("Force SafeSearch requires Inherit DNS mode (effective: ${effDnsMode.key}).", "SafeSearch Zorla için cihazın DNS modu Miras olmalıdır (etkin: ${effDnsMode.key}).", "强制安全搜索要求设备继承 DNS（当前：${effDnsMode.key}）。"), true)
+                                            } else if (cpBypassSafeSearch && networkState?.groups.orEmpty().any { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }) {
+                                                val grpName = networkState?.groups.orEmpty().first { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }.name
+                                                onFeedback(loc("Group $grpName enforces SafeSearch; remove Bypass SafeSearch.", "$grpName grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.", "分组 $grpName 强制启用安全搜索，不能选择跳过安全搜索。"), true)
+                                            } else {
+                                                val entry = NetworkPolicyManager.buildDnsClientFilterPolicy(
+                                                    mac = mac,
+                                                    bypassAdBlock = cpBypassAdBlock,
+                                                    forceAdBlock = cpForceAdBlock,
+                                                    forceSafeSearch = cpForceSafeSearch,
+                                                    bypassSafeSearch = cpBypassSafeSearch,
+                                                    selectedExtraCategories = cpExtraCats,
+                                                    existingPolicy = existingPolicy,
+                                                    selectedDisabledCategories = cpDisabledCats,
+                                                )
+                                                onSaveClientDnsFilter(mac, entry)
+                                                applyClientPolicyDraft(NetworkPolicyManager.DnsClientPolicyEditorDraft())
+                                            }
+                                        },
+                                        enabled = !isApplying,
+                                        shapes = ButtonDefaults.shapes(),
+                                    ) {
+                                        Text(
+                                            if (existingPolicy != null) loc("Update", "Güncelle", "更新")
+                                            else loc("Save exception", "İstisna kaydet", "保存例外"),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                             }
                             TextButton(
                                 onClick = { showAdvancedLocal = !showAdvancedLocal },
@@ -1245,7 +1329,7 @@ internal fun HotspotDnsSection(
                                     ) { Text(loc("Add", "Ekle", "添加")) }
                                 }
                             }
-                            UnsavedChangesBanner(visible = isDirty)
+                            UnsavedChangesBanner(visible = isDirty, onDiscard = ::discardDnsDraft)
                             FilledTonalButton(
                                 onClick = { onSave(buildUpdatedDnsPolicy()) },
                                 enabled = !isApplying,
@@ -1353,6 +1437,37 @@ internal fun HotspotDnsSection(
             }
         }
     }
+    pendingDeleteBlocklist?.let { bl ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteBlocklist = null },
+            title = { Text(loc("Delete blocklist?", "Blok listesi silinsin mi?", "删除拦截列表？")) },
+            text = {
+                Text(
+                    loc(
+                        "Remove \"${bl.name.ifBlank { bl.id }}\"? Apply AdBlock settings afterward to save.",
+                        "\"${bl.name.ifBlank { bl.id }}\" kaldırılsın mı? Kaydetmek için sonrasında AdBlock ayarlarını uygula.",
+                        "要移除“${bl.name.ifBlank { bl.id }}”吗？之后请应用 AdBlock 设置以保存。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteBlocklist = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        blocklists = blocklists.filterNot { it.id == bl.id }
+                        pendingDeleteBlocklist = null
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
@@ -1363,6 +1478,7 @@ internal fun FirewallPolicySection(
     deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
     val status = networkState?.status
@@ -1379,6 +1495,30 @@ internal fun FirewallPolicySection(
     val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
     val parsedSynRate = synRateText.toIntOrNull()?.takeIf { it in 5..500 }
     val parsedSynBurst = synBurstText.toIntOrNull()?.takeIf { it in 10..1000 }
+    val hasUnsavedChanges = isolation != fw.clientIsolation ||
+        blockRouter != fw.blockRouterAccess ||
+        blockIpv6 != fw.blockIpv6 ||
+        allowWeb != fw.allowWebPanel ||
+        allowlistMode != fw.allowlistMode ||
+        synFlood != fw.synFloodProtection ||
+        synRateText.trim() != fw.synRatePerSec.toString() ||
+        synBurstText.trim() != fw.synBurst.toString() ||
+        (parsedPorts ?: emptyList()) != fw.blockedPorts ||
+        (parsedPorts == null && portsText.isNotBlank()) ||
+        rules != fw.rules
+
+    fun discardFirewallDraft() {
+        isolation = fw.clientIsolation
+        blockRouter = fw.blockRouterAccess
+        blockIpv6 = fw.blockIpv6
+        allowWeb = fw.allowWebPanel
+        allowlistMode = fw.allowlistMode
+        synFlood = fw.synFloodProtection
+        synRateText = fw.synRatePerSec.toString()
+        synBurstText = fw.synBurst.toString()
+        portsText = fw.blockedPorts.joinToString(", ")
+        rules = fw.rules
+    }
 
     var showAddRule by remember { mutableStateOf(false) }
     var ruleName by remember { mutableStateOf("") }
@@ -1581,7 +1721,18 @@ internal fun FirewallPolicySection(
                             },
                             enabled = !isApplying,
                         )
-                        TextButton(onClick = { rules = rules.toMutableList().also { it.removeAt(idx) } }, enabled = !isApplying, shapes = ButtonDefaults.shapes()) {
+                        TextButton(
+                            onClick = {
+                                val removed = rules[idx]
+                                val removeAt = idx
+                                rules = rules.toMutableList().also { it.removeAt(idx) }
+                                onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
+                                    rules = rules.toMutableList().also { it.add(removeAt.coerceAtMost(it.size), removed) }
+                                }
+                            },
+                            enabled = !isApplying,
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
                             Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1691,6 +1842,7 @@ internal fun FirewallPolicySection(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardFirewallDraft)
             FilledTonalButton(
                 onClick = {
                     onSave(
@@ -2406,7 +2558,18 @@ internal fun WireGuardSection(
                 }
             }
 
-            UnsavedChangesBanner(visible = hasUnsavedChanges)
+            UnsavedChangesBanner(
+                visible = hasUnsavedChanges,
+                onDiscard = {
+                    enabled = wg.enabled
+                    role = wg.role
+                    address = wg.address.ifBlank { if (wg.role == NetworkPolicyManager.WgRole.SERVER) "10.66.0.1/24" else "" }
+                    listenPortText = if (wg.listenPort > 0) wg.listenPort.toString() else "51820"
+                    privateKey = wg.privateKey
+                    autoRoute = wg.autoRouteHotspot
+                    peers = wg.peers
+                },
+            )
             Button(
                 onClick = {
                     onSaveWireGuard(
@@ -2504,6 +2667,7 @@ internal fun CaptivePortalSection(
     onRevokeSession: (String) -> Unit,
     onCopyText: (String, String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val portal = networkState?.portal ?: NetworkPolicyManager.PortalPolicy()
     val status = networkState?.status
@@ -2711,7 +2875,15 @@ internal fun CaptivePortalSection(
                     TextButton(onClick = { qrVoucher = v }, shapes = ButtonDefaults.shapes()) { Text("QR") }
                     TextButton(onClick = { onCopyText("Voucher", v.code) }, shapes = ButtonDefaults.shapes()) { Text(loc("Copy", "Kopyala", "复制")) }
                     TextButton(
-                        onClick = { vouchers = vouchers.filterNot { it.code == v.code } },
+                        onClick = {
+                            val removedIdx = vouchers.indexOfFirst { it.code == v.code }
+                            vouchers = vouchers.filterNot { it.code == v.code }
+                            onUndoFeedback(loc("Access code removed.", "Erişim kodu silindi.", "访问码已删除。")) {
+                                if (vouchers.none { it.code == v.code }) {
+                                    vouchers = vouchers.toMutableList().also { it.add(removedIdx.coerceIn(0, it.size), v) }
+                                }
+                            }
+                        },
                         enabled = !isApplying,
                         shapes = ButtonDefaults.shapes(),
                     ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
@@ -2744,7 +2916,18 @@ internal fun CaptivePortalSection(
                 }
             }
 
-            UnsavedChangesBanner(visible = hasUnsavedChanges)
+            UnsavedChangesBanner(
+                visible = hasUnsavedChanges,
+                onDiscard = {
+                    enabled = portal.enabled
+                    mode = portal.mode
+                    title = portal.title
+                    message = portal.message
+                    sessionMinText = portal.sessionMinutes.toString()
+                    bypassMacs = portal.bypassMacs
+                    vouchers = portal.vouchers
+                },
+            )
             Button(
                 onClick = {
                     onSave(
@@ -3014,7 +3197,7 @@ internal fun PortForwardSection(
                             onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
                             enabled = !isApplying,
                             shapes = ButtonDefaults.shapes(),
-                        ) { Text(loc("Delete", "Sil", "删除")) }
+                        ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -3129,7 +3312,7 @@ internal fun StaticRoutesSection(
                             onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
                             enabled = !isApplying,
                             shapes = ButtonDefaults.shapes(),
-                        ) { Text(loc("Delete", "Sil", "删除")) }
+                        ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -3161,6 +3344,7 @@ internal fun DhcpPolicySection(
     deviceNames: Map<String, String>,
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.DhcpPolicy) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val cur = networkState?.dhcp ?: NetworkPolicyManager.DhcpPolicy()
     val status = networkState?.status
@@ -3184,6 +3368,25 @@ internal fun DhcpPolicySection(
     val leaseVal = leaseText.toIntOrNull()?.takeIf { it in 300..86400 }
     val resValid = resMac.trim().matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")) &&
         NetworkPolicyManager.isValidDnsIpv4(resIp)
+    val hasUnsavedChanges = enabled != cur.enabled ||
+        mode != cur.mode ||
+        customSubnet.trim() != cur.customSubnet ||
+        poolStart.trim() != cur.poolStart ||
+        poolEnd.trim() != cur.poolEnd ||
+        leaseText.trim() != cur.leaseSeconds.toString() ||
+        dnsServer.trim() != cur.dnsServer ||
+        reservations != cur.reservations
+
+    fun discardDhcpDraft() {
+        enabled = cur.enabled
+        mode = cur.mode
+        customSubnet = cur.customSubnet
+        poolStart = cur.poolStart
+        poolEnd = cur.poolEnd
+        leaseText = cur.leaseSeconds.toString()
+        dnsServer = cur.dnsServer
+        reservations = cur.reservations
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -3288,7 +3491,16 @@ internal fun DhcpPolicySection(
                         Text("${r.mac} → ${r.ipv4}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(
-                        onClick = { reservations = reservations.toMutableList().also { it.removeAt(idx) } },
+                        onClick = {
+                            val removed = reservations[idx]
+                            val removeAt = idx
+                            reservations = reservations.toMutableList().also { it.removeAt(idx) }
+                            onUndoFeedback(loc("DHCP reservation removed.", "DHCP rezervasyonu silindi.", "DHCP 保留地址已删除。")) {
+                                if (reservations.none { it.mac.equals(removed.mac, true) }) {
+                                    reservations = reservations.toMutableList().also { it.add(removeAt.coerceAtMost(it.size), removed) }
+                                }
+                            }
+                        },
                         enabled = !isApplying,
                         shapes = ButtonDefaults.shapes(),
                     ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
@@ -3332,6 +3544,7 @@ internal fun DhcpPolicySection(
                     ) { Text(loc("Add to list (save below)", "Listeye ekle (aşağıdan kaydet)", "添加到列表（在下方保存）")) }
                 }
             }
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardDhcpDraft)
             FilledTonalButton(
                 onClick = {
                     onSave(
@@ -3969,6 +4182,7 @@ internal fun DeviceGroupsSection(
     var grpDisabledCats by remember { mutableStateOf(setOf<String>()) }
     var qosPrio by remember { mutableStateOf(NetworkPolicyManager.QosPriority.NORMAL) }
     var selectedMembers by remember { mutableStateOf(setOf<String>()) }
+    var pendingDeleteGroup by remember { mutableStateOf<NetworkPolicyManager.DeviceGroup?>(null) }
 
     val knownDevices = remember(clients, deviceNames, savedGroups, selectedMembers) {
         buildDevicePickerOptions(
@@ -4327,7 +4541,7 @@ internal fun DeviceGroupsSection(
                             )
                         }
                         IconButton(
-                            onClick = { onSave(savedGroups.filterNot { it.id == group.id }) },
+                            onClick = { pendingDeleteGroup = group },
                             enabled = !isApplying,
                             shapes = IconButtonDefaults.shapes(),
                         ) {
@@ -4845,5 +5059,36 @@ internal fun DeviceGroupsSection(
                 )
             }
         }
+    }
+    pendingDeleteGroup?.let { grp ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGroup = null },
+            title = { Text(loc("Delete device group?", "Cihaz grubu silinsin mi?", "删除设备分组？")) },
+            text = {
+                Text(
+                    loc(
+                        "Remove \"${grp.name}\" and unassign its ${grp.members.size} device(s)?",
+                        "\"${grp.name}\" grubu silinecek ve ${grp.members.size} cihazın grup ataması kaldırılacak.",
+                        "将删除分组“${grp.name}”并取消其 ${grp.members.size} 台设备的分配。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGroup = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSave(savedGroups.filterNot { it.id == grp.id })
+                        pendingDeleteGroup = null
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }

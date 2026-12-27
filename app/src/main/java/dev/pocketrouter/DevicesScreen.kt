@@ -158,6 +158,7 @@ internal fun DevicesScreen(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientGroup: (String, String?) -> Unit,
@@ -216,6 +217,7 @@ internal fun DevicesScreen(
                 networkState = networkState,
                 isApplyingNetwork = isApplyingNetwork,
                 onSaveClientDns = onSaveClientDns,
+                onSaveClientDnsFilter = onSaveClientDnsFilter,
                 onSaveClientQos = onSaveClientQos,
                 onSaveClientVpn = onSaveClientVpn,
                 onSaveClientGroup = onSaveClientGroup,
@@ -913,6 +915,7 @@ private fun ClientSettingsScreen(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplyingNetwork: Boolean,
     onSaveClientDns: (NetworkPolicyManager.DnsClientOverride) -> Unit,
+    onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onSaveClientQos: (String, NetworkPolicyManager.QosPriority) -> Unit,
     onSaveClientVpn: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
     onSaveClientGroup: (String, String?) -> Unit,
@@ -1865,6 +1868,18 @@ private fun ClientSettingsScreen(
                     )
                 }
 
+                if (networkState?.dns?.filter?.enabled == true) {
+                    ClientSectionCard {
+                        ClientAdBlockSection(
+                            mac = mac,
+                            networkState = networkState,
+                            isApplying = isApplyingNetwork,
+                            onSave = onSaveClientDnsFilter,
+                            onFeedback = onFeedback,
+                        )
+                    }
+                }
+
                 ClientSectionCard {
                     ClientQosSection(
                         mac = mac,
@@ -2370,6 +2385,200 @@ private fun ClientScheduleSection(
             shapes = ButtonDefaults.shapes(),
         ) {
             Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "正在保存…") else loc("Save schedule", "Zaman planını kaydet", "保存计划"))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ClientAdBlockSection(
+    mac: String,
+    networkState: NetworkPolicyManager.NetworkState?,
+    isApplying: Boolean,
+    onSave: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
+    val currentPolicy = dns.filter.clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+    val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
+        ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
+        ?: NetworkPolicyManager.DnsClientMode.INHERIT
+    val forcedGroup = networkState?.groups.orEmpty().firstOrNull { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }
+
+    var bypassAdBlock by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.bypassAdBlock == true) }
+    var forceAdBlock by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.forceAdBlock == true) }
+    var forceSafeSearch by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.forceSafeSearch == true) }
+    var bypassSafeSearch by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
+    var extraCats by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.extraCategories?.toSet().orEmpty()) }
+    var disabledCats by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.disabledCategories?.toSet().orEmpty()) }
+
+    val statusText = remember(currentPolicy, effDnsMode) {
+        if (effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
+            loc("Local AdBlock is bypassed by DNS mode", "Yerel AdBlock, DNS modu nedeniyle atlanıyor", "当前 DNS 模式已绕过本地 AdBlock")
+        } else if (currentPolicy == null) {
+            loc("Using global AdBlock & SafeSearch", "Genel AdBlock & SafeSearch uygulanıyor", "正在使用全局 AdBlock 与安全搜索")
+        } else {
+            buildList {
+                if (currentPolicy.bypassAdBlock) add(loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"))
+                if (currentPolicy.forceAdBlock) add(loc("Force AdBlock", "AdBlock Zorla", "强制 AdBlock"))
+                if (currentPolicy.forceSafeSearch) add(loc("Force SafeSearch", "SafeSearch Zorla", "强制安全搜索"))
+                if (currentPolicy.bypassSafeSearch) add(loc("Bypass SafeSearch", "SafeSearch Muaf", "跳过安全搜索"))
+                summarizeCategoryOverrides(
+                    currentPolicy.extraCategories.toSet(),
+                    currentPolicy.disabledCategories.toSet(),
+                    defaultLabel = "",
+                ).takeIf { it.isNotEmpty() }?.let { add(it) }
+            }.joinToString(" · ").ifBlank { loc("Using global AdBlock & SafeSearch", "Genel AdBlock & SafeSearch uygulanıyor", "正在使用全局 AdBlock 与安全搜索") }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text(loc("AdBlock & SafeSearch", "AdBlock & SafeSearch", "AdBlock 与安全搜索"), style = MaterialTheme.typography.titleLargeEmphasized)
+            Text(statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    loc(
+                        "Local AdBlock and SafeSearch apply only in Global DNS mode.",
+                        "Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.",
+                        "本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            if (currentPolicy != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(
+                        onClick = { onSave(mac, null) },
+                        enabled = !isApplying,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(
+                            loc("Reset", "Sıfırla", "重置"),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        } else {
+            val choices = listOf(
+                "default" to loc("Default", "Varsayılan", "默认"),
+                "force" to loc("Force", "Zorla", "强制"),
+                "bypass" to loc("Bypass", "Muaf", "跳过"),
+            )
+            val abSelected = when {
+                forceAdBlock -> "force"
+                bypassAdBlock -> "bypass"
+                else -> "default"
+            }
+            Text("AdBlock", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ConnectedChoiceButtonGroup(
+                options = choices.map { it.first },
+                selected = abSelected,
+                label = { k -> choices.first { it.first == k }.second },
+                enabled = { !isApplying },
+                onSelect = { next ->
+                    when (next) {
+                        "force" -> { forceAdBlock = true; bypassAdBlock = false }
+                        "bypass" -> { forceAdBlock = false; bypassAdBlock = true }
+                        else -> { forceAdBlock = false; bypassAdBlock = false }
+                    }
+                },
+            )
+            val ssSelected = when {
+                forceSafeSearch -> "force"
+                bypassSafeSearch -> "bypass"
+                else -> "default"
+            }
+            Text("SafeSearch", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ConnectedChoiceButtonGroup(
+                options = choices.map { it.first },
+                selected = ssSelected,
+                label = { k -> choices.first { it.first == k }.second },
+                enabled = { !isApplying },
+                onSelect = { next ->
+                    when (next) {
+                        "force" -> { forceSafeSearch = true; bypassSafeSearch = false }
+                        "bypass" -> { forceSafeSearch = false; bypassSafeSearch = true }
+                        else -> { forceSafeSearch = false; bypassSafeSearch = false }
+                    }
+                },
+            )
+            ExpressiveCategoryOverridesPicker(
+                extraCategories = extraCats,
+                disabledCategories = disabledCats,
+                onChange = { ex, dis ->
+                    extraCats = ex
+                    disabledCats = dis
+                },
+                enabled = !isApplying,
+            )
+            val standardCats = remember { setOf("ads", "malware", "adult", "social", "gambling") }
+            val hasHiddenCats = currentPolicy != null &&
+                (currentPolicy.extraCategories + currentPolicy.disabledCategories).any { it.lowercase() !in standardCats }
+            val allDefault = !bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && extraCats.isEmpty() && disabledCats.isEmpty() && !hasHiddenCats
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (currentPolicy != null) Arrangement.SpaceBetween else Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (currentPolicy != null) {
+                    TextButton(
+                        onClick = { onSave(mac, null) },
+                        enabled = !isApplying,
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(
+                            loc("Reset", "Sıfırla", "重置"),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        if (allDefault) {
+                            onSave(mac, null)
+                        } else if (bypassSafeSearch && forcedGroup != null) {
+                            onFeedback(
+                                loc(
+                                    "Group ${forcedGroup.name} enforces SafeSearch; remove Bypass SafeSearch.",
+                                    "${forcedGroup.name} grubu SafeSearch zorunlu kılıyor; SafeSearch Muaf seçilemez.",
+                                    "分组 ${forcedGroup.name} 强制启用安全搜索，不能选择跳过安全搜索。",
+                                ),
+                                true,
+                            )
+                        } else {
+                            val entry = NetworkPolicyManager.buildDnsClientFilterPolicy(
+                                mac = mac,
+                                bypassAdBlock = bypassAdBlock,
+                                forceAdBlock = forceAdBlock,
+                                forceSafeSearch = forceSafeSearch,
+                                bypassSafeSearch = bypassSafeSearch,
+                                selectedExtraCategories = extraCats,
+                                existingPolicy = currentPolicy,
+                                selectedDisabledCategories = disabledCats,
+                            )
+                            onSave(mac, entry)
+                        }
+                    },
+                    enabled = !isApplying && (currentPolicy != null || !allDefault),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Save", "Kaydet", "保存"), maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 }

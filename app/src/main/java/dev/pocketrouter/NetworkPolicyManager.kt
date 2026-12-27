@@ -2560,6 +2560,73 @@ object NetworkPolicyManager {
         if (result.success) RateLimitResult(true, loc("Device DNS policy updated.", "Cihaz DNS politikası güncellendi.", "设备 DNS 策略已更新。")) else result
     }
 
+    suspend fun setClientDnsFilterPolicy(
+        macAddress: String,
+        policy: DnsClientFilterPolicy?,
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        val mac = macAddress.lowercase()
+        if (!macPattern.matches(mac)) {
+            return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。"))
+        }
+        val current = read() ?: NetworkState()
+        val remaining = current.dns.filter.clientPolicies.filterNot { it.mac.equals(mac, ignoreCase = true) }
+        val isRemoval = policy == null || (
+            !policy.bypassAdBlock &&
+                !policy.forceAdBlock &&
+                !policy.forceSafeSearch &&
+                !policy.bypassSafeSearch &&
+                policy.extraCategories.isEmpty() &&
+                policy.disabledCategories.isEmpty()
+            )
+        if (policy == null || isRemoval) {
+            val result = save(
+                current.dns.copy(filter = current.dns.filter.copy(clientPolicies = remaining)),
+                current.firewall,
+                current.qos,
+                current.vpn,
+                current.wan,
+                current.portForwards,
+                current.staticRoutes,
+                current.alerts,
+                current.groups,
+                current.dhcp,
+            )
+            return@withContext if (result.success) {
+                RateLimitResult(true, loc("Device AdBlock exception removed.", "Cihaz AdBlock istisnası kaldırıldı.", "已移除设备 AdBlock 例外。"))
+            } else {
+                result
+            }
+        }
+        if (remaining.size >= MAX_DNS_CLIENT_POLICIES) {
+            return@withContext RateLimitResult(
+                false,
+                loc(
+                    "Device policy limit reached ($MAX_DNS_CLIENT_POLICIES). Remove one before adding another.",
+                    "Cihaz kuralı sınırına ($MAX_DNS_CLIENT_POLICIES) ulaşıldı. Yeni bir kural eklemeden önce birini kaldır.",
+                    "设备规则已达上限（$MAX_DNS_CLIENT_POLICIES 条）。请先删除一条再添加。",
+                ),
+            )
+        }
+        val updated = (remaining + policy.copy(mac = mac)).sortedBy { it.mac }
+        val result = save(
+            current.dns.copy(filter = current.dns.filter.copy(clientPolicies = updated)),
+            current.firewall,
+            current.qos,
+            current.vpn,
+            current.wan,
+            current.portForwards,
+            current.staticRoutes,
+            current.alerts,
+            current.groups,
+            current.dhcp,
+        )
+        if (result.success) {
+            RateLimitResult(true, loc("Device AdBlock exception saved.", "Cihaz AdBlock istisnası kaydedildi.", "已保存设备 AdBlock 例外。"))
+        } else {
+            result
+        }
+    }
+
     suspend fun setClientQos(macAddress: String, priority: QosPriority): RateLimitResult = withContext(Dispatchers.IO) {
         val mac = macAddress.lowercase()
         if (!macPattern.matches(mac)) return@withContext RateLimitResult(false, loc("Invalid MAC address.", "Geçersiz MAC adresi.", "无效的 MAC 地址。"))

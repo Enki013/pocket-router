@@ -132,6 +132,7 @@ internal fun SystemScreen(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
@@ -158,6 +159,7 @@ internal fun SystemScreen(
     onChangeSpeedUnit: (SpeedUnit) -> Unit,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
     onScan: () -> Unit,
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
@@ -272,6 +274,7 @@ internal fun SystemScreen(
                 hotspotInfo = hotspotInfo,
                 isTestingDns = isTestingDns,
                 onSaveNetworkPolicy = onSaveNetworkPolicy,
+                onSaveClientDnsFilter = onSaveClientDnsFilter,
                 onSaveAlertPolicy = onSaveAlertPolicy,
                 onSaveGroups = onSaveGroups,
                 onSaveDhcp = onSaveDhcp,
@@ -295,6 +298,7 @@ internal fun SystemScreen(
                 hotspotInterfaceName = result?.hotspotInterfaceName,
                 onLogAction = onLogAction,
                 onFeedback = onFeedback,
+                onUndoFeedback = onUndoFeedback,
                 onBack = { subScreen = SystemSubScreen.MAIN },
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
@@ -847,6 +851,7 @@ private fun SystemCategoryScreen(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     isTestingDns: Boolean,
     onSaveNetworkPolicy: (NetworkPolicyManager.DnsPolicy, NetworkPolicyManager.FirewallPolicy, NetworkPolicyManager.QosPolicy, NetworkPolicyManager.VpnPolicy, NetworkPolicyManager.WanPolicy) -> Unit,
+    onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onSaveAlertPolicy: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onSaveGroups: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
     onSaveDhcp: (NetworkPolicyManager.DhcpPolicy) -> Unit,
@@ -870,6 +875,7 @@ private fun SystemCategoryScreen(
     hotspotInterfaceName: String?,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -945,6 +951,7 @@ private fun SystemCategoryScreen(
                             onFeedback(loc("$label copied to clipboard.", "$label panoya kopyalandı.", "$label 已复制到剪贴板。"), false)
                         },
                         onFeedback = onFeedback,
+                        onUndoFeedback = onUndoFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Global Hotspot TTL & Hop-Limit", "Genel Hotspot TTL ve Hop-Limit", "全局热点 TTL 与 Hop-Limit"))
@@ -1164,6 +1171,7 @@ private fun SystemCategoryScreen(
                         deviceNames = deviceNames,
                         isApplying = isApplyingNetwork,
                         onSave = onSaveDhcp,
+                        onUndoFeedback = onUndoFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Active DHCP leases", "Aktif DHCP kiraları", "当前 DHCP 租约"))
@@ -1202,6 +1210,7 @@ private fun SystemCategoryScreen(
                                 networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                             )
                         },
+                        onSaveClientDnsFilter = onSaveClientDnsFilter,
                         onTest = onTestDns,
                         onFeedback = onFeedback,
                     )
@@ -1221,6 +1230,7 @@ private fun SystemCategoryScreen(
                                 networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                             )
                         },
+                        onUndoFeedback = onUndoFeedback,
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Unknown devices", "Bilinmeyen cihazlar", "未知设备"))
