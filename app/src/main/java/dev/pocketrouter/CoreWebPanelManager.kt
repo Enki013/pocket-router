@@ -1,6 +1,10 @@
 package dev.pocketrouter
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,6 +62,66 @@ data class HotspotToggleResult(
     val error: String? = null,
 )
 
+@Immutable
+data class DeviceBatteryHealth(
+    val available: Boolean = false,
+    val level: Int = 0,
+    val status: String = "unknown",
+    val plugged: String = "none",
+    val health: String = "",
+    val tempC: Double = 0.0,
+    val hasTemp: Boolean = false,
+    val voltageMv: Int = 0,
+    val currentMa: Int = 0,
+)
+
+@Immutable
+data class DeviceThermalHealth(
+    val available: Boolean = false,
+    val batteryTempC: Double = 0.0,
+    val hasBattery: Boolean = false,
+    val cpuTempC: Double = 0.0,
+    val hasCpu: Boolean = false,
+    val maxTempC: Double = 0.0,
+    val maxZone: String = "",
+    val status: String = "normal",
+)
+
+@Immutable
+data class DeviceCellularHealth(
+    val available: Boolean = false,
+    val operator: String = "",
+    val networkType: String = "",
+    val rawTech: String = "",
+    val dataConnected: Boolean = false,
+    val roaming: Boolean = false,
+    val level: Int = 0,
+    val rsrpDbm: Int = 0,
+    val hasRsrp: Boolean = false,
+    val rsrqDb: Int = 0,
+    val hasRsrq: Boolean = false,
+    val sinrDb: Int = 0,
+    val hasSinr: Boolean = false,
+    val rssiDbm: Int = 0,
+    val hasRssi: Boolean = false,
+    val band: String = "",
+    val bands: List<String> = emptyList(),
+    val bandwidthMhz: Int = 0,
+    val channelNumber: Int = 0,
+    val carrierAgg: Boolean = false,
+    val signalQuality: String = "",
+)
+
+@Immutable
+data class DeviceHealthSnapshot(
+    val ok: Boolean = false,
+    val collectedAtMillis: Long = 0L,
+    val uptimeSeconds: Long = 0L,
+    val battery: DeviceBatteryHealth = DeviceBatteryHealth(),
+    val thermal: DeviceThermalHealth = DeviceThermalHealth(),
+    val cellular: DeviceCellularHealth = DeviceCellularHealth(),
+)
+
 /**
  * Manages the embedded Web Admin Panel inside `pocketd` via the `127.0.0.1:47800`
  * loopback API and synchronizes shared device names and the audit log.
@@ -75,6 +139,68 @@ object CoreWebPanelManager {
         val (code, json) = request("GET", "/api/webpanel/status", null) ?: return@withContext null
         if (code !in 200..299 || json == null) return@withContext null
         parseStatus(json)
+    }
+
+    suspend fun fetchDeviceHealth(): DeviceHealthSnapshot? = withContext(Dispatchers.IO) {
+        val (code, json) = request("GET", "/api/device/health", null) ?: return@withContext null
+        if (code !in 200..299 || json == null) return@withContext null
+        parseDeviceHealth(json)
+    }
+
+    fun readLocalBatteryFallback(context: Context): DeviceHealthSnapshot? {
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull() ?: return null
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val pct = if (level >= 0) ((level * 100) / scale).coerceIn(0, 100) else return null
+        val statusCode = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+        val status = when (statusCode) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "discharging"
+            BatteryManager.BATTERY_STATUS_FULL -> "full"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "not_charging"
+            else -> "unknown"
+        }
+        val pluggedCode = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val plugged = when {
+            (pluggedCode and BatteryManager.BATTERY_PLUGGED_AC) != 0 -> "ac"
+            (pluggedCode and BatteryManager.BATTERY_PLUGGED_USB) != 0 -> "usb"
+            (pluggedCode and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 -> "wireless"
+            else -> "none"
+        }
+        val rawTemp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+        val hasTemp = rawTemp in 1..1200
+        val tempC = if (hasTemp) rawTemp / 10.0 else 0.0
+        val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0).coerceAtLeast(0)
+        val thStatus = when {
+            hasTemp && tempC >= 46.0 -> "critical"
+            hasTemp && tempC >= 42.0 -> "hot"
+            hasTemp && tempC >= 38.0 -> "warm"
+            else -> "normal"
+        }
+        return DeviceHealthSnapshot(
+            ok = true,
+            collectedAtMillis = System.currentTimeMillis(),
+            uptimeSeconds = SystemClock.elapsedRealtime() / 1000L,
+            battery = DeviceBatteryHealth(
+                available = true,
+                level = pct,
+                status = status,
+                plugged = plugged,
+                tempC = tempC,
+                hasTemp = hasTemp,
+                voltageMv = voltageMv,
+            ),
+            thermal = DeviceThermalHealth(
+                available = hasTemp,
+                batteryTempC = tempC,
+                hasBattery = hasTemp,
+                maxTempC = tempC,
+                maxZone = if (hasTemp) "battery" else "",
+                status = thStatus,
+            ),
+        )
     }
 
     suspend fun updateConfig(
@@ -280,6 +406,82 @@ object CoreWebPanelManager {
             error = json?.optString("error")?.takeIf(String::isNotBlank)
                 ?: if (code !in 200..299) loc("Request failed (HTTP $code).", "İstek başarısız (HTTP $code).", "请求失败（HTTP $code）。") else null,
         )
+
+    private fun parseDeviceHealth(json: JSONObject): DeviceHealthSnapshot {
+        val batObj = json.optJSONObject("battery")
+        val thObj = json.optJSONObject("thermal")
+        val cellObj = json.optJSONObject("cellular")
+        val bandsArr = cellObj?.optJSONArray("bands")
+        val bands = buildList {
+            if (bandsArr != null) {
+                for (i in 0 until bandsArr.length()) {
+                    val b = bandsArr.optString(i).trim()
+                    if (b.isNotEmpty()) add(b)
+                }
+            }
+        }
+        return DeviceHealthSnapshot(
+            ok = json.optBoolean("ok", false),
+            collectedAtMillis = json.optLong("collectedAtMillis", 0L),
+            uptimeSeconds = json.optLong("uptimeSeconds", 0L),
+            battery = if (batObj != null) {
+                DeviceBatteryHealth(
+                    available = batObj.optBoolean("available", false),
+                    level = batObj.optInt("level", 0),
+                    status = batObj.optString("status", "unknown"),
+                    plugged = batObj.optString("plugged", "none"),
+                    health = batObj.optString("health", ""),
+                    tempC = batObj.optDouble("tempC", 0.0),
+                    hasTemp = batObj.optBoolean("hasTemp", false),
+                    voltageMv = batObj.optInt("voltageMv", 0),
+                    currentMa = batObj.optInt("currentMa", 0),
+                )
+            } else {
+                DeviceBatteryHealth()
+            },
+            thermal = if (thObj != null) {
+                DeviceThermalHealth(
+                    available = thObj.optBoolean("available", false),
+                    batteryTempC = thObj.optDouble("batteryTempC", 0.0),
+                    hasBattery = thObj.optBoolean("hasBattery", false),
+                    cpuTempC = thObj.optDouble("cpuTempC", 0.0),
+                    hasCpu = thObj.optBoolean("hasCpu", false),
+                    maxTempC = thObj.optDouble("maxTempC", 0.0),
+                    maxZone = thObj.optString("maxZone", ""),
+                    status = thObj.optString("status", "normal"),
+                )
+            } else {
+                DeviceThermalHealth()
+            },
+            cellular = if (cellObj != null) {
+                DeviceCellularHealth(
+                    available = cellObj.optBoolean("available", false),
+                    operator = cellObj.optString("operator", ""),
+                    networkType = cellObj.optString("networkType", ""),
+                    rawTech = cellObj.optString("rawTech", ""),
+                    dataConnected = cellObj.optBoolean("dataConnected", false),
+                    roaming = cellObj.optBoolean("roaming", false),
+                    level = cellObj.optInt("level", 0),
+                    rsrpDbm = cellObj.optInt("rsrpDbm", 0),
+                    hasRsrp = cellObj.optBoolean("hasRsrp", false),
+                    rsrqDb = cellObj.optInt("rsrqDb", 0),
+                    hasRsrq = cellObj.optBoolean("hasRsrq", false),
+                    sinrDb = cellObj.optInt("sinrDb", 0),
+                    hasSinr = cellObj.optBoolean("hasSinr", false),
+                    rssiDbm = cellObj.optInt("rssiDbm", 0),
+                    hasRssi = cellObj.optBoolean("hasRssi", false),
+                    band = cellObj.optString("band", ""),
+                    bands = bands,
+                    bandwidthMhz = cellObj.optInt("bandwidthMhz", 0),
+                    channelNumber = cellObj.optInt("channelNumber", 0),
+                    carrierAgg = cellObj.optBoolean("carrierAgg", false),
+                    signalQuality = cellObj.optString("signalQuality", ""),
+                )
+            } else {
+                DeviceCellularHealth()
+            },
+        )
+    }
 
     private fun currentLangHeader(): String = when {
         AppLocale.isChinese() -> "zh"

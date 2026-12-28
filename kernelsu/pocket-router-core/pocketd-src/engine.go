@@ -122,14 +122,25 @@ type Engine struct {
 	hotspotBootCancelMu       sync.Mutex
 	hotspotBootCancel         context.CancelFunc
 	bgTasks                   sync.WaitGroup
+	healthMu                  sync.Mutex
+	healthCellMu              sync.Mutex
+	healthCache               DeviceHealthSnapshot
+	healthFastAt              time.Time
+	healthCellAt              time.Time
+	powerSupplyPath           string
+	thermalPath               string
+	uptimePath                string
 }
 
 func newEngine(base, module string) *Engine {
 	e := &Engine{
-		base:           base,
-		module:         module,
-		netDevPath:     "/proc/net/dev",
-		runner:         systemRunner{},
+		base:            base,
+		module:          module,
+		netDevPath:      "/proc/net/dev",
+		powerSupplyPath: "/sys/class/power_supply",
+		thermalPath:     "/sys/class/thermal",
+		uptimePath:      "/proc/uptime",
+		runner:          systemRunner{},
 		dnsProxy:       newDNSProxy(base),
 		dhcpServer:     newDHCPServer(base),
 		portalServer:   newPortalServer(base),

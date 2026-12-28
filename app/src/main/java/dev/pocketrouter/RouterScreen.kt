@@ -10,6 +10,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,14 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.BatteryAlert
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ConfirmationNumber
+import androidx.compose.material.icons.outlined.DeviceThermostat
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.Button
@@ -43,6 +52,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -55,18 +65,25 @@ import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -79,6 +96,7 @@ internal fun RouterScreen(
     networkState: NetworkPolicyManager.NetworkState?,
     globalPolicy: GlobalPolicyManager.State?,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    deviceHealth: DeviceHealthSnapshot? = null,
     onlineClientCount: Int,
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
@@ -161,6 +179,9 @@ internal fun RouterScreen(
 
             if (result?.rootGranted == true) {
                 LiveTrafficSection(result = result, telemetry = telemetry)
+                deviceHealth?.takeIf { it.battery.available || it.thermal.available || it.cellular.available }?.let { health ->
+                    DeviceHealthSection(health = health)
+                }
                 if (globalPolicy?.quotaConfigured == true) {
                     Spacer(Modifier.height(18.dp))
                     GlobalQuotaCard(
@@ -430,6 +451,341 @@ private fun LiveTrafficSection(
                 counters = liveWanCounters,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+private fun formatDeviceUptime(seconds: Long): String {
+    val s = seconds.coerceAtLeast(0L)
+    val d = s / 86_400L
+    val h = (s % 86_400L) / 3_600L
+    val m = (s % 3_600L) / 60L
+    return when {
+        d > 0L -> loc("${d}d ${h}h", "${d}g ${h}sa", "${d} 天 ${h} 小时")
+        h > 0L -> loc("${h}h ${m}m", "${h} sa ${m} dk", "${h} 小时 ${m} 分")
+        else -> loc("${m}m", "${m} dk", "${m} 分钟")
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DeviceHealthSection(health: DeviceHealthSnapshot) {
+    val bat = health.battery
+    val th = health.thermal
+    val cell = health.cellular
+    var detailsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val batLow = bat.available && bat.level <= 20 && bat.status != "charging"
+    val batIcon = when {
+        bat.status == "charging" -> Icons.Outlined.BatteryChargingFull
+        batLow -> Icons.Outlined.BatteryAlert
+        else -> Icons.Outlined.BatteryStd
+    }
+    val batStatusLabel = when (bat.status) {
+        "charging" -> loc("Charging", "Şarj oluyor", "充电中")
+        "discharging" -> loc("Discharging", "Pilde", "放电中")
+        "full" -> loc("Full", "Dolu", "已充满")
+        "not_charging" -> loc("Not charging", "Şarj olmuyor", "未充电")
+        else -> loc("Unknown", "Bilinmiyor", "未知")
+    }
+    val batTechDetail = buildList {
+        if (bat.hasTemp) add("${"%.1f".format(bat.tempC)}°C")
+        if (bat.voltageMv > 0) add("${"%.2f".format(bat.voltageMv / 1000.0)} V")
+        if (bat.currentMa != 0) add("${if (bat.currentMa > 0) "+" else ""}${bat.currentMa} mA")
+    }.joinToString(" · ")
+
+    val thHot = th.status == "hot" || th.status == "critical"
+    val thStatusLabel = when (th.status) {
+        "critical" -> loc("Critical", "Kritik", "危急")
+        "hot" -> loc("Hot", "Sıcak", "偏热")
+        "warm" -> loc("Warm", "Ilık", "微热")
+        else -> loc("Normal", "Normal", "正常")
+    }
+    val hasTempReading = th.hasCpu || th.hasBattery
+    val primaryTempLabel = if (th.hasCpu) "CPU" else loc("Temperature", "Sıcaklık", "温度")
+    val primaryTempValue = when {
+        th.hasCpu -> "${"%.1f".format(th.cpuTempC)}°C"
+        th.hasBattery -> "${"%.1f".format(th.batteryTempC)}°C"
+        else -> "—"
+    }
+    val uptimeLabel = if (health.uptimeSeconds > 0L) {
+        loc(
+            "Uptime ${formatDeviceUptime(health.uptimeSeconds)}",
+            "Çalışma ${formatDeviceUptime(health.uptimeSeconds)}",
+            "运行 ${formatDeviceUptime(health.uptimeSeconds)}",
+        )
+    } else if (th.available) {
+        thStatusLabel
+    } else {
+        ""
+    }
+
+    val qLabel = when (cell.signalQuality) {
+        "excellent" -> loc("Excellent", "Mükemmel", "极佳")
+        "good" -> loc("Good", "İyi", "良好")
+        "fair" -> loc("Fair", "Orta", "一般")
+        "poor" -> loc("Poor", "Zayıf", "较差")
+        else -> ""
+    }
+    val cellMeta = buildList {
+        if (cell.operator.isNotBlank()) add(cell.operator)
+        if (cell.band.isNotBlank()) add(cell.band)
+    }.joinToString(" · ")
+    val aggBandsLabel = when {
+        cell.bands.size > 1 -> cell.bands.joinToString("+")
+        cell.band.isNotBlank() -> cell.band
+        else -> ""
+    }
+    val bandsWithBw = when {
+        aggBandsLabel.isNotEmpty() && cell.bandwidthMhz > 0 -> "$aggBandsLabel (${cell.bandwidthMhz} MHz)"
+        cell.bandwidthMhz > 0 -> "${cell.bandwidthMhz} MHz"
+        cell.bands.size > 1 -> aggBandsLabel
+        else -> ""
+    }
+    val cellTechDetail = if (cell.available) {
+        buildList {
+            if (bandsWithBw.isNotEmpty()) add(bandsWithBw)
+            if (cell.hasRsrp) add("RSRP ${cell.rsrpDbm} dBm")
+            if (cell.hasRssi) add("RSSI ${cell.rssiDbm} dBm")
+            if (cell.hasSinr) add("SINR ${cell.sinrDb} dB")
+            if (cell.hasRsrq) add("RSRQ ${cell.rsrqDb} dB")
+        }.joinToString(" · ")
+    } else {
+        ""
+    }
+    val hasTechDetails = batTechDetail.isNotEmpty() || cellTechDetail.isNotEmpty()
+    val stackMetrics = LocalDensity.current.fontScale >= 1.45f
+
+    Spacer(Modifier.height(18.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            loc("Device health", "Cihaz sağlığı", "设备状态"),
+            style = MaterialTheme.typography.titleLargeEmphasized,
+            modifier = Modifier.weight(1f),
+        )
+        if (hasTechDetails) {
+            TextButton(
+                onClick = { detailsExpanded = !detailsExpanded },
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(loc("Details", "Detay", "详情"))
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (detailsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val batteryBlock: @Composable (Modifier) -> Unit = { blockMod ->
+                Column(modifier = blockMod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            batIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = when {
+                                batLow -> MaterialTheme.colorScheme.error
+                                bat.status == "charging" -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Text(
+                            loc("Battery", "Pil", "电池"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (batLow) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    loc("Low", "Düşük", "低电量"),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (bat.available) "${bat.level}%" else "—",
+                        style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                        color = if (batLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (bat.available) {
+                        Text(
+                            batStatusLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            val showSystemCol = hasTempReading || uptimeLabel.isNotEmpty()
+            val systemBlock: @Composable (Modifier) -> Unit = { blockMod ->
+                Column(modifier = blockMod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.DeviceThermostat,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (thHot) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            primaryTempLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (thHot) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    thStatusLabel,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        primaryTempValue,
+                        style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                        color = if (thHot) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (uptimeLabel.isNotEmpty()) {
+                        Text(
+                            uptimeLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (stackMetrics) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (bat.available) batteryBlock(Modifier.fillMaxWidth())
+                    if (showSystemCol) {
+                        if (bat.available) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        systemBlock(Modifier.fillMaxWidth())
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (bat.available) batteryBlock(Modifier.weight(1f))
+                    if (showSystemCol) systemBlock(Modifier.weight(1f))
+                }
+            }
+
+            if (cell.available) {
+                if (bat.available || showSystemCol) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.SignalCellularAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (cell.dataConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        cell.networkType.ifBlank { loc("Cellular", "Hücresel", "蜂窝") },
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (cellMeta.isNotEmpty()) {
+                        Text(
+                            cellMeta,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (qLabel.isNotEmpty()) {
+                        val (qBg, qFg) = when (cell.signalQuality) {
+                            "excellent" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                            "good" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                            "fair" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                        }
+                        Surface(shape = CircleShape, color = qBg) {
+                            Text(
+                                qLabel,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = qFg,
+                            )
+                        }
+                    }
+                }
+            }
+
+            ExpressiveExpandable(
+                visible = detailsExpanded && hasTechDetails,
+                verticalSpacing = 6.dp,
+            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (batTechDetail.isNotEmpty()) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
+                                append(loc("Battery: ", "Pil: ", "电池："))
+                            }
+                            append(batTechDetail)
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (cellTechDetail.isNotEmpty()) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
+                                append(loc("Cellular: ", "Hücresel: ", "蜂窝："))
+                            }
+                            append(cellTechDetail)
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

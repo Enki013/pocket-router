@@ -36,6 +36,18 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 		writeAPIJSON(w, http.StatusOK, engine.webPanel.Status(hsIf))
 	})
 
+	mux.HandleFunc("/api/device/health", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, engine.ReadDeviceHealth(r.Context()))
+	})
+
 	mux.HandleFunc("/api/hotspot/autostart", func(w http.ResponseWriter, r *http.Request) {
 		if !requireAuth(w, r) {
 			return

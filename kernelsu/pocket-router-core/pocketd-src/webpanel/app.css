@@ -558,6 +558,101 @@ svg.ico-lg { width: 26px; height: 26px; }
   85% { opacity: 1; }
   100% { left: calc(100% - 8px); opacity: 0; }
 }
+.topo-health {
+  border-top: 1px solid var(--md-outline-variant);
+  padding-top: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.topo-health-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--md-on-surface-variant);
+}
+.topo-health-bar .m3-pill {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.topo-health-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  min-width: 0;
+}
+.topo-health-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.topo-health-item + .topo-health-item::before {
+  content: "";
+  width: 1px;
+  height: 13px;
+  background: var(--md-outline-variant);
+  margin: 0 14px;
+  flex: 0 0 auto;
+}
+.topo-health-item strong {
+  color: var(--md-on-surface);
+  font-weight: 600;
+}
+.topo-health-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 8px;
+  margin: -3px -8px -3px auto;
+  border-radius: var(--r-full);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 180ms var(--ease-effects), color 180ms var(--ease-effects);
+}
+.topo-health-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -11px -6px;
+}
+.topo-health-toggle:hover {
+  background: var(--md-surface-high);
+  color: var(--md-on-surface);
+}
+.topo-health-toggle:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+.topo-health-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--md-on-surface-variant);
+  padding-top: 2px;
+}
+.topo-health-detail-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.topo-health-detail-k {
+  color: var(--md-on-surface);
+  font-weight: 600;
+}
 
 /* M3 Buttons */
 .m3-btn {
@@ -1061,6 +1156,8 @@ code.inline {
   .page-content { padding: 14px 14px 92px; gap: 14px; }
   .m3-snackbar { bottom: 82px; }
   .topo-track { flex-direction: column; align-items: stretch; }
+  .topo-health-items { gap: 6px 14px; }
+  .topo-health-item + .topo-health-item::before { display: none; }
   .topo-link { width: 2px; height: 18px; flex: 0 0 18px; align-self: center; }
   .topo-link.active::after { animation: none; left: -3px; top: 5px; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }

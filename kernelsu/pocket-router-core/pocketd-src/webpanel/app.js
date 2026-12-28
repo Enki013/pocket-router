@@ -30,6 +30,10 @@ const ICONS = {
   lock: '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
   add: '<path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>',
   trash: '<path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
+  battery: '<path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>',
+  thermostat: '<path d="M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/>',
+  signal: '<path d="M2 22h20V2z"/>',
+  clock: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
 };
 function ico(name, cls = '') {
   return `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -67,6 +71,7 @@ const S = {
   liveHistory: [], // { ts, hsDl, hsUl, wanDl, wanUl }
   chartMode: 'hourly',
   chartIdx: null,
+  healthDetailOpen: false,
   // Clients
   clientQuery: '',
   clientFilter: 'all',
@@ -146,6 +151,9 @@ function toMbps(v, minV) {
     return Math.min(1000, Math.max(minV || 1, Math.round(n * 8)));
   }
   return Math.min(1000, Math.max(minV || 0, Math.round(n)));
+}
+function fmtN(n) {
+  return Math.max(0, Math.floor(Number(n) || 0)).toLocaleString(localeTag());
 }
 function formatRelativeLastSeen(ms) {
   if (!ms || ms <= 0) return L('unknown', 'bilinmiyor', '未知');
@@ -693,6 +701,7 @@ function updateChrome() {
 function renderPage() {
   const el = g('page-content');
   if (!el || !S.data) return;
+  const prevFocusId = el.contains(document.activeElement) ? (document.activeElement?.id || '') : '';
   switch (S.page) {
     case 'overview': el.innerHTML = renderOverviewPage(S.data); break;
     case 'clients': el.innerHTML = renderClientsPage(S.data); break;
@@ -704,6 +713,7 @@ function renderPage() {
     case 'system': el.innerHTML = renderSystemPage(S.data); break;
     default: el.innerHTML = renderOverviewPage(S.data);
   }
+  if (prevFocusId) g(prevFocusId)?.focus({ preventScroll: true });
   tickCountdowns();
 }
 
@@ -728,6 +738,127 @@ function buildLiveSvg(mode) {
     <polyline points="${dlLine}" fill="none" stroke="var(--md-primary)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
     <polyline points="${ulLine}" fill="none" stroke="var(--md-tertiary)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-opacity="0.9"/>
   </svg>`;
+}
+
+function formatUptime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return L(`${d}d ${h}h`, `${d}g ${h}sa`, `${d} 天 ${h} 小时`);
+  if (h > 0) return L(`${h}h ${m}m`, `${h} sa ${m} dk`, `${h} 小时 ${m} 分`);
+  return L(`${m}m`, `${m} dk`, `${m} 分钟`);
+}
+function batteryStatusLabel(st) {
+  switch (st) {
+    case 'charging': return L('Charging', 'Şarj oluyor', '充电中');
+    case 'discharging': return L('Discharging', 'Pilde', '放电中');
+    case 'full': return L('Full', 'Dolu', '已充满');
+    case 'not_charging': return L('Not charging', 'Şarj olmuyor', '未充电');
+    default: return L('Unknown', 'Bilinmiyor', '未知');
+  }
+}
+function thermalStatusLabel(st) {
+  switch (st) {
+    case 'critical': return L('Critical', 'Kritik', '危急');
+    case 'hot': return L('Hot', 'Sıcak', '偏热');
+    case 'warm': return L('Warm', 'Ilık', '微热');
+    default: return L('Normal', 'Normal', '正常');
+  }
+}
+function signalQualityLabel(q) {
+  switch (q) {
+    case 'excellent': return L('Excellent', 'Mükemmel', '极佳');
+    case 'good': return L('Good', 'İyi', '良好');
+    case 'fair': return L('Fair', 'Orta', '一般');
+    case 'poor': return L('Poor', 'Zayıf', '较差');
+    default: return '';
+  }
+}
+function hasDeviceHealth(dh) {
+  return Boolean(dh && (dh.battery?.available || dh.thermal?.available || dh.cellular?.available));
+}
+function toggleHealthDetail() {
+  S.healthDetailOpen = !S.healthDetailOpen;
+  renderPage();
+}
+function renderOverviewHealthStrip(dh) {
+  if (!hasDeviceHealth(dh)) return '';
+  const bat = dh.battery || {};
+  const th = dh.thermal || {};
+  const cell = dh.cellular || {};
+  const items = [];
+
+  if (bat.available) {
+    const batLow = bat.level <= 20 && bat.status !== 'charging';
+    const batIconColor = batLow ? 'var(--md-error)' : (bat.status === 'charging' ? 'var(--md-primary)' : 'var(--md-on-surface-variant)');
+    items.push(`<span class="topo-health-item"><span style="color:${batIconColor};display:inline-flex">${ico('battery', 'ico-sm')}</span><strong class="tnum"${batLow ? ' style="color:var(--md-error)"' : ''}>${esc(bat.level)}%</strong><span>${esc(batteryStatusLabel(bat.status))}</span>${batLow ? `<span class="m3-pill err">${L('Low', 'Düşük', '低电量')}</span>` : ''}</span>`);
+  }
+
+  if (th.available && (th.hasCpu || th.hasBattery)) {
+    const thHot = th.status === 'hot' || th.status === 'critical';
+    const thIconColor = thHot ? 'var(--md-error)' : (th.status === 'warm' ? 'var(--md-warn)' : 'var(--md-on-surface-variant)');
+    const tempText = th.hasCpu ? `CPU ${Number(th.cpuTempC).toFixed(1)}°C` : `${L('Battery', 'Pil', '电池')} ${Number(th.batteryTempC).toFixed(1)}°C`;
+    items.push(`<span class="topo-health-item"><span style="color:${thIconColor};display:inline-flex">${ico('thermostat', 'ico-sm')}</span><strong class="tnum"${thHot ? ' style="color:var(--md-error)"' : ''}>${esc(tempText)}</strong>${thHot ? `<span class="m3-pill err">${esc(thermalStatusLabel(th.status))}</span>` : ''}</span>`);
+  }
+
+  if (cell.available) {
+    const cellIconColor = cell.dataConnected ? 'var(--md-primary)' : 'var(--md-on-surface-variant)';
+    const cellMeta = [cell.operator || '', cell.band || ''].filter(Boolean).join(' · ');
+    const qText = signalQualityLabel(cell.signalQuality);
+    const qPillCls = cell.signalQuality === 'excellent' ? 'pri' : (cell.signalQuality === 'good' ? 'ok' : (cell.signalQuality === 'fair' ? 'warn' : (cell.signalQuality === 'poor' ? 'err' : '')));
+    items.push(`<span class="topo-health-item"><span style="color:${cellIconColor};display:inline-flex">${ico('signal', 'ico-sm')}</span><strong>${esc(cell.networkType || L('Cellular', 'Hücresel', '蜂窝'))}</strong>${cellMeta ? `<span class="tnum">${esc(cellMeta)}</span>` : ''}${qText ? `<span class="m3-pill ${qPillCls}">${esc(qText)}</span>` : ''}</span>`);
+  }
+
+  if (dh.uptimeSeconds > 0) {
+    items.push(`<span class="topo-health-item"><span style="color:var(--md-on-surface-variant);display:inline-flex">${ico('clock', 'ico-sm')}</span><span class="tnum">${esc(formatUptime(dh.uptimeSeconds))}</span></span>`);
+  }
+
+  if (!items.length) return '';
+
+  const details = [];
+  const curMa = Number(bat.currentMa) || 0;
+  const batDetail = [
+    bat.hasTemp ? `${Number(bat.tempC).toFixed(1)}°C` : '',
+    bat.voltageMv > 0 ? `${(bat.voltageMv / 1000).toFixed(2)} V` : '',
+    curMa !== 0 ? `${curMa > 0 ? '+' : ''}${curMa} mA` : '',
+  ].filter(Boolean).join(' · ');
+  if (batDetail) {
+    details.push(`<span class="topo-health-detail-group"><span class="topo-health-detail-k">${L('Battery', 'Pil', '电池')}:</span><span class="tnum">${esc(batDetail)}</span></span>`);
+  }
+
+  if (cell.available) {
+    const aggBands = Array.isArray(cell.bands) && cell.bands.length > 1 ? cell.bands.join('+') : (cell.band || '');
+    const cellBand = aggBands && cell.bandwidthMhz > 0
+      ? `${aggBands} (${cell.bandwidthMhz} MHz)`
+      : (cell.bandwidthMhz > 0 ? `${cell.bandwidthMhz} MHz` : (Array.isArray(cell.bands) && cell.bands.length > 1 ? aggBands : ''));
+    const cellDetail = [
+      cellBand,
+      cell.hasRsrp ? `RSRP ${cell.rsrpDbm} dBm` : '',
+      cell.hasRssi ? `RSSI ${cell.rssiDbm} dBm` : '',
+      cell.hasSinr ? `SINR ${cell.sinrDb} dB` : '',
+      cell.hasRsrq ? `RSRQ ${cell.rsrqDb} dB` : '',
+    ].filter(Boolean).join(' · ');
+    if (cellDetail) {
+      details.push(`<span class="topo-health-detail-group"><span class="topo-health-detail-k">${L('Cellular', 'Hücresel', '蜂窝')}:</span><span class="tnum">${esc(cellDetail)}</span></span>`);
+    }
+  }
+
+  const toggleBtn = details.length
+    ? `<button id="topo-health-toggle-btn" class="topo-health-toggle" type="button" aria-expanded="${S.healthDetailOpen ? 'true' : 'false'}" onclick="toggleHealthDetail()"><span>${L('Details', 'Detay', '详情')}</span>${ico(S.healthDetailOpen ? 'expandLess' : 'expandMore', 'ico-sm')}</button>`
+    : '';
+  const detailRow = S.healthDetailOpen && details.length
+    ? `<div class="topo-health-details">${details.join('')}</div>`
+    : '';
+
+  return `
+    <div class="topo-health" role="region" aria-label="${esc(L('Device Health', 'Cihaz Sağlığı', '设备状态'))}">
+      <div class="topo-health-bar">
+        <div class="topo-health-items">${items.join('')}</div>
+        ${toggleBtn}
+      </div>
+      ${detailRow}
+    </div>`;
 }
 
 function renderOverviewPage(d) {
@@ -766,7 +897,7 @@ function renderOverviewPage(d) {
   const topMax = Math.max(1, ...topClients.map(c => c.lifetimeUsedBytes || 0));
 
   const dnsLabel = ns.dnsFilterActive
-    ? L(`AdBlock (${ns.dnsFilterRulesCount || 0} rules)`, `AdBlock (${ns.dnsFilterRulesCount || 0} kural)`, `AdBlock（${ns.dnsFilterRulesCount || 0} 条规则）`)
+    ? (ns.dnsFilterRulesCount > 0 ? `AdBlock · ${fmtN(ns.dnsFilterRulesCount)}` : 'AdBlock')
     : (ns.dnsApplied ? L(`Custom DNS (${d.network?.dns?.server || 'active'})`, `Özel DNS (${d.network?.dns?.server || 'aktif'})`, `自定义 DNS（${d.network?.dns?.server || 'active'}）`) : L('Default DNS', 'Varsayılan DNS', '默认 DNS'));
   const vpnLabel = ns.wgActive
     ? `WireGuard (${ns.wgInterface || 'wgpr0'})`
@@ -774,15 +905,9 @@ function renderOverviewPage(d) {
 
   return `
   <section class="topo-card" aria-label="${esc(L('Network topology', 'Ağ topolojisi', '网络拓扑'))}">
-    <div class="row between">
-      <div>
-        <div class="m3-section-label" style="opacity:.8">${L('Network Topology', 'Ağ Topolojisi', '网络拓扑')}</div>
-        <div class="m3-title-lg">${esc(hs?.ssid || L('Hotspot', 'Hotspot', '热点'))} ${hs?.activeChannel > 0 ? `· ${L('Channel', 'Kanal', '信道')} ${hs.activeChannel}` : ''}</div>
-      </div>
-      <div class="row">
-        <button class="m3-btn tonal sm" type="button" onclick="quickVoucherFromOverview()">${ico('ticket', 'ico-sm')} ${L('Guest Code', 'Misafir Kodu', '访客码')}</button>
-        <a class="m3-btn tonal sm" href="/api/backup?counters=1">${ico('download', 'ico-sm')} ${L('Backup', 'Yedek', '备份')}</a>
-      </div>
+    <div class="row between" style="align-items:center">
+      <div class="m3-title-lg">${esc(hs?.ssid || L('Hotspot', 'Hotspot', '热点'))}${hs?.activeChannel > 0 ? ` · ${L('Channel', 'Kanal', '信道')} ${hs.activeChannel}` : ''}</div>
+      <button class="m3-btn tonal sm" type="button" onclick="quickVoucherFromOverview()">${ico('ticket', 'ico-sm')} ${L('Guest Code', 'Misafir Kodu', '访客码')}</button>
     </div>
     <div class="topo-track">
       <button class="topo-node" type="button" onclick="setPage('routing')">
@@ -809,6 +934,7 @@ function renderOverviewPage(d) {
         </span>
       </button>
     </div>
+    ${renderOverviewHealthStrip(d.deviceHealth)}
   </section>
 
   <section class="grid-4">
@@ -866,7 +992,7 @@ function renderOverviewPage(d) {
       <div class="m3-card-header">
         <div>
           <h2 class="m3-title-md">${L('Top Devices', 'En Çok Kullanan Cihazlar', '设备排行')}</h2>
-          <div class="mut sm">${L('Lifetime data usage (top 5)', 'Toplam ömür boyu veri tüketimi (ilk 5)', '累计流量用量（前 5 名）')}</div>
+          <div class="mut sm">${L('Total data usage', 'Toplam veri tüketimi', '总数据用量')}</div>
         </div>
         <button class="m3-btn text sm" type="button" onclick="setPage('clients')">${L('View all', 'Tümünü gör', '查看全部')}</button>
       </div>
@@ -2504,7 +2630,7 @@ function renderSecurityPage(d) {
       <div><h2 class="m3-title-lg">${L('Hotspot DNS & AdBlock', 'Hotspot DNS & AdBlock', '热点 DNS 与 AdBlock')}</h2><div class="mut sm">${L('Pick a mode, adjust settings, and apply once with Save', 'Modu seçin, ayarları düzenleyin ve Kaydet ile tek seferde uygulayın', '选择模式、调整设置，然后点击保存一次应用')}</div></div>
       <div class="row" style="gap:6px">
         ${dnsDirty ? `<span class="m3-pill warn">${L('Unsaved', 'Kaydedilmemiş', '未保存')}</span>` : ''}
-        <span class="m3-pill ${serverMode === 'default' ? '' : 'ok'}">${serverMode === 'adblock' ? L(`Active: AdBlock · ${ns.dnsFilterRulesCount || 0} rules`, `Aktif: AdBlock · ${ns.dnsFilterRulesCount || 0} kural`, `当前：AdBlock · ${ns.dnsFilterRulesCount || 0} 条规则`) : (serverMode === 'custom' ? L(`Active: Custom DNS · ${esc(net.dns?.server || '')}`, `Aktif: Özel DNS · ${esc(net.dns?.server || '')}`, `当前：自定义 DNS · ${esc(net.dns?.server || '')}`) : L('Active: Default', 'Aktif: Varsayılan', '当前：默认'))}</span>
+        <span class="m3-pill ${serverMode === 'default' ? '' : 'ok'}">${serverMode === 'adblock' ? L(`Active: AdBlock · ${fmtN(ns.dnsFilterRulesCount)} rules`, `Aktif: AdBlock · ${fmtN(ns.dnsFilterRulesCount)} kural`, `当前：AdBlock · ${fmtN(ns.dnsFilterRulesCount)} 条规则`) : (serverMode === 'custom' ? L(`Active: Custom DNS · ${esc(net.dns?.server || '')}`, `Aktif: Özel DNS · ${esc(net.dns?.server || '')}`, `当前：自定义 DNS · ${esc(net.dns?.server || '')}`) : L('Active: Default', 'Aktif: Varsayılan', '当前：默认'))}</span>
       </div>
     </div>
     <div class="m3-connected-group full">

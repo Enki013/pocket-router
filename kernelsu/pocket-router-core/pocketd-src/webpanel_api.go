@@ -1435,6 +1435,7 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 		"network":            netOut,
 		"hotspot":            localizeHotspotInfo(hsInfo, l),
 		"hotspotBoot":        wm.engine.hotspotBootSnapshot(),
+		"deviceHealth":       wm.engine.ReadDeviceHealth(ctx),
 		"unknownClientBlock": unkPol.BlockUnknown,
 		"unknownEvents":      nonNilSlice(unkEv.Recent),
 		"coreModule":         wm.readCoreModuleMap(),

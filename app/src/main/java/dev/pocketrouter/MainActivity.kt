@@ -203,6 +203,7 @@ private fun PocketRouterApp() {
     var daemonEvents by remember { mutableStateOf<List<UnknownClientManager.DaemonUnknownEvent>>(emptyList()) }
     var daemonErrTail by remember { mutableStateOf("") }
     var webPanelStatus by remember { mutableStateOf(WebPanelStatus()) }
+    var deviceHealth by remember { mutableStateOf<DeviceHealthSnapshot?>(null) }
     var hotspotBootStatus by remember { mutableStateOf<HotspotBootStatus?>(null) }
     var isUpdatingHotspotBoot by remember { mutableStateOf(false) }
     var isTogglingHotspot by remember { mutableStateOf(false) }
@@ -477,6 +478,8 @@ private fun PocketRouterApp() {
                 )
                 networkState = NetworkPolicyManager.read()
                 hotspotInfo = HotspotConfigManager.read(scanned.hotspotInterfaceName)
+                deviceHealth = CoreWebPanelManager.fetchDeviceHealth()
+                    ?: CoreWebPanelManager.readLocalBatteryFallback(context)
                 val alertSnap = AlertManager.fetch()
                 if (alertSnap.ok) AlertManager.notifyNewAlerts(context, alertSnap.entries)
             } else {
@@ -546,7 +549,13 @@ private fun PocketRouterApp() {
             coreWebMigrated = true
         }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var pollTick = 0
             while (true) {
+                if (pollTick % 2 == 0 && (deviceHealth == null || Destination.entries[selectedDestination] == Destination.Router)) {
+                    deviceHealth = CoreWebPanelManager.fetchDeviceHealth()
+                        ?: CoreWebPanelManager.readLocalBatteryFallback(context)
+                }
+                pollTick++
                 CoreWebPanelManager.fetchStatus()?.let { st ->
                     webPanelStatus = st
                     if (hotspotBootStatus == null) {
@@ -581,6 +590,13 @@ private fun PocketRouterApp() {
                 }
                 delay(2500L)
             }
+        }
+    }
+
+    LaunchedEffect(selectedDestination, scanResult?.rootGranted) {
+        if (Destination.entries[selectedDestination] == Destination.Router && scanResult?.rootGranted == true) {
+            deviceHealth = CoreWebPanelManager.fetchDeviceHealth()
+                ?: CoreWebPanelManager.readLocalBatteryFallback(context)
         }
     }
 
@@ -782,6 +798,7 @@ private fun PocketRouterApp() {
                 networkState = networkState,
                 globalPolicy = globalPolicyState,
                 hotspotInfo = hotspotInfo,
+                deviceHealth = deviceHealth,
                 onlineClientCount = onlineClientCount,
                 webPasswordConfigured = webPasswordConfigured,
                 isApplyingNetwork = isApplyingNetwork,
