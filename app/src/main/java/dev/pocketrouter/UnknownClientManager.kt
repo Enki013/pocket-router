@@ -104,6 +104,24 @@ object UnknownClientManager {
         preferences.edit().putStringSet(KEY_AUTO_BLOCKED, current + macs.map(String::lowercase)).apply()
     }
 
+    /** Returns devices recorded as automatically blocked without clearing the set. */
+    fun peekAutoBlocked(context: Context): Set<String> =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getStringSet(KEY_AUTO_BLOCKED, emptySet())
+            .orEmpty()
+            .map(String::lowercase)
+            .toSet()
+
+    /** Removes a single MAC from the auto-blocked marker set once manually unblocked. */
+    fun clearAutoBlocked(context: Context, mac: String) {
+        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        val current = preferences.getStringSet(KEY_AUTO_BLOCKED, emptySet()).orEmpty()
+        val norm = mac.lowercase()
+        if (norm in current) {
+            preferences.edit().putStringSet(KEY_AUTO_BLOCKED, current - norm).apply()
+        }
+    }
+
     /**
      * Returns devices automatically blocked by policy and clears the list.
      * Devices manually blocked by the user are not included here.

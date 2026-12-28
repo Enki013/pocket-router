@@ -2,6 +2,7 @@ package dev.pocketrouter
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -240,5 +241,58 @@ class NetworkPolicyManagerTest {
         assertEquals(1, parsed.vouchers.size)
         assertEquals("TEST-2026", parsed.vouchers[0].code)
         assertEquals(3, parsed.vouchers[0].maxUses)
+    }
+
+    @Test
+    fun testDhcpPoolDnsUpstreamAndBackupPreviewValidators() {
+        assertNull(NetworkPolicyManager.validateDhcpPool("", "", ""))
+        assertNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.50.10", "192.168.50.200"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("", "192.168.50.10", ""))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("", "192.168.50.200", "192.168.50.10"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.50.1", "192.168.50.50"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.51.10", "192.168.51.50"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "https://cloudflare-dns.com/dns-query"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "http://cloudflare-dns.com/dns-query"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "not a url"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:853"))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "dns.quad9.net"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:99999"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "1.1.1.1"))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "9.9.9.9:5353"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "https://1.1.1.1"))
+
+        assertTrue(NetworkPolicyManager.portSpecMatchesPort(listOf(22, 8080, 8443), 8080))
+        assertFalse(NetworkPolicyManager.portSpecMatchesPort(listOf(22, 445), 8080))
+
+        val validBackupJson = """
+            {
+              "version": 1,
+              "exportedAtMillis": 1735000000000,
+              "includeCounters": true,
+              "clients": [
+                {"mac": "aa:bb:cc:dd:ee:01", "config": "ap0|192.168.43.10|aa:bb:cc:dd:ee:01|120|1073741824|0|0"}
+              ],
+              "deviceNames": {"aa:bb:cc:dd:ee:01": "Macbook"},
+              "networkPolicy": {
+                "dhcp": {"enabled": true, "mode": "full", "customSubnet": "192.168.77.1/24"},
+                "firewall": {"allowlistMode": true, "allowWebPanel": false}
+              }
+            }
+        """.trimIndent()
+        val (preview, err) = BackupManager.preview("router-backup.json", validBackupJson)
+        assertNull(err)
+        assertNotNull(preview)
+        assertEquals(1, preview!!.clientCount)
+        assertEquals(1, preview.nameCount)
+        assertTrue(preview.includeCounters)
+        assertEquals("192.168.77.1/24", preview.customDhcpSubnet)
+        assertTrue(preview.strictFirewallWarning)
+
+        val (badPreview, badErr) = BackupManager.preview("bad.json", """{"version": 99}""")
+        assertNull(badPreview)
+        assertNotNull(badErr)
     }
 }

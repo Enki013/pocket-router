@@ -1,5 +1,7 @@
 package dev.pocketrouter
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -92,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -109,6 +112,11 @@ import kotlinx.coroutines.launch
 internal fun HotspotConfigSection(
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     onOpenSettings: () -> Unit,
+    hotspotActive: Boolean = false,
+    helperAvailable: Boolean = true,
+    isTogglingHotspot: Boolean = false,
+    onRestartHotspot: () -> Unit = {},
+    onRefreshHotspotInfo: () -> Unit = {},
     onFeedback: (String, Boolean) -> Unit = { _, _ -> },
     onLogAction: (String, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
@@ -116,7 +124,27 @@ internal fun HotspotConfigSection(
     var isScanning by remember { mutableStateOf(false) }
     var isApplyingRadio by remember { mutableStateOf(false) }
     var scanReport by remember { mutableStateOf<HotspotConfigManager.ChannelScanReport?>(null) }
-    var selectedBw by remember { mutableStateOf(0) }
+    var selectedBand by remember(hotspotInfo?.forcedBand) { mutableStateOf(hotspotInfo?.forcedBand ?: 0) }
+    var selectedBw by remember(hotspotInfo?.forcedBandwidthMhz) { mutableStateOf(hotspotInfo?.forcedBandwidthMhz ?: 0) }
+    var localRestartHint by remember { mutableStateOf(false) }
+    var showRestartConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hotspotInfo?.restartPending, hotspotActive) {
+        if (!hotspotActive || hotspotInfo?.restartPending == false) {
+            localRestartHint = false
+        }
+    }
+
+    val supports6Ghz = hotspotInfo?.allowedSapFreqs?.any { it >= 5925 } == true || hotspotInfo?.forcedBand == 6
+    val bandOptions = remember(supports6Ghz, AppLocale.currentLanguage) {
+        buildList {
+            add(0 to loc("Auto", "Otomatik", "自动"))
+            add(2 to "2.4 GHz")
+            add(5 to "5 GHz")
+            if (supports6Ghz) add(6 to "6 GHz")
+        }
+    }
+    val restartNeeded = hotspotActive && (hotspotInfo?.restartPending == true || localRestartHint)
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -176,31 +204,124 @@ internal fun HotspotConfigSection(
                 )
             }
 
+            if (restartNeeded) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            loc(
+                                "Band or channel override saved. Restart the hotspot now to apply the new radio configuration.",
+                                "Bant veya kanal zorlaması kaydedildi. Yeni radyo ayarının devreye girmesi için hotspot'u yeniden başlatın.",
+                                "频段或信道强制设置已保存。请立即重启热点以应用新的射频配置。",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        if (helperAvailable) {
+                            FilledTonalButton(
+                                onClick = { showRestartConfirm = true },
+                                enabled = !isTogglingHotspot && !isApplyingRadio,
+                                modifier = Modifier.fillMaxWidth(),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(
+                                    if (isTogglingHotspot) loc("Restarting…", "Yeniden başlatılıyor…", "正在重启…")
+                                    else loc("Restart Hotspot", "Hotspot'u Yeniden Başlat", "重启热点"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(loc("Band override", "Bant zorlama", "频段强制"), style = MaterialTheme.typography.labelLarge)
-            ExpressiveActionButtonGroup(
-                options = listOf(null to loc("Auto", "Otomatik", "自动"), 2 to "2.4 GHz", 5 to "5 GHz"),
+            ConnectedChoiceButtonGroup(
+                options = bandOptions,
+                selected = bandOptions.firstOrNull { (band, _) -> selectedBand == band } ?: bandOptions.first(),
                 label = { it.second },
-                enabled = !isApplyingRadio,
-                onClick = { (bandVal, label) ->
+                enabled = { !isApplyingRadio && !isTogglingHotspot },
+                onSelect = { (bandVal, label) ->
+                    if (bandVal == selectedBand) return@ConnectedChoiceButtonGroup
+                    val previousBand = selectedBand
+                    selectedBand = bandVal
                     scope.launch {
                         isApplyingRadio = true
-                        val res = HotspotConfigManager.setForcedBand(bandVal)
+                        val res = HotspotConfigManager.setForcedBand(if (bandVal == 0) null else bandVal)
+                        if (!res.success) {
+                            selectedBand = previousBand
+                        } else if (hotspotActive) {
+                            localRestartHint = true
+                        }
+                        onRefreshHotspotInfo()
                         onFeedback(res.message, !res.success)
                         onLogAction(loc("Hotspot band", "Hotspot bant", "热点频段"), label, res.success)
                         isApplyingRadio = false
                     }
                 },
+                scrollable = supports6Ghz,
             )
 
-            Text(loc("Channel width (for override)", "Kanal genişliği (zorlama için)", "信道宽度（用于强制设置）"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(loc("Channel lock & scanner", "Kanal kilidi ve tarayıcı", "信道锁定与扫描"), style = MaterialTheme.typography.labelLarge)
+                if ((hotspotInfo?.forcedFreqMhz ?: 0) > 0) {
+                    val bwSuffix = if ((hotspotInfo?.forcedBandwidthMhz ?: 0) > 0) " · ${hotspotInfo?.forcedBandwidthMhz} MHz" else ""
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Text(
+                            loc(
+                                "Locked: Ch${hotspotInfo?.forcedChannel} (${hotspotInfo?.forcedFreqMhz} MHz$bwSuffix)",
+                                "Kilitli: K${hotspotInfo?.forcedChannel} (${hotspotInfo?.forcedFreqMhz} MHz$bwSuffix)",
+                                "已锁定：信道${hotspotInfo?.forcedChannel} (${hotspotInfo?.forcedFreqMhz} MHz$bwSuffix)",
+                            ),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+            Text(
+                loc(
+                    "Channel width (applies when locking a specific channel)",
+                    "Kanal genişliği (belirli bir kanal kilitlendiğinde uygulanır)",
+                    "信道宽度（锁定特定信道时生效）",
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             val bwOptions = listOf(0 to loc("Auto", "Oto", "自动"), 20 to "20 MHz", 40 to "40 MHz", 80 to "80 MHz")
             ConnectedChoiceButtonGroup(
                 options = bwOptions,
                 selected = bwOptions.firstOrNull { (bw, _) -> selectedBw == bw },
                 label = { it.second },
-                onSelect = { (bw, _) -> selectedBw = bw },
-                enabled = { !isApplyingRadio },
+                onSelect = { (bw, bwLabel) ->
+                    val prevBw = selectedBw
+                    selectedBw = bw
+                    val lockedFreq = hotspotInfo?.forcedFreqMhz ?: 0
+                    if (lockedFreq > 0) {
+                        scope.launch {
+                            isApplyingRadio = true
+                            val res = HotspotConfigManager.setForcedChannel(lockedFreq, bw)
+                            if (!res.success) {
+                                selectedBw = prevBw
+                            } else if (hotspotActive) {
+                                localRestartHint = true
+                            }
+                            onRefreshHotspotInfo()
+                            onFeedback(res.message, !res.success)
+                            onLogAction(loc("Hotspot channel width", "Hotspot kanal genişliği", "热点信道宽度"), bwLabel, res.success)
+                            isApplyingRadio = false
+                        }
+                    }
+                },
+                enabled = { !isApplyingRadio && !isTogglingHotspot },
                 scrollable = true,
             )
 
@@ -225,6 +346,11 @@ internal fun HotspotConfigSection(
                 scope.launch {
                     isApplyingRadio = true
                     val res = HotspotConfigManager.setForcedChannel(null)
+                    if (res.success) {
+                        selectedBw = 0
+                        if (hotspotActive) localRestartHint = true
+                    }
+                    onRefreshHotspotInfo()
                     onFeedback(res.message, !res.success)
                     onLogAction(loc("Hotspot channel", "Hotspot kanal", "热点信道"), loc("Auto", "Otomatik", "自动"), res.success)
                     isApplyingRadio = false
@@ -291,6 +417,8 @@ internal fun HotspotConfigSection(
                             scope.launch {
                                 isApplyingRadio = true
                                 val res = HotspotConfigManager.setForcedChannel(freq, selectedBw)
+                                if (res.success && hotspotActive) localRestartHint = true
+                                onRefreshHotspotInfo()
                                 onFeedback(res.message, !res.success)
                                 onLogAction(loc("Hotspot channel", "Hotspot kanal", "热点信道"), logDetail, res.success)
                                 isApplyingRadio = false
@@ -300,10 +428,12 @@ internal fun HotspotConfigSection(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     report.channels.sortedBy { it.score }.take(8).forEach { c ->
+                        val isLockedThis = hotspotInfo?.forcedFreqMhz == c.freqMhz
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 loc("Ch${c.channel} (${c.band}) · ${c.apCount} APs", "K${c.channel} (${c.band}) · ${c.apCount} ağ", "信道${c.channel} (${c.band}) · ${c.apCount} 个 AP") + if (c.strongestRssi < 0) " · ${c.strongestRssi} dBm" else "",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = if (isLockedThis) MaterialTheme.typography.labelSmallEmphasized else MaterialTheme.typography.labelSmall,
+                                color = if (isLockedThis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
@@ -311,6 +441,8 @@ internal fun HotspotConfigSection(
                                     scope.launch {
                                         isApplyingRadio = true
                                         val res = HotspotConfigManager.setForcedChannel(c.freqMhz, selectedBw)
+                                        if (res.success && hotspotActive) localRestartHint = true
+                                        onRefreshHotspotInfo()
                                         onFeedback(res.message, !res.success)
                                         onLogAction(loc("Hotspot channel", "Hotspot kanal", "热点信道"), loc("Ch${c.channel} (${c.freqMhz} MHz)", "K${c.channel} (${c.freqMhz} MHz)", "信道${c.channel} (${c.freqMhz} MHz)"), res.success)
                                         isApplyingRadio = false
@@ -318,7 +450,7 @@ internal fun HotspotConfigSection(
                                 },
                                 enabled = !isApplyingRadio,
                                 shapes = ButtonDefaults.shapes(),
-                            ) { Text(loc("Apply", "Uygula", "应用")) }
+                            ) { Text(if (isLockedThis) loc("Locked", "Kilitli", "已锁定") else loc("Apply", "Uygula", "应用")) }
                         }
                     }
                 }
@@ -326,9 +458,9 @@ internal fun HotspotConfigSection(
 
             Text(
                 loc(
-                    "Band/channel overrides take effect when the hotspot is turned off and back on; the password is unchanged. SSID and password changes are made in system hotspot settings.",
-                    "Bant/kanal zorlaması hotspot kapatılıp açıldığında devreye girer; parola değiştirilmez. SSID ve parola değişiklikleri sistem hotspot ayarlarından yapılır.",
-                    "频段/信道强制设置在热点关闭并重新开启后生效；密码不会改变。SSID 和密码的更改需在系统热点设置中进行。",
+                    "Band/channel overrides take effect when the hotspot restarts; the password is unchanged. SSID and password changes are made in system hotspot settings.",
+                    "Bant/kanal zorlaması hotspot yeniden başlatıldığında devreye girer; parola değiştirilmez. SSID ve parola değişiklikleri sistem hotspot ayarlarından yapılır.",
+                    "频段/信道强制设置在热点重启后生效；密码不会改变。SSID 和密码的更改需在系统热点设置中进行。",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -337,6 +469,37 @@ internal fun HotspotConfigSection(
                 Text(loc("Open Android hotspot settings", "Android hotspot ayarlarını aç", "打开 Android 热点设置"))
             }
         }
+    }
+
+    if (showRestartConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestartConfirm = false },
+            title = { Text(loc("Restart Hotspot?", "Hotspot yeniden başlatılsın mı?", "重启热点？")) },
+            text = {
+                Text(
+                    loc(
+                        "Connected Wi-Fi devices will briefly disconnect and reconnect on the new band/channel.",
+                        "Bağlı Wi-Fi cihazlarının bağlantısı kısa süreliğine kesilip yeni bant/kanalda yeniden bağlanır.",
+                        "已连接的 Wi-Fi 设备将短暂断开并在新频段/信道上重新连接。",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestartConfirm = false
+                        localRestartHint = false
+                        onRestartHotspot()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Restart", "Yeniden Başlat", "重启")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartConfirm = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
 }
 
@@ -385,6 +548,7 @@ private enum class HotspotDnsMode {
 @Composable
 internal fun HotspotDnsSection(
     networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient> = emptyList(),
     deviceNames: Map<String, String>,
     isApplying: Boolean,
     isTesting: Boolean,
@@ -454,6 +618,7 @@ internal fun HotspotDnsSection(
     var isLoadingLog by remember { mutableStateOf(false) }
 
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+    val validUpstream = NetworkPolicyManager.isValidDnsUpstreamUrl(upstreamMode, upstreamUrl)
     val customClientCount = remember(dns.clients) {
         dns.clients.count { it.mode == NetworkPolicyManager.DnsClientMode.CUSTOM }
     }
@@ -722,9 +887,32 @@ internal fun HotspotDnsSection(
                                         },
                                     )
                                 },
+                                isError = !validUpstream,
+                                supportingText = if (!validUpstream) {
+                                    {
+                                        Text(
+                                            when (upstreamMode) {
+                                                NetworkPolicyManager.DnsUpstreamMode.DOH -> loc("Enter a valid https:// DoH endpoint URL.", "Geçerli bir https:// DoH uç nokta adresi girin.", "请输入有效的 https:// DoH 端点 URL。")
+                                                NetworkPolicyManager.DnsUpstreamMode.DOT -> loc("Enter a valid IPv4 or hostname (optional :port).", "Geçerli bir IPv4 veya alan adı girin (isteğe bağlı :port).", "请输入有效的 IPv4 或主机名（可选 :端口）。")
+                                                NetworkPolicyManager.DnsUpstreamMode.UDP -> loc("Enter a valid IPv4 DNS address (optional :port).", "Geçerli bir IPv4 DNS adresi girin (isteğe bağlı :port).", "请输入有效的 IPv4 DNS 地址（可选 :端口）。")
+                                            },
+                                        )
+                                    }
+                                } else null,
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            if (upstreamMode == NetworkPolicyManager.DnsUpstreamMode.UDP) {
+                                val udpIp = upstreamUrl.trim().substringBefore(':')
+                                OutlinedButton(
+                                    onClick = { onTest(udpIp) },
+                                    enabled = !isTesting && validUpstream && NetworkPolicyManager.isValidDnsIpv4(udpIp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(if (isTesting) loc("Testing…", "Test ediliyor…", "测试中…") else loc("Test upstream DNS", "Üst DNS bağlantısını test et", "测试上游 DNS 连接"))
+                                }
+                            }
                             if (upstreamMode == NetworkPolicyManager.DnsUpstreamMode.DOH) {
                                 val dohPresets = listOf(
                                     "Cloudflare" to "https://cloudflare-dns.com/dns-query",
@@ -920,26 +1108,30 @@ internal fun HotspotDnsSection(
                                         }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = newBlocklistName,
-                                        onValueChange = { newBlocklistName = it.take(40) },
-                                        label = { Text(loc("Name", "Ad", "名称")) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(0.4f),
-                                    )
-                                    OutlinedTextField(
-                                        value = newBlocklistUrl,
-                                        onValueChange = { newBlocklistUrl = it.trim().take(256) },
-                                        label = { Text("https://…") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(0.6f),
-                                    )
-                                    TextButton(
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = newBlocklistName,
+                                            onValueChange = { newBlocklistName = it.take(40) },
+                                            label = { Text(loc("Name", "Ad", "名称")) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.42f),
+                                        )
+                                        OutlinedTextField(
+                                            value = newBlocklistUrl,
+                                            onValueChange = { newBlocklistUrl = it.trim().take(256) },
+                                            label = { Text("https://…") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.58f),
+                                        )
+                                    }
+                                    FilledTonalButton(
                                         onClick = {
                                             val u = newBlocklistUrl.trim()
                                             if (!u.startsWith("https://")) {
                                                 onFeedback(loc("URL must start with https://", "URL https:// ile başlamalı", "URL 必须以 https:// 开头"), true)
+                                            } else if (!NetworkPolicyManager.isValidBlocklistUrl(u)) {
+                                                onFeedback(loc("Enter a valid public https:// blocklist URL.", "Geçerli bir genel https:// blok listesi adresi girin.", "请输入有效的公网 https:// 拦截列表 URL。"), true)
                                             } else if (blocklists.size >= 8) {
                                                 onFeedback(loc("Maximum 8 blocklists allowed.", "En fazla 8 liste eklenebilir.", "最多允许添加 8 个列表。"), true)
                                             } else {
@@ -953,9 +1145,10 @@ internal fun HotspotDnsSection(
                                                 newBlocklistUrl = ""
                                             }
                                         },
-                                        enabled = !isApplying,
+                                        enabled = !isApplying && newBlocklistUrl.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         shapes = ButtonDefaults.shapes(),
-                                    ) { Text(loc("Add", "Ekle", "添加")) }
+                                    ) { Text(loc("Add blocklist", "Blok listesi ekle", "添加拦截列表")) }
                                 }
                             }
                             TextButton(
@@ -968,9 +1161,9 @@ internal fun HotspotDnsSection(
                                 )
                             }
                             ExpressiveExpandable(visible = showClientPolicies, verticalSpacing = 10.dp) {
-                                val knownDevices = remember(deviceNames, status?.dhcpLeases, clientPolicies) {
+                                val knownDevices = remember(clients, deviceNames, status?.dhcpLeases, clientPolicies) {
                                     buildDevicePickerOptions(
-                                        clients = emptyList(),
+                                        clients = clients,
                                         deviceNames = deviceNames,
                                         extraMacs = clientPolicies.map { it.mac },
                                         dhcpLeases = status?.dhcpLeases.orEmpty(),
@@ -1298,22 +1491,24 @@ internal fun HotspotDnsSection(
                                         }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = newLocalDomain,
-                                        onValueChange = { newLocalDomain = it.trim().lowercase().take(64) },
-                                        label = { Text(loc("Domain (e.g. nas.lan)", "Alan (ör. nas.lan)", "域名（例如 nas.lan）")) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = newLocalIp,
-                                        onValueChange = { newLocalIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
-                                        label = { Text("IPv4") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = newLocalDomain,
+                                            onValueChange = { newLocalDomain = it.trim().lowercase().take(64) },
+                                            label = { Text(loc("Domain (e.g. nas.lan)", "Alan (ör. nas.lan)", "域名（例如 nas.lan）")) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1.1f),
+                                        )
+                                        OutlinedTextField(
+                                            value = newLocalIp,
+                                            onValueChange = { newLocalIp = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
+                                            label = { Text("IPv4") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(0.9f),
+                                        )
+                                    }
+                                    FilledTonalButton(
                                         onClick = {
                                             val d = newLocalDomain.trim().lowercase()
                                             val ip = newLocalIp.trim()
@@ -1325,14 +1520,16 @@ internal fun HotspotDnsSection(
                                                 onFeedback(loc("Enter a valid domain and IPv4 address.", "Geçerli alan adı ve IPv4 gir.", "请输入有效的域名和 IPv4 地址。"), true)
                                             }
                                         },
+                                        enabled = !isApplying && newLocalDomain.isNotBlank() && newLocalIp.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         shapes = ButtonDefaults.shapes(),
-                                    ) { Text(loc("Add", "Ekle", "添加")) }
+                                    ) { Text(loc("Add local record", "Yerel kayıt ekle", "添加本地记录")) }
                                 }
                             }
                             UnsavedChangesBanner(visible = isDirty, onDiscard = ::discardDnsDraft)
                             FilledTonalButton(
                                 onClick = { onSave(buildUpdatedDnsPolicy()) },
-                                enabled = !isApplying,
+                                enabled = !isApplying && validUpstream,
                                 modifier = Modifier.fillMaxWidth(),
                                 shapes = ButtonDefaults.shapes(),
                             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Apply AdBlock settings", "AdBlock ayarlarını uygula", "应用 AdBlock 设置")) }
@@ -1341,8 +1538,12 @@ internal fun HotspotDnsSection(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(loc("DNS query log", "DNS sorgu günlüğü", "DNS 查询日志"), style = MaterialTheme.typography.titleSmallEmphasized)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (showLog) {
+                                            TextButton(
+                                                onClick = { showLog = false },
+                                                shapes = ButtonDefaults.shapes(),
+                                            ) { Text(loc("Hide", "Gizle", "隐藏")) }
                                             TextButton(
                                                 onClick = {
                                                     scope.launch {
@@ -1383,11 +1584,15 @@ internal fun HotspotDnsSection(
                                     } else if (!qs.ok) {
                                         Text(qs.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                     } else {
+                                        val shownCount = minOf(30, qs.entries.size)
                                         Text(
                                             loc(
-                                                "Total: ${qs.totalQueries} · Blocked: ${qs.blockedQueries} · SafeSearch: ${qs.rewrittenQueries} · Local: ${qs.localQueries} · Cached: ${qs.cachedQueries}",
-                                                "Toplam: ${qs.totalQueries} · Engellenen: ${qs.blockedQueries} · SafeSearch: ${qs.rewrittenQueries} · Yerel: ${qs.localQueries} · Önbellek: ${qs.cachedQueries}",
-                                                "总计：${qs.totalQueries} · 已拦截：${qs.blockedQueries} · 安全搜索：${qs.rewrittenQueries} · 本地：${qs.localQueries} · 缓存：${qs.cachedQueries}",
+                                                "Total: ${qs.totalQueries} · Blocked: ${qs.blockedQueries} · SafeSearch: ${qs.rewrittenQueries} · Local: ${qs.localQueries} · Cached: ${qs.cachedQueries}" +
+                                                    if (qs.entries.size > 30) " · Showing $shownCount/${qs.entries.size}" else "",
+                                                "Toplam: ${qs.totalQueries} · Engellenen: ${qs.blockedQueries} · SafeSearch: ${qs.rewrittenQueries} · Yerel: ${qs.localQueries} · Önbellek: ${qs.cachedQueries}" +
+                                                    if (qs.entries.size > 30) " · Gösterilen $shownCount/${qs.entries.size}" else "",
+                                                "总计：${qs.totalQueries} · 已拦截：${qs.blockedQueries} · 安全搜索：${qs.rewrittenQueries} · 本地：${qs.localQueries} · 缓存：${qs.cachedQueries}" +
+                                                    if (qs.entries.size > 30) " · 显示 $shownCount/${qs.entries.size}" else "",
                                             ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1405,25 +1610,70 @@ internal fun HotspotDnsSection(
                                                         "cached" -> MaterialTheme.colorScheme.secondary
                                                         else -> MaterialTheme.colorScheme.primary
                                                     }
+                                                    val cleanDomain = entry.domain.trim().trimEnd('.').lowercase()
                                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Text(
-                                                            entry.action.uppercase(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = actionColor,
-                                                        )
-                                                        Text(
-                                                            "${entry.domain} (${entry.qtype})",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f),
-                                                        )
-                                                        Text(
-                                                            "$clientLabel · ${entry.latencyMs}ms",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                        )
+                                                        Column(Modifier.weight(1f)) {
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                Text(
+                                                                    entry.action.uppercase(),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = actionColor,
+                                                                )
+                                                                Text(
+                                                                    "${entry.domain} (${entry.qtype})",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                            Text(
+                                                                "$clientLabel · ${entry.latencyMs}ms",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                            )
+                                                        }
+                                                        if (entry.action != "local" && NetworkPolicyManager.isValidDomain(cleanDomain)) {
+                                                            val isBlockedEntry = entry.action == "blocked"
+                                                            TextButton(
+                                                                onClick = {
+                                                                    showAdvancedLocal = true
+                                                                    if (isBlockedEntry) {
+                                                                        if (cleanDomain !in parsedAllowList) {
+                                                                            customAllowText = (parsedAllowList + cleanDomain).joinToString("\n")
+                                                                        }
+                                                                        onFeedback(
+                                                                            loc(
+                                                                                "Added $cleanDomain to allowlist draft. Tap Apply AdBlock settings to save.",
+                                                                                "$cleanDomain izin listesi taslağına eklendi. Kaydetmek için AdBlock ayarlarını uygula'ya dokun.",
+                                                                                "已将 $cleanDomain 添加到白名单草稿。点击“应用 AdBlock 设置”以保存。",
+                                                                            ),
+                                                                            false,
+                                                                        )
+                                                                    } else {
+                                                                        if (cleanDomain !in parsedBlockList) {
+                                                                            customBlockText = (parsedBlockList + cleanDomain).joinToString("\n")
+                                                                        }
+                                                                        onFeedback(
+                                                                            loc(
+                                                                                "Added $cleanDomain to blocklist draft. Tap Apply AdBlock settings to save.",
+                                                                                "$cleanDomain engelleme taslağına eklendi. Kaydetmek için AdBlock ayarlarını uygula'ya dokun.",
+                                                                                "已将 $cleanDomain 添加到拦截草稿。点击“应用 AdBlock 设置”以保存。",
+                                                                            ),
+                                                                            false,
+                                                                        )
+                                                                    }
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                                shapes = ButtonDefaults.shapes(),
+                                                            ) {
+                                                                Text(
+                                                                    if (isBlockedEntry) loc("Allow", "İzin ver", "允许") else loc("Block", "Engelle", "拦截"),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = if (isBlockedEntry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1476,6 +1726,7 @@ internal fun FirewallPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
     clients: List<HotspotClient> = emptyList(),
     deviceNames: Map<String, String> = emptyMap(),
+    webPanelPort: Int = CoreWebPanelManager.DEFAULT_PORT,
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
@@ -1786,7 +2037,7 @@ internal fun FirewallPolicySection(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = ruleDest,
-                            onValueChange = { ruleDest = it.trim().take(24) },
+                            onValueChange = { ruleDest = it.trim().take(45) },
                             label = { Text(loc("Destination IP / CIDR (v4/v6)", "Hedef IP / CIDR (v4/v6)", "目标 IP / CIDR (v4/v6)")) },
                             placeholder = { Text("1.2.3.4 / 2001:db8::/48") },
                             singleLine = true,
@@ -1842,28 +2093,86 @@ internal fun FirewallPolicySection(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            var pendingFirewallConfirm by remember { mutableStateOf<Pair<NetworkPolicyManager.FirewallPolicy, String>?>(null) }
             UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardFirewallDraft)
             FilledTonalButton(
                 onClick = {
-                    onSave(
-                        fw.copy(
-                            clientIsolation = isolation,
-                            blockRouterAccess = blockRouter,
-                            blockIpv6 = blockIpv6,
-                            allowWebPanel = allowWeb,
-                            blockedPorts = parsedPorts.orEmpty(),
-                            allowlistMode = allowlistMode,
-                            synFloodProtection = synFlood,
-                            synRatePerSec = parsedSynRate ?: NetworkPolicyManager.DEFAULT_SYN_RATE,
-                            synBurst = parsedSynBurst ?: NetworkPolicyManager.DEFAULT_SYN_BURST,
-                            rules = rules,
-                        ),
+                    val candidate = fw.copy(
+                        clientIsolation = isolation,
+                        blockRouterAccess = blockRouter,
+                        blockIpv6 = blockIpv6,
+                        allowWebPanel = allowWeb,
+                        blockedPorts = parsedPorts.orEmpty(),
+                        allowlistMode = allowlistMode,
+                        synFloodProtection = synFlood,
+                        synRatePerSec = parsedSynRate ?: NetworkPolicyManager.DEFAULT_SYN_RATE,
+                        synBurst = parsedSynBurst ?: NetworkPolicyManager.DEFAULT_SYN_BURST,
+                        rules = rules,
                     )
+                    val warnings = buildList {
+                        if (allowlistMode && rules.none { it.enabled && it.action == NetworkPolicyManager.FirewallAction.ACCEPT }) {
+                            add(
+                                loc(
+                                    "Allowlist mode is enabled with 0 active Allow rules — all internet traffic except DNS (53) will be blocked for every connected device.",
+                                    "Hiç aktif İzin ver kuralı yokken Allowlist modu açılıyor — bağlı tüm cihazların DNS (53) dışındaki internet trafiği tamamen kesilecek.",
+                                    "白名单模式已启用但没有有效的允许规则 — 所有已连接设备除 DNS (53) 外的互联网流量都将被完全拦截。",
+                                ),
+                            )
+                        }
+                        if (blockRouter && !allowWeb) {
+                            add(
+                                loc(
+                                    "Web Admin Panel access from hotspot LAN will be blocked.",
+                                    "Hotspot yerel ağından Web Yönetim Paneli erişimi kapatılacak.",
+                                    "来自热点局域网的 Web 管理面板访问将被阻止。",
+                                ),
+                            )
+                        }
+                        if (NetworkPolicyManager.portSpecMatchesPort(parsedPorts.orEmpty(), webPanelPort)) {
+                            add(
+                                loc(
+                                    "Blocked destination ports include the Web Admin Panel port ($webPanelPort).",
+                                    "Engellenen hedef portlar Web Yönetim Paneli portunu ($webPanelPort) içeriyor.",
+                                    "被拦截的目标端口包含 Web 管理面板端口（$webPanelPort）。",
+                                ),
+                            )
+                        }
+                    }
+                    if (warnings.isNotEmpty()) {
+                        pendingFirewallConfirm = candidate to warnings.joinToString("\n\n")
+                    } else {
+                        onSave(candidate)
+                    }
                 },
                 enabled = !isApplying && parsedPorts != null && (!synFlood || (parsedSynRate != null && parsedSynBurst != null)),
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save firewall", "Güvenlik duvarını kaydet", "保存防火墙")) }
+            pendingFirewallConfirm?.let { (candidate, warningText) ->
+                AlertDialog(
+                    onDismissRequest = { pendingFirewallConfirm = null },
+                    title = { Text(loc("Apply restrictive firewall rules?", "Kısıtlayıcı güvenlik duvarı uygulansın mı?", "确定应用严格的防火墙规则？")) },
+                    text = { Text(warningText) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                pendingFirewallConfirm = null
+                                onSave(candidate)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(loc("Apply anyway", "Yine de uygula", "仍然应用")) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingFirewallConfirm = null }, shapes = ButtonDefaults.shapes()) {
+                            Text(loc("Cancel", "Vazgeç", "取消"))
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -2042,6 +2351,8 @@ internal fun QosPolicySection(
 @Composable
 internal fun VpnPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
+    clients: List<HotspotClient> = emptyList(),
+    deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.VpnPolicy) -> Unit,
 ) {
@@ -2052,6 +2363,26 @@ internal fun VpnPolicySection(
     var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
     var mode by remember(current.mode) { mutableStateOf(current.mode) }
     var killSwitch by remember(current.killSwitch) { mutableStateOf(current.killSwitch) }
+    var vpnClients by remember(current.clients) { mutableStateOf(current.clients) }
+    var pendingVpnConfirm by remember { mutableStateOf<Pair<NetworkPolicyManager.VpnPolicy, String>?>(null) }
+
+    val selectedVpnMacs = remember(vpnClients) {
+        vpnClients.filter { it.action == NetworkPolicyManager.VpnClientAction.VPN }.map { it.mac.lowercase() }.toSet()
+    }
+    val knownDevices = remember(clients, deviceNames, status?.dhcpLeases, vpnClients) {
+        buildDevicePickerOptions(
+            clients = clients,
+            deviceNames = deviceNames,
+            extraMacs = vpnClients.map { it.mac },
+            dhcpLeases = status?.dhcpLeases.orEmpty(),
+            includeAllDeviceNames = true,
+        )
+    }
+    val hasUnsavedChanges = enabled != current.enabled ||
+        iface.trim() != current.interfaceName ||
+        mode != current.mode ||
+        killSwitch != current.killSwitch ||
+        vpnClients != current.clients
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -2093,6 +2424,37 @@ internal fun VpnPolicySection(
                 onSelect = { mode = it },
                 enabled = { !isApplying },
             )
+            ExpressiveExpandable(visible = mode == NetworkPolicyManager.VpnMode.SELECTED, verticalSpacing = 8.dp) {
+                if (knownDevices.isNotEmpty()) {
+                    ExpressiveDeviceMultiPicker(
+                        title = loc("Devices routed via VPN", "VPN üzerinden çıkacak cihazlar", "通过 VPN 路由的设备"),
+                        options = knownDevices,
+                        selectedIds = selectedVpnMacs,
+                        onSelectionChange = { nextMacs ->
+                            val normalized = nextMacs.map { it.lowercase() }.toSet()
+                            val preservedBypass = vpnClients.filter {
+                                it.action == NetworkPolicyManager.VpnClientAction.BYPASS && it.mac.lowercase() !in normalized
+                            }
+                            val vpnEntries = normalized.sorted().map {
+                                NetworkPolicyManager.VpnClientOverride(it, NetworkPolicyManager.VpnClientAction.VPN)
+                            }
+                            vpnClients = (preservedBypass + vpnEntries).sortedBy { it.mac }
+                        },
+                        enabled = !isApplying,
+                    )
+                }
+                if (selectedVpnMacs.isEmpty()) {
+                    Text(
+                        loc(
+                            "No devices selected yet — select at least one device above or switch to All hotspot devices.",
+                            "Henüz cihaz seçilmedi — yukarıdan en az bir cihaz seçin veya Tüm hotspot cihazları moduna geçin.",
+                            "尚未选择任何设备 — 请在上方至少选择一台设备，或切换为所有热点设备。",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(loc("Kill-Switch", "Kill-Switch", "断网保护（Kill-Switch）"), style = MaterialTheme.typography.bodyMediumEmphasized)
@@ -2125,22 +2487,78 @@ internal fun VpnPolicySection(
                     },
                 )
             }
-            Button(
+            UnsavedChangesBanner(
+                visible = hasUnsavedChanges,
+                onDiscard = {
+                    enabled = current.enabled
+                    iface = current.interfaceName
+                    mode = current.mode
+                    killSwitch = current.killSwitch
+                    vpnClients = current.clients
+                },
+            )
+            FilledTonalButton(
                 onClick = {
-                    onSave(
-                        current.copy(
-                            enabled = enabled,
-                            interfaceName = iface.trim(),
-                            mode = mode,
-                            killSwitch = killSwitch,
-                        ),
+                    val candidate = current.copy(
+                        enabled = enabled,
+                        interfaceName = iface.trim(),
+                        mode = mode,
+                        killSwitch = killSwitch,
+                        clients = vpnClients,
                     )
+                    val targetMissing = available.isEmpty() || (iface.trim().isNotEmpty() && iface.trim() !in available)
+                    val warnings = buildList {
+                        if (killSwitch && targetMissing) {
+                            add(
+                                loc(
+                                    "Kill-Switch is enabled while no active VPN tunnel interface is detected — hotspot internet traffic will be blocked immediately until a VPN connects.",
+                                    "Aktif bir VPN tünel arayüzü yokken Kill-Switch açılıyor — bir VPN bağlanana kadar hotspot internet trafiği anında engellenecek.",
+                                    "当前未检测到活跃的 VPN 隧道接口，启用 Kill-Switch 后热点互联网流量将立即被拦截，直到 VPN 连接建立。",
+                                ),
+                            )
+                        }
+                        if (enabled && mode == NetworkPolicyManager.VpnMode.SELECTED && selectedVpnMacs.isEmpty()) {
+                            add(
+                                loc(
+                                    "\"Selected devices only\" is enabled with 0 devices selected — no device traffic will be routed over VPN.",
+                                    "\"Yalnızca seçili cihazlar\" modunda hiç cihaz seçilmedi — hiçbir cihaz VPN üzerinden yönlendirilmeyecek.",
+                                    "已启用“仅所选设备”模式但未选择任何设备 — 不会有任何设备流量经过 VPN。",
+                                ),
+                            )
+                        }
+                    }
+                    if (warnings.isNotEmpty()) {
+                        pendingVpnConfirm = candidate to warnings.joinToString("\n\n")
+                    } else {
+                        onSave(candidate)
+                    }
                 },
                 enabled = !isApplying,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save VPN policy", "VPN politikasını kaydet", "保存 VPN 策略")) }
         }
+    }
+    pendingVpnConfirm?.let { (candidate, warningText) ->
+        AlertDialog(
+            onDismissRequest = { pendingVpnConfirm = null },
+            title = { Text(loc("Confirm VPN routing policy", "VPN yönlendirme politikasını onayla", "确认 VPN 路由策略")) },
+            text = { Text(warningText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingVpnConfirm = null
+                        onSave(candidate)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Save anyway", "Yine de kaydet", "仍然保存")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingVpnConfirm = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
 }
 
@@ -2152,9 +2570,12 @@ internal fun WireGuardSection(
     onSaveWireGuard: (NetworkPolicyManager.WireGuardPolicy) -> Unit,
     onGenerateKeypair: suspend () -> Pair<String, String>?,
     onSaveOpenVpn: (NetworkPolicyManager.OpenVpnPolicy, String?) -> Unit,
+    onDeleteOpenVpn: () -> Unit = {},
     onCopyText: (String, String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
+    val context = LocalContext.current
     val wg = networkState?.wireguard ?: NetworkPolicyManager.WireGuardPolicy()
     val ovpn = networkState?.openvpn ?: NetworkPolicyManager.OpenVpnPolicy()
     val status = networkState?.status
@@ -2169,19 +2590,56 @@ internal fun WireGuardSection(
     var autoRoute by remember(wg.autoRouteHotspot) { mutableStateOf(wg.autoRouteHotspot) }
     var peers by remember(wg.peers) { mutableStateOf(wg.peers) }
 
+    val parsedPort = listenPortText.toIntOrNull()?.takeIf { it in 0..65535 } ?: NetworkPolicyManager.DEFAULT_WG_PORT
+    val detectedWanIp = remember(status?.wanAvailable) {
+        status?.wanAvailable?.firstOrNull { it.hasDefaultRoute && it.ipv4.isNotBlank() }?.ipv4
+            ?: status?.wanAvailable?.firstOrNull { it.ipv4.isNotBlank() }?.ipv4
+    }
     var confInput by remember { mutableStateOf("") }
-    var serverEndpoint by remember { mutableStateOf("") }
+    var serverEndpoint by remember(detectedWanIp) {
+        mutableStateOf(if (!detectedWanIp.isNullOrBlank()) "$detectedWanIp:$parsedPort" else "")
+    }
     var newPeerName by remember { mutableStateOf("") }
     var newPeerIp by remember { mutableStateOf("10.66.0.2/32") }
     var generatedClientConf by remember { mutableStateOf<String?>(null) }
     var showClientQr by remember { mutableStateOf<String?>(null) }
     var keygenBusy by remember { mutableStateOf(false) }
+    var showRotateKeyDialog by remember { mutableStateOf(false) }
+    var showDeleteOvpnDialog by remember { mutableStateOf(false) }
 
-    var ovpnExpanded by remember { mutableStateOf(false) }
+    val hasStoredOvpn = status?.openvpnProfileStored == true || ovpn.profileName.isNotBlank() || ovpn.remote.isNotBlank()
+    var ovpnExpanded by remember(hasStoredOvpn, ovpn.enabled) { mutableStateOf(hasStoredOvpn || ovpn.enabled) }
     var ovpnName by remember(ovpn.profileName) { mutableStateOf(ovpn.profileName.ifBlank { "profile.ovpn" }) }
+    var ovpnAutoRoute by remember(ovpn.autoRouteHotspot) { mutableStateOf(ovpn.autoRouteHotspot) }
     var ovpnContent by remember { mutableStateOf("") }
 
-    val parsedPort = listenPortText.toIntOrNull()?.takeIf { it in 0..65535 } ?: NetworkPolicyManager.DEFAULT_WG_PORT
+    val wgFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val raw = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            onFeedback(loc("Could not read selected .conf file.", "Seçilen .conf dosyası okunamadı.", "无法读取所选的 .conf 文件。"), true)
+        } else {
+            confInput = raw
+            onFeedback(loc(".conf file loaded into editor.", ".conf dosyası yüklendi.", ".conf 文件已加载。"), false)
+        }
+    }
+    val ovpnFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val raw = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (raw.isNullOrBlank()) {
+            onFeedback(loc("Could not read selected .ovpn file.", "Seçilen .ovpn dosyası okunamadı.", "无法读取所选的 .ovpn 文件。"), true)
+        } else {
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()
+            if (!displayName.isNullOrBlank()) ovpnName = displayName.take(64)
+            ovpnContent = raw
+            onFeedback(loc(".ovpn file loaded. Tap Save .ovpn profile to apply.", ".ovpn dosyası yüklendi. Uygulamak için .ovpn profilini kaydet'e dokun.", ".ovpn 文件已加载。点击保存 .ovpn 配置以应用。"), false)
+        }
+    }
+
     val addrValid = address.split(',').map(String::trim).filter(String::isNotEmpty)
         .let { it.isNotEmpty() && it.all(NetworkPolicyManager::isValidIpCidr) }
     val hasPrivKey = NetworkPolicyManager.isValidWgKey32(privateKey)
@@ -2264,6 +2722,41 @@ internal fun WireGuardSection(
             )
 
             if (role == NetworkPolicyManager.WgRole.CLIENT) {
+                if (wg.role == NetworkPolicyManager.WgRole.CLIENT && (address.isNotBlank() || peers.isNotEmpty())) {
+                    val primaryPeer = peers.firstOrNull()
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                loc("Configured client tunnel", "Kayıtlı istemci tüneli", "已配置的客户端隧道"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (address.isNotBlank()) {
+                                Text(
+                                    loc("Address: $address", "Tünel adresi: $address", "隧道地址：$address"),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                )
+                            }
+                            primaryPeer?.endpoint?.takeIf(String::isNotBlank)?.let { ep ->
+                                Text(
+                                    loc("Endpoint: $ep", "Uç nokta: $ep", "端点：$ep"),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                )
+                            }
+                            if (publicKeyPreview.isNotBlank()) {
+                                Text(
+                                    loc("Client public key: ${publicKeyPreview.take(20)}…", "İstemci açık anahtarı: ${publicKeyPreview.take(20)}…", "客户端公钥：${publicKeyPreview.take(20)}…"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = confInput,
                     onValueChange = { confInput = it },
@@ -2274,26 +2767,34 @@ internal fun WireGuardSection(
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FilledTonalButton(
-                    onClick = {
-                        NetworkPolicyManager.parseWireGuardConf(confInput).fold(
-                            onSuccess = { parsed ->
-                                privateKey = parsed.privateKey
-                                address = parsed.address
-                                listenPortText = parsed.listenPort.toString()
-                                peers = parsed.peers
-                                enabled = true
-                                role = NetworkPolicyManager.WgRole.CLIENT
-                                onSaveWireGuard(parsed.copy(autoRouteHotspot = autoRoute))
-                                confInput = ""
-                            },
-                            onFailure = { onFeedback(it.message ?: loc("Invalid .conf file.", "Geçersiz .conf dosyası.", "无效的 .conf 文件。"), true) },
-                        )
-                    },
-                    enabled = !isApplying && confInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Import & enable .conf", ".conf içe aktar ve etkinleştir", "导入并启用 .conf")) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { wgFilePicker.launch(arrayOf("*/*")) },
+                        enabled = !isApplying,
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(loc("Choose .conf file", ".conf dosyası seç", "选择 .conf 文件"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    FilledTonalButton(
+                        onClick = {
+                            NetworkPolicyManager.parseWireGuardConf(confInput).fold(
+                                onSuccess = { parsed ->
+                                    privateKey = parsed.privateKey
+                                    address = parsed.address
+                                    listenPortText = parsed.listenPort.toString()
+                                    peers = parsed.peers
+                                    enabled = true
+                                    role = NetworkPolicyManager.WgRole.CLIENT
+                                    onSaveWireGuard(parsed.copy(autoRouteHotspot = autoRoute))
+                                    confInput = ""
+                                },
+                                onFailure = { onFeedback(it.message ?: loc("Invalid .conf file.", "Geçersiz .conf dosyası.", "无效的 .conf 文件。"), true) },
+                            )
+                        },
+                        enabled = !isApplying && confInput.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(loc("Import & enable", "İçe aktar & aç", "导入并启用"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -2329,13 +2830,14 @@ internal fun WireGuardSection(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                val genServerKey: () -> Unit = {
+                val executeGenServerKey: () -> Unit = {
                     if (!keygenBusy) scope.launch {
                         keygenBusy = true
                         val pair = onGenerateKeypair()
                         if (pair != null) {
                             privateKey = pair.first
                             publicKeyPreview = pair.second
+                            generatedClientConf = null
                             onFeedback(loc("New X25519 server keypair generated.", "Yeni X25519 sunucu anahtar çifti üretildi.", "已生成新的 X25519 服务器密钥对。"), false)
                         } else {
                             onFeedback(loc("Could not generate keypair (is pocketd running?).", "Anahtar çifti üretilemedi (pocketd çalışıyor mu?).", "无法生成密钥对，请确认 pocketd 是否正在运行。"), true)
@@ -2343,12 +2845,19 @@ internal fun WireGuardSection(
                         keygenBusy = false
                     }
                 }
+                val requestGenServerKey: () -> Unit = {
+                    if (hasPrivKey || publicKeyPreview.isNotBlank() || peers.isNotEmpty()) {
+                        showRotateKeyDialog = true
+                    } else {
+                        executeGenServerKey()
+                    }
+                }
                 ExpressiveButtonGroup {
                     customItem(
                         buttonGroupContent = {
                             val interactionSource = remember { MutableInteractionSource() }
                             FilledTonalButton(
-                                onClick = genServerKey,
+                                onClick = requestGenServerKey,
                                 enabled = !isApplying && !keygenBusy,
                                 interactionSource = interactionSource,
                                 modifier = Modifier.weight(1f).animateWidth(interactionSource),
@@ -2359,7 +2868,7 @@ internal fun WireGuardSection(
                             DropdownMenuItem(
                                 text = { Text(loc("Generate keypair", "Anahtar çifti üret", "生成密钥对")) },
                                 enabled = !isApplying && !keygenBusy,
-                                onClick = { state.dismiss(); genServerKey() },
+                                onClick = { state.dismiss(); requestGenServerKey() },
                             )
                         },
                     )
@@ -2392,11 +2901,20 @@ internal fun WireGuardSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val cleanEndpoint = serverEndpoint.trim()
+                val endpointHasValidHostPort = cleanEndpoint.isNotEmpty() &&
+                    !cleanEndpoint.contains('<') &&
+                    !cleanEndpoint.contains('>') &&
+                    !cleanEndpoint.any(Char::isWhitespace) &&
+                    cleanEndpoint.contains(':') &&
+                    cleanEndpoint.substringAfterLast(':').toIntOrNull() in 1..65535 &&
+                    cleanEndpoint.substringBeforeLast(':').trim('[', ']').isNotEmpty()
                 OutlinedTextField(
                     value = serverEndpoint,
                     onValueChange = { serverEndpoint = it.trim() },
-                    label = { Text(loc("External endpoint (optional, e.g. vpn.domain.com:51820)", "Dış erişim adresi (isteğe bağlı, ör. vpn.alan.com:51820)", "外部端点（可选，例如 vpn.domain.com:51820）")) },
+                    label = { Text(loc("Server public endpoint (required for client QR, e.g. vpn.domain.com:51820)", "Sunucu dış adresi (istemci QR için gerekli, ör. vpn.alan.com:51820)", "服务器公网端点（生成客户端二维码必填，如 vpn.domain.com:51820）")) },
                     singleLine = true,
+                    isError = cleanEndpoint.isNotEmpty() && !endpointHasValidHostPort,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2417,6 +2935,18 @@ internal fun WireGuardSection(
                 }
                 OutlinedButton(
                     onClick = {
+                        if (!hasPrivKey || publicKeyPreview.isBlank()) {
+                            onFeedback(loc("Generate a server keypair first.", "Önce sunucu anahtar çifti üretin.", "请先生成服务器密钥对。"), true)
+                            return@OutlinedButton
+                        }
+                        if (!addrValid) {
+                            onFeedback(loc("Enter a valid server tunnel IP/CIDR first.", "Önce geçerli bir sunucu tünel IP/CIDR adresi girin.", "请先输入有效的服务器隧道 IP/CIDR。"), true)
+                            return@OutlinedButton
+                        }
+                        if (!endpointHasValidHostPort) {
+                            onFeedback(loc("Enter a valid server endpoint (host:port) before generating client QR/.conf.", "İstemci QR/.conf üretmeden önce geçerli bir sunucu dış adresi (sunucu:port) girin.", "生成客户端二维码/.conf 前请输入有效的服务器端点（主机:端口）。"), true)
+                            return@OutlinedButton
+                        }
                         if (!NetworkPolicyManager.isValidIpCidr(newPeerIp)) {
                             onFeedback(loc("Enter a valid client IP/CIDR (e.g. 10.66.0.2/32).", "Geçerli bir istemci IP/CIDR gir (ör. 10.66.0.2/32).", "请输入有效的客户端 IP/CIDR（例如 10.66.0.2/32）。"), true)
                             return@OutlinedButton
@@ -2430,17 +2960,27 @@ internal fun WireGuardSection(
                                     publicKey = pair.second,
                                     allowedIps = listOf(newPeerIp.trim()),
                                 )
-                                peers = peers + peer
-                                val ep = serverEndpoint.trim().ifBlank { "<PHONE_IP>:$parsedPort" }
+                                val updatedPeers = peers + peer
+                                peers = updatedPeers
                                 generatedClientConf = NetworkPolicyManager.renderWireGuardClientConf(
-                                    serverPubKey = publicKeyPreview.ifBlank { "<SERVER_PUBLIC_KEY>" },
-                                    serverEndpoint = ep,
+                                    serverPubKey = publicKeyPreview,
+                                    serverEndpoint = cleanEndpoint,
                                     clientPrivKey = pair.first,
                                     clientAddress = newPeerIp.trim(),
                                 )
                                 newPeerName = ""
-                                newPeerIp = "10.66.0.${(peers.size + 2).coerceAtMost(254)}/32"
-                                onFeedback(loc("Peer added and client .conf generated. Don't forget to save.", "Eş eklendi ve istemci .conf oluşturuldu. Kaydetmeyi unutma.", "已添加对等端并生成客户端 .conf，别忘了保存。"), false)
+                                newPeerIp = "10.66.0.${(updatedPeers.size + 2).coerceAtMost(254)}/32"
+                                onSaveWireGuard(
+                                    wg.copy(
+                                        enabled = enabled,
+                                        role = role,
+                                        address = address.trim(),
+                                        listenPort = parsedPort,
+                                        privateKey = privateKey.trim(),
+                                        autoRouteHotspot = autoRoute,
+                                        peers = updatedPeers,
+                                    ),
+                                )
                             } else {
                                 onFeedback(loc("Could not generate client keypair.", "İstemci anahtar çifti üretilemedi.", "无法生成客户端密钥对。"), true)
                             }
@@ -2453,12 +2993,21 @@ internal fun WireGuardSection(
                 ) { Text(loc("+ Add peer & generate client .conf", "+ Eş ekle ve istemci .conf üret", "+ 添加对等端并生成客户端 .conf")) }
 
                 generatedClientConf?.let { clientConf ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        shape = MaterialTheme.shapes.medium,
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(loc("Generated client config (shown only once)", "Oluşturulan istemci yapılandırması (yalnızca bir kez gösterilir)", "已生成的客户端配置（仅显示一次）"), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                loc(
+                                    "Generated client config (shown once — client private key is not stored on the router)",
+                                    "Oluşturulan istemci yapılandırması (yalnızca bir kez gösterilir — istemci özel anahtarı router'da saklanmaz)",
+                                    "已生成的客户端配置（仅显示一次 — 路由器不保存客户端私钥）",
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                             Text(
                                 clientConf,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
@@ -2521,11 +3070,11 @@ internal fun WireGuardSection(
                 }
             }
 
-            if (peers.isNotEmpty()) {
+            if (peers.isNotEmpty() && role == NetworkPolicyManager.WgRole.SERVER) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(loc("Configured peers (${peers.size})", "Tanımlı eşler (${peers.size})", "已配置的对等端 (${peers.size})"), style = MaterialTheme.typography.labelLarge)
                 val statusByPub = status?.wgPeers.orEmpty().associateBy { it.publicKey }
-                peers.forEach { peer ->
+                peers.forEachIndexed { peerIdx, peer ->
                     val live = statusByPub[peer.publicKey]
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -2550,7 +3099,16 @@ internal fun WireGuardSection(
                             )
                         }
                         TextButton(
-                            onClick = { peers = peers.filterNot { it.publicKey == peer.publicKey } },
+                            onClick = {
+                                val removedPeer = peer
+                                val removeAt = peerIdx
+                                peers = peers.filterNot { it.publicKey == removedPeer.publicKey }
+                                onUndoFeedback(loc("Peer removed from draft.", "Eş taslaktan kaldırıldı.", "对等端已从草稿移除。")) {
+                                    if (peers.none { it.publicKey == removedPeer.publicKey }) {
+                                        peers = peers.toMutableList().also { it.add(removeAt.coerceAtMost(it.size), removedPeer) }
+                                    }
+                                }
+                            },
                             enabled = !isApplying,
                             shapes = ButtonDefaults.shapes(),
                         ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
@@ -2590,10 +3148,23 @@ internal fun WireGuardSection(
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else if (enabled) loc("Save WireGuard", "WireGuard kaydet", "保存 WireGuard") else loc("Disable / save WireGuard", "WireGuard kapat / kaydet", "停用 / 保存 WireGuard")) }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("OpenVPN (.ovpn) profile import", "OpenVPN (.ovpn) profil içe aktarma", "OpenVPN (.ovpn) 配置导入"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(loc("OpenVPN (.ovpn) profile", "OpenVPN (.ovpn) profili", "OpenVPN (.ovpn) 配置"), style = MaterialTheme.typography.labelLarge)
+                    val ovpnStatusLabel = when {
+                        status?.openvpnActive == true -> loc("tunpr0 active", "tunpr0 aktif", "tunpr0 运行中")
+                        ovpn.enabled -> loc("Enabled (waiting)", "Etkin (bekliyor)", "已启用（等待中）")
+                        hasStoredOvpn -> loc("Profile stored (off)", "Profil kayıtlı (kapalı)", "已保存配置（已关闭）")
+                        else -> loc("No profile saved", "Kayıtlı profil yok", "未保存配置")
+                    }
+                    Text(
+                        ovpnStatusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status?.openvpnActive == true || ovpn.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 TextButton(onClick = { ovpnExpanded = !ovpnExpanded }, shapes = ButtonDefaults.shapes()) {
-                    Text(if (ovpnExpanded) loc("Hide", "Gizle", "隐藏") else loc("Open", "Aç", "打开"))
+                    Text(if (ovpnExpanded) loc("Hide", "Gizle", "隐藏") else loc("Manage", "Yönet", "管理"))
                 }
             }
             ExpressiveExpandable(visible = ovpnExpanded, verticalSpacing = 8.dp) {
@@ -2614,6 +3185,66 @@ internal fun WireGuardSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (hasStoredOvpn) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                ovpn.profileName.ifBlank { "client.ovpn" },
+                                style = MaterialTheme.typography.bodyMediumEmphasized,
+                            )
+                            if (ovpn.remote.isNotBlank()) {
+                                Text(
+                                    "${ovpn.remote} · ${ovpn.proto.uppercase()}:${ovpn.port}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    loc("Auto-route hotspot traffic", "Hotspot trafiğini otomatik yönlendir", "自动路由热点流量"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ExpressiveSwitch(
+                                    checked = ovpnAutoRoute,
+                                    onCheckedChange = { nextRoute ->
+                                        ovpnAutoRoute = nextRoute
+                                        onSaveOpenVpn(ovpn.copy(autoRouteHotspot = nextRoute), null)
+                                    },
+                                    enabled = !isApplying,
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { showDeleteOvpnDialog = true },
+                                    enabled = !isApplying,
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Delete profile", "Profili sil", "删除配置"), color = MaterialTheme.colorScheme.error)
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        onSaveOpenVpn(
+                                            ovpn.copy(enabled = !ovpn.enabled, autoRouteHotspot = ovpnAutoRoute),
+                                            null,
+                                        )
+                                    },
+                                    enabled = !isApplying && (ovpn.enabled || status?.openvpnBinaryAvailable == true),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(
+                                        if (ovpn.enabled) loc("Disable OpenVPN", "OpenVPN kapat", "停用 OpenVPN")
+                                        else loc("Enable OpenVPN", "OpenVPN etkinleştir", "启用 OpenVPN"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = ovpnName,
                     onValueChange = { ovpnName = it.take(64) },
@@ -2630,20 +3261,111 @@ internal fun WireGuardSection(
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FilledTonalButton(
-                    onClick = {
-                        onSaveOpenVpn(
-                            ovpn.copy(enabled = status?.openvpnBinaryAvailable == true, profileName = ovpnName.trim()),
-                            ovpnContent,
-                        )
-                        ovpnContent = ""
-                    },
-                    enabled = !isApplying && ovpnContent.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Save .ovpn profile", ".ovpn profilini kaydet", "保存 .ovpn 配置")) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { ovpnFilePicker.launch(arrayOf("*/*")) },
+                        enabled = !isApplying,
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(loc("Choose .ovpn file", ".ovpn dosyası seç", "选择 .ovpn 文件"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    FilledTonalButton(
+                        onClick = {
+                            onSaveOpenVpn(
+                                ovpn.copy(
+                                    enabled = status?.openvpnBinaryAvailable == true,
+                                    profileName = ovpnName.trim().ifBlank { "profile.ovpn" },
+                                    autoRouteHotspot = ovpnAutoRoute,
+                                ),
+                                ovpnContent,
+                            )
+                            ovpnContent = ""
+                        },
+                        enabled = !isApplying && ovpnContent.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(loc("Save .ovpn profile", ".ovpn profilini kaydet", "保存 .ovpn 配置"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
             }
         }
+    }
+    if (showRotateKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showRotateKeyDialog = false },
+            title = { Text(loc("Rotate server keypair?", "Sunucu anahtar çifti yenilensin mi?", "重新生成服务器密钥对？")) },
+            text = {
+                Text(
+                    loc(
+                        "Generating a new server keypair invalidates all existing client .conf / QR profiles until re-shared.",
+                        "Yeni bir sunucu anahtar çifti üretmek, daha önce paylaşılan tüm istemci .conf / QR profillerini geçersiz kılar.",
+                        "生成新的服务器密钥对将使所有已共享的客户端 .conf / 二维码配置失效。",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRotateKeyDialog = false
+                        if (!keygenBusy) scope.launch {
+                            keygenBusy = true
+                            val pair = onGenerateKeypair()
+                            if (pair != null) {
+                                privateKey = pair.first
+                                publicKeyPreview = pair.second
+                                generatedClientConf = null
+                                onFeedback(loc("New X25519 server keypair generated.", "Yeni X25519 sunucu anahtar çifti üretildi.", "已生成新的 X25519 服务器密钥对。"), false)
+                            } else {
+                                onFeedback(loc("Could not generate keypair (is pocketd running?).", "Anahtar çifti üretilemedi (pocketd çalışıyor mu?).", "无法生成密钥对，请确认 pocketd 是否正在运行。"), true)
+                            }
+                            keygenBusy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Rotate key", "Anahtarı yenile", "更换密钥")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRotateKeyDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
+    }
+    if (showDeleteOvpnDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteOvpnDialog = false },
+            title = { Text(loc("Delete OpenVPN profile?", "OpenVPN profili silinsin mi?", "删除 OpenVPN 配置？")) },
+            text = {
+                Text(
+                    loc(
+                        "Stops tunpr0 (if active) and permanently removes the stored .ovpn profile from this router.",
+                        "tunpr0 tünelini durdurur (aktifse) ve kayıtlı .ovpn profilini kalıcı olarak kaldırır.",
+                        "停止 tunpr0（如处于活动状态）并从此路由器永久移除已保存的 .ovpn 配置。",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteOvpnDialog = false
+                        ovpnContent = ""
+                        onDeleteOpenVpn()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Delete", "Sil", "删除")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteOvpnDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
     showClientQr?.let { conf ->
         QrCodeDialog(
@@ -2804,35 +3526,53 @@ internal fun CaptivePortalSection(
                 )
             }
 
+            val voucherUses = status?.portalVoucherUses.orEmpty()
+            fun activeValidVouchers(list: List<NetworkPolicyManager.PortalVoucher>): Int =
+                list.count { v -> v.enabled && (voucherUses[v.code.uppercase()] ?: 0) < v.maxUses }
+            fun buildCurrentPortalPolicy(overrideVouchers: List<NetworkPolicyManager.PortalVoucher> = vouchers): NetworkPolicyManager.PortalPolicy =
+                portal.copy(
+                    enabled = enabled,
+                    mode = mode,
+                    title = title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入") },
+                    message = message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。") },
+                    sessionMinutes = parsedSessionMin,
+                    bypassMacs = bypassMacs,
+                    vouchers = overrideVouchers,
+                )
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(loc("Access codes (Vouchers)", "Erişim kodları (Voucher)", "访问码（兑换券）"), style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(
+                value = newLabel,
+                onValueChange = { newLabel = it.take(40) },
+                label = { Text(loc("Guest label (optional)", "Misafir etiketi (isteğe bağlı)", "访客标签（可选）")) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = newLabel,
-                    onValueChange = { newLabel = it.take(40) },
-                    label = { Text(loc("Label", "Etiket", "标签")) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.2f),
-                )
                 OutlinedTextField(
                     value = newDurText,
                     onValueChange = { newDurText = it.filter(Char::isDigit).take(5) },
-                    label = { Text(loc("Min", "Dk", "分钟")) },
+                    label = { Text(loc("Duration (min)", "Süre (dk)", "时长（分钟）")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(0.7f),
+                    modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = newMaxText,
                     onValueChange = { newMaxText = it.filter(Char::isDigit).take(3) },
-                    label = { Text(loc("Uses", "Adet", "次数")) },
+                    label = { Text(loc("Max uses", "Maks kullanım", "最大次数")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(0.7f),
+                    modifier = Modifier.weight(1f),
                 )
             }
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = {
+                    if (vouchers.size >= NetworkPolicyManager.MAX_PORTAL_VOUCHERS) {
+                        onFeedback(loc("Maximum ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} vouchers allowed.", "En fazla ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} erişim kodu eklenebilir.", "最多允许添加 ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} 个访问码。"), true)
+                        return@FilledTonalButton
+                    }
                     val code = NetworkPolicyManager.generateVoucherCode()
                     val v = NetworkPolicyManager.PortalVoucher(
                         code = code,
@@ -2841,50 +3581,74 @@ internal fun CaptivePortalSection(
                         maxUses = (newMaxText.toIntOrNull() ?: 1).coerceIn(1, 100),
                         enabled = true,
                     )
-                    vouchers = vouchers + v
+                    val updatedList = vouchers + v
+                    vouchers = updatedList
                     newLabel = ""
+                    onSave(buildCurrentPortalPolicy(overrideVouchers = updatedList))
                     onCopyText("Voucher", code)
-                    onFeedback(
-                        loc(
-                            "Voucher generated and copied: $code (don't forget to save)",
-                            "Erişim kodu üretildi ve kopyalandı: $code (kaydetmeyi unutma)",
-                            "已生成并复制访问码：$code（别忘了保存）",
-                        ),
-                        false,
-                    )
                 },
                 enabled = !isApplying,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
-            ) { Text(loc("+ Generate new voucher", "+ Yeni erişim kodu üret", "+ 生成新访问码")) }
+            ) { Text(loc("+ Generate & save voucher", "+ Yeni erişim kodu üret ve kaydet", "+ 生成并保存新访问码")) }
 
             vouchers.forEach { v ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val used = voucherUses[v.code.uppercase()] ?: 0
+                val isExhausted = used >= v.maxUses
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(v.code, style = MaterialTheme.typography.bodyMediumEmphasized.copy(fontFamily = FontFamily.Monospace))
+                        Text(
+                            v.code,
+                            style = MaterialTheme.typography.bodyMediumEmphasized.copy(fontFamily = FontFamily.Monospace),
+                            color = if (isExhausted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        )
                         Text(
                             loc(
-                                "${v.label.ifBlank { "Guest" }} · ${v.durationMinutes} min · ${v.maxUses} uses",
-                                "${v.label.ifBlank { "Misafir" }} · ${v.durationMinutes} dk · ${v.maxUses} kullanım",
-                                "${v.label.ifBlank { "访客" }} · ${v.durationMinutes} 分钟 · ${v.maxUses} 次",
+                                "${v.label.ifBlank { "Guest" }} · ${v.durationMinutes} min · $used/${v.maxUses} used",
+                                "${v.label.ifBlank { "Misafir" }} · ${v.durationMinutes} dk · $used/${v.maxUses} kullanıldı",
+                                "${v.label.ifBlank { "访客" }} · ${v.durationMinutes} 分钟 · 已用 $used/${v.maxUses}",
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isExhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { qrVoucher = v }, shapes = ButtonDefaults.shapes()) { Text("QR") }
-                    TextButton(onClick = { onCopyText("Voucher", v.code) }, shapes = ButtonDefaults.shapes()) { Text(loc("Copy", "Kopyala", "复制")) }
+                    TextButton(
+                        onClick = { qrVoucher = v },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("QR") }
+                    TextButton(
+                        onClick = { onCopyText("Voucher", v.code) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(loc("Copy", "Kopyala", "复制")) }
                     TextButton(
                         onClick = {
-                            val removedIdx = vouchers.indexOfFirst { it.code == v.code }
-                            vouchers = vouchers.filterNot { it.code == v.code }
-                            onUndoFeedback(loc("Access code removed.", "Erişim kodu silindi.", "访问码已删除。")) {
-                                if (vouchers.none { it.code == v.code }) {
-                                    vouchers = vouchers.toMutableList().also { it.add(removedIdx.coerceIn(0, it.size), v) }
+                            val remaining = vouchers.filterNot { it.code == v.code }
+                            if (enabled && mode == NetworkPolicyManager.PortalMode.VOUCHER && activeValidVouchers(remaining) == 0) {
+                                onFeedback(
+                                    loc(
+                                        "Voucher mode requires at least 1 valid access code while portal is active.",
+                                        "Portal Erişim kodu modunda açıkken son geçerli kod silinemez.",
+                                        "门户处于访问码模式开启时，不能删除最后一个有效访问码。",
+                                    ),
+                                    true,
+                                )
+                            } else {
+                                val removedIdx = vouchers.indexOfFirst { it.code == v.code }
+                                vouchers = remaining
+                                onSave(buildCurrentPortalPolicy(overrideVouchers = remaining))
+                                onUndoFeedback(loc("Access code removed.", "Erişim kodu silindi.", "访问码已删除。")) {
+                                    if (vouchers.none { it.code == v.code }) {
+                                        val restored = vouchers.toMutableList().also { it.add(removedIdx.coerceIn(0, it.size), v) }
+                                        vouchers = restored
+                                        onSave(buildCurrentPortalPolicy(overrideVouchers = restored))
+                                    }
                                 }
                             }
                         },
                         enabled = !isApplying,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         shapes = ButtonDefaults.shapes(),
                     ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
                 }
@@ -2930,17 +3694,18 @@ internal fun CaptivePortalSection(
             )
             Button(
                 onClick = {
-                    onSave(
-                        portal.copy(
-                            enabled = enabled,
-                            mode = mode,
-                            title = title.trim().ifBlank { loc("Guest Wi-Fi Access", "Misafir Wi-Fi Erişimi", "访客 Wi-Fi 接入") },
-                            message = message.trim().ifBlank { loc("Accept the terms or enter your access code to continue.", "Devam etmek için koşulları onaylayın veya erişim kodunuzu girin.", "请接受条款或输入访问码以继续。") },
-                            sessionMinutes = parsedSessionMin,
-                            bypassMacs = bypassMacs,
-                            vouchers = vouchers,
-                        ),
-                    )
+                    if (enabled && mode == NetworkPolicyManager.PortalMode.VOUCHER && activeValidVouchers(vouchers) == 0) {
+                        onFeedback(
+                            loc(
+                                "Generate at least 1 active access code before enabling Voucher-only Captive Portal.",
+                                "Erişim kodu (Voucher) modunda portalı açmadan önce en az 1 geçerli erişim kodu üretin.",
+                                "启用仅访问码模式的认证门户前，请至少生成 1 个有效访问码。",
+                            ),
+                            true,
+                        )
+                    } else {
+                        onSave(buildCurrentPortalPolicy())
+                    }
                 },
                 enabled = !isApplying,
                 modifier = Modifier.fillMaxWidth(),
@@ -2981,6 +3746,15 @@ internal fun WanPolicySection(
     var watchdogHost by remember(current.watchdogHost) { mutableStateOf(current.watchdogHost) }
     var checkIntervalText by remember(current.checkIntervalSec) { mutableStateOf(current.checkIntervalSec.toString()) }
     var failThresholdText by remember(current.failThreshold) { mutableStateOf(current.failThreshold.toString()) }
+
+    val sameFailoverMode = failoverEnabled && mode != NetworkPolicyManager.WanMode.AUTO && backupMode == mode
+    val validWatchdog = !failoverEnabled || (watchdogHost.trim().isNotEmpty() && NetworkToolsManager.isValidHost(watchdogHost.trim()))
+    val parsedInterval = checkIntervalText.toIntOrNull()?.takeIf { it in 5..120 }
+    val parsedThreshold = failThresholdText.toIntOrNull()?.takeIf { it in 1..10 }
+    val wanValid = (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()) &&
+        !sameFailoverMode &&
+        validWatchdog &&
+        (!failoverEnabled || (parsedInterval != null && parsedThreshold != null))
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -3063,26 +3837,45 @@ internal fun WanPolicySection(
                     onSelect = { backupMode = it },
                     enabled = !isApplying,
                 )
+                if (sameFailoverMode) {
+                    Text(
+                        loc(
+                            "Backup WAN uplink must differ from the primary internet source.",
+                            "Yedek WAN kaynağı birincil internet kaynağından farklı olmalıdır.",
+                            "备用 WAN 上行必须与主互联网来源不同。",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 OutlinedTextField(
                     value = watchdogHost,
-                    onValueChange = { watchdogHost = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
-                    label = { Text(loc("Watchdog ping target (IPv4)", "Watchdog ping hedefi (IPv4)", "看门狗 ping 目标 (IPv4)")) },
+                    onValueChange = { watchdogHost = it.trim().take(128) },
+                    label = { Text(loc("Watchdog ping target (IP or domain)", "Watchdog ping hedefi (IP veya alan adı)", "看门狗 ping 目标（IP 或域名）")) },
                     singleLine = true,
+                    isError = !validWatchdog,
+                    supportingText = if (!validWatchdog) {
+                        { Text(loc("Enter a valid IPv4, IPv6, or hostname (e.g. 1.1.1.1).", "Geçerli bir IPv4, IPv6 veya alan adı girin (ör. 1.1.1.1).", "请输入有效的 IPv4、IPv6 或主机名（如 1.1.1.1）。")) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = checkIntervalText,
                         onValueChange = { checkIntervalText = it.filter(Char::isDigit).take(3) },
-                        label = { Text(loc("Interval (s)", "Aralık (sn)", "间隔（秒）")) },
+                        label = { Text(loc("Interval (5–120s)", "Aralık (5–120 sn)", "间隔（5–120 秒）")) },
                         singleLine = true,
+                        isError = parsedInterval == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = failThresholdText,
                         onValueChange = { failThresholdText = it.filter(Char::isDigit).take(2) },
-                        label = { Text(loc("Failure threshold", "Hata eşiği", "失败阈值")) },
+                        label = { Text(loc("Failures (1–10)", "Hata eşiği (1–10)", "失败阈值（1–10）")) },
                         singleLine = true,
+                        isError = parsedThreshold == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -3112,7 +3905,7 @@ internal fun WanPolicySection(
                     },
                 )
             }
-            Button(
+            FilledTonalButton(
                 onClick = {
                     onSave(
                         NetworkPolicyManager.WanPolicy(
@@ -3122,12 +3915,12 @@ internal fun WanPolicySection(
                             failoverEnabled = failoverEnabled,
                             backupMode = backupMode,
                             watchdogHost = watchdogHost.trim().ifBlank { "1.1.1.1" },
-                            checkIntervalSec = checkIntervalText.toIntOrNull()?.coerceIn(5, 120) ?: 15,
-                            failThreshold = failThresholdText.toIntOrNull()?.coerceIn(1, 10) ?: 3,
+                            checkIntervalSec = parsedInterval ?: 15,
+                            failThreshold = parsedThreshold ?: 3,
                         ),
                     )
                 },
-                enabled = !isApplying && (mode != NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank()),
+                enabled = !isApplying && wanValid,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save WAN policy", "WAN politikasını kaydet", "保存 WAN 策略")) }
@@ -3139,12 +3932,14 @@ internal fun WanPolicySection(
 @Composable
 internal fun PortForwardSection(
     networkState: NetworkPolicyManager.NetworkState?,
-    knownMacs: Map<String, String>,
+    clients: List<HotspotClient> = emptyList(),
+    deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
 ) {
     val rules = networkState?.portForwards.orEmpty()
     val applied = networkState?.status?.portForwardsApplied ?: 0
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
     var name by remember { mutableStateOf("") }
     var proto by remember { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
     var extPortText by remember { mutableStateOf("") }
@@ -3152,28 +3947,58 @@ internal fun PortForwardSection(
     var targetMac by remember { mutableStateOf("") }
     var targetIp by remember { mutableStateOf("") }
 
+    fun resetForm() {
+        editingIndex = null
+        name = ""
+        proto = NetworkPolicyManager.PortForwardProtocol.TCP
+        extPortText = ""
+        tgtPortText = ""
+        targetMac = ""
+        targetIp = ""
+    }
+
     val extPort = extPortText.toIntOrNull()?.takeIf { it in 1..65535 }
-    val tgtPort = tgtPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: extPort
+    val tgtPort = if (tgtPortText.isBlank()) extPort else tgtPortText.toIntOrNull()?.takeIf { it in 1..65535 }
     val canAdd = !isApplying && extPort != null && tgtPort != null &&
         (targetMac.isNotBlank() || NetworkPolicyManager.isValidTargetIp(targetIp))
 
+    val targetDeviceOptions = remember(clients, deviceNames, networkState?.status?.dhcpLeases, rules, targetMac) {
+        buildDevicePickerOptions(
+            clients = clients,
+            deviceNames = deviceNames,
+            extraMacs = rules.mapNotNull { it.targetMac.takeIf(String::isNotBlank) } + listOfNotNull(targetMac.takeIf(String::isNotBlank)),
+            dhcpLeases = networkState?.status?.dhcpLeases.orEmpty(),
+            includeAllDeviceNames = true,
+        )
+    }
+
     Card(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 loc(
-                    "Forwards external ports to a selected device (MAC or IPv4). May not work behind carrier CGNAT. Active: $applied",
-                    "Dış portları seçili cihaza (MAC veya IPv4) yönlendirir. Mobil operatör CGNAT arkasında çalışmayabilir. Aktif: $applied",
-                    "将外部端口转发到选定的设备（MAC 或 IPv4）。在运营商 CGNAT 环境下可能无法使用。已生效：$applied",
+                    "Forwards external ports to a selected device (MAC or IPv4/IPv6). May not work behind carrier CGNAT. Active: $applied",
+                    "Dış portları seçili cihaza (MAC veya IPv4/IPv6) yönlendirir. Mobil operatör CGNAT arkasında çalışmayabilir. Aktif: $applied",
+                    "将外部端口转发到选定的设备（MAC 或 IPv4/IPv6）。在运营商 CGNAT 环境下可能无法使用。已生效：$applied",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             rules.forEachIndexed { idx, rule ->
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                val macKey = rule.targetMac.lowercase()
+                val resolvedTarget = if (rule.targetMac.isNotBlank()) {
+                    val custom = deviceNames[macKey]?.takeIf { it.isNotBlank() && !it.equals(macKey, ignoreCase = true) }
+                        ?: clients.firstOrNull { it.mac.equals(macKey, ignoreCase = true) }?.displayName?.takeIf { !it.equals(macKey, ignoreCase = true) }
+                    if (custom != null) "$custom ($macKey)" else macKey
+                } else if (rule.targetIp.contains(':')) {
+                    "[${rule.targetIp}]"
+                } else {
+                    rule.targetIp
+                }
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -3181,7 +4006,7 @@ internal fun PortForwardSection(
                                 style = MaterialTheme.typography.bodyMediumEmphasized,
                             )
                             Text(
-                                "${rule.protocol.label} ${rule.externalPort} → ${rule.targetMac.ifBlank { rule.targetIp }}:${rule.targetPort}",
+                                "${rule.protocol.label} ${rule.externalPort} → $resolvedTarget : ${rule.targetPort}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -3193,15 +4018,47 @@ internal fun PortForwardSection(
                             },
                             enabled = !isApplying,
                         )
-                        TextButton(
-                            onClick = { onSave(rules.filterIndexed { i, _ -> i != idx }) },
+                        IconButton(
+                            onClick = {
+                                editingIndex = idx
+                                name = rule.name
+                                proto = rule.protocol
+                                extPortText = rule.externalPort.toString()
+                                tgtPortText = rule.targetPort.toString()
+                                targetMac = rule.targetMac
+                                targetIp = rule.targetIp
+                            },
                             enabled = !isApplying,
-                            shapes = ButtonDefaults.shapes(),
-                        ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = loc("Edit rule", "Kuralı düzenle", "编辑规则"))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (editingIndex == idx) resetForm()
+                                onSave(rules.filterIndexed { i, _ -> i != idx })
+                            },
+                            enabled = !isApplying,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = loc("Delete rule", "Kuralı sil", "删除规则"), tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (editingIndex != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        loc("Edit port forward", "Port yönlendirmeyi düzenle", "编辑端口转发"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = ::resetForm, shapes = ButtonDefaults.shapes()) {
+                        Text(loc("Cancel", "İptal", "取消"))
+                    }
+                }
+            }
             OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text(loc("Rule name (optional)", "Kural adı (opsiyonel)", "规则名称（可选）")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             ConnectedChoiceButtonGroup(
                 options = NetworkPolicyManager.PortForwardProtocol.entries,
@@ -3210,32 +4067,51 @@ internal fun PortForwardSection(
                 onSelect = { proto = it },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = extPortText, onValueChange = { extPortText = it.filter(Char::isDigit).take(5) }, label = { Text(loc("External port", "Dış port", "外部端口")) }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = tgtPortText, onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) }, label = { Text(loc("Target port", "Hedef port", "目标端口")) }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = extPortText,
+                    onValueChange = { extPortText = it.filter(Char::isDigit).take(5) },
+                    label = { Text(loc("External port", "Dış port", "外部端口")) },
+                    singleLine = true,
+                    isError = extPortText.isNotBlank() && extPort == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = tgtPortText,
+                    onValueChange = { tgtPortText = it.filter(Char::isDigit).take(5) },
+                    label = { Text(loc("Target port", "Hedef port", "目标端口")) },
+                    singleLine = true,
+                    isError = tgtPortText.isNotBlank() && tgtPort == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
             }
-            if (knownMacs.isNotEmpty()) {
-                val targetDeviceOptions = remember(knownMacs, targetMac) {
-                    buildDevicePickerOptions(
-                        clients = emptyList(),
-                        deviceNames = knownMacs,
-                        extraMacs = knownMacs.keys + listOfNotNull(targetMac.takeIf { it.isNotBlank() }),
-                        includeAllDeviceNames = true,
-                    )
-                }
+            if (targetDeviceOptions.isNotEmpty()) {
                 ExpressiveDeviceSinglePicker(
                     title = loc("Target device", "Hedef cihaz", "目标设备"),
                     options = targetDeviceOptions,
                     selectedId = targetMac,
                     enabled = !isApplying,
-                    allOptionLabel = loc("By IP", "IP ile", "按 IP"),
+                    allOptionLabel = loc("Manual IPv4 / IPv6", "Manuel IPv4 / IPv6", "手动输入 IPv4 / IPv6"),
                     onSelect = { targetMac = it.id },
                 )
             }
-            OutlinedTextField(value = targetIp, onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) }, label = { Text(loc("or Target IPv4 / IPv6", "veya Hedef IPv4 / IPv6", "或目标 IPv4 / IPv6")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (targetMac.isBlank()) {
+                OutlinedTextField(
+                    value = targetIp,
+                    onValueChange = { targetIp = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) },
+                    label = { Text(loc("Target IPv4 / IPv6", "Hedef IPv4 / IPv6", "目标 IPv4 / IPv6")) },
+                    singleLine = true,
+                    isError = targetIp.isNotBlank() && !NetworkPolicyManager.isValidTargetIp(targetIp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             FilledTonalButton(
                 onClick = {
+                    val editIdx = editingIndex
+                    val prevEnabled = editIdx?.let { rules.getOrNull(it)?.enabled } ?: true
                     val newRule = NetworkPolicyManager.PortForwardRule(
-                        enabled = true,
+                        enabled = prevEnabled,
                         name = name.trim(),
                         protocol = proto,
                         externalPort = extPort!!,
@@ -3243,13 +4119,23 @@ internal fun PortForwardSection(
                         targetMac = targetMac,
                         targetPort = tgtPort!!,
                     )
-                    onSave(rules + newRule)
-                    name = ""; extPortText = ""; tgtPortText = ""; targetIp = ""
+                    val updated = if (editIdx != null && editIdx in rules.indices) {
+                        rules.mapIndexed { i, item -> if (i == editIdx) newRule else item }
+                    } else {
+                        rules + newRule
+                    }
+                    onSave(updated)
+                    resetForm()
                 },
                 enabled = canAdd,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
-            ) { Text(loc("Add port forward", "Port yönlendirme ekle", "添加端口转发")) }
+            ) {
+                Text(
+                    if (editingIndex != null) loc("Update port forward", "Port yönlendirmeyi güncelle", "更新端口转发")
+                    else loc("Add port forward", "Port yönlendirme ekle", "添加端口转发"),
+                )
+            }
         }
     }
 }
@@ -3263,16 +4149,20 @@ internal fun StaticRoutesSection(
 ) {
     val rules = networkState?.staticRoutes.orEmpty()
     val applied = networkState?.status?.staticRoutesApplied ?: 0
+    val activeLanSubnet = networkState?.status?.dhcpSubnet.orEmpty()
     var name by remember { mutableStateOf("") }
     var destination by remember { mutableStateOf("") }
     var gateway by remember { mutableStateOf("") }
     var iface by remember { mutableStateOf("") }
+    var pendingDangerousRoute by remember { mutableStateOf<Pair<NetworkPolicyManager.StaticRouteRule, String>?>(null) }
 
+    val destValid = destination.isBlank() || NetworkPolicyManager.isValidIpCidr(destination)
+    val gwValid = gateway.isBlank() || (if (destination.contains(':')) NetworkPolicyManager.isValidIpv6(gateway) else NetworkPolicyManager.isValidDnsIpv4(gateway))
     val canAdd = !isApplying && NetworkPolicyManager.isValidIpCidr(destination) &&
-        ((if (destination.contains(':')) NetworkPolicyManager.isValidIpv6(gateway) else NetworkPolicyManager.isValidDnsIpv4(gateway)) || iface.isNotBlank())
+        ((gateway.isNotBlank() && gwValid) || (gateway.isBlank() && iface.isNotBlank()))
 
     Card(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -3287,7 +4177,7 @@ internal fun StaticRoutesSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             rules.forEachIndexed { idx, route ->
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(route.name.ifBlank { route.destination }, style = MaterialTheme.typography.bodyMediumEmphasized)
@@ -3318,21 +4208,83 @@ internal fun StaticRoutesSection(
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text(loc("Route name (optional)", "Rota adı (opsiyonel)", "路由名称（可选）")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = destination, onValueChange = { destination = it.trim() }, label = { Text(loc("Destination CIDR (e.g. 192.168.50.0/24)", "Hedef CIDR (örn: 192.168.50.0/24)", "目标 CIDR（例如 192.168.50.0/24）")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = destination,
+                onValueChange = { destination = it.trim().take(48) },
+                label = { Text(loc("Destination CIDR (e.g. 192.168.50.0/24 or 2001:db8::/48)", "Hedef CIDR (örn: 192.168.50.0/24 veya 2001:db8::/48)", "目标 CIDR（例如 192.168.50.0/24 或 2001:db8::/48）")) },
+                singleLine = true,
+                isError = !destValid,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = gateway, onValueChange = { gateway = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) }, label = { Text(loc("Gateway", "Ağ geçidi", "网关")) }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = gateway,
+                    onValueChange = { gateway = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ':' || ch in 'a'..'f' || ch in 'A'..'F' }.take(45) },
+                    label = { Text(loc("Gateway (IPv4 / IPv6)", "Ağ geçidi (IPv4 / IPv6)", "网关（IPv4 / IPv6）")) },
+                    singleLine = true,
+                    isError = !gwValid,
+                    modifier = Modifier.weight(1f),
+                )
                 OutlinedTextField(value = iface, onValueChange = { iface = it.trim().take(15) }, label = { Text(loc("Interface", "Arayüz", "接口")) }, singleLine = true, modifier = Modifier.weight(1f))
             }
             FilledTonalButton(
                 onClick = {
-                    onSave(rules + NetworkPolicyManager.StaticRouteRule(true, name.trim(), destination.trim(), gateway.trim(), iface.trim()))
-                    name = ""; destination = ""; gateway = ""; iface = ""
+                    val cleanDest = destination.trim()
+                    val candidate = NetworkPolicyManager.StaticRouteRule(true, name.trim(), cleanDest, gateway.trim(), iface.trim())
+                    val isDefaultRoute = cleanDest == "0.0.0.0/0" || cleanDest == "::/0" || cleanDest.endsWith("/0")
+                    val overlapsLan = (activeLanSubnet.isNotBlank() && cleanDest.substringBefore('/') == activeLanSubnet.substringBefore('/')) ||
+                        cleanDest.startsWith("192.168.43.") || cleanDest.startsWith("192.168.1.")
+                    if (isDefaultRoute || overlapsLan) {
+                        val warnMsg = if (isDefaultRoute) {
+                            loc(
+                                "Adding a default route ($cleanDest) overrides upstream internet routing for all hotspot devices and can cut off connectivity if the gateway is unreachable.",
+                                "Varsayılan rota ($cleanDest) eklemek tüm hotspot cihazlarının internet çıkışını değiştirir; ağ geçidine ulaşılamazsa internet kesilir.",
+                                "添加默认路由（$cleanDest）将覆盖所有热点设备的互联网出口，若网关不可达会导致断网。",
+                            )
+                        } else {
+                            loc(
+                                "Destination $cleanDest overlaps the hotspot LAN range and can cut off local device management.",
+                                "$cleanDest hedefi hotspot yerel ağ aralığıyla çakışıyor ve yerel yönetim erişimini kesebilir.",
+                                "目标 $cleanDest 与热点局域网网段重叠，可能切断本地管理连接。",
+                            )
+                        }
+                        pendingDangerousRoute = candidate to warnMsg
+                    } else {
+                        onSave(rules + candidate)
+                        name = ""; destination = ""; gateway = ""; iface = ""
+                    }
                 },
                 enabled = canAdd,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(loc("Add static route", "Statik rota ekle", "添加静态路由")) }
         }
+    }
+    pendingDangerousRoute?.let { (candidate, warnMsg) ->
+        AlertDialog(
+            onDismissRequest = { pendingDangerousRoute = null },
+            title = { Text(loc("Add high-risk static route?", "Riskli statik rota eklensin mi?", "确定添加高风险静态路由？")) },
+            text = { Text(warnMsg) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDangerousRoute = null
+                        onSave(rules + candidate)
+                        name = ""; destination = ""; gateway = ""; iface = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Add route", "Rotayı ekle", "添加路由")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDangerousRoute = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
 }
 
@@ -3356,6 +4308,7 @@ internal fun DhcpPolicySection(
     var leaseText by remember(cur.leaseSeconds) { mutableStateOf(cur.leaseSeconds.toString()) }
     var dnsServer by remember(cur.dnsServer) { mutableStateOf(cur.dnsServer) }
     var reservations by remember(cur.reservations) { mutableStateOf(cur.reservations) }
+    var pendingSubnetChangePolicy by remember { mutableStateOf<NetworkPolicyManager.DhcpPolicy?>(null) }
 
     var showAdd by remember { mutableStateOf(false) }
     var resMac by remember { mutableStateOf("") }
@@ -3364,6 +4317,9 @@ internal fun DhcpPolicySection(
     val subnetValid = customSubnet.isBlank() || NetworkPolicyManager.isValidHostIpv4Cidr(customSubnet)
     val startValid = poolStart.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolStart)
     val endValid = poolEnd.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolEnd)
+    val poolError = if (mode == NetworkPolicyManager.DhcpMode.FULL && subnetValid && startValid && endValid) {
+        NetworkPolicyManager.validateDhcpPool(customSubnet, poolStart, poolEnd)
+    } else null
     val dnsValid = dnsServer.isBlank() || NetworkPolicyManager.isValidDnsIpv4(dnsServer)
     val leaseVal = leaseText.toIntOrNull()?.takeIf { it in 300..86400 }
     val resValid = resMac.trim().matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")) &&
@@ -3435,7 +4391,7 @@ internal fun DhcpPolicySection(
                     OutlinedTextField(
                         value = customSubnet,
                         onValueChange = { customSubnet = it.trim().take(18) },
-                        label = { Text(loc("Custom subnet (optional, e.g. 192.168.50.1/24)", "Özel alt ağ (opsiyonel, ör. 192.168.50.1/24)", "自定义子网（可选，例如 192.168.50.1/24）")) },
+                        label = { Text(loc("Custom gateway/subnet (optional, e.g. 192.168.50.1/24)", "Özel geçit/alt ağ (opsiyonel, ör. 192.168.50.1/24)", "自定义网关/子网（可选，例如 192.168.50.1/24）")) },
                         singleLine = true,
                         isError = !subnetValid,
                         modifier = Modifier.fillMaxWidth(),
@@ -3446,7 +4402,7 @@ internal fun DhcpPolicySection(
                             onValueChange = { poolStart = it.trim().take(15) },
                             label = { Text(loc("Pool start", "Havuz başlangıç", "地址池起始")) },
                             singleLine = true,
-                            isError = !startValid,
+                            isError = !startValid || poolError != null,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
@@ -3454,15 +4410,18 @@ internal fun DhcpPolicySection(
                             onValueChange = { poolEnd = it.trim().take(15) },
                             label = { Text(loc("Pool end", "Havuz bitiş", "地址池结束")) },
                             singleLine = true,
-                            isError = !endValid,
+                            isError = !endValid || poolError != null,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    poolError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = leaseText,
                             onValueChange = { leaseText = it.filter(Char::isDigit).take(5) },
-                            label = { Text(loc("Lease time (s)", "Kira süresi (sn)", "租约时间（秒）")) },
+                            label = { Text(loc("Lease time (300–86400s)", "Kira süresi (300–86400 sn)", "租约时间（300–86400 秒）")) },
                             singleLine = true,
                             isError = leaseVal == null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -3485,9 +4444,10 @@ internal fun DhcpPolicySection(
                 TextButton(onClick = { showAdd = !showAdd }, shapes = ButtonDefaults.shapes()) { Text(if (showAdd) loc("Hide", "Gizle", "隐藏") else loc("+ Reservation", "+ Rezervasyon", "+ 保留地址")) }
             }
             reservations.forEachIndexed { idx, r ->
+                val resolvedTitle = r.hostname.ifBlank { deviceNames[r.mac.lowercase()].orEmpty() }.ifBlank { r.mac }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(r.hostname.ifBlank { r.mac }, style = MaterialTheme.typography.bodyMediumEmphasized)
+                        Text(resolvedTitle, style = MaterialTheme.typography.bodyMediumEmphasized)
                         Text("${r.mac} → ${r.ipv4}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(
@@ -3508,10 +4468,15 @@ internal fun DhcpPolicySection(
             }
             ExpressiveExpandable(visible = showAdd, verticalSpacing = 0.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (clients.isNotEmpty()) {
-                        val dhcpClientOptions = remember(clients, deviceNames) {
-                            buildDevicePickerOptions(clients = clients, deviceNames = deviceNames)
-                        }
+                    val dhcpClientOptions = remember(clients, deviceNames, status?.dhcpLeases) {
+                        buildDevicePickerOptions(
+                            clients = clients,
+                            deviceNames = deviceNames,
+                            dhcpLeases = status?.dhcpLeases.orEmpty(),
+                            includeAllDeviceNames = true,
+                        )
+                    }
+                    if (dhcpClientOptions.isNotEmpty()) {
                         ExpressiveDeviceSinglePicker(
                             title = loc("Pick known device", "Bilinen cihaz seç", "选择已知设备"),
                             options = dhcpClientOptions,
@@ -3520,9 +4485,10 @@ internal fun DhcpPolicySection(
                             onSelect = { opt ->
                                 val m = opt.id
                                 val client = clients.firstOrNull { it.mac.equals(m, ignoreCase = true) }
+                                val lease = status?.dhcpLeases?.firstOrNull { it.mac.equals(m, ignoreCase = true) }
                                 resMac = m
-                                if (resIp.isBlank() && client != null) resIp = client.address
-                                if (resHost.isBlank()) resHost = deviceNames[m].orEmpty()
+                                if (resIp.isBlank()) resIp = client?.address?.takeIf(NetworkPolicyManager::isValidDnsIpv4) ?: lease?.ipv4.orEmpty()
+                                if (resHost.isBlank()) resHost = deviceNames[m].orEmpty().ifBlank { lease?.hostname.orEmpty() }
                             },
                         )
                     }
@@ -3547,29 +4513,73 @@ internal fun DhcpPolicySection(
             UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardDhcpDraft)
             FilledTonalButton(
                 onClick = {
-                    onSave(
-                        cur.copy(
-                            enabled = enabled,
-                            mode = mode,
-                            customSubnet = customSubnet.trim(),
-                            poolStart = poolStart.trim(),
-                            poolEnd = poolEnd.trim(),
-                            leaseSeconds = leaseVal ?: 3600,
-                            dnsServer = dnsServer.trim(),
-                            reservations = reservations,
-                        ),
+                    val candidate = cur.copy(
+                        enabled = enabled,
+                        mode = mode,
+                        customSubnet = customSubnet.trim(),
+                        poolStart = poolStart.trim(),
+                        poolEnd = poolEnd.trim(),
+                        leaseSeconds = leaseVal ?: 3600,
+                        dnsServer = dnsServer.trim(),
+                        reservations = reservations,
                     )
+                    val subnetChanged = enabled && mode == NetworkPolicyManager.DhcpMode.FULL &&
+                        candidate.customSubnet != cur.customSubnet &&
+                        (candidate.customSubnet.isNotBlank() || cur.customSubnet.isNotBlank())
+                    if (subnetChanged) {
+                        pendingSubnetChangePolicy = candidate
+                    } else {
+                        onSave(candidate)
+                    }
                 },
-                enabled = !isApplying && subnetValid && startValid && endValid && dnsValid && leaseVal != null,
+                enabled = !isApplying && subnetValid && startValid && endValid && poolError == null && dnsValid && leaseVal != null,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save DHCP settings", "DHCP ayarlarını kaydet", "保存 DHCP 设置")) }
         }
     }
+    pendingSubnetChangePolicy?.let { candidate ->
+        val newGw = candidate.customSubnet.substringBefore('/').ifBlank { loc("default hotspot IP", "varsayılan hotspot IP'si", "默认热点 IP") }
+        AlertDialog(
+            onDismissRequest = { pendingSubnetChangePolicy = null },
+            title = { Text(loc("Change hotspot subnet?", "Hotspot alt ağı değiştirilsin mi?", "更改热点子网？")) },
+            text = {
+                Text(
+                    loc(
+                        "Changing the DHCP subnet requires connected Wi-Fi clients to renew their IP lease on the new gateway ($newGw). Active LAN/Web Panel sessions on the old IP will disconnect.",
+                        "DHCP alt ağını değiştirmek, bağlı Wi-Fi cihazlarının yeni ağ geçidi ($newGw) üzerinden yeniden IP almasını gerektirir. Eski IP üzerindeki yerel/Web Panel oturumları kesilir.",
+                        "更改 DHCP 子网需要已连接的 Wi-Fi 设备从新网关（$newGw）重新获取 IP 租约，旧 IP 上的会话将断开。",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingSubnetChangePolicy = null
+                        onSave(candidate)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Apply subnet", "Alt ağı uygula", "应用子网")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSubnetChangePolicy = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>) {
+internal fun DhcpLeasesSection(
+    leases: List<NetworkPolicyManager.DhcpLeaseInfo>,
+    deviceNames: Map<String, String> = emptyMap(),
+    reservations: List<NetworkPolicyManager.DhcpReservation> = emptyList(),
+    isApplying: Boolean = false,
+    onReserveLease: ((NetworkPolicyManager.DhcpLeaseInfo) -> Unit)? = null,
+) {
+    val reservedMacs = remember(reservations) { reservations.map { it.mac.lowercase() }.toSet() }
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -3588,18 +4598,38 @@ internal fun DhcpLeasesSection(leases: List<NetworkPolicyManager.DhcpLeaseInfo>)
                 )
             } else {
                 leases.forEach { lease ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val macKey = lease.mac.lowercase()
+                    val displayTitle = deviceNames[macKey]?.takeIf(String::isNotBlank)
+                        ?: lease.hostname.takeIf(String::isNotBlank)
+                        ?: lease.mac
+                    val isReserved = macKey in reservedMacs
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text(lease.hostname.ifBlank { lease.mac }, style = MaterialTheme.typography.bodyMediumEmphasized)
-                            Text(lease.mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(displayTitle, style = MaterialTheme.typography.bodyMediumEmphasized)
                             Text(
-                                lease.ipv4,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                "${lease.ipv4} · ${lease.mac}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        if (isReserved) {
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                Text(
+                                    loc("Static", "Sabit IP", "已保留"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        } else if (onReserveLease != null) {
+                            TextButton(
+                                onClick = { onReserveLease(lease) },
+                                enabled = !isApplying,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(loc("Make static", "Sabit IP yap", "设为静态 IP"))
+                            }
                         }
                     }
                 }

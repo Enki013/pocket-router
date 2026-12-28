@@ -6,9 +6,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,14 +37,19 @@ import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -62,6 +71,8 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,19 +83,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -97,10 +116,16 @@ internal fun RouterScreen(
     globalPolicy: GlobalPolicyManager.State?,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     deviceHealth: DeviceHealthSnapshot? = null,
+    hotspotBootStatus: HotspotBootStatus? = null,
+    isTogglingHotspot: Boolean = false,
     onlineClientCount: Int,
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
     onNavigateSystem: (SystemSubScreen) -> Unit,
+    onToggleHotspot: (String) -> Unit = {},
+    onOpenHotspotSettings: () -> Unit = {},
+    onCopyWifiPassword: (String) -> Unit = {},
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
     onToggleWebPanel: (Boolean) -> Unit,
     onQuickVoucher: () -> Unit,
     onCopyWebUrl: (String) -> Unit,
@@ -108,9 +133,37 @@ internal fun RouterScreen(
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var qrUrl by remember { mutableStateOf<String?>(null) }
+    var wifiShareQr by remember { mutableStateOf<HotspotConfigManager.WifiShareQrData?>(null) }
+    var isLoadingWifiQr by remember { mutableStateOf(false) }
+    var showStopHotspotDialog by remember { mutableStateOf(false) }
     val isRouterReady = result?.rootGranted == true && result.hotspotInterfaceName != null
+    val isStandbyHotspot = result?.rootGranted == true && result.hotspotInterfaceName == null
+
+    val requestWifiQr: () -> Unit = {
+        if (!isLoadingWifiQr) {
+            scope.launch {
+                isLoadingWifiQr = true
+                val qrData = HotspotConfigManager.readWifiShareQr(hotspotInfo?.ssid)
+                isLoadingWifiQr = false
+                if (qrData != null) {
+                    wifiShareQr = qrData
+                } else {
+                    onFeedback(
+                        loc(
+                            "Could not read Wi-Fi hotspot credentials from this ROM; opening Android hotspot settings.",
+                            "Bu ROM'da Wi-Fi hotspot bilgileri okunamadı; Android hotspot ayarları açılıyor.",
+                            "无法从此系统读取 Wi-Fi 热点凭据；正在打开 Android 热点设置。",
+                        ),
+                        true,
+                    )
+                    onOpenHotspotSettings()
+                }
+            }
+        }
+    }
     Column(modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text("Pocket Router") },
@@ -120,7 +173,7 @@ internal fun RouterScreen(
                     enabled = !isScanning,
                     shapes = IconButtonDefaults.shapes(),
                 ) {
-                    if (isScanning && isRouterReady) {
+                    if (isScanning && (isRouterReady || isStandbyHotspot)) {
                         LoadingIndicator(modifier = Modifier.size(22.dp))
                     } else {
                         Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara", "重新扫描"))
@@ -136,44 +189,65 @@ internal fun RouterScreen(
                 .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(12.dp))
-            if (isRouterReady) {
-                CompactRouterStatusCard(
-                    result = result,
-                    hotspotInfo = hotspotInfo,
-                    onlineClientCount = onlineClientCount,
-                    onClick = { onNavigateSystem(SystemSubScreen.WIFI_GUEST) },
-                )
-            } else {
-                HeroCard(result = result, isScanning = isScanning, onScan = onScan)
-                Spacer(Modifier.height(18.dp))
+            when {
+                result != null && isRouterReady -> {
+                    CompactRouterStatusCard(
+                        result = result,
+                        hotspotInfo = hotspotInfo,
+                        onlineClientCount = onlineClientCount,
+                        isTogglingHotspot = isTogglingHotspot,
+                        isLoadingWifiQr = isLoadingWifiQr,
+                        helperAvailable = hotspotBootStatus?.helperAvailable != false,
+                        onShowWifiQr = requestWifiQr,
+                        onOpenRadioSettings = { onNavigateSystem(SystemSubScreen.WIFI_GUEST) },
+                        onOpenHotspotSettings = onOpenHotspotSettings,
+                        onRequestStopHotspot = { showStopHotspotDialog = true },
+                    )
+                }
+                isStandbyHotspot -> {
+                    HotspotStandbyCard(
+                        hotspotInfo = hotspotInfo,
+                        helperAvailable = hotspotBootStatus?.helperAvailable != false,
+                        isTogglingHotspot = isTogglingHotspot,
+                        isLoadingWifiQr = isLoadingWifiQr,
+                        onStartHotspot = { onToggleHotspot("start") },
+                        onShowWifiQr = requestWifiQr,
+                        onOpenRadioSettings = { onNavigateSystem(SystemSubScreen.WIFI_GUEST) },
+                        onOpenHotspotSettings = onOpenHotspotSettings,
+                    )
+                }
+                else -> {
+                    HeroCard(result = result, isScanning = isScanning, onScan = onScan)
+                    Spacer(Modifier.height(18.dp))
 
-                Text(loc("Initial checks", "İlk kontroller", "初始检查"), style = MaterialTheme.typography.titleLargeEmphasized)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatusTile(
-                        title = loc("Root access", "Root erişimi", "Root 权限"),
-                        value = when {
-                            isScanning -> loc("Checking", "Kontrol ediliyor", "检查中")
-                            result == null -> loc("Pending", "Bekliyor", "等待中")
-                            result.rootGranted -> loc("Granted", "Açık", "已授权")
-                            else -> loc("Unavailable", "Yok", "不可用")
-                        },
-                        icon = Icons.Outlined.Security,
-                        positive = result?.rootGranted == true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatusTile(
-                        title = loc("Hotspot interface", "Hotspot arayüzü", "热点接口"),
-                        value = when {
-                            isScanning -> loc("Scanning", "Taranıyor", "扫描中")
-                            result == null -> loc("Pending", "Bekliyor", "等待中")
-                            result.hotspotInterfaceName == null -> loc("Not found", "Bulunamadı", "未找到")
-                            else -> result.hotspotInterfaceName
-                        },
-                        icon = Icons.Outlined.WifiTethering,
-                        positive = result?.hotspotInterfaceName != null,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Text(loc("Initial checks", "İlk kontroller", "初始检查"), style = MaterialTheme.typography.titleLargeEmphasized)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatusTile(
+                            title = loc("Root access", "Root erişimi", "Root 权限"),
+                            value = when {
+                                isScanning -> loc("Checking", "Kontrol ediliyor", "检查中")
+                                result == null -> loc("Pending", "Bekliyor", "等待中")
+                                result.rootGranted -> loc("Granted", "Açık", "已授权")
+                                else -> loc("Unavailable", "Yok", "不可用")
+                            },
+                            icon = Icons.Outlined.Security,
+                            positive = result?.rootGranted == true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatusTile(
+                            title = loc("Hotspot interface", "Hotspot arayüzü", "热点接口"),
+                            value = when {
+                                isScanning -> loc("Scanning", "Taranıyor", "扫描中")
+                                result == null -> loc("Pending", "Bekliyor", "等待中")
+                                result.hotspotInterfaceName == null -> loc("Not found", "Bulunamadı", "未找到")
+                                else -> result.hotspotInterfaceName
+                            },
+                            icon = Icons.Outlined.WifiTethering,
+                            positive = result?.hotspotInterfaceName != null,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -199,6 +273,7 @@ internal fun RouterScreen(
                     webPanelRunning = webPanelStatus.running,
                     webPasswordConfigured = webPasswordConfigured,
                     isApplyingNetwork = isApplyingNetwork,
+                    onSetupWebPanel = { onNavigateSystem(SystemSubScreen.SYSTEM_TOOLS) },
                     onToggleWebPanel = onToggleWebPanel,
                     onQuickVoucher = onQuickVoucher,
                 )
@@ -235,8 +310,12 @@ internal fun RouterScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = .85f),
                                 )
                             }
-                            FilledTonalIconButton(
+                            OutlinedIconButton(
                                 onClick = { qrUrl = panelUrl },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.38f)),
+                                colors = IconButtonDefaults.outlinedIconButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                ),
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
                                 Icon(
@@ -244,8 +323,12 @@ internal fun RouterScreen(
                                     contentDescription = loc("Web panel QR code", "Web paneli QR kodu", "Web 面板二维码"),
                                 )
                             }
-                            FilledTonalButton(
+                            Button(
                                 onClick = { onCopyWebUrl(panelUrl) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                                ),
                                 shapes = ButtonDefaults.shapes(),
                             ) {
                                 Text(loc("Copy", "Kopyala", "复制"))
@@ -258,15 +341,194 @@ internal fun RouterScreen(
             Spacer(Modifier.height(28.dp))
         }
     }
+    if (showStopHotspotDialog) {
+        AlertDialog(
+            onDismissRequest = { showStopHotspotDialog = false },
+            title = { Text(loc("Stop Wi-Fi hotspot?", "Wi-Fi hotspot kapatılsın mı?", "关闭 Wi-Fi 热点？")) },
+            text = {
+                Text(
+                    loc(
+                        "All connected Wi-Fi devices will disconnect immediately.",
+                        "Wi-Fi ile bağlı tüm cihazların bağlantısı anında kesilecektir.",
+                        "所有通过 Wi-Fi 连接的设备将立即断开连接。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopHotspotDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showStopHotspotDialog = false
+                        onToggleHotspot("stop")
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Stop hotspot", "Hotspot'u kapat", "关闭热点"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
     qrUrl?.let { url ->
         QrCodeDialog(
             title = loc("Web Panel QR", "Web Paneli QR", "Web 面板二维码"),
             payload = url,
             subtitle = url,
-            onCopy = { onCopyWebUrl(url) },
+            onCopy = {
+                onCopyWebUrl(url)
+                qrUrl = null
+            },
             onDismiss = { qrUrl = null },
         )
     }
+    wifiShareQr?.let { qrData ->
+        WifiShareQrDialog(
+            data = qrData,
+            onCopyPassword = {
+                onCopyWifiPassword(qrData.passphrase)
+                wifiShareQr = null
+            },
+            onDismiss = { wifiShareQr = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WifiShareQrDialog(
+    data: HotspotConfigManager.WifiShareQrData,
+    onCopyPassword: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val matrix = remember(data.qrPayload) { QrCodeGenerator.encode(data.qrPayload) }
+    var passwordVisible by remember(data.qrPayload) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(data.ssid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    buildString {
+                        append(data.securityLabel)
+                        if (data.hidden) append(loc(" · Hidden network", " · Gizli ağ", " · 隐藏网络"))
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (matrix != null) {
+                    Surface(
+                        color = Color.White,
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Box(modifier = Modifier.padding(12.dp)) {
+                            Canvas(modifier = Modifier.size(224.dp)) {
+                                val quietZone = 2
+                                val totalCells = matrix.size + quietZone * 2
+                                val cellPx = size.minDimension / totalCells
+                                for (y in 0 until matrix.size) {
+                                    for (x in 0 until matrix.size) {
+                                        if (matrix[x, y]) {
+                                            drawRect(
+                                                color = Color.Black,
+                                                topLeft = Offset((x + quietZone) * cellPx, (y + quietZone) * cellPx),
+                                                size = Size(cellPx + 0.5f, cellPx + 0.5f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    loc(
+                        "Scan with a phone or tablet camera to connect automatically.",
+                        "Otomatik bağlanmak için telefon veya tablet kamerasıyla okutun.",
+                        "使用手机或平板相机扫描即可自动连接。",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (data.passphrase.isNotEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    loc("Wi-Fi password", "Wi-Fi parolası", "Wi-Fi 密码"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    if (passwordVisible) data.passphrase else "••••••••••••",
+                                    style = MaterialTheme.typography.bodyMediumEmphasized.copy(
+                                        fontFamily = if (passwordVisible) FontFamily.Monospace else FontFamily.Default,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (passwordVisible) {
+                                        loc("Hide password", "Parolayı gizle", "隐藏密码")
+                                    } else {
+                                        loc("Show password", "Parolayı göster", "显示密码")
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (data.passphrase.isNotEmpty()) {
+                FilledTonalButton(
+                    onClick = onCopyPassword,
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Copy password", "Parolayı kopyala", "复制密码"))
+                }
+            } else {
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Close", "Kapat", "关闭"))
+                }
+            }
+        },
+        dismissButton = {
+            if (data.passphrase.isNotEmpty()) {
+                TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Close", "Kapat", "关闭"))
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -275,7 +537,13 @@ private fun CompactRouterStatusCard(
     result: RootScanResult,
     hotspotInfo: HotspotConfigManager.HotspotInfo?,
     onlineClientCount: Int,
-    onClick: () -> Unit,
+    isTogglingHotspot: Boolean,
+    isLoadingWifiQr: Boolean,
+    helperAvailable: Boolean,
+    onShowWifiQr: () -> Unit,
+    onOpenRadioSettings: () -> Unit,
+    onOpenHotspotSettings: () -> Unit,
+    onRequestStopHotspot: () -> Unit,
 ) {
     val iface = result.hotspotInterfaceName ?: "LAN"
     val title = hotspotInfo?.ssid?.takeIf(String::isNotBlank) ?: "Hotspot ($iface)"
@@ -289,44 +557,298 @@ private fun CompactRouterStatusCard(
         radioPart,
         loc("$onlineClientCount connected devices", "$onlineClientCount bağlı cihaz", "$onlineClientCount 台已连接设备"),
     ).joinToString(" · ")
+    val outlineOnPrimary = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.34f))
     Card(
-        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLargeIncreased,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    loc("Hotspot active · $iface", "Hotspot aktif · $iface", "热点运行中 · $iface"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.largeIncreased)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = loc("Open hotspot & radio settings", "Hotspot ve radyo ayarlarını aç", "打开热点与射频设置"),
+                        onClick = onOpenRadioSettings,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        loc("Hotspot active · $iface", "Hotspot aktif · $iface", "热点运行中 · $iface"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    )
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        metaLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.WifiTethering,
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                    )
+                }
+            }
+            ExpressiveButtonGroup(modifier = Modifier.padding(horizontal = 8.dp)) {
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = onShowWifiQr,
+                            enabled = !isLoadingWifiQr,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            shapes = ButtonDefaults.shapes(),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        ) {
+                            if (isLoadingWifiQr) {
+                                LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                            } else {
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(loc("Wi-Fi QR", "Wi-Fi QR", "Wi-Fi 二维码"), maxLines = 1, softWrap = false)
+                        }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text(loc("Wi-Fi QR", "Wi-Fi QR", "Wi-Fi 二维码")) },
+                            enabled = !isLoadingWifiQr,
+                            onClick = {
+                                state.dismiss()
+                                onShowWifiQr()
+                            },
+                        )
+                    },
                 )
-                Text(
-                    title,
-                    style = MaterialTheme.typography.headlineSmallEmphasized,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    metaLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                if (helperAvailable) {
+                    customItem(
+                        buttonGroupContent = {
+                            val interactionSource = remember { MutableInteractionSource() }
+                            OutlinedButton(
+                                onClick = onRequestStopHotspot,
+                                enabled = !isTogglingHotspot,
+                                border = outlineOnPrimary,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                shapes = ButtonDefaults.shapes(),
+                                interactionSource = interactionSource,
+                                modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                            ) {
+                                if (isTogglingHotspot) {
+                                    LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                                } else {
+                                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(loc("Stop", "Durdur", "关闭"), maxLines = 1, softWrap = false)
+                            }
+                        },
+                        menuContent = { state ->
+                            DropdownMenuItem(
+                                text = { Text(loc("Stop", "Durdur", "关闭")) },
+                                enabled = !isTogglingHotspot,
+                                onClick = {
+                                    state.dismiss()
+                                    onRequestStopHotspot()
+                                },
+                            )
+                        },
+                    )
+                } else {
+                    customItem(
+                        buttonGroupContent = {
+                            val interactionSource = remember { MutableInteractionSource() }
+                            OutlinedButton(
+                                onClick = onOpenHotspotSettings,
+                                border = outlineOnPrimary,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                shapes = ButtonDefaults.shapes(),
+                                interactionSource = interactionSource,
+                                modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                            ) {
+                                Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(loc("Settings", "Ayarlar", "设置"), maxLines = 1, softWrap = false)
+                            }
+                        },
+                        menuContent = { state ->
+                            DropdownMenuItem(
+                                text = { Text(loc("Settings", "Ayarlar", "设置")) },
+                                onClick = {
+                                    state.dismiss()
+                                    onOpenHotspotSettings()
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HotspotStandbyCard(
+    hotspotInfo: HotspotConfigManager.HotspotInfo?,
+    helperAvailable: Boolean,
+    isTogglingHotspot: Boolean,
+    isLoadingWifiQr: Boolean,
+    onStartHotspot: () -> Unit,
+    onShowWifiQr: () -> Unit,
+    onOpenRadioSettings: () -> Unit,
+    onOpenHotspotSettings: () -> Unit,
+) {
+    val ssidLabel = hotspotInfo?.ssid?.takeIf(String::isNotBlank)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLargeIncreased,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.largeIncreased)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = loc("Open hotspot & radio settings", "Hotspot ve radyo ayarlarını aç", "打开热点与射频设置"),
+                        onClick = onOpenRadioSettings,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Icon(
+                        Icons.Outlined.WifiTethering,
+                        contentDescription = null,
+                        modifier = Modifier.padding(12.dp).size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        loc("Hotspot is off", "Hotspot kapalı", "热点已关闭"),
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                    )
+                    Text(
+                        if (ssidLabel != null) {
+                            loc("$ssidLabel · Saved rules apply automatically when started.", "$ssidLabel · Başlatıldığında kayıtlı kurallar otomatik uygulanır.", "$ssidLabel · 启动后自动应用已保存规则。")
+                        } else {
+                            loc("Start Wi-Fi hotspot to share your connection; saved rules apply automatically.", "Bağlantıyı paylaşmak için hotspot'u başlatın; kayıtlı kurallar otomatik devreye girer.", "启动 Wi-Fi 热点共享网络；已保存的规则将自动生效。")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Icon(
-                Icons.Outlined.WifiTethering,
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            ExpressiveButtonGroup(modifier = Modifier.padding(horizontal = 8.dp)) {
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = if (helperAvailable) onStartHotspot else onOpenHotspotSettings,
+                            enabled = !isTogglingHotspot,
+                            shapes = ButtonDefaults.shapes(),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        ) {
+                            if (isTogglingHotspot) {
+                                LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                                Spacer(Modifier.width(8.dp))
+                                Text(loc("Starting…", "Başlatılıyor…", "正在启动…"), maxLines = 1, softWrap = false)
+                            } else {
+                                Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(loc("Start", "Başlat", "启动"), maxLines = 1, softWrap = false)
+                            }
+                        }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text(loc("Start", "Başlat", "启动")) },
+                            enabled = !isTogglingHotspot,
+                            onClick = {
+                                state.dismiss()
+                                if (helperAvailable) onStartHotspot() else onOpenHotspotSettings()
+                            },
+                        )
+                    },
+                )
+                customItem(
+                    buttonGroupContent = {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = onShowWifiQr,
+                            enabled = !isLoadingWifiQr,
+                            shapes = ButtonDefaults.shapes(),
+                            interactionSource = interactionSource,
+                            modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                        ) {
+                            if (isLoadingWifiQr) {
+                                LoadingIndicator(modifier = Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(loc("Wi-Fi QR", "Wi-Fi QR", "Wi-Fi 二维码"), maxLines = 1, softWrap = false)
+                        }
+                    },
+                    menuContent = { state ->
+                        DropdownMenuItem(
+                            text = { Text(loc("Wi-Fi QR", "Wi-Fi QR", "Wi-Fi 二维码")) },
+                            enabled = !isLoadingWifiQr,
+                            onClick = {
+                                state.dismiss()
+                                onShowWifiQr()
+                            },
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -367,7 +889,7 @@ private fun HeroCard(result: RootScanResult?, isScanning: Boolean, onScan: () ->
                         )
                     }
                 }
-                Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Spacer(Modifier.height(18.dp))
             Text(
@@ -980,19 +1502,23 @@ private fun QuickActionsSection(
     webPanelRunning: Boolean,
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
+    onSetupWebPanel: () -> Unit,
     onToggleWebPanel: (Boolean) -> Unit,
     onQuickVoucher: () -> Unit,
 ) {
     Text(loc("Quick actions", "Hızlı işlemler", "快捷操作"), style = MaterialTheme.typography.titleLargeEmphasized)
     Spacer(Modifier.height(10.dp))
-    val webPanelLabel = if (!webPasswordConfigured && !webPanelRunning) loc("Setup Panel", "Panel Kur", "设置面板") else loc("Web Panel", "Web Paneli", "Web 面板")
+    val needsSetup = !webPasswordConfigured && !webPanelRunning
+    val webPanelLabel = if (needsSetup) loc("Setup Panel", "Panel Kur", "设置面板") else loc("Web Panel", "Web Paneli", "Web 面板")
     ExpressiveButtonGroup {
         customItem(
             buttonGroupContent = {
                 val interactionSource = remember { MutableInteractionSource() }
                 FilledTonalToggleButton(
                     checked = webPanelRunning,
-                    onCheckedChange = { onToggleWebPanel(!webPanelRunning) },
+                    onCheckedChange = {
+                        if (needsSetup) onSetupWebPanel() else onToggleWebPanel(!webPanelRunning)
+                    },
                     shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
                     interactionSource = interactionSource,
                     modifier = Modifier.weight(1f).animateWidth(interactionSource),
@@ -1011,7 +1537,7 @@ private fun QuickActionsSection(
                     text = { Text(if (webPanelRunning) loc("Stop Web Panel", "Web Paneli Kapat", "停止 Web 面板") else webPanelLabel) },
                     onClick = {
                         state.dismiss()
-                        onToggleWebPanel(!webPanelRunning)
+                        if (needsSetup) onSetupWebPanel() else onToggleWebPanel(!webPanelRunning)
                     },
                 )
             },

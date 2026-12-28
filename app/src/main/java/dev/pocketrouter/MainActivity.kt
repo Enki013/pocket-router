@@ -1,10 +1,12 @@
 package dev.pocketrouter
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,8 +33,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -47,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -174,8 +180,9 @@ internal class LiveTelemetryState {
 @Composable
 private fun PocketRouterApp() {
     val context = LocalContext.current
-    var selectedDestination by remember { mutableIntStateOf(0) }
-    var selectedDeviceClient by remember { mutableStateOf<HotspotClient?>(null) }
+    var selectedDestination by rememberSaveable { mutableIntStateOf(0) }
+    var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
+    var fallbackSelectedClient by remember { mutableStateOf<HotspotClient?>(null) }
     var requestedSystemSubScreen by remember { mutableStateOf<SystemSubScreen?>(null) }
     var scanResult by remember { mutableStateOf<RootScanResult?>(null) }
     var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
@@ -201,6 +208,10 @@ private fun PocketRouterApp() {
     var isClearingAllPolicies by remember { mutableStateOf(false) }
     var auditEntries by remember(context) { mutableStateOf(AuditLogManager.read(context)) }
     var daemonEvents by remember { mutableStateOf<List<UnknownClientManager.DaemonUnknownEvent>>(emptyList()) }
+    var daemonAutoBlockedMacs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localAutoBlockedMacs by remember(context) { mutableStateOf(UnknownClientManager.peekAutoBlocked(context)) }
+    var pendingBackupPreview by remember { mutableStateOf<BackupManager.BackupPreview?>(null) }
+    var showQuickVoucherPortalDialog by remember { mutableStateOf(false) }
     var daemonErrTail by remember { mutableStateOf("") }
     var webPanelStatus by remember { mutableStateOf(WebPanelStatus()) }
     var deviceHealth by remember { mutableStateOf<DeviceHealthSnapshot?>(null) }
@@ -340,9 +351,81 @@ private fun PocketRouterApp() {
     }
 
     fun openSystemSection(sub: SystemSubScreen) {
-        selectedDeviceClient = null
+        selectedClientMac = null
+        fallbackSelectedClient = null
         requestedSystemSubScreen = sub
         selectedDestination = Destination.System.ordinal
+    }
+
+    fun toggleHotspotAction(action: String) {
+        if (!isTogglingHotspot) scope.launch {
+            isTogglingHotspot = true
+            val res = CoreWebPanelManager.toggleHotspot(action)
+            val msg = res.message ?: res.error ?: if (res.ok) {
+                when (action) {
+                    "start" -> loc("Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
+                    "restart" -> loc("Hotspot restarted.", "Hotspot yeniden başlatıldı.", "热点已重启。")
+                    else -> loc("Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
+                }
+            } else {
+                loc("Hotspot action failed.", "Hotspot işlemi başarısız.", "热点操作失败。")
+            }
+            showFeedback(msg, isError = !res.ok)
+            CoreWebPanelManager.fetchStatus()?.let { webPanelStatus = it }
+            CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
+            CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
+            val refreshedScan = RootDiagnostics.scan()
+            scanResult = refreshedScan.copy(
+                hotspotClients = mergeKnownDevices(
+                    context,
+                    refreshedScan.hotspotClients,
+                    discoverySucceeded = refreshedScan.rootGranted,
+                    daemonKnown = refreshedScan.daemonKnownDevices,
+                ),
+            )
+            if (refreshedScan.rootGranted) {
+                hotspotInfo = HotspotConfigManager.read(refreshedScan.hotspotInterfaceName)
+                networkState = NetworkPolicyManager.read()
+            }
+            isTogglingHotspot = false
+        }
+    }
+
+    fun createAndCopyQuickVoucher(enablePortalIfNeeded: Boolean) {
+        if (!isApplyingNetwork) scope.launch {
+            isApplyingNetwork = true
+            val currentPortal = (networkState ?: NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()).portal
+            val nextMode = if (currentPortal.mode == NetworkPolicyManager.PortalMode.CLICKTHROUGH) {
+                NetworkPolicyManager.PortalMode.BOTH
+            } else {
+                currentPortal.mode
+            }
+            val code = NetworkPolicyManager.generateVoucherCode()
+            val voucher = NetworkPolicyManager.PortalVoucher(
+                code = code,
+                label = loc("Quick guest", "Hızlı misafir", "快速访客"),
+                durationMinutes = 60,
+                maxUses = 1,
+                enabled = true,
+            )
+            val updatedPortal = currentPortal.copy(
+                enabled = if (enablePortalIfNeeded) true else currentPortal.enabled,
+                mode = if (enablePortalIfNeeded) nextMode else currentPortal.mode,
+                vouchers = currentPortal.vouchers + voucher,
+            )
+            val res = NetworkPolicyManager.savePortal(updatedPortal)
+            if (res.success) {
+                networkState = NetworkPolicyManager.read()
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router Guest Code", "Pocket Router Misafir Kodu", "Pocket Router 访客码"), code))
+                logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), loc("1 use · 60 min", "1 kullanım · 60 dk", "1 次 · 60 分钟"), true)
+                showFeedback(loc("Guest code active & copied: $code (60 min)", "Misafir kodu etkin ve kopyalandı: $code (60 dk)", "访客码已生效并复制：$code（60 分钟）"))
+            } else {
+                showFeedback(res.message, isError = true)
+                logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), res.message, false)
+            }
+            isApplyingNetwork = false
+        }
     }
 
     // Unknown clients: notify when a new MAC is seen; if the user enabled the policy,
@@ -359,8 +442,10 @@ private fun PocketRouterApp() {
             knownBaseline = baseline,
         )
         UnknownClientManager.syncDaemonPolicy(context, baseline)
-        val daemonEvents = UnknownClientManager.readDaemonEvents()
-        UnknownClientManager.notifyDaemonEvents(context, daemonEvents.recent, deviceNames)
+        val daemonEv = UnknownClientManager.readDaemonEvents()
+        daemonEvents = daemonEv.recent
+        daemonAutoBlockedMacs = daemonEv.autoBlocked
+        UnknownClientManager.notifyDaemonEvents(context, daemonEv.recent, deviceNames)
         if (newMacs.isEmpty()) return
         val newClients = newMacs.mapNotNull { mac ->
             online.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
@@ -381,6 +466,7 @@ private fun PocketRouterApp() {
                 }
             }
             UnknownClientManager.recordAutoBlocked(context, blockedMacs)
+            localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
             telemetry.policyStates = QuotaManager.readAll()
         }
         UnknownClientManager.notifyNewClients(context, newClients)
@@ -567,7 +653,7 @@ private fun PocketRouterApp() {
                             deviceNames = remoteNames
                             saveDeviceNames(context, remoteNames)
                         }
-                        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
+                        fallbackSelectedClient = fallbackSelectedClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
                     } else if (st.mutationRevision != lastWebMutationRevision) {
                         lastWebMutationRevision = st.mutationRevision
                         CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
@@ -575,7 +661,7 @@ private fun PocketRouterApp() {
                             deviceNames = remoteNames
                             saveDeviceNames(context, remoteNames)
                         }
-                        selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac]) }
+                        fallbackSelectedClient = fallbackSelectedClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
                         telemetry.policyStates = QuotaManager.readAll()
                         globalPolicyState = GlobalPolicyManager.read()
                         networkState = NetworkPolicyManager.read()
@@ -665,21 +751,13 @@ private fun PocketRouterApp() {
             }
         }
     }
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun applyBackupRestore(preview: BackupManager.BackupPreview) {
         scope.launch {
             isBackupBusy = true
-            val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            val document = text?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
-            val result = if (document == null) {
-                BackupManager.Result(false, loc("Selected file is not a valid Pocket Router backup.", "Seçilen dosya geçerli bir Pocket Router yedeği değil.", "所选文件不是有效的 Pocket Router 备份。"))
-            } else {
-                BackupManager.restore(context, document)
-            }
+            val result = BackupManager.restore(context, preview.document)
             if (result.success) {
                 deviceNames = loadSavedDeviceNames(context)
+                localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
                 telemetry.policyStates = QuotaManager.readAll()
                 globalPolicyState = GlobalPolicyManager.read()
                 UsageHistory.read()?.let { usageHistorySnapshot = it }
@@ -691,8 +769,9 @@ private fun PocketRouterApp() {
                         context.applicationInfo.nativeLibraryDir,
                     )
                     networkState = NetworkPolicyManager.read()
+                    hotspotInfo = HotspotConfigManager.read(scanResult?.hotspotInterfaceName)
                 }
-                selectedDeviceClient = selectedDeviceClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
+                fallbackSelectedClient = fallbackSelectedClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
                 showFeedback(result.message)
                 logAction(loc("Restore backup", "Yedek geri yükle", "恢复备份"), result.message, true)
             } else {
@@ -703,7 +782,29 @@ private fun PocketRouterApp() {
         }
     }
 
-    BackHandler(enabled = selectedDeviceClient != null) { selectedDeviceClient = null }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull().orEmpty()
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            val (preview, err) = BackupManager.preview(displayName, text)
+            isBackupBusy = false
+            if (preview == null) {
+                val msg = err ?: loc("Selected file is not a valid Pocket Router backup.", "Seçilen dosya geçerli bir Pocket Router yedeği değil.", "所选文件不是有效的 Pocket Router 备份。")
+                showFeedback(msg, isError = true)
+                logAction(loc("Restore backup", "Yedek geri yükle", "恢复备份"), msg, false)
+            } else {
+                pendingBackupPreview = preview
+            }
+        }
+    }
 
     val routerScrollState = rememberScrollState()
     val devicesListState = rememberLazyListState()
@@ -711,8 +812,24 @@ private fun PocketRouterApp() {
     val motionScheme = MaterialTheme.motionScheme
     val hotspotClientsWithNames = remember(scanResult?.hotspotClients, deviceNames) {
         scanResult?.hotspotClients.orEmpty().map { client ->
-            client.copy(customName = deviceNames[client.mac])
+            client.copy(customName = deviceNames[client.mac.lowercase()] ?: deviceNames[client.mac])
         }
+    }
+    val activeSelectedClient = remember(selectedClientMac, hotspotClientsWithNames, fallbackSelectedClient, deviceNames) {
+        val mac = selectedClientMac?.lowercase() ?: return@remember null
+        hotspotClientsWithNames.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+            ?: fallbackSelectedClient?.takeIf { it.mac.equals(mac, ignoreCase = true) }
+                ?.let { it.copy(customName = deviceNames[mac] ?: it.customName) }
+    }
+    val autoBlockedMacs = remember(localAutoBlockedMacs, daemonAutoBlockedMacs, daemonEvents) {
+        localAutoBlockedMacs +
+            daemonAutoBlockedMacs +
+            daemonEvents.filter { it.blocked }.map { it.mac.lowercase() }.toSet()
+    }
+
+    BackHandler(enabled = activeSelectedClient != null) {
+        selectedClientMac = null
+        fallbackSelectedClient = null
     }
     val onlineClientCount = remember(scanResult?.hotspotClients) {
         scanResult?.hotspotClients?.count { it.isPresenceKnown && it.isOnline } ?: 0
@@ -723,7 +840,7 @@ private fun PocketRouterApp() {
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             AnimatedVisibility(
-                visible = selectedDeviceClient == null,
+                visible = activeSelectedClient == null,
                 enter = expandVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeIn(animationSpec = motionScheme.fastEffectsSpec()),
                 exit = shrinkVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
             ) {
@@ -733,7 +850,7 @@ private fun PocketRouterApp() {
                         ShortNavigationBarItem(
                             selected = selected,
                             onClick = {
-                                if (selected && selectedDeviceClient == null) {
+                                if (selected && activeSelectedClient == null) {
                                     if (destination == Destination.System) {
                                         requestedSystemSubScreen = SystemSubScreen.MAIN
                                     }
@@ -745,7 +862,8 @@ private fun PocketRouterApp() {
                                         }
                                     }
                                 } else {
-                                    selectedDeviceClient = null
+                                    selectedClientMac = null
+                                    fallbackSelectedClient = null
                                     selectedDestination = index
                                 }
                             },
@@ -799,10 +917,30 @@ private fun PocketRouterApp() {
                 globalPolicy = globalPolicyState,
                 hotspotInfo = hotspotInfo,
                 deviceHealth = deviceHealth,
+                hotspotBootStatus = hotspotBootStatus,
+                isTogglingHotspot = isTogglingHotspot,
                 onlineClientCount = onlineClientCount,
                 webPasswordConfigured = webPasswordConfigured,
                 isApplyingNetwork = isApplyingNetwork,
                 onNavigateSystem = ::openSystemSection,
+                onToggleHotspot = ::toggleHotspotAction,
+                onOpenHotspotSettings = {
+                    if (!HotspotConfigManager.openSystemHotspotSettings(context)) {
+                        showFeedback(loc("Could not open Android hotspot settings.", "Android hotspot ayarları açılamadı.", "无法打开 Android 热点设置。"), isError = true)
+                    }
+                },
+                onCopyWifiPassword = { passphrase ->
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = ClipData.newPlainText(loc("Wi-Fi Password", "Wi-Fi Parolası", "Wi-Fi 密码"), passphrase)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    showFeedback(loc("Wi-Fi password copied.", "Wi-Fi parolası kopyalandı.", "Wi-Fi 密码已复制。"))
+                },
+                onFeedback = ::showFeedback,
                 onToggleWebPanel = { enable ->
                     scope.launch {
                         val (ok, st) = CoreWebPanelManager.updateConfig(enabled = enable)
@@ -818,39 +956,13 @@ private fun PocketRouterApp() {
                     }
                 },
                 onQuickVoucher = {
-                    if (!isApplyingNetwork) scope.launch {
-                        isApplyingNetwork = true
-                        val currentPortal = (networkState ?: NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()).portal
-                        val code = NetworkPolicyManager.generateVoucherCode()
-                        val voucher = NetworkPolicyManager.PortalVoucher(
-                            code = code,
-                            label = loc("Quick guest", "Hızlı misafir", "快速访客"),
-                            durationMinutes = 60,
-                            maxUses = 1,
-                            enabled = true,
-                        )
-                        val res = NetworkPolicyManager.savePortal(currentPortal.copy(vouchers = currentPortal.vouchers + voucher))
-                        if (res.success) {
-                            networkState = NetworkPolicyManager.read()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router Guest Code", "Pocket Router Misafir Kodu", "Pocket Router 访客码"), code))
-                            logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), loc("1 use · 60 min", "1 kullanım · 60 dk", "1 次 · 60 分钟"), true)
-                            showFeedback(
-                                if (currentPortal.enabled) {
-                                    loc("Guest code copied: $code (60 min)", "Misafir kodu kopyalandı: $code (60 dk)", "访客码已复制：$code（60 分钟）")
-                                } else {
-                                    loc(
-                                        "Guest code created and copied: $code · Don't forget to enable the portal",
-                                        "Misafir kodu oluşturuldu ve kopyalandı: $code · Portalı etkinleştirmeyi unutma",
-                                        "访客码已创建并复制：$code · 别忘了启用认证门户",
-                                    )
-                                },
-                            )
-                        } else {
-                            showFeedback(res.message, isError = true)
-                            logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), res.message, false)
-                        }
-                        isApplyingNetwork = false
+                    val currentPortal = networkState?.portal ?: NetworkPolicyManager.PortalPolicy()
+                    val acceptsVoucher = currentPortal.enabled &&
+                        (currentPortal.mode == NetworkPolicyManager.PortalMode.VOUCHER || currentPortal.mode == NetworkPolicyManager.PortalMode.BOTH)
+                    if (acceptsVoucher) {
+                        createAndCopyQuickVoucher(enablePortalIfNeeded = false)
+                    } else {
+                        showQuickVoucherPortalDialog = true
                     }
                 },
                 onCopyWebUrl = { url ->
@@ -867,9 +979,15 @@ private fun PocketRouterApp() {
                 modifier = Modifier.fillMaxSize(),
             )
             Destination.Devices -> DevicesScreen(
-                selectedClient = selectedDeviceClient,
-                onOpenClient = { selectedDeviceClient = it },
-                onCloseClient = { selectedDeviceClient = null },
+                selectedClient = activeSelectedClient,
+                onOpenClient = { client ->
+                    selectedClientMac = client.mac.lowercase()
+                    fallbackSelectedClient = client
+                },
+                onCloseClient = {
+                    selectedClientMac = null
+                    fallbackSelectedClient = null
+                },
                 hotspotClients = hotspotClientsWithNames,
                 scanDone = scanResult != null,
                 isRefreshing = isUserRefreshingDevices,
@@ -1045,8 +1163,32 @@ private fun PocketRouterApp() {
                             val result = QuotaManager.clear(quota.interfaceName, address, mac, tcPreference, keepSpeedRule = retainSpeed != null, speedLimit = retainSpeed)
                             if (result.success) {
                                 telemetry.policyStates = QuotaManager.readAll()
-                                showFeedback(loc("Quota removed.", "Kota kaldırıldı.", "配额已移除。"))
                                 logAction(loc("Device quota removed", "Cihaz kotası kaldırıldı", "设备配额已移除"), mac, true)
+                                showUndoFeedback(loc("Quota removed.", "Kota kaldırıldı.", "配额已移除。")) {
+                                    scope.launch {
+                                        isApplyingRateLimit = true
+                                        val restored = QuotaManager.setQuota(
+                                            quota.interfaceName,
+                                            address,
+                                            mac,
+                                            quota.quotaBytes,
+                                            retainSpeed,
+                                            tcPreference,
+                                            quota.quotaPeriod,
+                                            quota.quotaAction,
+                                            quota.customPeriodStartDate,
+                                            quota.customPeriodEndDate,
+                                        )
+                                        if (restored.success) {
+                                            QuotaManager.saveClientRules(quota.interfaceName, address, mac, tcPreference, quota.rules)
+                                            telemetry.policyStates = QuotaManager.readAll()
+                                            showFeedback(loc("Quota restored.", "Kota geri yüklendi.", "配额已恢复。"))
+                                        } else {
+                                            showFeedback(restored.message, isError = true)
+                                        }
+                                        isApplyingRateLimit = false
+                                    }
+                                }
                             } else {
                                 showFeedback(result.message, isError = true)
                                 logAction(loc("Failed to remove device quota", "Cihaz kotası kaldırılamadı", "移除设备配额失败"), "$mac · ${result.message}", false)
@@ -1106,6 +1248,9 @@ private fun PocketRouterApp() {
                                     }
                                 }
                             } else {
+                                UnknownClientManager.clearAutoBlocked(context, client.mac)
+                                localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
+                                daemonAutoBlockedMacs = daemonAutoBlockedMacs - client.mac.lowercase()
                                 showFeedback(
                                     loc(
                                         "$displayName internet access enabled.",
@@ -1330,14 +1475,24 @@ private fun PocketRouterApp() {
                 },
                 onLogAction = ::logAction,
                 onFeedback = ::showFeedback,
+                onUndoFeedback = ::showUndoFeedback,
+                autoBlockedMacs = autoBlockedMacs,
                 onSaveDeviceName = { mac, name ->
                     val cleanedName = name?.trim()?.takeIf(String::isNotEmpty)?.take(40)
+                    val normMac = mac.lowercase()
                     deviceNames = deviceNames.toMutableMap().apply {
-                        if (cleanedName == null) remove(mac) else put(mac, cleanedName)
+                        if (cleanedName == null) {
+                            remove(mac)
+                            remove(normMac)
+                        } else {
+                            put(normMac, cleanedName)
+                        }
                     }
-                    saveDeviceName(context, mac, cleanedName)
-                    selectedDeviceClient = selectedDeviceClient?.copy(customName = cleanedName)
-                    scope.launch { CoreWebPanelManager.syncDeviceName(mac, cleanedName) }
+                    saveDeviceName(context, normMac, cleanedName)
+                    fallbackSelectedClient = fallbackSelectedClient?.let {
+                        if (it.mac.equals(normMac, ignoreCase = true)) it.copy(customName = cleanedName) else it
+                    }
+                    scope.launch { CoreWebPanelManager.syncDeviceName(normMac, cleanedName) }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1385,24 +1540,7 @@ private fun PocketRouterApp() {
                         isUpdatingHotspotBoot = false
                     }
                 },
-                onToggleHotspot = { action ->
-                    if (!isTogglingHotspot) scope.launch {
-                        isTogglingHotspot = true
-                        val res = CoreWebPanelManager.toggleHotspot(action)
-                        val msg = res.message ?: res.error ?: if (res.ok) {
-                            if (action == "start") loc("Hotspot started.", "Hotspot başlatıldı.", "热点已启动。")
-                            else loc("Hotspot stopped.", "Hotspot durduruldu.", "热点已停止。")
-                        } else {
-                            loc("Hotspot action failed.", "Hotspot işlemi başarısız.", "热点操作失败。")
-                        }
-                        showFeedback(msg, isError = !res.ok)
-                        CoreWebPanelManager.fetchStatus()?.let { webPanelStatus = it }
-                        CoreWebPanelManager.fetchHotspotBootStatus()?.let { hotspotBootStatus = it }
-                        CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
-                        scanResult = RootDiagnostics.scan()
-                        isTogglingHotspot = false
-                    }
-                },
+                onToggleHotspot = ::toggleHotspotAction,
                 onSaveWebPassword = { password ->
                     val ok = password.length in 6..128
                     if (!ok) {
@@ -1716,6 +1854,26 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onDeleteOpenVpn = {
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.deleteOpenVpnProfile()
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction(loc("OpenVPN profile", "OpenVPN profili", "OpenVPN 配置"), loc("Deleted", "Silindi", "已删除"), true)
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction(loc("OpenVPN profile", "OpenVPN profili", "OpenVPN 配置"), result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
+                onRefreshHotspotInfo = {
+                    scope.launch {
+                        hotspotInfo = HotspotConfigManager.read(scanResult?.hotspotInterfaceName)
+                    }
+                },
                 onSavePortal = { portalPolicy ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
@@ -1840,5 +1998,95 @@ private fun PocketRouterApp() {
             )
         }
         }
+    }
+
+    if (showQuickVoucherPortalDialog) {
+        AlertDialog(
+            onDismissRequest = { showQuickVoucherPortalDialog = false },
+            title = { Text(loc("Enable Captive Portal for guest code?", "Misafir kodu için Captive Portal açılsın mı?", "为访客码启用认证门户？")) },
+            text = {
+                Text(
+                    loc(
+                        "Captive Portal is currently off or set to one-tap accept only. Enable guest portal access so this 60-minute access code takes effect?",
+                        "Captive Portal şu an kapalı veya yalnızca tek tık onay modunda. Üretilecek 60 dakikalık misafir kodunun geçerli olması için portal etkinleştirilsin mi?",
+                        "认证门户当前处于关闭状态或仅启用一键同意。是否启用访客门户以使此 60 分钟访问码生效？",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showQuickVoucherPortalDialog = false
+                        createAndCopyQuickVoucher(enablePortalIfNeeded = true)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Enable & copy code", "Portalı aç ve kodu kopyala", "启用并复制访问码")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickVoucherPortalDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
+    }
+
+    pendingBackupPreview?.let { preview ->
+        val dateLabel = remember(preview.exportedAtMillis) {
+            if (preview.exportedAtMillis > 0L) {
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, AppLocale.locale())
+                    .format(java.util.Date(preview.exportedAtMillis))
+            } else {
+                loc("Unknown date", "Tarih bilinmiyor", "未知日期")
+            }
+        }
+        val summaryText = buildString {
+            append(
+                loc(
+                    "File: ${preview.fileName}\nExported: $dateLabel\nDevice profiles: ${preview.clientCount}\nSaved device names: ${preview.nameCount}\nUsage counters: ${if (preview.includeCounters) "Included (overwrites current)" else "Not included (preserves current)"}",
+                    "Dosya: ${preview.fileName}\nYedek tarihi: $dateLabel\nCihaz profilleri: ${preview.clientCount}\nKayıtlı cihaz adları: ${preview.nameCount}\nKullanım sayaçları: ${if (preview.includeCounters) "Dahil (mevcut sayaçların üzerine yazar)" else "Dahil değil (mevcut sayaçlar korunur)"}",
+                    "文件：${preview.fileName}\n导出时间：$dateLabel\n设备配置：${preview.clientCount}\n已保存设备名称：${preview.nameCount}\n用量计数器：${if (preview.includeCounters) "包含（覆盖当前计数）" else "不包含（保留当前计数）"}",
+                ),
+            )
+            preview.customDhcpSubnet?.let { sub ->
+                append("\n\n")
+                append(
+                    loc(
+                        "Warning: Restores custom DHCP subnet ($sub); connected Wi-Fi clients will reconnect on the new subnet.",
+                        "Uyarı: Özel DHCP alt ağı ($sub) geri yüklenecek; bağlı Wi-Fi istemcileri yeni alt ağda yeniden IP alacaktır.",
+                        "警告：将恢复自定义 DHCP 子网（$sub），已连接的 Wi-Fi 客户端将在新子网重新获取 IP。",
+                    ),
+                )
+            }
+            if (preview.strictFirewallWarning) {
+                append("\n\n")
+                append(
+                    loc(
+                        "Warning: Backup enables Firewall Allowlist mode or restricts Web Admin Panel access.",
+                        "Uyarı: Yedek, Güvenlik Duvarı Allowlist modunu açıyor veya Web Yönetim Paneli erişimini kısıtlıyor.",
+                        "警告：此备份启用了防火墙白名单模式或限制了 Web 管理面板访问。",
+                    ),
+                )
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingBackupPreview = null },
+            title = { Text(loc("Restore router backup?", "Router yedeği geri yüklensin mi?", "确定恢复路由器备份？")) },
+            text = { Text(summaryText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toRestore = preview
+                        pendingBackupPreview = null
+                        applyBackupRestore(toRestore)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(loc("Restore now", "Şimdi geri yükle", "立即恢复")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBackupPreview = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+        )
     }
 }

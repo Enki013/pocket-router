@@ -17,12 +17,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * Provides a read-only summary of the Android SoftAP hotspot configuration
- * (the passphrase is never read or shown), channel scan/congestion analysis,
+ * Provides a summary of the Android SoftAP hotspot configuration (passphrase is only
+ * read on-demand when the user opens the Wi-Fi QR dialog), channel scan/congestion analysis,
  * forced band/channel controls, and Wi-Fi layer client kick (L2 Deauth).
  */
 object HotspotConfigManager {
     private const val SOFTAP_XML = "/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml"
+    private const val LEGACY_SOFTAP_XML = "/data/misc/wifi/WifiConfigStoreSoftAp.xml"
     private val validIfaceRegex = Regex("^[a-zA-Z0-9_.-]{1,15}$")
     private val macRegex = Regex("(?i)^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
     private val validBandwidths = setOf(0, 20, 40, 80, 160, 320)
@@ -44,6 +45,20 @@ object HotspotConfigManager {
         val wifiStandardLabel: String = "",
         val countryCode: String = "",
         val allowedSapFreqs: List<Int> = emptyList(),
+        val forcedBand: Int = 0,
+        val forcedFreqMhz: Int = 0,
+        val forcedChannel: Int = 0,
+        val forcedBandwidthMhz: Int = 0,
+        val restartPending: Boolean = false,
+    )
+
+    @Immutable
+    data class WifiShareQrData(
+        val ssid: String,
+        val passphrase: String,
+        val securityLabel: String,
+        val hidden: Boolean,
+        val qrPayload: String,
     )
 
     @Immutable
@@ -262,6 +277,8 @@ object HotspotConfigManager {
             /system/bin/dumpsys wifi 2>/dev/null | grep -m 3 'mCurrentSoftApInfoMap {' | grep -Eiv 'pass|psk|key' || true
             echo __XML__
             [ -r '$SOFTAP_XML' ] && grep -Eiv 'Passphrase|MacAddress|psk' '$SOFTAP_XML' || true
+            echo __RADIO_OVR__
+            [ -r '/data/adb/pocket-router/hotspot_radio.json' ] && cat '/data/adb/pocket-router/hotspot_radio.json' || true
             echo __DONE__
             """.trimIndent(),
         ) ?: return@withContext null
@@ -271,7 +288,10 @@ object HotspotConfigManager {
         val countryOut = block(output, "__COUNTRY__", "__ALLOWED__")
         val allowedOut = block(output, "__ALLOWED__", "__RUNTIME__")
         val runtimeOut = block(output, "__RUNTIME__", "__XML__")
-        val xmlOut = block(output, "__XML__", "__DONE__")
+        val xmlOut = block(output, "__XML__", "__RADIO_OVR__")
+        val radioOvrJson = block(output, "__RADIO_OVR__", "__DONE__").trim()
+            .takeIf { it.startsWith("{") }
+            ?.let { runCatching { JSONObject(it) }.getOrNull() }
 
         val iwSsid = Regex("(?m)^\\s*ssid\\s+(.+)$").find(iwOut)?.groupValues?.getOrNull(1)?.trim()
         val xmlSsid = Regex("<string name=\"WifiSsid\">(?:&quot;)?(.*?)(?:&quot;)?</string>")
@@ -310,8 +330,25 @@ object HotspotConfigManager {
         val countryCode = Regex("=\\s*([A-Z0-9]{2})").find(countryOut)?.groupValues?.getOrNull(1).orEmpty()
         val allowedFreqs = parseAllowedSapChannels(allowedOut)
         val runtime = parseSoftApRuntimeInfo(runtimeOut, validIface)
+        val forcedBand = radioOvrJson?.optInt("forcedBand", 0)?.takeIf { it in setOf(2, 5, 6) } ?: 0
+        val forcedFreqMhz = radioOvrJson?.optInt("forcedFreqMhz", 0)?.takeIf { it in 2412..7115 } ?: 0
+        val forcedChannel = if (forcedFreqMhz > 0) freqToChannel(forcedFreqMhz).first else 0
+        val forcedBandwidthMhz = if (forcedFreqMhz > 0) {
+            radioOvrJson?.optInt("forcedBandwidthMhz", 0)?.takeIf { it in setOf(20, 40, 80, 160, 320) } ?: 0
+        } else 0
+        val activeBand = when (runtime.freqMhz) {
+            in 2400..2500 -> 2
+            in 5150..5900 -> 5
+            in 5925..7125 -> 6
+            else -> 0
+        }
+        val restartPending = runtime.freqMhz > 0 && (
+            (forcedFreqMhz > 0 && runtime.freqMhz != forcedFreqMhz) ||
+                (forcedFreqMhz > 0 && forcedBandwidthMhz > 0 && runtime.bandwidthLabel.isNotBlank() && runtime.bandwidthLabel != "$forcedBandwidthMhz MHz") ||
+                (forcedBand > 0 && activeBand > 0 && activeBand != forcedBand)
+            )
 
-        if (ssid == null && xmlOut.isBlank() && features.isEmpty() && runtime.freqMhz == 0) return@withContext null
+        if (ssid == null && xmlOut.isBlank() && features.isEmpty() && runtime.freqMhz == 0 && forcedBand == 0 && forcedFreqMhz == 0) return@withContext null
         HotspotInfo(
             ssid = ssid,
             bandLabel = bandLabel,
@@ -328,6 +365,11 @@ object HotspotConfigManager {
             wifiStandardLabel = runtime.wifiStandardLabel,
             countryCode = countryCode,
             allowedSapFreqs = allowedFreqs,
+            forcedBand = forcedBand,
+            forcedFreqMhz = forcedFreqMhz,
+            forcedChannel = forcedChannel,
+            forcedBandwidthMhz = forcedBandwidthMhz,
+            restartPending = restartPending,
         )
     }
 
@@ -350,15 +392,81 @@ object HotspotConfigManager {
         analyzeChannelScan(allowed, scans)
     }
 
-    suspend fun setForcedBand(band: Int?): RateLimitResult = withContext(Dispatchers.IO) {
-        val cmd = if (band == null) {
-            "/system/bin/cmd wifi force-softap-band disabled"
-        } else {
-            if (band !in setOf(2, 5, 6)) return@withContext RateLimitResult(false, loc("Invalid band selection (2, 5, or 6).", "Geçersiz bant seçimi (2, 5 veya 6).", "频段选择无效（2、5 或 6）。"))
-            "/system/bin/cmd wifi force-softap-band enabled $band"
+    private fun postPocketdRadio(payload: JSONObject): Pair<Int, JSONObject?>? {
+        var token = ConntrackManager.readToken() ?: return null
+        repeat(2) { attempt ->
+            val conn = try {
+                (URL("$POCKETD_BASE_URL/api/hotspot/radio").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2000
+                    readTimeout = 6000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty(TOKEN_HEADER, token)
+                    setRequestProperty("X-Lang", AppLocale.locale().language)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return null
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(StandardCharsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
+                    token = ConntrackManager.readToken(forceRefresh = true) ?: return null
+                    return@repeat
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val json = raw.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                return code to json
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
         }
+        return null
+    }
+
+    private fun persistRadioOverrideFallback(updateBand: Boolean, band: Int?, updateChannel: Boolean, freqMhz: Int?, bandwidthMhz: Int) {
+        val currentRaw = runRootOutput("[ -r '/data/adb/pocket-router/hotspot_radio.json' ] && cat '/data/adb/pocket-router/hotspot_radio.json' || true").orEmpty().trim()
+        val obj = currentRaw.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        if (updateBand) {
+            obj.put("forcedBand", band ?: 0)
+        }
+        if (updateChannel) {
+            val f = freqMhz ?: 0
+            obj.put("forcedFreqMhz", f)
+            obj.put("forcedChannel", if (f > 0) freqToChannel(f).first else 0)
+            obj.put("forcedBandwidthMhz", if (f > 0) bandwidthMhz else 0)
+        }
+        obj.put("updatedAtMillis", System.currentTimeMillis())
+        val escaped = "'" + obj.toString().replace("'", "'\\''") + "'"
+        runRootOutput("mkdir -p /data/adb/pocket-router && printf '%s\\n' $escaped > /data/adb/pocket-router/hotspot_radio.json.tmp && chmod 600 /data/adb/pocket-router/hotspot_radio.json.tmp && mv -f /data/adb/pocket-router/hotspot_radio.json.tmp /data/adb/pocket-router/hotspot_radio.json")
+    }
+
+    suspend fun setForcedBand(band: Int?): RateLimitResult = withContext(Dispatchers.IO) {
+        if (band != null && band !in setOf(2, 5, 6)) {
+            return@withContext RateLimitResult(false, loc("Invalid band selection (2, 5, or 6).", "Geçersiz bant seçimi (2, 5 veya 6).", "频段选择无效（2、5 或 6）。"))
+        }
+        val payload = JSONObject().put("band", band ?: JSONObject.NULL)
+        postPocketdRadio(payload)?.let { (code, json) ->
+            if (code in 200..299 && json?.optBoolean("ok", false) == true) {
+                val msg = json.optString("message").ifBlank {
+                    if (band == null) loc("Band override cleared (Auto).", "Bant zorlaması kaldırıldı (Otomatik).", "已清除频段强制（自动）。")
+                    else loc("Hotspot band set to $band GHz.", "Hotspot bandı ${band} GHz olarak ayarlandı.", "热点频段已设为 $band GHz。")
+                }
+                return@withContext RateLimitResult(true, msg)
+            }
+        }
+        val cmd = if (band == null) "/system/bin/cmd wifi force-softap-band disabled" else "/system/bin/cmd wifi force-softap-band enabled $band"
         val out = runRootOutput("$cmd 2>&1 && echo __OK__")
         if (out?.contains("__OK__") == true) {
+            persistRadioOverrideFallback(updateBand = true, band = band, updateChannel = false, freqMhz = null, bandwidthMhz = 0)
             val msg = if (band == null) {
                 loc(
                     "Band override cleared (Auto). Takes effect after restarting the hotspot.",
@@ -382,17 +490,29 @@ object HotspotConfigManager {
         if (bandwidthMhz !in validBandwidths) {
             return@withContext RateLimitResult(false, loc("Invalid channel width: $bandwidthMhz MHz", "Geçersiz kanal genişliği: $bandwidthMhz MHz", "信道宽度无效：$bandwidthMhz MHz"))
         }
+        if (freqMhz != null && freqMhz !in 2412..7115) {
+            return@withContext RateLimitResult(false, loc("Invalid frequency: $freqMhz MHz", "Geçersiz frekans: $freqMhz MHz", "频率无效：$freqMhz MHz"))
+        }
+        val payload = JSONObject()
+            .put("freqMhz", freqMhz ?: JSONObject.NULL)
+            .put("bandwidthMhz", if (freqMhz != null) bandwidthMhz else 0)
+        postPocketdRadio(payload)?.let { (code, json) ->
+            if (code in 200..299 && json?.optBoolean("ok", false) == true) {
+                val msg = json.optString("message").ifBlank {
+                    loc("Channel override updated.", "Kanal zorlaması güncellendi.", "信道强制已更新。")
+                }
+                return@withContext RateLimitResult(true, msg)
+            }
+        }
         val cmd = if (freqMhz == null) {
             "/system/bin/cmd wifi force-softap-channel disabled"
         } else {
-            if (freqMhz !in 2412..7115) {
-                return@withContext RateLimitResult(false, loc("Invalid frequency: $freqMhz MHz", "Geçersiz frekans: $freqMhz MHz", "频率无效：$freqMhz MHz"))
-            }
             val bwArg = if (bandwidthMhz > 0) " -w $bandwidthMhz" else ""
             "/system/bin/cmd wifi force-softap-channel enabled $freqMhz$bwArg"
         }
         val out = runRootOutput("$cmd 2>&1 && echo __OK__")
         if (out?.contains("__OK__") == true) {
+            persistRadioOverrideFallback(updateBand = false, band = null, updateChannel = true, freqMhz = freqMhz, bandwidthMhz = bandwidthMhz)
             val msg = if (freqMhz == null) {
                 loc(
                     "Channel override cleared (Auto). Takes effect after restarting the hotspot.",
@@ -568,6 +688,127 @@ object HotspotConfigManager {
             val err = json?.optString("error")?.takeIf { it.isNotBlank() } ?: loc("Could not remove L2 kick guard.", "L2 uzaklaştırma kaldırılamadı.", "无法移除 L2 踢出保护。")
             RateLimitResult(false, err)
         }
+    }
+
+    internal fun unescapeXmlEntities(raw: String): String {
+        if (!raw.contains('&')) return raw
+        return Regex("&(#x[0-9a-fA-F]+|#[0-9]+|quot|apos|lt|gt|amp);").replace(raw) { match ->
+            when (val token = match.groupValues[1]) {
+                "quot" -> "\""
+                "apos" -> "'"
+                "lt" -> "<"
+                "gt" -> ">"
+                "amp" -> "&"
+                else -> {
+                    val codePoint = if (token.startsWith("#x", ignoreCase = true)) {
+                        token.substring(2).toIntOrNull(16)
+                    } else {
+                        token.substring(1).toIntOrNull(10)
+                    }
+                    if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                        String(Character.toChars(codePoint))
+                    } else {
+                        match.value
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun escapeWifiQrField(raw: String): String = buildString(raw.length + 8) {
+        for (ch in raw) {
+            if (ch == '\\' || ch == ';' || ch == ',' || ch == '"' || ch == ':') {
+                append('\\')
+            }
+            append(ch)
+        }
+    }
+
+    internal fun parseWifiShareQr(xmlOut: String, fallbackSsid: String? = null): WifiShareQrData? {
+        if (xmlOut.isBlank()) return null
+        val rawWifiSsid = Regex("<string name=\"WifiSsid\">(.*?)</string>", RegexOption.DOT_MATCHES_ALL)
+            .find(xmlOut)?.groupValues?.getOrNull(1)
+        val rawLegacySsid = Regex("<string name=\"SSID\">(.*?)</string>", RegexOption.DOT_MATCHES_ALL)
+            .find(xmlOut)?.groupValues?.getOrNull(1)
+        val parsedXmlSsid = (rawWifiSsid ?: rawLegacySsid)?.let { raw ->
+            val trimmed = raw.trim()
+            val unwrapped = if (trimmed.startsWith("&quot;") && trimmed.endsWith("&quot;") && trimmed.length >= 12) {
+                trimmed.substring(6, trimmed.length - 6)
+            } else if (trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length >= 2) {
+                trimmed.substring(1, trimmed.length - 1)
+            } else {
+                trimmed
+            }
+            unescapeXmlEntities(unwrapped).trim()
+        }
+        val ssid = parsedXmlSsid?.takeIf(String::isNotEmpty)
+            ?: fallbackSsid?.trim()?.takeIf(String::isNotEmpty)
+            ?: return null
+
+        val rawPass = Regex("<string name=\"(?:Passphrase|PreSharedKey)\">(.*?)</string>", RegexOption.DOT_MATCHES_ALL)
+            .find(xmlOut)?.groupValues?.getOrNull(1)
+            ?.let(::unescapeXmlEntities)
+            .orEmpty()
+        val securityValue = Regex("<int name=\"SecurityType\" value=\"(\\d+)\"")
+            .find(xmlOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: if (rawPass.isEmpty()) 0 else 1
+        val hidden = Regex("<boolean name=\"HiddenSSID\" value=\"true\"").containsMatchIn(xmlOut)
+
+        val isOpen = securityValue == 0 || securityValue == 4
+        if (!isOpen && rawPass.isEmpty()) return null
+
+        val securityLabel = when (securityValue) {
+            0, 4 -> loc("Open", "Açık", "开放")
+            1 -> "WPA2-PSK"
+            2 -> loc("WPA2 / WPA3", "WPA2 / WPA3", "WPA2 / WPA3")
+            3 -> "WPA3-SAE"
+            else -> "WPA2-PSK"
+        }
+        val qrAuthType = when (securityValue) {
+            0, 4 -> "nopass"
+            3 -> "SAE"
+            else -> "WPA"
+        }
+        val qrPayload = buildString {
+            append("WIFI:T:")
+            append(qrAuthType)
+            append(";S:")
+            append(escapeWifiQrField(ssid))
+            append(';')
+            if (!isOpen) {
+                append("P:")
+                append(escapeWifiQrField(rawPass))
+                append(';')
+            }
+            if (hidden) {
+                append("H:true;")
+            }
+            append(';')
+        }
+        return WifiShareQrData(
+            ssid = ssid,
+            passphrase = if (isOpen) "" else rawPass,
+            securityLabel = securityLabel,
+            hidden = hidden,
+            qrPayload = qrPayload,
+        )
+    }
+
+    /**
+     * Reads SoftAP SSID, security mode, and passphrase on-demand via root solely
+     * to render an in-app Wi-Fi share QR code when explicitly requested by the user.
+     */
+    suspend fun readWifiShareQr(fallbackSsid: String? = null): WifiShareQrData? = withContext(Dispatchers.IO) {
+        val xmlOut = runRootOutput(
+            """
+            if [ -r '$SOFTAP_XML' ]; then
+                cat '$SOFTAP_XML'
+            elif [ -r '$LEGACY_SOFTAP_XML' ]; then
+                cat '$LEGACY_SOFTAP_XML'
+            fi
+            """.trimIndent(),
+        ).orEmpty()
+        parseWifiShareQr(xmlOut, fallbackSsid)
     }
 
     fun openSystemHotspotSettings(context: Context): Boolean {

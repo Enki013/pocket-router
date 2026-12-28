@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +69,7 @@ import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -171,6 +174,8 @@ internal fun DevicesScreen(
     onWakeClient: (HotspotClient) -> Unit,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
+    autoBlockedMacs: Set<String> = emptySet(),
     onSaveDeviceName: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -230,6 +235,8 @@ internal fun DevicesScreen(
                 onWakeClient = onWakeClient,
                 onLogAction = onLogAction,
                 onFeedback = onFeedback,
+                onUndoFeedback = onUndoFeedback,
+                autoBlockedMacs = autoBlockedMacs,
                 onSaveDeviceName = onSaveDeviceName,
                 onBack = onCloseClient,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -452,6 +459,7 @@ internal fun DevicesScreen(
                                         rateLimits = rateLimits,
                                         telemetry = telemetry,
                                         networkState = networkState,
+                                        autoBlockedMacs = autoBlockedMacs,
                                         isApplyingRateLimit = isApplyingRateLimit,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
@@ -485,6 +493,7 @@ internal fun DevicesScreen(
                                             rateLimits = rateLimits,
                                             telemetry = telemetry,
                                             networkState = networkState,
+                                            autoBlockedMacs = autoBlockedMacs,
                                             isApplyingRateLimit = isApplyingRateLimit,
                                             onOpenClient = onOpenClient,
                                             modifier = Modifier.animateItem(),
@@ -509,6 +518,7 @@ private fun DeviceListItem(
     rateLimits: Map<String, RateLimitConfig>,
     telemetry: LiveTelemetryState,
     networkState: NetworkPolicyManager.NetworkState?,
+    autoBlockedMacs: Set<String> = emptySet(),
     isApplyingRateLimit: Boolean,
     onOpenClient: (HotspotClient) -> Unit,
     modifier: Modifier = Modifier,
@@ -555,10 +565,16 @@ private fun DeviceListItem(
     val timedUntilText = if (isTimedBlocked) {
         timeFormatter.format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
     } else null
+    val isAutoBlocked = isManuallyBlocked && mac in autoBlockedMacs
     val accessSummary = when {
         !client.isPresenceKnown -> loc("Connection status could not be refreshed", "Bağlantı durumu yenilenemedi", "无法刷新连接状态")
-        !client.isOnline -> loc("Offline · policy applies on reconnect", "Çevrimdışı · politika yeniden bağlanınca uygulanır", "离线 · 重新连接后应用策略")
-        isManuallyBlocked -> loc("Blocked · IPv4 traffic dropped", "Engellendi · IPv4 trafiği kesildi", "已阻止 · IPv4 流量已丢弃")
+        !client.isOnline -> if (isAutoBlocked) {
+            loc("Auto-blocked (new MAC) · offline", "Otomatik engellendi (yeni MAC) · çevrimdışı", "自动阻止（新 MAC）· 离线")
+        } else {
+            loc("Offline · policy applies on reconnect", "Çevrimdışı · politika yeniden bağlanınca uygulanır", "离线 · 重新连接后应用策略")
+        }
+        isAutoBlocked -> loc("Auto-blocked · new MAC detected", "Otomatik engellendi · yeni MAC algılandı", "已自动阻止 · 检测到新 MAC")
+        isManuallyBlocked -> loc("Blocked · internet traffic dropped", "Engellendi · internet trafiği kesildi", "已阻止 · 互联网流量已丢弃")
         isTimedBlocked -> loc("Timed block · until $timedUntilText", "Süreli engelli · $timedUntilText saatine kadar", "限时阻止 · 至 $timedUntilText")
         isScheduleBlocked -> loc("Blocked by schedule", "Zaman planı nedeniyle engelli", "已按计划阻止")
         isQuotaThrottled -> loc("Quota exhausted · throttled to ${clientPolicy.effectiveDownMbps} Mbit/s", "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü", "配额已用尽 · 已限速至 ${clientPolicy.effectiveDownMbps} Mbit/s")
@@ -569,7 +585,9 @@ private fun DeviceListItem(
         else -> loc("Internet access allowed", "İnternet erişimi açık", "已允许访问互联网")
     }
     val badge: Pair<String, Boolean>? = when {
+        isAutoBlocked -> loc("Auto-blocked", "Oto-engel", "自动阻止") to true
         isBlocked -> loc("Blocked", "Engelli", "已阻止") to true
+        clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> loc("Quota hit", "Kota doldu", "配额已用尽") to true
         clientLimit != null -> "${clientLimit.downloadMbps}/${clientLimit.uploadMbps}M" to false
         clientQuota != null -> (if (clientQuota.exhausted) loc("Quota hit", "Kota doldu", "配额已用尽") else loc("Quota", "Kota", "配额")) to clientQuota.exhausted
         clientGroup != null -> clientGroup.name.take(10) to false
@@ -704,6 +722,7 @@ private fun ClientLiveConnectionsCard(
     val scope = rememberCoroutineScope()
     var snapshot by remember(clientMac) { mutableStateOf<ConntrackManager.ConntrackSnapshot?>(null) }
     var isLoading by remember(clientMac) { mutableStateOf(false) }
+    var pendingKillEntry by remember(clientMac) { mutableStateOf<ConntrackManager.LiveConnection?>(null) }
 
     suspend fun loadFlows() {
         isLoading = true
@@ -774,18 +793,7 @@ private fun ClientLiveConnectionsCard(
                                 },
                                 trailingContent = {
                                     TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                val res = ConntrackManager.kill(entry)
-                                                onFeedback(res.message, !res.success)
-                                                onLogAction(
-                                                    loc("Kill connection", "Bağlantı kesme", "断开连接"),
-                                                    "${entry.protocol.uppercase()} $clientLabel → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
-                                                    res.success,
-                                                )
-                                                loadFlows()
-                                            }
-                                        },
+                                        onClick = { pendingKillEntry = entry },
                                         shapes = ButtonDefaults.shapes(),
                                     ) {
                                         Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
@@ -804,6 +812,47 @@ private fun ClientLiveConnectionsCard(
                 }
             }
         }
+    }
+    pendingKillEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingKillEntry = null },
+            title = { Text(loc("Terminate active connection?", "Aktif bağlantı kesilsin mi?", "终止活动连接？")) },
+            text = {
+                Text(
+                    loc(
+                        "Close ${entry.protocol.uppercase()} flow to ${entry.dstIp}:${entry.dstPort} on $clientLabel?",
+                        "$clientLabel üzerindeki ${entry.protocol.uppercase()} → ${entry.dstIp}:${entry.dstPort} akışı sonlandırılsın mı?",
+                        "确定关闭 $clientLabel 上通往 ${entry.dstIp}:${entry.dstPort} 的 ${entry.protocol.uppercase()} 连接吗？",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingKillEntry = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = entry
+                        pendingKillEntry = null
+                        scope.launch {
+                            val res = ConntrackManager.kill(target)
+                            onFeedback(res.message, !res.success)
+                            onLogAction(
+                                loc("Kill connection", "Bağlantı kesme", "断开连接"),
+                                "${target.protocol.uppercase()} $clientLabel → ${target.dstIp}:${target.dstPort} · ${res.message}",
+                                res.success,
+                            )
+                            loadFlows()
+                        }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }
 
@@ -891,7 +940,7 @@ private fun DeviceSectionHeader(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientSettingsScreen(
     client: HotspotClient,
@@ -928,12 +977,17 @@ private fun ClientSettingsScreen(
     onWakeClient: (HotspotClient) -> Unit,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
+    autoBlockedMacs: Set<String> = emptySet(),
     onSaveDeviceName: (String, String?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isEditingDeviceName by remember(client.mac) { mutableStateOf(false) }
     var isConfirmingPeriodReset by remember(client.mac) { mutableStateOf(false) }
+    var isConfirmingQuotaRemove by remember(client.mac) { mutableStateOf(false) }
+    var pendingKickDurationSec by remember(client.mac) { mutableStateOf<Pair<String, Int>?>(null) }
+    var pendingTimedBlockEpoch by remember(client.mac) { mutableStateOf<Pair<String, Long>?>(null) }
     var showCustomTimedBlockDialog by remember(client.mac) { mutableStateOf(false) }
     var showCustomL2KickDialog by remember(client.mac) { mutableStateOf(false) }
     var deviceNameDraft by remember(client.mac, client.customName, client.name) {
@@ -1201,11 +1255,17 @@ private fun ClientSettingsScreen(
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = accessTitleColor,
                                 )
+                                val isAutoBlocked = isManuallyBlocked && mac in autoBlockedMacs
                                 Text(
                                     when {
                                         !client.isPresenceKnown -> loc("Connection status unavailable", "Bağlantı durumu alınamadı", "无法获取连接状态")
-                                        !client.isOnline -> loc("Offline — rule applies on reconnect", "Çevrimdışı — kural yeniden bağlanınca uygulanır", "离线 — 重新连接后应用规则")
-                                        isManuallyBlocked -> loc("Blocked — IPv4 traffic dropped immediately", "Engellendi — IPv4 trafiği anında kesildi", "已阻止 — IPv4 流量已立即丢弃")
+                                        !client.isOnline -> if (isAutoBlocked) {
+                                            loc("Auto-blocked (new MAC) — offline", "Otomatik engellendi (yeni MAC) — çevrimdışı", "自动阻止（新 MAC）— 离线")
+                                        } else {
+                                            loc("Offline — rule applies on reconnect", "Çevrimdışı — kural yeniden bağlanınca uygulanır", "离线 — 重新连接后应用规则")
+                                        }
+                                        isAutoBlocked -> loc("Auto-blocked (new MAC) — internet traffic dropped", "Otomatik engellendi (yeni MAC) — internet trafiği kesildi", "已自动阻止（新 MAC）— 互联网流量已丢弃")
+                                        isManuallyBlocked -> loc("Blocked — all internet traffic (IPv4/IPv6) dropped", "Engellendi — tüm internet trafiği (IPv4/IPv6) kesildi", "已阻止 — 所有互联网流量（IPv4/IPv6）已丢弃")
                                         isTimedBlocked -> loc("Timed block — until $timedBlockUntilText", "Süreli engelli — $timedBlockUntilText saatine kadar", "限时阻止 — 至 $timedBlockUntilText")
                                         clientPolicy?.activeReason == "schedule_block" -> loc("Blocked by schedule", "Zaman planı nedeniyle engelli", "已按计划阻止")
                                         clientPolicy?.activeReason == "quota_throttle" -> loc("Quota exhausted — throttled to ${clientPolicy.effectiveDownMbps} Mbit/s", "Kota doldu — ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü", "配额已用尽 — 已限速至 ${clientPolicy.effectiveDownMbps} Mbit/s")
@@ -1213,7 +1273,7 @@ private fun ClientSettingsScreen(
                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> loc("Access stopped due to quota limit", "Kota dolduğu için erişim durduruldu", "因配额上限已停止访问")
                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> loc("Quota exhausted — speed throttled", "Kota doldu — hız düşürüldü", "配额已用尽 — 速率已限制")
                                         clientQuota?.exhausted == true -> loc("Allowed — quota exceeded (warning mode)", "Açık — kota aşıldı (uyarı modu)", "已允许 — 配额已超出（警告模式）")
-                                        else -> loc("Allowed — IPv4 traffic permitted", "Açık — IPv4 trafiğine izin veriliyor", "已允许 — IPv4 流量已放行")
+                                        else -> loc("Allowed — internet traffic permitted", "Açık — internet trafiğine izin veriliyor", "已允许 — 互联网流量已放行")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accessSubtitleColor,
@@ -1254,27 +1314,44 @@ private fun ClientSettingsScreen(
                                     )
                                 }
                             }
-                            val l2KickOptions = buildList<Pair<String, Int?>> {
-                                add(loc("1 min", "1 dk", "1 分钟") to 60)
-                                add(loc("5 min", "5 dk", "5 分钟") to 300)
-                                add(loc("15 min", "15 dk", "15 分钟") to 900)
-                                add(loc("30 min", "30 dk", "30 分钟") to 1800)
-                                add(loc("1 hr", "1 saat", "1 小时") to 3600)
-                                add(loc("Custom…", "Özel…", "自定义…") to null)
-                                if (l2KickRemainingSec > 0L) add(loc("Cancel", "İptal et", "取消") to 0)
+                            if (l2KickRemainingSec > 0L) {
+                                FilledTonalButton(
+                                    onClick = { onCancelKickClient(client) },
+                                    enabled = !isApplyingRateLimit,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Cancel Wi-Fi Kick", "Wi-Fi Uzaklaştırmayı Kaldır", "取消 Wi-Fi 踢出"))
+                                }
                             }
-                            ScrollableConnectedActionButtonGroup(
-                                options = l2KickOptions,
-                                label = { it.first },
-                                enabled = !isApplyingRateLimit && (hotspotInterfaceName != null || l2KickRemainingSec > 0L),
-                                onClick = { (_, duration) ->
-                                    when (duration) {
-                                        null -> showCustomL2KickDialog = true
-                                        0 -> onCancelKickClient(client)
-                                        else -> onKickClient(client, duration)
-                                    }
-                                },
+                            val l2KickOptions = listOf<Pair<String, Int?>>(
+                                loc("1 min", "1 dk", "1 分钟") to 60,
+                                loc("5 min", "5 dk", "5 分钟") to 300,
+                                loc("15 min", "15 dk", "15 分钟") to 900,
+                                loc("30 min", "30 dk", "30 分钟") to 1800,
+                                loc("1 hr", "1 saat", "1 小时") to 3600,
+                                loc("Custom…", "Özel…", "自定义…") to null,
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                l2KickOptions.forEach { (lbl, duration) ->
+                                    SuggestionChip(
+                                        onClick = {
+                                            if (duration == null) {
+                                                showCustomL2KickDialog = true
+                                            } else if (duration >= 900) {
+                                                pendingKickDurationSec = lbl to duration
+                                            } else {
+                                                onKickClient(client, duration)
+                                            }
+                                        },
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        label = { Text(lbl) },
+                                    )
+                                }
+                            }
                         }
                         ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
                             Text(
@@ -1282,6 +1359,16 @@ private fun ClientSettingsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isTimedBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (isTimedBlocked) {
+                                FilledTonalButton(
+                                    onClick = { onSetTimedBlock(client, 0L, clientPreference) },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Remove Timed Block", "Süreli Engeli Kaldır", "移除限时阻止"))
+                                }
+                            }
                             val nowSec = System.currentTimeMillis() / 1000L
                             val tomorrowStartSec = java.util.Calendar.getInstance().apply {
                                 add(java.util.Calendar.DAY_OF_YEAR, 1)
@@ -1290,27 +1377,34 @@ private fun ClientSettingsScreen(
                                 set(java.util.Calendar.SECOND, 0)
                                 set(java.util.Calendar.MILLISECOND, 0)
                             }.timeInMillis / 1000L
-                            val timedBlockOptions = buildList<Pair<String, Long?>> {
-                                add(loc("15 min", "15 dk", "15 分钟") to (nowSec + 15 * 60L))
-                                add(loc("30 min", "30 dk", "30 分钟") to (nowSec + 30 * 60L))
-                                add(loc("1 hr", "1 saat", "1 小时") to (nowSec + 60 * 60L))
-                                add(loc("2 hr", "2 saat", "2 小时") to (nowSec + 2 * 60 * 60L))
-                                add(loc("Until tomorrow", "Yarına kadar", "至明天") to tomorrowStartSec)
-                                add(loc("Custom…", "Özel…", "自定义…") to null)
-                                if (isTimedBlocked) add(loc("Remove", "Kaldır", "移除") to 0L)
-                            }
-                            ScrollableConnectedActionButtonGroup(
-                                options = timedBlockOptions,
-                                label = { it.first },
-                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                onClick = { (_, targetEpoch) ->
-                                    if (targetEpoch == null) {
-                                        showCustomTimedBlockDialog = true
-                                    } else {
-                                        onSetTimedBlock(client, targetEpoch, clientPreference)
-                                    }
-                                },
+                            val timedBlockOptions = listOf<Pair<String, Long?>>(
+                                loc("15 min", "15 dk", "15 分钟") to (nowSec + 15 * 60L),
+                                loc("30 min", "30 dk", "30 分钟") to (nowSec + 30 * 60L),
+                                loc("1 hr", "1 saat", "1 小时") to (nowSec + 60 * 60L),
+                                loc("2 hr", "2 saat", "2 小时") to (nowSec + 2 * 60 * 60L),
+                                loc("Until tomorrow", "Yarına kadar", "至明天") to tomorrowStartSec,
+                                loc("Custom…", "Özel…", "自定义…") to null,
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                timedBlockOptions.forEach { (lbl, targetEpoch) ->
+                                    SuggestionChip(
+                                        onClick = {
+                                            if (targetEpoch == null) {
+                                                showCustomTimedBlockDialog = true
+                                            } else if (targetEpoch - nowSec >= 3600L) {
+                                                pendingTimedBlockEpoch = lbl to targetEpoch
+                                            } else {
+                                                onSetTimedBlock(client, targetEpoch, clientPreference)
+                                            }
+                                        },
+                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                        label = { Text(lbl) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1720,7 +1814,7 @@ private fun ClientSettingsScreen(
                         scrollable = true,
                     )
                     Text(
-                        loc("Quota tracks IPv4 traffic only. Daily, weekly, and monthly quotas reset automatically.", "Kota yalnızca IPv4 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.", "配额仅统计 IPv4 流量。每日、每周和每月的配额会自动重置。"),
+                        loc("Quota tracks both IPv4 and IPv6 traffic. Daily, weekly, and monthly quotas reset automatically.", "Kota hem IPv4 hem IPv6 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.", "配额同时统计 IPv4 和 IPv6 流量。每日、每周和每月的配额会自动重置。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1807,18 +1901,18 @@ private fun ClientSettingsScreen(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
                                     TextButton(
-                                        onClick = { onRemoveQuota(client.mac, client.address, clientPreference) },
+                                        onClick = { isConfirmingQuotaRemove = true },
                                         enabled = !isApplyingRateLimit,
                                         interactionSource = interactionSource,
                                         modifier = Modifier.animateWidth(interactionSource),
                                         shapes = ButtonDefaults.shapes(),
-                                    ) { Text(loc("Remove", "Kaldır", "移除"), maxLines = 1, softWrap = false) }
+                                    ) { Text(loc("Remove", "Kaldır", "移除"), maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.error) }
                                 },
                                 menuContent = { state ->
                                     DropdownMenuItem(
                                         text = { Text(loc("Remove", "Kaldır", "移除")) },
                                         enabled = !isApplyingRateLimit,
-                                        onClick = { state.dismiss(); onRemoveQuota(client.mac, client.address, clientPreference) },
+                                        onClick = { state.dismiss(); isConfirmingQuotaRemove = true },
                                     )
                                 },
                             )
@@ -1854,6 +1948,7 @@ private fun ClientSettingsScreen(
                         isApplying = isApplyingNetwork,
                         onToggleAllowlist = onSaveClientAllowlist,
                         onSaveFirewall = onSaveFirewall,
+                        onUndoFeedback = onUndoFeedback,
                     )
                 }
 
@@ -2168,6 +2263,99 @@ private fun ClientSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { isConfirmingPeriodReset = false }, shapes = ButtonDefaults.shapes()) { Text(loc("Cancel", "İptal", "取消")) }
+            },
+        )
+    }
+    if (isConfirmingQuotaRemove) {
+        AlertDialog(
+            onDismissRequest = { isConfirmingQuotaRemove = false },
+            title = { Text(loc("Remove quota rule?", "Kota kuralı kaldırılsın mı?", "移除配额规则？")) },
+            text = {
+                Text(
+                    loc(
+                        "Deletes the traffic quota rule for ${client.displayName ?: client.address}. Speed limits and total usage counters are kept.",
+                        "${client.displayName ?: client.address} cihazının trafik kotası kuralı silinecek. Hız sınırı ve toplam kullanım sayacı korunur.",
+                        "将删除 ${client.displayName ?: client.address} 的流量配额规则。限速设置和总用量计数将保留。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { isConfirmingQuotaRemove = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        isConfirmingQuotaRemove = false
+                        onRemoveQuota(client.mac, client.address, clientPreference)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Remove", "Kaldır", "移除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingKickDurationSec?.let { (durLabel, durSec) ->
+        AlertDialog(
+            onDismissRequest = { pendingKickDurationSec = null },
+            title = { Text(loc("Kick from Wi-Fi for $durLabel?", "Wi-Fi'dan $durLabel uzaklaştırılsın mı?", "从 Wi-Fi 踢出 $durLabel？")) },
+            text = {
+                Text(
+                    loc(
+                        "${client.displayName ?: client.address} will be disconnected from the hotspot and blocked from reconnecting until the timer expires or you cancel it.",
+                        "${client.displayName ?: client.address} hotspot ağından düşürülecek ve süre dolana ya da siz kaldırana kadar yeniden bağlanamayacak.",
+                        "${client.displayName ?: client.address} 将从热点断开，在计时结束或手动取消之前无法重连。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingKickDurationSec = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingKickDurationSec = null
+                        onKickClient(client, durSec)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Kick", "Wi-Fi'dan at", "踢出"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingTimedBlockEpoch?.let { (durLabel, targetEpoch) ->
+        AlertDialog(
+            onDismissRequest = { pendingTimedBlockEpoch = null },
+            title = { Text(loc("Block internet ($durLabel)?", "İnternet engellensin mi ($durLabel)?", "拦截互联网（$durLabel）？")) },
+            text = {
+                Text(
+                    loc(
+                        "Internet access for ${client.displayName ?: client.address} will be blocked until ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))}.",
+                        "${client.displayName ?: client.address} internet erişimi ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))} saatine kadar kapatılacak.",
+                        "${client.displayName ?: client.address} 的互联网访问将被拦截至 ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))}。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTimedBlockEpoch = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingTimedBlockEpoch = null
+                        onSetTimedBlock(client, targetEpoch, clientPreference)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Block", "Engelle", "阻止"), color = MaterialTheme.colorScheme.error)
+                }
             },
         )
     }
@@ -2764,10 +2952,17 @@ private fun ClientFirewallSection(
     isApplying: Boolean,
     onToggleAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
     val inAllowlist = fw.allowlistClients.any { it.equals(mac, ignoreCase = true) }
     val clientRules = fw.rules.withIndex().filter { it.value.mac.equals(mac, ignoreCase = true) }
+    val matchingAcceptRulesCount = fw.rules.count {
+        it.enabled && it.action == NetworkPolicyManager.FirewallAction.ACCEPT &&
+            (it.mac.isBlank() || it.mac.equals(mac, ignoreCase = true))
+    }
+    var confirmEmptyAllowlist by remember { mutableStateOf(false) }
+    var pendingDeleteLastAcceptIdx by remember { mutableStateOf<Int?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
     var proto by remember { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
@@ -2791,7 +2986,13 @@ private fun ClientFirewallSection(
             }
             ExpressiveSwitch(
                 checked = inAllowlist,
-                onCheckedChange = { onToggleAllowlist(mac, it) },
+                onCheckedChange = { want ->
+                    if (want && matchingAcceptRulesCount == 0) {
+                        confirmEmptyAllowlist = true
+                    } else {
+                        onToggleAllowlist(mac, want)
+                    }
+                },
                 enabled = !isApplying,
             )
         }
@@ -2803,7 +3004,21 @@ private fun ClientFirewallSection(
                         colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                         trailingContent = {
                             IconButton(
-                                onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
+                                onClick = {
+                                    val isLastAccept = inAllowlist &&
+                                        r.enabled &&
+                                        r.action == NetworkPolicyManager.FirewallAction.ACCEPT &&
+                                        matchingAcceptRulesCount <= 1
+                                    if (isLastAccept) {
+                                        pendingDeleteLastAcceptIdx = idx
+                                    } else {
+                                        val prevRules = fw.rules
+                                        onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) }))
+                                        onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
+                                            onSaveFirewall(fw.copy(rules = prevRules))
+                                        }
+                                    }
+                                },
                                 enabled = !isApplying,
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
@@ -2854,7 +3069,7 @@ private fun ClientFirewallSection(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dest,
-                        onValueChange = { dest = it.trim().take(24) },
+                        onValueChange = { dest = it.trim().take(45) },
                         label = { Text(loc("Target IP / CIDR", "Hedef IP / CIDR", "目标 IP / CIDR")) },
                         singleLine = true,
                         isError = !destValid,
@@ -2892,6 +3107,74 @@ private fun ClientFirewallSection(
                 ) { Text(loc("Save rule", "Kuralı kaydet", "保存规则")) }
             }
         }
+    }
+    if (confirmEmptyAllowlist) {
+        AlertDialog(
+            onDismissRequest = { confirmEmptyAllowlist = false },
+            title = { Text(loc("Enable Allowlist with 0 Allow rules?", "İzin kuralı olmadan Allowlist açılsın mı?", "没有允许规则，确定启用白名单吗？")) },
+            text = {
+                Text(
+                    loc(
+                        "There are currently 0 active Allow rules for this device. Enabling Allowlist mode will drop all internet traffic (except DNS) until you add an Allow rule.",
+                        "Bu cihaz için aktif hiçbir \"İzin ver\" kuralı yok. Allowlist açıldığında izin kuralı ekleyene kadar DNS dışındaki tüm internet trafiği kesilecektir.",
+                        "当前没有适用于此设备的活动“允许”规则。启用白名单后，除 DNS 外的所有互联网流量都将被阻断。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmEmptyAllowlist = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmEmptyAllowlist = false
+                        onToggleAllowlist(mac, true)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Enable Allowlist", "Allowlist Aç", "启用白名单"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingDeleteLastAcceptIdx?.let { idx ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLastAcceptIdx = null },
+            title = { Text(loc("Delete last Allow rule?", "Son izin kuralı silinsin mi?", "删除最后一条允许规则？")) },
+            text = {
+                Text(
+                    loc(
+                        "This device is in Allowlist mode. Deleting its last active Allow rule will block all non-DNS internet traffic for this device.",
+                        "Bu cihaz Allowlist modunda. Son aktif \"İzin ver\" kuralını silmek cihazın DNS dışındaki tüm internet çıkışını kesecektir.",
+                        "此设备处于白名单模式。删除最后一条允许规则将阻断该设备除 DNS 外的所有互联网访问。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLastAcceptIdx = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteLastAcceptIdx = null
+                        val prevRules = fw.rules
+                        if (idx in prevRules.indices) {
+                            onSaveFirewall(fw.copy(rules = prevRules.toMutableList().also { it.removeAt(idx) }))
+                            onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
+                                onSaveFirewall(fw.copy(rules = prevRules))
+                            }
+                        }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }
 

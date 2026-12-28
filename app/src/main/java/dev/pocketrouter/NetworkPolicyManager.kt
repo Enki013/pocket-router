@@ -112,7 +112,7 @@ object NetworkPolicyManager {
         group.bypassSafeSearch && group.forceSafeSearch
     private const val MAX_DHCP_RESERVATIONS = 64
     private const val MAX_WG_PEERS = 32
-    private const val MAX_PORTAL_VOUCHERS = 64
+    internal const val MAX_PORTAL_VOUCHERS = 64
     private const val MAX_PORTAL_BYPASS = 64
     private val voucherCodeRegex = Regex("^[A-Z0-9-]{4,24}$")
     private const val VOUCHER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -1069,6 +1069,7 @@ object NetworkPolicyManager {
         val wgListenPort: Int = 0,
         val wgPeers: List<WgPeerStatus> = emptyList(),
         val openvpnBinaryAvailable: Boolean = false,
+        val openvpnProfileStored: Boolean = false,
         val openvpnActive: Boolean = false,
         val portalActive: Boolean = false,
         val portalPort: Int = 0,
@@ -1076,6 +1077,7 @@ object NetworkPolicyManager {
         val portalSessionsCount: Int = 0,
         val portalVouchersCount: Int = 0,
         val portalSessions: List<PortalSession> = emptyList(),
+        val portalVoucherUses: Map<String, Int> = emptyMap(),
         val lastError: String? = null,
         val lastSyncAtMillis: Long = 0L,
     )
@@ -2154,6 +2156,7 @@ object NetworkPolicyManager {
             wgListenPort = json.optInt("wgListenPort", 0),
             wgPeers = wgPeers,
             openvpnBinaryAvailable = json.optBoolean("openvpnBinaryAvailable", false),
+            openvpnProfileStored = json.optBoolean("openvpnProfileStored", false),
             openvpnActive = json.optBoolean("openvpnActive", false),
             portalActive = json.optBoolean("portalActive", false),
             portalPort = json.optInt("portalPort", 0),
@@ -2175,14 +2178,26 @@ object NetworkPolicyManager {
             echo __NET_STATUS__
             [ -r '$STATUS_PATH' ] && tr -d '\n' < '$STATUS_PATH' || true
             echo
+            echo __PORTAL_STATE__
+            [ -r '$BASE/portal_state.json' ] && tr -d '\n' < '$BASE/portal_state.json' || true
+            echo
             echo __DONE__
             """.trimIndent(),
         ) ?: return@withContext null
         val cfgRaw = block(output, "__NET_CFG__", "__NET_STATUS__").trim()
-        val statusRaw = block(output, "__NET_STATUS__", "__DONE__").trim()
+        val statusRaw = block(output, "__NET_STATUS__", "__PORTAL_STATE__").trim()
+        val portalStateRaw = block(output, "__PORTAL_STATE__", "__DONE__").trim()
         val cfgJson = cfgRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val statusJson = statusRaw.takeIf(String::isNotEmpty)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        parseConfig(cfgJson).copy(status = parseStatus(statusJson))
+        val voucherUses = mutableMapOf<String, Int>()
+        portalStateRaw.takeIf(String::isNotEmpty)
+            ?.let { runCatching { JSONObject(it).optJSONObject("voucherUses") }.getOrNull() }
+            ?.let { usesObj ->
+                usesObj.keys().forEach { code ->
+                    voucherUses[code.uppercase().trim()] = usesObj.optInt(code, 0).coerceAtLeast(0)
+                }
+            }
+        parseConfig(cfgJson).copy(status = parseStatus(statusJson).copy(portalVoucherUses = voucherUses))
     }
 
     suspend fun save(
@@ -2699,6 +2714,84 @@ object NetworkPolicyManager {
         if (res.success) RateLimitResult(true, if (updated.enabled) loc("WireGuard configuration saved.", "WireGuard yapılandırması kaydedildi.", "WireGuard 配置已保存。") else loc("WireGuard disabled.", "WireGuard kapatıldı.", "WireGuard 已停用。")) else res
     }
 
+    fun ipv4ToLong(raw: String): Long? {
+        val trimmed = raw.trim()
+        val parts = trimmed.split('.')
+        if (parts.size != 4) return null
+        var acc = 0L
+        for (p in parts) {
+            if (p.isEmpty() || p.length > 3 || !p.all(Char::isDigit)) return null
+            val n = p.toIntOrNull() ?: return null
+            if (n !in 0..255) return null
+            acc = (acc shl 8) or n.toLong()
+        }
+        return acc
+    }
+
+    fun validateDhcpPool(customSubnet: String, poolStart: String, poolEnd: String): String? {
+        val ps = poolStart.trim()
+        val pe = poolEnd.trim()
+        if (ps.isEmpty() && pe.isEmpty()) return null
+        if (ps.isEmpty() || pe.isEmpty()) {
+            return loc("Enter both pool start and pool end IPv4 addresses.", "Havuz başlangıç ve bitiş IPv4 adreslerini birlikte girin.", "请同时填写地址池起始和结束 IPv4 地址。")
+        }
+        val psLong = ipv4ToLong(ps) ?: return loc("Invalid pool start IPv4.", "Havuz başlangıç IPv4 geçersiz.", "地址池起始 IPv4 无效。")
+        val peLong = ipv4ToLong(pe) ?: return loc("Invalid pool end IPv4.", "Havuz bitiş IPv4 geçersiz.", "地址池结束 IPv4 无效。")
+        if (psLong > peLong) {
+            return loc("Pool start IP cannot be greater than pool end IP.", "Havuz başlangıç IP adresi bitiş IP adresinden büyük olamaz.", "地址池起始 IP 不能大于结束 IP。")
+        }
+        val sub = customSubnet.trim()
+        if (sub.isNotEmpty() && isValidHostIpv4Cidr(sub)) {
+            val slash = sub.indexOf('/')
+            val gwIp = sub.substring(0, slash)
+            val prefix = sub.substring(slash + 1).toIntOrNull() ?: return null
+            val gwLong = ipv4ToLong(gwIp) ?: return null
+            val mask = if (prefix == 0) 0L else ((0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL)
+            val netAddr = gwLong and mask
+            val bcastAddr = (netAddr or (mask.inv() and 0xFFFFFFFFL)) and 0xFFFFFFFFL
+            fun inSub(ip: Long): Boolean = (ip and mask) == netAddr && ip != netAddr && ip != bcastAddr && ip != gwLong
+            if (!inSub(psLong) || !inSub(peLong)) {
+                return loc(
+                    "Pool range must fall inside $sub and not use gateway IP ($gwIp).",
+                    "Havuz aralığı $sub alt ağı içinde olmalı ve ağ geçidi IP'sini ($gwIp) kullanmamalıdır.",
+                    "地址池范围必须位于 $sub 内，且不能使用网关 IP（$gwIp）。",
+                )
+            }
+        }
+        return null
+    }
+
+    fun isValidDnsUpstreamUrl(mode: DnsUpstreamMode, raw: String): Boolean {
+        val s = raw.trim()
+        if (s.isEmpty() || s.length > 256 || s.any(Char::isWhitespace)) return false
+        return when (mode) {
+            DnsUpstreamMode.DOH -> {
+                if (!s.startsWith("https://")) return false
+                val uri = runCatching { java.net.URI(s) }.getOrNull() ?: return false
+                uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+            }
+            DnsUpstreamMode.DOT -> {
+                val clean = s.removePrefix("tls://")
+                if (clean.isEmpty()) return false
+                val hostPort = clean.split(':')
+                if (hostPort.size > 2) return false
+                val host = hostPort[0]
+                val portOk = hostPort.size == 1 || (hostPort[1].toIntOrNull() in 1..65535)
+                val hostOk = isValidDnsIpv4(host) || Regex("^[a-zA-Z0-9.-]{1,120}$").matches(host) && host.contains('.')
+                hostOk && portOk
+            }
+            DnsUpstreamMode.UDP -> {
+                val parts = s.split(':')
+                if (parts.size > 2) return false
+                val portOk = parts.size == 1 || (parts[1].toIntOrNull() in 1..65535)
+                isValidDnsIpv4(parts[0]) && portOk
+            }
+        }
+    }
+
+    fun portSpecMatchesPort(ports: List<Int>, targetPort: Int): Boolean =
+        targetPort > 0 && targetPort in ports
+
     suspend fun saveOpenVpn(policy: OpenVpnPolicy, rawContent: String? = null): RateLimitResult = withContext(Dispatchers.IO) {
         var updated = policy
         if (!rawContent.isNullOrBlank()) {
@@ -2722,10 +2815,51 @@ object NetworkPolicyManager {
                 proto = parsed.proto.ifBlank { updated.proto },
                 port = parsed.port,
             )
+        } else if (updated.enabled) {
+            val exists = runRootOutput("[ -s '$OPENVPN_PROFILE_PATH' ] && echo __YES__ || true")?.contains("__YES__") == true
+            if (!exists) {
+                return@withContext RateLimitResult(false, loc("Import or paste an .ovpn profile first.", "Önce bir .ovpn profili içe aktarın veya yapıştırın.", "请先导入或粘贴 .ovpn 配置文件。"))
+            }
         }
         val current = read() ?: NetworkState()
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, updated)
-        if (res.success) RateLimitResult(true, loc("OpenVPN profile saved.", "OpenVPN profili kaydedildi.", "OpenVPN 配置已保存。")) else res
+        if (res.success) {
+            val msg = when {
+                !rawContent.isNullOrBlank() -> loc("OpenVPN profile saved.", "OpenVPN profili kaydedildi.", "OpenVPN 配置已保存。")
+                updated.enabled -> loc("OpenVPN enabled.", "OpenVPN etkinleştirildi.", "OpenVPN 已启用。")
+                else -> loc("OpenVPN disabled.", "OpenVPN kapatıldı.", "OpenVPN 已停用。")
+            }
+            RateLimitResult(true, msg)
+        } else res
+    }
+
+    suspend fun deleteOpenVpnProfile(): RateLimitResult = withContext(Dispatchers.IO) {
+        val token = ConntrackManager.readToken()
+        if (!token.isNullOrBlank()) {
+            val apiDone = runCatching {
+                val conn = (URL("$POCKETD_BASE_URL/api/vpn/openvpn/delete").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2500
+                    readTimeout = 4000
+                    setRequestProperty(POCKETD_TOKEN_HEADER, token)
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                try {
+                    conn.outputStream.use { it.write("{}".toByteArray(StandardCharsets.UTF_8)) }
+                    conn.responseCode in 200..299
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault(false)
+            if (apiDone) {
+                return@withContext RateLimitResult(true, loc("OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。"))
+            }
+        }
+        runRootOutput("rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; pkill -f 'openvpn.*pocket-router' 2>/dev/null || true")
+        val current = read() ?: NetworkState()
+        val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, OpenVpnPolicy())
+        if (res.success) RateLimitResult(true, loc("OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。")) else res
     }
 
     suspend fun savePortal(portal: PortalPolicy): RateLimitResult = withContext(Dispatchers.IO) {

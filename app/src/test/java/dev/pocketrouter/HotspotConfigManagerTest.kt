@@ -1,6 +1,9 @@
 package dev.pocketrouter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HotspotConfigManagerTest {
@@ -46,5 +49,60 @@ class HotspotConfigManagerTest {
         assertEquals(149, rt.channel)
         assertEquals("80 MHz", rt.bandwidthLabel)
         assertEquals("Wi-Fi 6", rt.wifiStandardLabel)
+    }
+
+    @Test
+    fun testWifiShareQrXmlParsingAndEscaping() {
+        val wpa2Xml = """
+            <WifiConfigStoreData>
+              <SoftAp>
+                <string name="WifiSsid">&quot;Enes;Router:5G&quot;</string>
+                <boolean name="HiddenSSID" value="false" />
+                <int name="SecurityType" value="1" />
+                <string name="Passphrase">p@ss&amp;word:12;3\4</string>
+              </SoftAp>
+            </WifiConfigStoreData>
+        """.trimIndent()
+        val qr = HotspotConfigManager.parseWifiShareQr(wpa2Xml)
+        assertNotNull(qr)
+        assertEquals("Enes;Router:5G", qr!!.ssid)
+        assertEquals("p@ss&word:12;3\\4", qr.passphrase)
+        assertEquals("WPA2-PSK", qr.securityLabel)
+        assertEquals("WIFI:T:WPA;S:Enes\\;Router\\:5G;P:p@ss&word\\:12\\;3\\\\4;;", qr.qrPayload)
+        assertNotNull(QrCodeGenerator.encode(qr.qrPayload))
+
+        val wpa3SaeXml = """
+            <SoftAp>
+              <string name="WifiSsid">&quot;PocketSAE&quot;</string>
+              <boolean name="HiddenSSID" value="true" />
+              <int name="SecurityType" value="3" />
+              <string name="Passphrase">&quot;quoted&quot;</string>
+            </SoftAp>
+        """.trimIndent()
+        val saeQr = HotspotConfigManager.parseWifiShareQr(wpa3SaeXml)
+        assertNotNull(saeQr)
+        assertEquals("\"quoted\"", saeQr!!.passphrase)
+        assertTrue(saeQr.hidden)
+        assertEquals("WIFI:T:SAE;S:PocketSAE;P:\\\"quoted\\\";H:true;;", saeQr.qrPayload)
+
+        val openXml = """
+            <SoftAp>
+              <string name="WifiSsid">&quot;CafeFree&quot;</string>
+              <int name="SecurityType" value="0" />
+              <null name="Passphrase" />
+            </SoftAp>
+        """.trimIndent()
+        val openQr = HotspotConfigManager.parseWifiShareQr(openXml)
+        assertNotNull(openQr)
+        assertEquals("", openQr!!.passphrase)
+        assertEquals("WIFI:T:nopass;S:CafeFree;;", openQr.qrPayload)
+
+        val missingPassWpa = """
+            <SoftAp>
+              <string name="WifiSsid">&quot;Broken&quot;</string>
+              <int name="SecurityType" value="1" />
+            </SoftAp>
+        """.trimIndent()
+        assertNull(HotspotConfigManager.parseWifiShareQr(missingPassWpa))
     }
 }
