@@ -763,6 +763,23 @@ func findOpenVPNBinary() string {
 	return ""
 }
 
+func hasStoredOpenVPNProfile(base string) bool {
+	if strings.TrimSpace(base) == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(base, openvpnProfileFile))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func (e *Engine) deleteOpenVPNProfile() error {
+	e.stopOpenVPN()
+	_ = os.Remove(filepath.Join(e.base, openvpnProfileFile))
+	_ = os.Remove(filepath.Join(e.base, "openvpn.pid"))
+	netCfg, _ := loadNetworkConfig(e.base)
+	netCfg.OpenVPN = defaultOpenVPNConfig()
+	return writeNetworkConfig(e.base, netCfg)
+}
+
 func (e *Engine) stopOpenVPN() {
 	if e.ovpnCmd != nil && e.ovpnCmd.Process != nil {
 		_ = e.ovpnCmd.Process.Kill()

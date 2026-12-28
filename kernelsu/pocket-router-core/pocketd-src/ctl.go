@@ -97,6 +97,29 @@ func registerControlRoutes(mux *http.ServeMux, engine *Engine, requireAuth func(
 		writeAPIJSON(w, code, resp)
 	})
 
+	mux.HandleFunc("/api/hotspot/radio", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAuth(w, r) {
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeAPIJSON(w, http.StatusOK, map[string]any{
+				"ok":       true,
+				"override": loadHotspotRadioOverride(engine.base),
+			})
+		case http.MethodPost:
+			var raw map[string]json.RawMessage
+			if !decodeJSONBody(w, r, 4096, &raw) {
+				return
+			}
+			code, resp := engine.applyHotspotRadio(r.Context(), raw, "App", reqLang(r))
+			writeAPIJSON(w, code, resp)
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
 	mux.HandleFunc("/api/webpanel/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -265,8 +288,8 @@ func runCtlCommand(base, module, cmd string) int {
 	switch cmd {
 	case "health":
 		clientTimeout = time.Second
-	case "hotspot-start", "hotspot-stop":
-		clientTimeout = 25 * time.Second
+	case "hotspot-start", "hotspot-stop", "hotspot-restart":
+		clientTimeout = 28 * time.Second
 	}
 	client := &http.Client{Timeout: clientTimeout}
 
@@ -466,7 +489,7 @@ func runCtlCommand(base, module, cmd string) int {
 		}
 		return 1
 
-	case "hotspot-start", "hotspot-stop":
+	case "hotspot-start", "hotspot-stop", "hotspot-restart":
 		action := strings.TrimPrefix(cmd, "hotspot-")
 		code, data, err := call(http.MethodPost, "/api/hotspot/toggle", map[string]string{"action": action})
 		if err != nil {

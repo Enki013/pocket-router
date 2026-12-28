@@ -336,3 +336,119 @@ func TestReqLangPrecedenceAndLocalization(t *testing.T) {
 		t.Fatalf("expected Turkish 401 message, got %d %s", rrTR.Code, rrTR.Body.String())
 	}
 }
+
+func TestAttachViewerInfoAndOpenVPNLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	eng := newEngine(dir, dir)
+	wm := eng.webPanel
+
+	// 1. attachViewerInfo resolves online client MAC, ignores offline stale IP, and falls back to DHCP leases
+	sampleState := func() map[string]any {
+		return map[string]any{
+			"clients": []map[string]any{
+				{"mac": "AA:BB:CC:DD:EE:01", "address": "192.168.43.10", "isOnline": true},
+				{"mac": "AA:BB:CC:DD:EE:02", "address": "192.168.43.20", "isOnline": false},
+			},
+			"network": map[string]any{
+				"status": map[string]any{
+					"dhcpLeases": []any{
+						map[string]any{"mac": "AA:BB:CC:DD:EE:03", "ipv4": "192.168.43.30"},
+					},
+				},
+			},
+		}
+	}
+
+	rOnline := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rOnline.RemoteAddr = "192.168.43.10:51234"
+	stOnline := wm.attachViewerInfo(rOnline, sampleState())
+	if stOnline["viewerIp"] != "192.168.43.10" || stOnline["viewerMac"] != "aa:bb:cc:dd:ee:01" {
+		t.Fatalf("expected online viewer resolution, got ip=%v mac=%v", stOnline["viewerIp"], stOnline["viewerMac"])
+	}
+
+	rOffline := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rOffline.RemoteAddr = "192.168.43.20:51234"
+	stOffline := wm.attachViewerInfo(rOffline, sampleState())
+	if stOffline["viewerIp"] != "192.168.43.20" || stOffline["viewerMac"] != nil {
+		t.Fatalf("expected stale offline client NOT to match viewerMac, got ip=%v mac=%v", stOffline["viewerIp"], stOffline["viewerMac"])
+	}
+
+	rLease := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rLease.RemoteAddr = "192.168.43.30:51234"
+	stLease := wm.attachViewerInfo(rLease, sampleState())
+	if stLease["viewerIp"] != "192.168.43.30" || stLease["viewerMac"] != "aa:bb:cc:dd:ee:03" {
+		t.Fatalf("expected DHCP lease viewerMac fallback, got ip=%v mac=%v", stLease["viewerIp"], stLease["viewerMac"])
+	}
+
+	// 2. OpenVPN enable without stored profile is rejected; save -> disable -> delete lifecycle works
+	handler := wm.handler()
+	reqSetup := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewBufferString(`{"password":"secretpassword"}`))
+	reqSetup.RemoteAddr = "127.0.0.1:12345"
+	rrSetup := httptest.NewRecorder()
+	handler.ServeHTTP(rrSetup, reqSetup)
+	var setupResp map[string]any
+	_ = json.Unmarshal(rrSetup.Body.Bytes(), &setupResp)
+	csrf, _ := setupResp["csrfToken"].(string)
+	cookie := rrSetup.Result().Cookies()[0]
+
+	postWeb := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/network/openvpn", bytes.NewBufferString(body))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", csrf)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, r)
+		return rr
+	}
+
+	if rr := postWeb(`{"openvpn":{"enabled":true,"profileName":"missing.ovpn"}}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when enabling OpenVPN without stored profile, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	if rr := postWeb(`{"openvpn":{"enabled":false,"profileName":"office.ovpn","autoRouteHotspot":true},"content":"client\nremote vpn.example.com 1194 udp\ndev tun\n"}`); rr.Code != http.StatusOK {
+		t.Fatalf("save OpenVPN profile failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if !hasStoredOpenVPNProfile(dir) {
+		t.Fatalf("expected stored OpenVPN profile on disk")
+	}
+
+	if rr := postWeb(`{"delete":true}`); rr.Code != http.StatusOK {
+		t.Fatalf("delete OpenVPN profile failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if hasStoredOpenVPNProfile(dir) {
+		t.Fatalf("expected OpenVPN profile removed after delete")
+	}
+	netCfg, _ := loadNetworkConfig(dir)
+	if netCfg.OpenVPN.Enabled || netCfg.OpenVPN.ProfileName != "" || netCfg.OpenVPN.Remote != "" {
+		t.Fatalf("expected default OpenVPN config after delete, got %+v", netCfg.OpenVPN)
+	}
+}
+
+func TestHotspotRadioOverridePersistenceAndRestartPending(t *testing.T) {
+	dir := t.TempDir()
+	ovr := HotspotRadioOverride{
+		ForcedBand:         5,
+		ForcedFreqMhz:      5745,
+		ForcedBandwidthMhz: 80,
+	}
+	if err := saveHotspotRadioOverride(dir, ovr); err != nil {
+		t.Fatalf("saveHotspotRadioOverride failed: %v", err)
+	}
+	got := loadHotspotRadioOverride(dir)
+	if got.ForcedBand != 5 || got.ForcedFreqMhz != 5745 || got.ForcedChannel != 149 || got.ForcedBandwidthMhz != 80 {
+		t.Fatalf("unexpected loaded override: %+v", got)
+	}
+
+	// Matching live radio => no restart pending
+	if computeSoftAPRestartPending(5745, "80 MHz", got) {
+		t.Fatalf("expected restartPending=false when live radio matches override")
+	}
+	// Different live band/frequency => restart pending
+	if !computeSoftAPRestartPending(2412, "20 MHz", got) {
+		t.Fatalf("expected restartPending=true when live radio is still on 2412 MHz")
+	}
+	// Different bandwidth => restart pending
+	if !computeSoftAPRestartPending(5745, "40 MHz", got) {
+		t.Fatalf("expected restartPending=true when live bandwidth is 40 MHz vs forced 80 MHz")
+	}
+}

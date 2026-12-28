@@ -402,6 +402,21 @@ func extractRemoteIP(remoteAddr string) string {
 	return host
 }
 
+func normalizeViewerIP(remoteAddr string) string {
+	raw := strings.TrimSpace(extractRemoteIP(remoteAddr))
+	if raw == "" {
+		return ""
+	}
+	parsed := net.ParseIP(raw)
+	if parsed == nil {
+		return ""
+	}
+	if v4 := parsed.To4(); v4 != nil {
+		return v4.String()
+	}
+	return parsed.String()
+}
+
 func isAllowedLanPeerEndpoints(remoteAddr string, endpoints []hotspotLanEndpoint) bool {
 	ipStr := extractRemoteIP(remoteAddr)
 	remoteIP := net.ParseIP(ipStr)
@@ -1133,6 +1148,7 @@ func (wm *WebPanelManager) handler() http.Handler {
 				"passwordConfigured": pwdCfg,
 				"hotspotIp":          ipLabel + ":" + strconv.Itoa(port),
 				"tlsEnabled":         tlsEnabled,
+				"viewerIp":           nullableString(normalizeViewerIP(r.RemoteAddr)),
 			}
 			if sess != nil {
 				resp["csrfToken"] = sess.CSRFToken

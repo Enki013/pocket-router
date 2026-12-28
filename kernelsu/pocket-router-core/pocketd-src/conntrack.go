@@ -844,9 +844,22 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		var body struct {
 			ProfileName string `json:"profileName"`
 			Content     string `json:"content"`
+			Delete      bool   `json:"delete"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOpenVPNBytes+4096)).Decode(&body); err != nil {
 			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+			return
+		}
+		if body.Delete {
+			if err := engine.deleteOpenVPNProfile(); err != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			if engine.webPanel != nil {
+				engine.webPanel.BumpMutation()
+			}
+			engine.triggerAsyncReconcile(10 * time.Second)
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true})
 			return
 		}
 		cleaned, remote, proto, port, err := sanitizeOpenVPNProfile(body.Content)
@@ -863,14 +876,39 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if len(name) > 64 {
 			name = name[:64]
 		}
+		if engine.webPanel != nil {
+			engine.webPanel.BumpMutation()
+		}
 		writeAPIJSON(w, http.StatusOK, map[string]any{
 			"ok":              true,
 			"profileName":     name,
 			"remote":          remote,
 			"proto":           proto,
 			"port":            port,
+			"profileStored":   true,
 			"binaryAvailable": findOpenVPNBinary() != "",
 		})
+	})
+
+	mux.HandleFunc("/api/vpn/openvpn/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r) {
+			return
+		}
+		if err := engine.deleteOpenVPNProfile(); err != nil {
+			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		engine.recordAudit("App", "OpenVPN profile", "Deleted", true)
+		if engine.webPanel != nil {
+			engine.webPanel.BumpMutation()
+		}
+		engine.triggerAsyncReconcile(10 * time.Second)
+		writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true})
 	})
 
 	mux.HandleFunc("/api/clients/kick", func(w http.ResponseWriter, r *http.Request) {

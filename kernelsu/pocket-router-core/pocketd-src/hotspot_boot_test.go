@@ -539,4 +539,36 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 			t.Fatalf("expected manual_stop boot state, got %+v", st)
 		}
 	})
+
+	t.Run("restart_stops_and_starts_without_manual_stop_state", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart")
+		runner.hotspotActive = true
+		var seq []string
+		var seqMu sync.Mutex
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			seqMu.Lock()
+			seq = append(seq, action)
+			seqMu.Unlock()
+			runner.mu.Lock()
+			runner.hotspotActive = action == "start"
+			runner.mu.Unlock()
+			return nil
+		}
+		// Cancel caller context immediately to simulate Wi-Fi client socket drop during restart.
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		code, resp := e.executeHotspotToggle(canceledCtx, "restart", "Web", "en")
+		if code != http.StatusOK || resp["ok"] != true || resp["verified"] != true || resp["active"] != true {
+			t.Fatalf("restart failed: code=%d resp=%+v", code, resp)
+		}
+		seqMu.Lock()
+		gotSeq := append([]string(nil), seq...)
+		seqMu.Unlock()
+		if len(gotSeq) != 2 || gotSeq[0] != "stop" || gotSeq[1] != "start" {
+			t.Fatalf("expected [stop start], got %v", gotSeq)
+		}
+		if st := loadHotspotBootState(e.base); st != nil && st.Result == "manual_stop" {
+			t.Fatalf("restart must not record manual_stop: %+v", st)
+		}
+	})
 }

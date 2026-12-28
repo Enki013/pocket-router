@@ -34,6 +34,8 @@ const ICONS = {
   thermostat: '<path d="M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1h-1v1h1v2h-1v1h1v2h-2V5z"/>',
   signal: '<path d="M2 22h20V2z"/>',
   clock: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
+  eye: '<path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>',
+  eyeOff: '<path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/>',
 };
 function ico(name, cls = '') {
   return `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -83,8 +85,10 @@ const S = {
   // Sub-panel data
   hsScan: null,
   hsScanBusy: false,
-  radioBandDraft: 'auto',
-  radioBwDraft: 0,
+  radioBandDraft: null,
+  radioBwDraft: null,
+  wgRoleDraft: null,
+  wgOutPeerName: '',
   dnsDraftMode: null,
   dnsFormDraft: null,
   dnsFilterMutating: false,
@@ -154,6 +158,82 @@ function toMbps(v, minV) {
 }
 function fmtN(n) {
   return Math.max(0, Math.floor(Number(n) || 0)).toLocaleString(localeTag());
+}
+function isViewerDevice(mac, ip = '') {
+  const vm = String(S.data?.viewerMac || '').trim().toLowerCase();
+  const m = String(mac || '').trim().toLowerCase();
+  if (vm && m && vm === m) return true;
+  const vip = String(S.data?.viewerIp || '').trim();
+  const a = String(ip || '').trim();
+  if (vip && vip !== '127.0.0.1' && vip !== '::1' && a && vip === a) return true;
+  return false;
+}
+function formatDurationHuman(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return m > 0 ? L(`${h}h ${m}m`, `${h} sa ${m} dk`, `${h} 小时 ${m} 分`) : L(`${h}h`, `${h} saat`, `${h} 小时`);
+  }
+  const m = Math.max(1, Math.round(s / 60));
+  return L(`${m}m`, `${m} dk`, `${m} 分钟`);
+}
+function togglePwVis(inputId, btn) {
+  const el = g(inputId);
+  if (!el || !btn) return;
+  const show = el.type === 'password';
+  el.type = show ? 'text' : 'password';
+  btn.innerHTML = ico(show ? 'eyeOff' : 'eye', 'ico-sm');
+  const lbl = show ? L('Hide password', 'Parolayı gizle', '隐藏密码') : L('Show password', 'Parolayı göster', '显示密码');
+  btn.title = lbl;
+  btn.setAttribute('aria-label', lbl);
+}
+function pwInputMarkup(id, placeholder, autocomplete, extraAttrs = '', wrapCls = '') {
+  const showLbl = L('Show password', 'Parolayı göster', '显示密码');
+  return `<div class="pw-wrap ${wrapCls}"><input id="${esc(id)}" type="password" placeholder="${esc(placeholder)}" autocomplete="${esc(autocomplete)}" ${extraAttrs}><button class="pw-eye-btn" type="button" onclick="togglePwVis('${esc(id)}',this)" title="${esc(showLbl)}" aria-label="${esc(showLbl)}">${ico('eye', 'ico-sm')}</button></div>`;
+}
+function ipv4ToInt(ip) {
+  if (!isValidIpv4Str(ip)) return null;
+  const p = String(ip).trim().split('.').map(Number);
+  return (((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0);
+}
+function parseIpv4Cidr(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+  if (!m) return null;
+  const ipInt = ipv4ToInt(m[1]);
+  const prefix = parseInt(m[2], 10);
+  if (ipInt === null || prefix < 8 || prefix > 32) return null;
+  const maskInt = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+  const netInt = (ipInt & maskInt) >>> 0;
+  const bcastInt = (netInt | (~maskInt >>> 0)) >>> 0;
+  return { ip: m[1], ipInt, prefix, maskInt, netInt, bcastInt };
+}
+function portListMatchesPort(rawSpec, targetPort) {
+  const tp = Number(targetPort) || 0;
+  if (tp <= 0) return false;
+  const tokens = String(rawSpec || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+  for (const tok of tokens) {
+    const rm = tok.match(/^(\d{1,5})\s*[:-]\s*(\d{1,5})$/);
+    if (rm) {
+      const a = parseInt(rm[1], 10), b = parseInt(rm[2], 10);
+      if (tp >= Math.min(a, b) && tp <= Math.max(a, b)) return true;
+    } else if (/^\d{1,5}$/.test(tok) && parseInt(tok, 10) === tp) {
+      return true;
+    }
+  }
+  return false;
+}
+function downloadBlobFile(filename, content, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function formatRelativeLastSeen(ms) {
   if (!ms || ms <= 0) return L('unknown', 'bilinmiyor', '未知');
@@ -430,14 +510,18 @@ async function setupPassword(e) {
   }
 }
 async function changeWebPassword() {
-  const pw = g('wp_new_pw')?.value || '';
   const cur = g('wp_cur_pw')?.value || '';
+  const pw = g('wp_new_pw')?.value || '';
+  const confirmPw = g('wp_confirm_pw')?.value || '';
+  if (!cur) { toast(L('Enter your current password.', 'Mevcut parolanızı girin.', '请输入当前密码。'), true); return; }
   if (pw.length < 6) { toast(L('New password must be at least 6 characters.', 'Yeni parola en az 6 karakter olmalı.', '新密码至少需要 6 个字符。'), true); return; }
-  try {
-    await act('/api/webpanel/password', { currentPassword: cur, newPassword: pw }, L('Web panel password updated.', 'Web paneli parolası güncellendi.', 'Web 面板密码已更新。'));
-    if (g('wp_new_pw')) g('wp_new_pw').value = '';
+  if (pw !== confirmPw) { toast(L('New passwords do not match.', 'Yeni parolalar eşleşmiyor.', '两次输入的新密码不一致。'), true); return; }
+  const r = await act('/api/webpanel/password', { currentPassword: cur, newPassword: pw }, L('Web panel password updated.', 'Web paneli parolası güncellendi.', 'Web 面板密码已更新。'));
+  if (r) {
     if (g('wp_cur_pw')) g('wp_cur_pw').value = '';
-  } catch (_) {}
+    if (g('wp_new_pw')) g('wp_new_pw').value = '';
+    if (g('wp_confirm_pw')) g('wp_confirm_pw').value = '';
+  }
 }
 async function login(e) {
   e.preventDefault();
@@ -478,8 +562,9 @@ function setPage(id) {
   if (id === 'tools' && S.ctAuto && !S.ctAutoTimer) {
     S.ctAutoTimer = setInterval(() => { if (S.page === 'tools' && !S.ctBusy) loadConntrack(); }, 3000);
   }
+  if (id !== 'wifi') { S.radioBandDraft = null; S.radioBwDraft = null; }
   if (id !== 'security') { S.dnsDraftMode = null; S.dnsFormDraft = null; S.editFwIdx = null; }
-  if (id !== 'routing') { S.editDhcpIdx = null; S.editPfIdx = null; S.editSrIdx = null; }
+  if (id !== 'routing') { S.editDhcpIdx = null; S.editPfIdx = null; S.editSrIdx = null; S.wgRoleDraft = null; }
   if (id === 'security' && !S.dnsLog) loadDnsLog();
   if (id === 'tools' && !S.ctData) loadConntrack();
   if (id === 'system' && !S.alertsData) loadAlerts();
@@ -524,11 +609,11 @@ function renderLogin() {
           </div>
           <div class="field">
             <label for="pw_new">${L('New Admin Password', 'Yeni Yönetici Parolası', '新管理员密码')}</label>
-            <input id="pw_new" type="password" placeholder="${esc(L('At least 6 characters', 'En az 6 karakter', '至少 6 个字符'))}" autocomplete="new-password" minlength="6" required autofocus>
+            ${pwInputMarkup('pw_new', L('At least 6 characters', 'En az 6 karakter', '至少 6 个字符'), 'new-password', 'minlength="6" required autofocus')}
           </div>
           <div class="field">
             <label for="pw_confirm">${L('Confirm Password', 'Parolayı Doğrula', '确认密码')}</label>
-            <input id="pw_confirm" type="password" placeholder="${esc(L('Re-enter password', 'Parolayı tekrar girin', '再次输入密码'))}" autocomplete="new-password" minlength="6" required>
+            ${pwInputMarkup('pw_confirm', L('Re-enter password', 'Parolayı tekrar girin', '再次输入密码'), 'new-password', 'minlength="6" required')}
           </div>
           <button type="submit" class="m3-btn" style="width:100%;padding:12px">${ico('lock', 'ico-sm')} ${L('Create Password & Sign In', 'Parola Oluştur ve Gir', '创建密码并登录')}</button>
         </form>
@@ -536,7 +621,7 @@ function renderLogin() {
         <form onsubmit="login(event)" class="col">
           <div class="field">
             <label for="pw">${L('Admin Password', 'Yönetici Parolası', '管理员密码')}</label>
-            <input id="pw" type="password" placeholder="${esc(L('Enter your password', 'Parolanızı girin', '输入密码'))}" autocomplete="current-password" required autofocus>
+            ${pwInputMarkup('pw', L('Enter your password', 'Parolanızı girin', '输入密码'), 'current-password', 'required autofocus')}
           </div>
           <button type="submit" class="m3-btn" style="width:100%;padding:12px">${ico('lock', 'ico-sm')} ${L('Sign In', 'Oturum Aç', '登录')}</button>
         </form>
@@ -999,8 +1084,9 @@ function renderOverviewPage(d) {
       <div class="col" style="gap:10px">
         ${topClients.map(c => {
           const pct = Math.max(2, Math.round(((c.lifetimeUsedBytes || 0) / topMax) * 100));
+          const isSelf = isViewerDevice(c.mac, c.isOnline ? c.address : '');
           return `<div class="col-sm" style="cursor:pointer" onclick="openSheet('${esc(c.mac)}')">
-            <div class="row between sm"><strong>${esc(c.displayName)}</strong><span class="mut tnum">↓ ${fmtB(c.downloadBytes)} · ↑ ${fmtB(c.uploadBytes)}</span></div>
+            <div class="row between sm"><span class="row" style="gap:6px;min-width:0"><strong>${esc(c.displayName)}</strong>${isSelf ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span><span class="mut tnum">↓ ${fmtB(c.downloadBytes)} · ↑ ${fmtB(c.uploadBytes)}</span></div>
             <div class="m3-bar"><i style="width:${pct}%"></i></div>
           </div>`;
         }).join('') || `<div class="mut sm">${L('No device traffic data yet.', 'Henüz cihaz trafiği verisi yok.', '尚无设备流量数据。')}</div>`}
@@ -1058,6 +1144,7 @@ function clientMatches(c) {
 }
 function renderClientRow(c) {
   const online = c.presenceKnown !== false && c.isOnline;
+  const isSelf = isViewerDevice(c.mac, online ? c.address : '');
   const blk = isClientBlocked(c);
   const active = online && ((c.downloadSpeedBps || 0) > 0 || (c.uploadSpeedBps || 0) > 0);
   const avCls = blk ? 'blocked' : (active ? 'active' : (online ? '' : 'offline'));
@@ -1069,7 +1156,7 @@ function renderClientRow(c) {
   return `<button class="m3-list-item" type="button" onclick="openSheet('${esc(c.mac)}')">
     <span class="m3-avatar ${avCls}">${ico(blk ? 'block' : 'devices')}</span>
     <span class="m3-item-body">
-      <span class="m3-item-title">${esc(c.displayName)}</span>
+      <span class="row" style="gap:6px;min-width:0;flex-wrap:nowrap"><span class="m3-item-title">${esc(c.displayName)}</span>${isSelf ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span>
       <span class="m3-item-sub tnum">${esc(idLine)}</span>
       <span class="m3-item-sub">${line2}</span>
     </span>
@@ -1192,7 +1279,7 @@ function renderSheet() {
           <div class="m3-title-md">${L('Internet access', 'İnternet erişimi', '互联网访问')}</div>
           <div class="mut sm">${blk ? (mc.isTimedBlocked ? L(`Timed block · Ends ${new Date(mr.blockUntilEpoch * 1000).toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' })}`, `Süreli engelli · Bitiş ${new Date(mr.blockUntilEpoch * 1000).toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' })}`, `定时拦截 · 结束于 ${new Date(mr.blockUntilEpoch * 1000).toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' })}`) : L('Blocked — traffic dropped', 'Engellendi — trafik kesildi', '已拦截 — 流量已丢弃')) : (online ? L('Allowed — traffic permitted', 'Açık — trafiğe izin veriliyor', '已放行 — 流量已允许') : L('Offline — applies when reconnected', 'Çevrimdışı — yeniden bağlanınca uygulanır', '离线 — 重新连接后生效'))}</div>
         </div>
-        <input type="checkbox" ${!blk ? 'checked' : ''} onchange="act('/api/client/block',{mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',blocked:!this.checked,tcPreference:${mc.tcPreference}})">
+        <input type="checkbox" ${!blk ? 'checked' : ''} onchange="toggleClientBlock(this,'${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">
         <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
       </label>
       <div class="divider"></div>
@@ -1377,7 +1464,7 @@ function renderSheet() {
       </div>
       <label class="m3-switch-row">
         <span class="mut sm">${L('Allowlist mode (DNS and allowed rules only)', 'Allowlist modu (yalnızca DNS ve izinli kurallar)', '白名单模式（仅 DNS 和允许的规则）')}</span>
-        <input type="checkbox" ${mc.inAllowlist ? 'checked' : ''} onchange="act('/api/client/firewall',{mac:'${esc(mc.mac)}',allowlist:this.checked},L('Allowlist updated','Allowlist güncellendi', '白名单已更新'))">
+        <input type="checkbox" ${mc.inAllowlist ? 'checked' : ''} onchange="toggleClientAllowlist(this,'${esc(mc.mac)}')">
         <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
       </label>
     </div>
@@ -1437,6 +1524,8 @@ function renderSheet() {
     </div>`;
   }
 
+  const isSelfSheet = isViewerDevice(mc.mac, online ? mc.address : '');
+  const titleBadgeHtml = isSelfSheet ? ` <span class="m3-pill pri" style="vertical-align:middle">${L('This device', 'Bu cihaz', '本设备')}</span>` : '';
   const metaHtml = `<div class="mut sm tnum">${online ? `<span class="ok-text">● ${L('Online', 'Bağlı', '在线')}</span> · ${esc(mc.address)} · ` : `${L('Offline', 'Çevrimdışı', '离线')} · `}${esc(mc.mac)}</div>
     ${!online ? `<div class="mut sm">${L('Last seen', 'Son görülme', '最近在线')}: ${esc(formatRelativeLastSeen(mc.lastSeenAtMillis))}</div>` : ''}`;
   const tabsHtml = `<div class="m3-connected-group full">
@@ -1451,7 +1540,7 @@ function renderSheet() {
       <aside class="m3-side-sheet" data-kind="client" role="dialog" aria-label="${esc(mc.displayName)}" data-mac="${esc(S.sheetMac)}" data-tab="${esc(S.sheetTab)}">
         <div class="sheet-header">
           <div style="min-width:0;flex:1">
-            <h2 id="sheet-title" class="m3-title-lg" style="word-break:break-word">${esc(mc.displayName)}</h2>
+            <h2 id="sheet-title" class="m3-title-lg" style="word-break:break-word">${esc(mc.displayName)}${titleBadgeHtml}</h2>
             <div id="sheet-meta">${metaHtml}</div>
           </div>
           <button class="m3-icon-btn" type="button" onclick="closeSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
@@ -1466,7 +1555,7 @@ function renderSheet() {
     const metaEl = g('sheet-meta');
     const tabsEl = g('sheet-tabs');
     const bodyEl = g('sheet-body');
-    if (titleEl) titleEl.textContent = mc.displayName;
+    if (titleEl) titleEl.innerHTML = `${esc(mc.displayName)}${titleBadgeHtml}`;
     if (metaEl) metaEl.innerHTML = metaHtml;
     if (tabsEl) {
       const btns = tabsEl.querySelectorAll('.m3-cg-btn');
@@ -1570,13 +1659,120 @@ async function confirmCustomDialog() {
 }
 
 /* Client Actions */
+async function toggleClientBlock(inputEl, mac, address, tcPreference) {
+  const blocked = !inputEl.checked;
+  if (blocked && isViewerDevice(mac, address)) {
+    const ok = await confirmDialog(
+      L('Block internet for this device?', 'Bu cihazın interneti kesilsin mi?', '要切断本设备的互联网访问吗？'),
+      L('Block This Device', 'Bu Cihazı Engelle', '拦截本设备'),
+      {
+        body: L(
+          'You are currently using this device to access the console. Blocking internet drops forwarded WAN traffic immediately.',
+          'Şu an yönetim paneline bu cihazdan bağlısınız. İnternet erişimini kapatmak WAN çıkış trafiğini anında kesecektir.',
+          '您当前正使用本设备访问控制台。禁用互联网访问将立即阻断该设备的外网流量。',
+        ),
+      },
+    );
+    if (!ok) {
+      inputEl.checked = true;
+      return;
+    }
+  }
+  await act('/api/client/block', { mac, address, blocked, tcPreference });
+}
+async function toggleClientAllowlist(inputEl, mac) {
+  const allowlist = !!inputEl.checked;
+  if (allowlist) {
+    const mLow = String(mac || '').trim().toLowerCase();
+    const matchRules = (S.data?.network?.firewall?.rules || []).filter(r => r && r.enabled !== false && r.action === 'accept' && (!r.mac || String(r.mac).toLowerCase() === mLow));
+    const isSelf = isViewerDevice(mac, '');
+    if (isSelf || matchRules.length === 0) {
+      const ok = await confirmDialog(
+        L('Enable Allowlist mode for this device?', 'Bu cihaz için Allowlist modu açılsın mı?', '要为该设备启用白名单模式吗？'),
+        L('Enable Allowlist', 'Allowlist Aç', '启用白名单'),
+        {
+          body: matchRules.length === 0
+            ? L(
+              'There are currently 0 active Allow firewall rules matching this device. All internet traffic (except DNS) will be dropped until you add an Allow rule.',
+              'Bu cihazla eşleşen aktif hiçbir "İzin ver" güvenlik duvarı kuralı yok. İzin kuralı ekleyene kadar DNS dışındaki tüm internet trafiği kesilecektir.',
+              '当前没有匹配该设备的活动“允许”防火墙规则。在添加允许规则之前，除 DNS 外的所有互联网流量都将被丢弃。',
+            )
+            : L(
+              'Allowlist mode drops all non-DNS internet traffic on this device except destinations explicitly permitted in Firewall rules.',
+              'Allowlist modu bu cihazda güvenlik duvarında açıkça izin verilen kurallar dışındaki tüm internet trafiğini düşürür.',
+              '白名单模式将丢弃本设备上除防火墙明确允许的目标之外的所有非 DNS 流量。',
+            ),
+        },
+      );
+      if (!ok) {
+        inputEl.checked = false;
+        return;
+      }
+    }
+  }
+  await act('/api/client/firewall', { mac, allowlist }, L('Allowlist updated', 'Allowlist güncellendi', '白名单已更新'));
+}
 async function kickClient(mac, durationSeconds) {
-  await act('/api/clients/kick', { mac, durationSeconds }, L(`Client kicked for ${durationSeconds}s`, `İstemci ${durationSeconds} sn uzaklaştırıldı`, `客户端已被断开 ${durationSeconds} 秒`));
+  const durLabel = formatDurationHuman(durationSeconds);
+  const devLabel = shortDeviceLabel(mac, S.data);
+  if (isViewerDevice(mac, '')) {
+    const ok = await confirmDialog(
+      L(`Disconnect this device from Wi-Fi for ${durLabel}?`, `Bu cihaz ${durLabel} süreyle Wi-Fi'dan atılsın mı?`, `要将本设备从 Wi-Fi 断开 ${durLabel} 吗？`),
+      L('Kick This Device', "Wi-Fi'dan At", '断开本设备'),
+      {
+        body: L(
+          `L2 Wi-Fi kick blocks your current device at the SoftAP layer. You will lose access to this Web Panel immediately and will not be able to cancel it from this browser until ${durLabel} expires (or from the phone itself).`,
+          `L2 Wi-Fi uzaklaştırma şu an kullandığınız cihazı doğrudan Wi-Fi AP katmanında engeller. Web Paneline erişiminiz anında kopar ve ${durLabel} dolana kadar (veya telefondan kaldırana kadar) bu tarayıcıdan iptal edemezsiniz.`,
+          `L2 Wi-Fi 断开会在无线接入点层拦截您当前的设备。您将立即失去对 Web 面板的访问，在 ${durLabel} 到期前无法从当前浏览器取消（只能从手机端解除）。`,
+        ),
+      },
+    );
+    if (!ok) return;
+  } else if (durationSeconds >= 900) {
+    const ok = await confirmDialog(
+      L(`Kick "${devLabel}" from Wi-Fi for ${durLabel}?`, `"${devLabel}" ${durLabel} süreyle Wi-Fi'dan atılsın mı?`, `要将“${devLabel}”从 Wi-Fi 断开 ${durLabel} 吗？`),
+      L('Kick from Wi-Fi', "Wi-Fi'dan At", '从 Wi-Fi 断开'),
+      {
+        body: L(
+          'The device will be disconnected from the hotspot and prevented from reconnecting until the timer expires or you cancel it.',
+          'Cihaz hotspot ağından düşürülecek ve süre dolana veya siz iptal edene kadar yeniden bağlanamayacak.',
+          '设备将从热点断开，在计时结束或您手动取消之前无法重新连接。',
+        ),
+      },
+    );
+    if (!ok) return;
+  }
+  await act('/api/clients/kick', { mac, durationSeconds }, L(`Client kicked for ${durLabel}`, `İstemci ${durLabel} uzaklaştırıldı`, `客户端已被断开 ${durLabel}`));
 }
 async function cancelKickClient(mac) {
   await act('/api/clients/kick', { mac, cancel: true }, L('L2 kick removed', 'L2 uzaklaştırma kaldırıldı', 'L2 断开已解除'));
 }
 async function setTimedBlock(mac, address, tcPreference, blockUntilEpoch) {
+  if (blockUntilEpoch > 0) {
+    const remSec = Math.max(60, blockUntilEpoch - Math.floor(Date.now() / 1000));
+    const untilTime = new Date(blockUntilEpoch * 1000).toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' });
+    if (isViewerDevice(mac, address)) {
+      const ok = await confirmDialog(
+        L(`Block internet on this device until ${untilTime}?`, `Bu cihazın interneti ${untilTime} saatine kadar engellensin mi?`, `要将本设备断网至 ${untilTime} 吗？`),
+        L('Block This Device', 'Bu Cihazı Engelle', '拦截本设备'),
+        {
+          body: L(
+            'This is the device currently connected to the console. Its internet traffic will be dropped until the timer ends or you remove the block.',
+            'Bu cihaz şu an yönetim paneline bağlı olan cihazdır. Süre dolana veya engeli kaldırana kadar internet çıkışı kesilecektir.',
+            '这是当前连接到控制台的设备。在定时结束或解除拦截前，其互联网访问将被阻断。',
+          ),
+        },
+      );
+      if (!ok) return;
+    } else if (remSec >= 3600) {
+      const devLabel = shortDeviceLabel(mac, S.data);
+      const ok = await confirmDialog(
+        L(`Block "${devLabel}" until ${untilTime}?`, `"${devLabel}" ${untilTime} saatine kadar engellensin mi?`, `要将“${devLabel}”拦截至 ${untilTime} 吗？`),
+        L('Apply Timed Block', 'Süreli Engelle', '应用定时拦截'),
+      );
+      if (!ok) return;
+    }
+  }
   await act('/api/client/timed-block', { mac, address, tcPreference, blockUntilEpoch }, blockUntilEpoch > 0 ? L('Timed block applied', 'Süreli engel uygulandı', '定时拦截已应用') : L('Timed block removed', 'Süreli engel kaldırıldı', '定时拦截已移除'));
 }
 function saveClientQuota(mac, addr, pref) {
@@ -1619,11 +1815,20 @@ function renderWifiPage(d) {
   const ns = d.network?.status || {};
   const clients = d.clients || [];
   const bypassMacs = [...new Set((pt.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean))];
+  const viewerMac = String(d.viewerMac || '').trim().toLowerCase();
+  const viewerNotExempt = !!(viewerMac && !bypassMacs.includes(viewerMac));
   const ptNameByMac = Object.fromEntries(buildGroupDeviceOptions(d, [...bypassMacs, ...(ns.portalSessions || []).map(s => s.mac)]).map(x => [x.mac, x.title]));
+  const effBand = S.radioBandDraft !== null ? S.radioBandDraft : (hs.forcedBand === 2 || hs.forcedBand === 5 || hs.forcedBand === 6 ? hs.forcedBand : 'auto');
+  const effBw = S.radioBwDraft !== null ? S.radioBwDraft : (hs.forcedBandwidthMhz || 0);
+  const supports6G = (hs.allowedSapFreqs || []).some(f => Number(f) >= 5925) || hs.forcedBand === 6;
+  const forcedBandLabel = hs.forcedBand === 2 ? '2.4 GHz' : (hs.forcedBand === 5 ? '5 GHz' : (hs.forcedBand === 6 ? '6 GHz' : ''));
+  const forcedChanLabel = hs.forcedFreqMhz > 0
+    ? `${L('Ch', 'K', '信道')}${hs.forcedChannel || '?'} (${hs.forcedFreqMhz} MHz${hs.forcedBandwidthMhz > 0 ? ` · ${hs.forcedBandwidthMhz} MHz` : ''})`
+    : '';
   const scanHtml = (() => {
     if (S.hsScanBusy) return `<div class="mut sm">${L('Scanning channels…', 'Kanallar taranıyor…', '正在扫描信道…')}</div>`;
     if (!S.hsScan) return `<div class="mut sm">${L('Click "Scan Channels" to inspect nearby congestion.', 'Çevredeki yoğunluğu görmek için "Kanalları Tara" butonuna basın.', '点击“扫描信道”查看附近信道拥塞情况。')}</div>`;
-    const bw = +(g('hs_bw')?.value || 0);
+    const bw = effBw;
     const chs = [...(S.hsScan.channels || [])].sort((a, b) => a.score - b.score).slice(0, 12);
     const maxScore = Math.max(1, ...chs.map(c => c.score || 1));
     return `
@@ -1635,11 +1840,12 @@ function renderWifiPage(d) {
         ${chs.map(c => {
           const pct = Math.min(100, Math.round(((c.score || 0) / maxScore) * 100));
           const cls = pct >= 66 ? 'high' : (pct >= 33 ? 'mid' : 'low');
+          const isLocked = hs.forcedFreqMhz === c.freqMhz;
           return `<div class="ch-row">
             <span class="tnum" style="min-width:110px"><strong>${L('Ch', 'K', '信道')}${c.channel}</strong> (${esc(c.band)})</span>
             <div class="ch-bar-wrap"><div class="ch-bar-fill ${cls}" style="width:${pct}%"></div></div>
             <span class="mut sm tnum" style="min-width:60px;text-align:right">${c.apCount} ${L('APs', 'ağ', 'AP 数')}</span>
-            <button class="m3-btn tonal sm" type="button" onclick="forceHotspotChannel(${c.freqMhz},${bw})">${L('Select', 'Seç', '选择')}</button>
+            <button class="m3-btn ${isLocked ? '' : 'tonal'} sm" type="button" onclick="forceHotspotChannel(${c.freqMhz},${bw})">${isLocked ? L('Locked', 'Seçili', '已锁定') : L('Select', 'Seç', '选择')}</button>
           </div>`;
         }).join('')}
       </div>`;
@@ -1649,28 +1855,40 @@ function renderWifiPage(d) {
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('SoftAP Radio & Channel Scanner', 'SoftAP Radyo &amp; Kanal Tarayıcı', 'SoftAP 无线电与信道扫描')}</h2><div class="mut sm">${L('Band/channel overrides take effect when hotspot restarts; the password is kept unchanged.', 'Bant/kanal zorlaması hotspot yeniden açıldığında uygulanır; parola değiştirilmez.', '频段/信道覆盖在热点重启后生效；密码保持不变。')}</div></div>
-      <span class="m3-pill pri">${esc(hs.securityLabel || 'SoftAP')}${hs.countryCode ? ` · ${esc(hs.countryCode)}` : ''}</span>
+      <div class="row" style="gap:6px">
+        ${forcedBandLabel ? `<span class="m3-pill ok">${L('Band:', 'Bant:', '频段：')} ${esc(forcedBandLabel)}</span>` : ''}
+        ${forcedChanLabel ? `<span class="m3-pill ok tnum">${esc(forcedChanLabel)}</span>` : ''}
+        <span class="m3-pill pri">${esc(hs.securityLabel || 'SoftAP')}${hs.countryCode ? ` · ${esc(hs.countryCode)}` : ''}</span>
+      </div>
     </div>
+    ${hs.restartPending ? `<div class="m3-inline-banner warn">
+      <span>${L('Restart pending — live SoftAP radio is still running on the previous band/channel. Restart hotspot to apply the saved override.', 'Yeniden başlatma bekliyor — canlı SoftAP radyosu hâlâ önceki bant/kanalda çalışıyor. Kayıtlı zorlamayı devreye almak için hotspot\'u yeniden başlatın.', '等待重启 — 当前 SoftAP 仍运行在旧频段/信道。重启热点以应用已保存的设置。')}</span>
+      <button class="m3-btn tonal sm" type="button" onclick="restartHotspotForRadio()" ${d.hotspotBoot?.helperAvailable === false ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Restart Hotspot', "Hotspot'u Yeniden Başlat", '重启热点')}</button>
+    </div>` : ''}
     <div class="grid-3">
       <div class="stat-tile"><div class="m3-label">${L('Network Name (SSID)', 'Ağ Adı (SSID)', '网络名称（SSID）')}</div><div class="stat-value">${esc(hs.ssid || '—')}</div></div>
       <div class="stat-tile"><div class="m3-label">${L('Live Radio', 'Canlı Radyo', '当前无线电')}</div><div class="stat-value tnum" style="font-size:17px">${hs.activeFreqMhz > 0 ? `${L('Ch', 'K', '信道')}${hs.activeChannel} (${hs.activeFreqMhz} MHz)` : esc(hs.bandLabel || '—')}</div><div class="stat-sub">${esc([hs.activeBandwidthLabel, hs.wifiStandardLabel].filter(Boolean).join(' · '))}</div></div>
       <div class="stat-tile"><div class="m3-label">${L('Capabilities', 'Özellikler', '支持能力')}</div><div class="stat-value" style="font-size:17px">${hs.wifi6Enabled ? 'Wi-Fi 6' : L('Standard', 'Standart', '标准')}${hs.apClientIsolation ? ` · ${L('L2 Isolated', 'L2 İzole', 'L2 隔离')}` : ''}</div><div class="stat-sub">${esc((hs.supportedFeatures || []).slice(0, 3).join(', '))}</div></div>
     </div>
-    <div class="row" style="gap:8px">
+    <div class="row" style="gap:8px;align-items:center">
       <div class="m3-connected-group">
-        <button class="m3-cg-btn ${S.radioBandDraft === 'auto' ? 'active' : ''}" type="button" onclick="S.radioBandDraft='auto';renderPage()">${L('Band: Auto', 'Bant: Oto', '频段：自动')}</button>
-        <button class="m3-cg-btn ${S.radioBandDraft === 2 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=2;renderPage()">2.4 GHz</button>
-        <button class="m3-cg-btn ${S.radioBandDraft === 5 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=5;renderPage()">5 GHz</button>
+        <button class="m3-cg-btn ${effBand === 'auto' ? 'active' : ''}" type="button" onclick="S.radioBandDraft='auto';renderPage()">${L('Band: Auto', 'Bant: Oto', '频段：自动')}</button>
+        <button class="m3-cg-btn ${effBand === 2 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=2;renderPage()">2.4 GHz</button>
+        <button class="m3-cg-btn ${effBand === 5 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=5;renderPage()">5 GHz</button>
+        ${supports6G ? `<button class="m3-cg-btn ${effBand === 6 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=6;renderPage()">6 GHz</button>` : ''}
       </div>
-      <select id="hs_bw" style="width:auto;min-width:150px" onchange="S.radioBwDraft=+this.value||0">
-        <option value="0" ${S.radioBwDraft === 0 ? 'selected' : ''}>${L('Width: Auto', 'Genişlik: Oto', '带宽：自动')}</option>
-        <option value="20" ${S.radioBwDraft === 20 ? 'selected' : ''}>20 MHz</option>
-        <option value="40" ${S.radioBwDraft === 40 ? 'selected' : ''}>40 MHz</option>
-        <option value="80" ${S.radioBwDraft === 80 ? 'selected' : ''}>80 MHz</option>
-      </select>
       <button class="m3-btn sm" type="button" onclick="applyHotspotBand()">${L('Apply Band', 'Bandı Uygula', '应用频段')}</button>
+    </div>
+    <div class="divider"></div>
+    <div class="row" style="gap:8px;align-items:center">
+      <select id="hs_bw" style="width:auto;min-width:170px" aria-label="${esc(L('Channel width for locked channel', 'Sabit kanal genişliği', '锁定信道带宽'))}" onchange="S.radioBwDraft=+this.value||0;renderPage()">
+        <option value="0" ${effBw === 0 ? 'selected' : ''}>${L('Channel width: Auto', 'Kanal genişliği: Oto', '信道带宽：自动')}</option>
+        <option value="20" ${effBw === 20 ? 'selected' : ''}>20 MHz</option>
+        <option value="40" ${effBw === 40 ? 'selected' : ''}>40 MHz</option>
+        <option value="80" ${effBw === 80 ? 'selected' : ''}>80 MHz</option>
+      </select>
       <button class="m3-btn tonal sm" type="button" onclick="scanHotspotChannels()" ${S.hsScanBusy ? 'disabled' : ''}>${ico('search', 'ico-sm')} ${L('Scan Channels', 'Kanalları Tara', '扫描信道')}</button>
-      <button class="m3-btn outlined sm" type="button" onclick="forceHotspotChannel(null,0)">${L('Set Channel Auto', 'Kanalı Otomatik Yap', '将信道设为自动')}</button>
+      <button class="m3-btn outlined sm" type="button" onclick="forceHotspotChannel(null,0)" ${hs.forcedFreqMhz > 0 ? '' : 'disabled'}>${L('Set Channel Auto', 'Kanalı Otomatik Yap', '将信道设为自动')}</button>
     </div>
     ${scanHtml}
   </section>
@@ -1699,7 +1917,10 @@ function renderWifiPage(d) {
     <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(ptMsgDisplay)}" placeholder="${esc(defaultPortalMsg)}"></div>
     <div><button class="m3-btn" type="button" onclick="savePortal()">${L('Save Portal Settings', 'Portal Ayarlarını Kaydet', '保存门户设置')}</button></div>
     <div class="divider"></div>
-    <h3 class="m3-title-md">${L('Exempt Devices (Skip Portal)', 'Muaf Cihazlar (Portalı Atla)', '免认证设备（跳过门户）')} (${bypassMacs.length})</h3>
+    <div class="row between" style="align-items:center">
+      <h3 class="m3-title-md">${L('Exempt Devices (Skip Portal)', 'Muaf Cihazlar (Portalı Atla)', '免认证设备（跳过门户）')} (${bypassMacs.length})</h3>
+      ${viewerNotExempt ? `<button class="m3-btn tonal sm" type="button" onclick="exemptViewerInPortal()">${L('+ Exempt This Device', '+ Bu Cihazı Muaf Tut', '+ 免认证本设备')}</button>` : ''}
+    </div>
     <div class="m3-segmented-list">
       ${bypassMacs.map(mac => `<div class="m3-list-item static">
         <span class="m3-item-body">
@@ -1782,24 +2003,73 @@ async function scanHotspotChannels() {
     renderPage();
   }
 }
-function applyHotspotBand() {
-  const band = S.radioBandDraft === 'auto' ? null : S.radioBandDraft;
-  forceHotspotBand(band);
+async function applyHotspotBand() {
+  const hs = S.data?.hotspot || {};
+  const effBand = S.radioBandDraft !== null ? S.radioBandDraft : (hs.forcedBand || 'auto');
+  const band = effBand === 'auto' ? null : effBand;
+  const r = await act('/api/hotspot/radio', { band }, L('Hotspot band updated (applies on next hotspot restart)', 'Hotspot bandı ayarlandı (hotspot yeniden açılınca geçerli)', '热点频段已更新（下次热点重启后生效）'));
+  if (r) { S.radioBandDraft = null; renderPage(); }
 }
-function forceHotspotBand(band) {
-  act('/api/hotspot/radio', { band }, L('Hotspot band updated (applies on next hotspot restart)', 'Hotspot bandı ayarlandı (hotspot yeniden açılınca geçerli)', '热点频段已更新（下次热点重启后生效）'));
+async function forceHotspotChannel(freqMhz, bandwidthMhz) {
+  const r = await act('/api/hotspot/radio', { freqMhz, bandwidthMhz: bandwidthMhz || 0 }, L('Hotspot channel updated (applies on next hotspot restart)', 'Hotspot kanalı ayarlandı (hotspot yeniden açılınca geçerli)', '热点信道已更新（下次热点重启后生效）'));
+  if (r) { S.radioBwDraft = null; renderPage(); }
 }
-function forceHotspotChannel(freqMhz, bandwidthMhz) {
-  act('/api/hotspot/radio', { freqMhz, bandwidthMhz: bandwidthMhz || 0 }, L('Hotspot channel updated (applies on next hotspot restart)', 'Hotspot kanalı ayarlandı (hotspot yeniden açılınca geçerli)', '热点信道已更新（下次热点重启后生效）'));
+async function restartHotspotForRadio() {
+  const ok = await confirmDialog(
+    L('Restart hotspot now to apply radio settings?', 'Radyo ayarlarını uygulamak için hotspot şimdi yeniden başlatılsın mı?', '现在重启热点以应用无线电设置吗？'),
+    L('Restart Hotspot', "Hotspot'u Yeniden Başlat", '重启热点'),
+    {
+      tone: 'primary',
+      body: L(
+        'Connected Wi-Fi devices (including this browser) will briefly disconnect for a few seconds and automatically reconnect with the new band/channel.',
+        'Bağlı Wi-Fi cihazları (bu tarayıcı dahil) birkaç saniyeliğine kopacak ve yeni bant/kanalla otomatik olarak tekrar bağlanacaktır.',
+        '已连接的 Wi-Fi 设备（包括当前浏览器）将短暂断开几秒钟，随后使用新频段/信道自动重连。',
+      ),
+    },
+  );
+  if (!ok) return;
+  await act('/api/hotspot/toggle', { action: 'restart' }, L('Hotspot restarting…', 'Hotspot yeniden başlatılıyor…', '热点正在重启…'));
 }
-function savePortal() {
+function exemptViewerInPortal() {
+  const vm = String(S.data?.viewerMac || '').trim().toLowerCase();
+  if (!vm) return;
+  const cur = S.data?.network?.portal || { enabled: false, mode: 'clickthrough', bypassMacs: [], vouchers: [] };
+  const existing = (cur.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean);
+  if (existing.includes(vm)) return;
+  act('/api/network/portal', { portal: { ...cur, bypassMacs: [...existing, vm] } }, L('This device exempted from portal', 'Bu cihaz portaldan muaf tutuldu', '本设备已免除门户认证'));
+}
+async function savePortal() {
   const cur = S.data?.network?.portal || {};
+  const enabled = g('pt_en').checked;
+  const mode = g('pt_mode').value;
+  const vouchers = cur.vouchers || [];
+  const validVouchers = vouchers.filter(v => v && v.enabled !== false && (!v.maxUses || (v.usedCount || 0) < v.maxUses));
+  if (enabled && mode === 'voucher' && validVouchers.length === 0) {
+    toast(L('Generate at least one active voucher code before enabling Voucher-only mode, or choose "Accept or code".', 'Sadece erişim kodu modunu açmadan önce en az bir geçerli kod üretin veya "Onay veya kod" modunu seçin.', '启用仅兑换码模式前请至少生成一个有效兑换码，或选择“接受或输入兑换码”。'), true);
+    return;
+  }
+  const bypassMacs = (cur.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean);
+  const vm = String(S.data?.viewerMac || '').trim().toLowerCase();
+  if (enabled && vm && !bypassMacs.includes(vm)) {
+    const ok = await confirmDialog(
+      L('Save Captive Portal without exempting this device?', 'Bu cihaz muaf tutulmadan Captive Portal kaydedilsin mi?', '不将本设备设为免认证就保存门户设置吗？'),
+      L('Save Anyway', 'Yine de Kaydet', '仍然保存'),
+      {
+        body: L(
+          'Your current management device is not in Exempt Devices, so this browser will also be redirected to the Captive Portal splash page. You can click "+ Exempt This Device" below first to avoid interruption.',
+          'Şu an kullandığınız yönetim cihazı Muaf Cihazlar listesinde değil; bu tarayıcı da misafir karşılama ekranına yönlendirilecektir. Kesinti yaşamamak için önce aşağıdaki "+ Bu Cihazı Muaf Tut" butonunu kullanabilirsiniz.',
+          '您当前的管理设备不在免认证设备列表中，因此当前浏览器也会被重定向到门户认证页。可先点击下方的“+ 免认证本设备”避免中断。',
+        ),
+      },
+    );
+    if (!ok) return;
+  }
   act('/api/network/portal', {
     portal: {
-      enabled: g('pt_en').checked, mode: g('pt_mode').value,
+      enabled, mode,
       title: g('pt_title').value.trim(), message: g('pt_msg').value.trim(),
       sessionMinutes: +g('pt_dur').value || 60,
-      bypassMacs: cur.bypassMacs || [], vouchers: cur.vouchers || [],
+      bypassMacs: cur.bypassMacs || [], vouchers,
     },
   }, L('Captive portal saved', 'Captive portal kaydedildi', '认证门户已保存'));
 }
@@ -1848,11 +2118,40 @@ function genPortalVoucher() {
 }
 async function quickVoucherFromOverview() {
   const cur = S.data?.network?.portal || { enabled: false, mode: 'voucher', bypassMacs: [], vouchers: [] };
+  const portalReady = !!cur.enabled && (cur.mode === 'voucher' || cur.mode === 'both');
+  let nextEnabled = !!cur.enabled;
+  let nextMode = cur.mode || 'voucher';
+  const nextBypass = [...new Set((cur.bypassMacs || []).map(m => String(m || '').trim().toLowerCase()).filter(Boolean))];
+  const vm = String(S.data?.viewerMac || '').trim().toLowerCase();
+  if (!portalReady) {
+    const ok = await confirmDialog(
+      L('Enable Captive Portal for guest codes?', 'Misafir kodu için Captive Portal açılsın mı?', '为访客码启用认证门户吗？'),
+      L('Enable & Generate Code', 'Portalı Aç ve Kod Üret', '启用并生成访客码'),
+      {
+        tone: 'primary',
+        body: !cur.enabled
+          ? L(
+            `Captive Portal is currently off, so guest codes are not requested on Wi-Fi yet. Enabling Voucher Portal activates the guest sign-in screen${vm ? ' and automatically exempts this device so your session is not interrupted' : ''}.`,
+            `Captive Portal şu an kapalı olduğu için Wi-Fi'a bağlananlardan kod istenmiyor. Onaylarsanız Erişim Kodlu Portal açılacak${vm ? ' ve bu yönetim cihazı kesinti yaşamamanız için otomatik muaf tutulacak' : ''}.`,
+            `认证门户当前未开启，连接 Wi-Fi 时不会要求输入访客码。确认后将启用兑换码门户${vm ? '，并自动将本管理设备加入免认证列表以免中断会话' : ''}。`,
+          )
+          : L(
+            'Captive Portal is currently in One-click accept mode (no code required). Switch mode to "Accept or code" and generate a 60-minute guest code?',
+            'Captive Portal şu an şifresiz "Tek tık onay" modunda. Mod "Onay veya kod" olarak güncellenip 60 dakikalık misafir kodu üretilsin mi?',
+            '认证门户当前为“一键接受”模式（无需访客码）。是否切换为“接受或输入兑换码”并生成 60 分钟访客码？',
+          ),
+      },
+    );
+    if (!ok) return;
+    nextEnabled = true;
+    nextMode = cur.enabled && cur.mode === 'clickthrough' ? 'both' : 'voucher';
+    if (vm && !nextBypass.includes(vm)) nextBypass.push(vm);
+  }
   const alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
   for (let i = 0; i < 8; i++) { if (i === 4) code += '-'; code += alpha[Math.floor(Math.random() * alpha.length)]; }
   const list = [...(cur.vouchers || []), { code, label: L('Quick Guest', 'Hızlı Misafir', '快速访客'), durationMinutes: 60, maxUses: 1, enabled: true }];
-  const r = await act('/api/network/portal', { portal: { ...cur, vouchers: list } }, L(`Guest code: ${code}`, `Misafir kodu: ${code}`, `访客码：${code}`));
+  const r = await act('/api/network/portal', { portal: { ...cur, enabled: nextEnabled, mode: nextMode, bypassMacs: nextBypass, vouchers: list } }, L(`Guest code: ${code}`, `Misafir kodu: ${code}`, `访客码：${code}`));
   if (r) copyText(code, L(`Guest code copied: ${code}`, `Misafir kodu kopyalandı: ${code}`, `访客码已复制：${code}`));
 }
 function removePortalVoucher(code) {
@@ -2314,7 +2613,8 @@ function renderDcpSheet(preserveScroll = false) {
   const subtitleText = L('Overrides global AdBlock and SafeSearch for a single device.', 'Tek bir cihaz için genel AdBlock ve SafeSearch kurallarını geçersiz kılar.', '为单个设备覆盖全局 AdBlock 和安全搜索规则。');
   const extraMacs = clientPolicies.map(p => p.mac).filter(Boolean);
   const devOpts = buildGroupDeviceOptions(S.data, extraMacs);
-  const devTitle = devOpts.find(x => x.mac === mac)?.title || L('Unnamed device', 'Adsız cihaz', '未命名设备');
+  const devOpt = devOpts.find(x => x.mac === mac);
+  const devTitle = devOpt?.title || L('Unnamed device', 'Adsız cihaz', '未命名设备');
 
   const bodyHtml = `
     <div class="sheet-section">
@@ -2322,7 +2622,7 @@ function renderDcpSheet(preserveScroll = false) {
         <span class="m3-label">${L('Device', 'Cihaz', '设备')}</span>
         <div class="m3-list-item static">
           <span class="m3-item-body">
-            <span class="m3-item-title">${esc(devTitle)}</span>
+            <span class="row" style="gap:6px;min-width:0;flex-wrap:nowrap"><span class="m3-item-title">${esc(devTitle)}</span>${devOpt?.isViewer ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span>
             <span class="m3-item-sub mono tnum">${esc(mac)}</span>
           </span>
         </div>
@@ -2850,7 +3150,7 @@ function renderSecurityPage(d) {
       <div><h2 class="m3-title-lg">${L('Unknown Device Policy', 'Bilinmeyen Cihaz Politikası', '未知设备策略')}</h2><div class="mut sm">${L('pocketd detects newly connecting MAC addresses in the background', 'İlk kez bağlanan MAC adreslerini pocketd arka planda algılar', 'pocketd 会在后台检测新接入的 MAC 地址')}</div></div>
       <span class="m3-pill ${unk ? 'warn' : ''}">${unk ? L('Auto-Block', 'Otomatik Engel', '自动拦截') : L('Notify Only', 'Sadece Bildir', '仅通知')}</span>
     </div>
-    <div><button class="m3-btn ${unk ? 'tonal' : 'danger'}" type="button" onclick="act('/api/unknown-block',{enabled:${!unk}})">${unk ? L('Disable Auto-Block', 'Otomatik Engellemeyi Kapat', '停用自动拦截') : L('Enable Auto-Block', 'Otomatik Engellemeyi Aç', '启用自动拦截')}</button></div>
+    <div><button class="m3-btn ${unk ? 'tonal' : 'danger'}" type="button" onclick="toggleUnknownBlock(${!unk})">${unk ? L('Disable Auto-Block', 'Otomatik Engellemeyi Kapat', '停用自动拦截') : L('Enable Auto-Block', 'Otomatik Engellemeyi Aç', '启用自动拦截')}</button></div>
     ${(d.unknownEvents || []).length ? `<div class="m3-segmented-list">${[...d.unknownEvents].slice(-5).reverse().map(ev => `<div class="m3-list-item static">
       <span class="m3-item-body"><span class="m3-item-title tnum">${esc(ev.mac)} · ${esc(ev.ip)}</span><span class="m3-item-sub">${esc(formatRelativeLastSeen(ev.seenAtMillis))}</span></span>
       <span class="m3-pill ${ev.blocked ? 'err' : 'warn'}">${ev.blocked ? L('Blocked', 'Engellendi', '已拦截') : L('Detected', 'Algılandı', '已检测到')}</span>
@@ -2889,18 +3189,74 @@ async function clearDnsLog() {
   await act('/api/dns/queries/clear', {}, L('DNS log cleared', 'DNS günlüğü temizlendi', 'DNS 日志已清空'));
   await loadDnsLog();
 }
-function saveFirewall() {
+async function toggleUnknownBlock(enable) {
+  if (enable) {
+    const ok = await confirmDialog(
+      L('Auto-block newly connecting unknown devices?', 'İlk kez bağlanan bilinmeyen cihazlar otomatik engellensin mi?', '自动封禁新接入的未知设备吗？'),
+      L('Enable Auto-Block', 'Otomatik Engellemeyi Aç', '启用自动拦截'),
+      {
+        body: L(
+          'Modern iOS, Android, Windows, and macOS devices use Private / Randomized Wi-Fi MAC addresses by default. If a family or admin device rotates its MAC address, it will be treated as a new unknown device and blocked automatically.\n\nCurrently known devices (including this device) remain allowed.',
+          'Güncel iOS, Android, Windows ve macOS cihazlar varsayılan olarak Rastgele (Özel) Wi-Fi MAC adresi kullanır. Kendi telefonunuz veya bilgisayarınız MAC adresini yenilerse yeni cihaz sayılıp otomatik engellenebilir.\n\nŞu an kayıtlı olan cihazlar (bu cihaz dahil) izinli kalmaya devam eder.',
+          '现代 iOS、Android、Windows 和 macOS 设备默认启用随机（私有）Wi-Fi MAC 地址。若家庭或管理设备更换了随机 MAC，将被视为未知设备并自动封禁。\n\n当前已知设备（包括本设备）将继续放行。',
+        ),
+      },
+    );
+    if (!ok) return;
+  }
+  await act('/api/unknown-block', { enabled: !!enable });
+}
+async function saveFirewall() {
+  const fw = S.data?.network?.firewall || {};
+  const allowWebPanel = g('fw_web').checked;
+  const blockRouterAccess = g('fw_rtr').checked;
+  const allowlistMode = g('fw_alw').checked;
+  const blockedPorts = g('fw_ports').value.trim();
+  const wpPort = S.data?.webPanel?.port || fw.webPanelPort || 8080;
+  const warnings = [];
+  if (!allowWebPanel) {
+    warnings.push(L(
+      `• "Allow local web panel (${wpPort})" is unchecked${blockRouterAccess ? ' while router port restriction is active' : ''} — you can lose access to this Web Panel immediately.`,
+      `• "Yerel web paneline (${wpPort}) izin ver" kapatıldı${blockRouterAccess ? ' ve yönlendirici port kısıtlaması açık' : ''} — bu Web Paneline erişiminizi anında kaybedebilirsiniz.`,
+      `• 已取消勾选“允许本地 Web 面板（${wpPort}）” — 您可能会立即失去对本控制台的访问。`,
+    ));
+  }
+  if (portListMatchesPort(blockedPorts, wpPort)) {
+    warnings.push(L(
+      `• Blocked Ports includes the active Web Panel port (${wpPort}).`,
+      `• Engelli Portlar listesi aktif Web Panel portunu (${wpPort}) içeriyor.`,
+      `• 已拦截端口列表包含当前活动的 Web 面板端口（${wpPort}）。`,
+    ));
+  }
+  if (allowlistMode) {
+    const activeAccept = (fw.rules || []).filter(r => r && r.enabled !== false && r.action === 'accept');
+    if (activeAccept.length === 0) {
+      warnings.push(L(
+        '• Allowlist mode is enabled with 0 active Allow rules — all internet traffic (except DNS) will be dropped for every hotspot device.',
+        '• Allowlist modu açık ancak aktif hiçbir "İzin ver" özel kuralı yok — tüm hotspot cihazlarının DNS dışındaki internet trafiği kesilecektir.',
+        '• 已启用白名单模式但没有活动的“允许”规则 — 所有热点设备除 DNS 外的互联网流量都将被阻断。',
+      ));
+    }
+  }
+  if (warnings.length > 0) {
+    const ok = await confirmDialog(
+      L('Apply firewall rules with lockout risk?', 'Kilitlenme riski taşıyan güvenlik duvarı kuralları uygulansın mı?', '应用存在锁定风险的防火墙规则吗？'),
+      L('Apply Firewall', 'Güvenlik Duvarını Uygula', '应用防火墙'),
+      { body: warnings.join('\n\n') },
+    );
+    if (!ok) return;
+  }
   act('/api/network', {
     firewall: {
       clientIsolation: g('fw_iso').checked,
-      blockRouterAccess: g('fw_rtr').checked,
+      blockRouterAccess,
       blockIpv6: g('fw_v6').checked,
-      allowWebPanel: g('fw_web').checked,
+      allowWebPanel,
       synFloodProtection: g('fw_syn').checked,
       synRatePerSec: +g('fw_syn_r').value || 25,
       synBurst: +g('fw_syn_b').value || 50,
-      allowlistMode: g('fw_alw').checked,
-      blockedPorts: g('fw_ports').value.trim(),
+      allowlistMode,
+      blockedPorts,
     },
   }, L('Firewall saved', 'Güvenlik duvarı kaydedildi', '防火墙已保存'));
 }
@@ -2916,24 +3272,45 @@ function cancelEditFwRule() {
   S.editFwIdx = null;
   renderPage();
 }
-function addFwRule() {
+async function addFwRule() {
   captureDnsFormDraft();
   const fw = S.data?.network?.firewall || {};
   const proto = g('fwr_proto').value;
   const port = g('fwr_port')?.value.trim() || '';
   const dest = g('fwr_dest')?.value.trim() || '';
   const mac = g('fwr_mac').value;
+  const action = g('fwr_act').value;
   if (!mac && !dest && !port && proto === 'any') { toast(L('Provide at least one selector', 'En az bir seçici girin', '请至少提供一个选择条件'), true); return; }
+  const wpPort = S.data?.webPanel?.port || fw.webPanelPort || 8080;
+  const vm = String(S.data?.viewerMac || '').trim().toLowerCase();
+  const hitsViewer = !mac || (vm && mac.toLowerCase() === vm);
+  const hitsTcp = proto === 'tcp' || proto === 'both' || proto === 'any';
+  const effPort = (proto === 'tcp' || proto === 'udp' || proto === 'both') ? port : '';
+  const hitsAllOrPanel = (!effPort && !dest) || portListMatchesPort(effPort, wpPort) || (dest && S.data?.hotspotIp && dest.startsWith(S.data.hotspotIp));
+  if (action === 'drop' && hitsViewer && hitsTcp && hitsAllOrPanel) {
+    const ok = await confirmDialog(
+      L('Add block rule affecting this device?', 'Bu cihazı etkileyen engelleme kuralı eklensin mi?', '添加会影响本设备的拦截规则吗？'),
+      L('Add Block Rule', 'Engel Kuralını Ekle', '添加拦截规则'),
+      {
+        body: L(
+          'This DROP rule matches your current device (or all devices) and can block internet or local Web Panel traffic.',
+          'Bu ENGELLE kuralı şu anki cihazınızı (veya tüm cihazları) kapsıyor ve internet ya da yerel Web Panel trafiğini kesebilir.',
+          '此拦截规则匹配当前设备（或所有设备），可能会阻断互联网或本地 Web 面板流量。',
+        ),
+      },
+    );
+    if (!ok) return;
+  }
   const curRules = fw.rules || [];
   const editing = S.editFwIdx !== null && curRules[S.editFwIdx];
   const entry = {
     enabled: editing ? editing.enabled !== false : true,
     name: g('fwr_name').value.trim(),
     mac,
-    action: g('fwr_act').value,
+    action,
     protocol: proto,
     dest,
-    port: (proto === 'tcp' || proto === 'udp' || proto === 'both') ? port : '',
+    port: effPort,
   };
   const rules = editing
     ? curRules.map((r, idx) => idx === S.editFwIdx ? entry : r)
@@ -3088,46 +3465,95 @@ function renderRoutingPage(d) {
       <div><h2 class="m3-title-lg">${L('Built-in WireGuard & OpenVPN', 'Dahili WireGuard &amp; OpenVPN', '内置 WireGuard 与 OpenVPN')}</h2><div class="mut sm">${L('Kernel WireGuard (client/server) — CSRF-protected key generation', 'Çekirdek WireGuard (istemci/sunucu) — CSRF korumalı anahtar üretimi', '内核 WireGuard（客户端/服务器）— 受 CSRF 保护的密钥生成')}</div></div>
       <span class="m3-pill ${ns.wgActive ? 'ok' : (ns.wgKernelSupported ? 'pri' : 'err')}">${ns.wgActive ? esc((ns.wgInterface || 'wgpr0') + ' ' + L('active', 'aktif', '已启用')) : (ns.wgKernelSupported ? L('Kernel WG ✓', 'Çekirdek WG ✓', '内核 WG ✓') : L('No WG', 'WG Yok', '无 WG'))}</span>
     </div>
-    <div class="grid-3">
-      <select id="wg_role">
-        <option value="client" ${wg.role !== 'server' ? 'selected' : ''}>${L('Client (.conf)', 'İstemci (.conf)', '客户端（.conf）')}</option>
-        <option value="server" ${wg.role === 'server' ? 'selected' : ''}>${L('Server (Remote Access)', 'Sunucu (Uzaktan Erişim)', '服务器（远程访问）')}</option>
-      </select>
-      <input id="wg_addr" type="text" value="${esc(wg.address || '')}" placeholder="10.66.0.1/24">
-      <input id="wg_port" type="number" min="0" max="65535" value="${wg.listenPort || 51820}" placeholder="${esc(L('UDP Port', 'UDP Portu', 'UDP 端口'))}">
-    </div>
-    <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic in client mode', 'İstemci modunda hotspot trafiğini otomatik yönlendir', '客户端模式下自动路由热点流量')}</span><input id="wg_auto" type="checkbox" ${wg.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-    <div class="field"><label for="wg_conf">${L('Import client .conf', 'İstemci .conf içe aktar', '导入客户端 .conf')}</label><textarea id="wg_conf" rows="4" class="mono" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.0.2/24"></textarea></div>
-    <div class="row">
-      <button class="m3-btn tonal sm" type="button" onclick="importWgConf()">${L('Import .conf', '.conf İçe Aktar', '导入 .conf')}</button>
-      <button class="m3-btn tonal sm" type="button" onclick="wgKeygenServer()">${L('Generate Server Key', 'Sunucu Anahtarı Üret', '生成服务器密钥')}</button>
-      <button class="m3-btn sm" type="button" onclick="toggleWg(true)">${L('Save / Enable', 'Kaydet / Aç', '保存 / 启用')}</button>
-      <button class="m3-btn danger sm" type="button" onclick="toggleWg(false)">${L('Disable', 'Kapat', '停用')}</button>
-    </div>
-    ${ns.wgPublicKey ? `<div class="mut sm" style="word-break:break-all">${L('Public key:', 'Açık anahtar:', '公钥：')} <code class="inline">${esc(ns.wgPublicKey)}</code></div>` : ''}
-    <div class="divider"></div>
-    <h3 class="m3-title-md">${L('Server Peers', 'Sunucu Eşleri', '服务器对等端')} (${(wg.peers || []).length})</h3>
-    <div class="m3-segmented-list">
-      ${(wg.peers || []).map((p, i) => {
-        const st = (ns.wgPeers || []).find(x => x.publicKey === p.publicKey) || {};
-        return `<div class="m3-list-item static">
-          <span class="m3-item-body"><span class="m3-item-title">${esc(p.name || p.publicKey.slice(0, 12) + '…')}</span><span class="m3-item-sub tnum">${esc((p.allowedIps || []).join(', '))}${(st.rxBytes || st.txBytes) ? ` · ↓ ${fmtB(st.rxBytes)} / ↑ ${fmtB(st.txBytes)}` : ''}</span></span>
-          <button class="m3-btn danger sm" type="button" onclick="removeWgPeer(${i})">${L('Delete', 'Sil', '删除')}</button>
-        </div>`;
-      }).join('') || `<div class="mut sm">${L('No peers configured yet.', 'Henüz eş tanımlı değil.', '尚未配置对等端。')}</div>`}
-    </div>
-    <div class="grid-3">
-      <input id="wg_pname" type="text" placeholder="${esc(L('Device name', 'Cihaz adı', '设备名称'))}">
-      <input id="wg_pip" type="text" value="10.66.0.2/32" placeholder="${esc(L('Client CIDR', 'İstemci CIDR', '客户端 CIDR'))}">
-      <input id="wg_ep" type="text" placeholder="${esc(L('Endpoint (host:51820)', 'Uç nokta (host:51820)', '对端地址（主机:51820）'))}">
-    </div>
-    <div><button class="m3-btn tonal sm" type="button" onclick="addWgPeer()">${L('+ Add Peer & Generate .conf', '+ Eş Ekle &amp; .conf Üret', '+ 添加对等端并生成 .conf')}</button></div>
-    ${S.wgOutConf ? `<div class="field"><label>${L('Generated Client Config', 'Üretilen İstemci Yapılandırması', '已生成的客户端配置')}</label><textarea rows="6" readonly class="mono">${esc(S.wgOutConf)}</textarea><button class="m3-btn tonal sm" type="button" onclick="copyText(S.wgOutConf,L('.conf copied','.conf kopyalandı', '.conf 已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button></div>` : ''}
-    <div class="divider"></div>
-    <h3 class="m3-title-md">OpenVPN (.ovpn) · ${ns.openvpnBinaryAvailable ? L('Binary installed', 'Binary kurulu', '二进制文件已安装') : L('Binary missing', 'Binary yok', '二进制文件缺失')}</h3>
-    <input id="ovpn_name" type="text" value="${esc(net.openvpn?.profileName || 'profile.ovpn')}" placeholder="${esc(L('Profile name', 'Profil adı', '配置名称'))}">
-    <textarea id="ovpn_txt" rows="3" class="mono" placeholder="${esc(L('Paste .ovpn content', '.ovpn içeriğini yapıştır', '粘贴 .ovpn 内容'))}"></textarea>
-    <div><button class="m3-btn tonal sm" type="button" onclick="saveOvpn()">${L('Save .ovpn', '.ovpn Kaydet', '保存 .ovpn')}</button></div>
+    ${(() => {
+      const wgRole = S.wgRoleDraft || (wg.role === 'server' ? 'server' : 'client');
+      const wgPeers = wg.peers || [];
+      const firstClientPeer = wg.role !== 'server' && wgPeers.length > 0 ? wgPeers[0] : null;
+      const defaultWanIp = (wanAvail.find(w => w.hasDefaultRoute && w.ipv4) || wanAvail.find(w => w.ipv4))?.ipv4 || '';
+      const defaultEndpoint = defaultWanIp ? `${defaultWanIp}:${wg.listenPort || 51820}` : '';
+      const nextPeerHost = Math.min(254, wgPeers.length + 2);
+      const ov = net.openvpn || {};
+      const ovStored = !!ns.openvpnProfileStored || !!(ov.remote || ov.profileName);
+      const ovActive = !!ns.openvpnActive;
+      const ovBin = !!ns.openvpnBinaryAvailable;
+      return `
+      <div class="grid-3">
+        <select id="wg_role" onchange="S.wgRoleDraft=this.value;renderPage()">
+          <option value="client" ${wgRole !== 'server' ? 'selected' : ''}>${L('Client (.conf)', 'İstemci (.conf)', '客户端（.conf）')}</option>
+          <option value="server" ${wgRole === 'server' ? 'selected' : ''}>${L('Server (Remote Access)', 'Sunucu (Uzaktan Erişim)', '服务器（远程访问）')}</option>
+        </select>
+        <input id="wg_addr" type="text" value="${esc(wg.address || (wgRole === 'server' ? '10.66.0.1/24' : ''))}" placeholder="${wgRole === 'server' ? '10.66.0.1/24' : '10.66.0.2/32'}">
+        ${wgRole === 'server'
+          ? `<input id="wg_port" type="number" min="1" max="65535" value="${wg.listenPort || 51820}" placeholder="${esc(L('UDP Port (51820)', 'UDP Portu (51820)', 'UDP 端口（51820）'))}">`
+          : `<input id="wg_dns" type="text" value="${esc(wg.dns || '')}" placeholder="${esc(L('Tunnel DNS (opt.)', 'Tünel DNS (ops.)', '隧道 DNS（可选）'))}">`}
+      </div>
+      ${wgRole !== 'server' ? `
+        ${(wg.address || firstClientPeer) ? `<div class="m3-inline-banner">
+          <span class="tnum">${L('Configured tunnel:', 'Kayıtlı tünel:', '已配置隧道：')} <strong>${esc(wg.address || '—')}</strong>${firstClientPeer?.endpoint ? ` → ${esc(firstClientPeer.endpoint)}` : ''}</span>
+          ${ns.wgPublicKey ? `<code class="inline">${esc(ns.wgPublicKey.slice(0, 16))}…</code>` : ''}
+        </div>` : ''}
+        <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic in client mode', 'İstemci modunda hotspot trafiğini otomatik yönlendir', '客户端模式下自动路由热点流量')}</span><input id="wg_auto" type="checkbox" ${wg.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+        <div class="field"><label for="wg_conf">${L('Import client .conf', 'İstemci .conf içe aktar', '导入客户端 .conf')}</label><textarea id="wg_conf" rows="4" class="mono" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.0.2/24&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = vpn.example.com:51820"></textarea></div>
+        <div class="row">
+          <button class="m3-btn tonal sm" type="button" onclick="importWgConf()">${L('Import & Enable .conf', '.conf İçe Aktar ve Aç', '导入并启用 .conf')}</button>
+          <button class="m3-btn sm" type="button" onclick="toggleWg(true)">${L('Save / Enable', 'Kaydet / Aç', '保存 / 启用')}</button>
+          ${(wg.enabled || ns.wgActive) ? `<button class="m3-btn danger sm" type="button" onclick="toggleWg(false)">${L('Disable', 'Kapat', '停用')}</button>` : ''}
+        </div>
+      ` : `
+        <div class="row">
+          <button class="m3-btn tonal sm" type="button" onclick="wgKeygenServer()">${ns.wgPublicKey ? L('Rotate Server Key', 'Sunucu Anahtarını Yenile', '轮换服务器密钥') : L('Generate Server Key', 'Sunucu Anahtarı Üret', '生成服务器密钥')}</button>
+          <button class="m3-btn sm" type="button" onclick="toggleWg(true)">${L('Save / Enable Server', 'Sunucuyu Kaydet / Aç', '保存 / 启用服务器')}</button>
+          ${(wg.enabled || ns.wgActive) ? `<button class="m3-btn danger sm" type="button" onclick="toggleWg(false)">${L('Disable', 'Kapat', '停用')}</button>` : ''}
+        </div>
+        ${ns.wgPublicKey ? `<div class="mut sm" style="word-break:break-all">${L('Server public key:', 'Sunucu açık anahtarı:', '服务器公钥：')} <code class="inline">${esc(ns.wgPublicKey)}</code></div>` : `<div class="m3-inline-banner warn"><span>${L('Generate a server key first before adding client peers.', 'İstemci eşleri eklemeden önce "Sunucu Anahtarı Üret" ile sunucu anahtarını oluşturun.', '添加客户端对等端之前，请先点击“生成服务器密钥”。')}</span></div>`}
+        <div class="divider"></div>
+        <h3 class="m3-title-md">${L('Server Peers', 'Sunucu Eşleri', '服务器对等端')} (${wgPeers.length})</h3>
+        <div class="m3-segmented-list">
+          ${wgPeers.map((p, i) => {
+            const st = (ns.wgPeers || []).find(x => x.publicKey === p.publicKey) || {};
+            return `<div class="m3-list-item static">
+              <span class="m3-item-body"><span class="m3-item-title">${esc(p.name || p.publicKey.slice(0, 12) + '…')}</span><span class="m3-item-sub tnum">${esc((p.allowedIps || []).join(', '))}${(st.rxBytes || st.txBytes) ? ` · ↓ ${fmtB(st.rxBytes)} / ↑ ${fmtB(st.txBytes)}` : ''}</span></span>
+              <button class="m3-btn danger sm" type="button" onclick="removeWgPeer(${i})">${L('Delete', 'Sil', '删除')}</button>
+            </div>`;
+          }).join('') || `<div class="mut sm">${L('No peers configured yet.', 'Henüz eş tanımlı değil.', '尚未配置对等端。')}</div>`}
+        </div>
+        <div class="grid-3">
+          <input id="wg_pname" type="text" placeholder="${esc(L('Device name (e.g. Laptop)', 'Cihaz adı (örn. Laptop)', '设备名称（如 Laptop）'))}">
+          <input id="wg_pip" type="text" value="10.66.0.${nextPeerHost}/32" placeholder="${esc(L('Client CIDR', 'İstemci CIDR', '客户端 CIDR'))}">
+          <input id="wg_ep" type="text" value="${esc(defaultEndpoint)}" placeholder="${esc(L('Server endpoint (IP:51820)', 'Sunucu uç noktası (IP:51820)', '服务器地址（IP:51820）'))}">
+        </div>
+        <div><button class="m3-btn tonal sm" type="button" onclick="addWgPeer()">${L('+ Add Peer & Generate .conf', '+ Eş Ekle &amp; .conf Üret', '+ 添加对等端并生成 .conf')}</button></div>
+        ${S.wgOutConf ? `<div class="field">
+          <label>${L('Generated Client Config (Private key shown once)', 'Üretilen İstemci .conf (Özel anahtar yalnızca bir kez gösterilir)', '生成的客户端配置（私钥仅显示一次）')}</label>
+          <textarea rows="6" readonly class="mono">${esc(S.wgOutConf)}</textarea>
+          <div class="row" style="gap:8px">
+            <button class="m3-btn tonal sm" type="button" onclick="copyText(S.wgOutConf,L('.conf copied','.conf kopyalandı', '.conf 已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button>
+            <button class="m3-btn outlined sm" type="button" onclick="downloadWgPeerConf()">${ico('download', 'ico-sm')} ${L('Download .conf', '.conf İndir', '下载 .conf')}</button>
+          </div>
+        </div>` : ''}
+      `}
+      <div class="divider"></div>
+      <div class="row between" style="align-items:center;flex-wrap:wrap;gap:8px">
+        <h3 class="m3-title-md">OpenVPN (.ovpn)</h3>
+        <div class="row" style="gap:6px">
+          <span class="m3-pill ${ovBin ? 'pri' : 'warn'}">${ovBin ? L('Binary installed', 'Binary kurulu', '二进制已安装') : L('Binary missing', 'Binary yok', '二进制缺失')}</span>
+          <span class="m3-pill ${ovActive ? 'ok' : (ov.enabled ? 'warn' : (ovStored ? 'pri' : ''))}">${ovActive ? 'tunpr0 ' + L('active', 'aktif', '已启用') : (ov.enabled ? L('Enabled (waiting)', 'Etkin (bekleniyor)', '已启用（等待中）') : (ovStored ? L('Profile saved', 'Profil kayıtlı', '配置已保存') : L('No profile', 'Profil yok', '无配置')))}</span>
+        </div>
+      </div>
+      ${ovStored ? `<div class="m3-inline-banner">
+        <span class="tnum"><strong>${esc(ov.profileName || 'openvpn.ovpn')}</strong>${ov.remote ? ` · ${esc(ov.remote)}:${ov.port || 1194} (${esc((ov.proto || 'udp').toUpperCase())})` : ''}</span>
+        <div class="row" style="gap:6px">
+          ${ov.enabled
+            ? `<button class="m3-btn tonal sm" type="button" onclick="toggleOvpn(false)">${L('Disable', 'Kapat', '停用')}</button>`
+            : `<button class="m3-btn sm" type="button" onclick="toggleOvpn(true)" ${ovBin ? '' : 'disabled'}>${L('Enable', 'Aç', '启用')}</button>`}
+          <button class="m3-btn danger sm" type="button" onclick="deleteOvpnProfile()">${L('Delete Profile', 'Profili Sil', '删除配置')}</button>
+        </div>
+      </div>` : ''}
+      <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic through OpenVPN', 'Hotspot trafiğini OpenVPN üzerinden yönlendir', '通过 OpenVPN 自动路由热点流量')}</span><input id="ovpn_auto" type="checkbox" ${ov.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+      <input id="ovpn_name" type="text" value="${esc(ov.profileName || 'profile.ovpn')}" placeholder="${esc(L('Profile name', 'Profil adı', '配置名称'))}">
+      <textarea id="ovpn_txt" rows="3" class="mono" placeholder="${esc(ovStored ? L('Paste new .ovpn content to replace saved profile…', 'Kayıtlı profili değiştirmek için yeni .ovpn içeriğini yapıştırın…', '粘贴新的 .ovpn 内容以替换已保存的配置…') : L('Paste .ovpn content', '.ovpn içeriğini yapıştır', '粘贴 .ovpn 内容'))}"></textarea>
+      <div><button class="m3-btn tonal sm" type="button" onclick="saveOvpn()">${ovStored ? L('Update .ovpn Profile', '.ovpn Profilini Güncelle', '更新 .ovpn 配置') : L('Save .ovpn Profile', '.ovpn Profilini Kaydet', '保存 .ovpn 配置')}</button></div>`;
+    })()}
   </section>
 
   <section class="m3-card">
@@ -3238,9 +3664,44 @@ function saveWan() {
     },
   }, L('WAN settings saved', 'WAN ayarları kaydedildi', 'WAN 设置已保存'));
 }
-function saveVpnRouting() {
+async function saveVpnRouting() {
+  const enabled = g('vpn_en').checked;
+  const iface = g('vpn_if').value;
+  const mode = g('vpn_mode').value;
+  const killSwitch = g('vpn_ks').checked;
+  const vpnAvail = S.data?.network?.status?.vpnAvailableInterfaces || [];
+  const selectedVpnCount = (S.data?.network?.vpn?.clients || []).filter(c => c && c.mac && c.action === 'vpn').length;
+
+  if (killSwitch && (vpnAvail.length === 0 || (iface && !vpnAvail.includes(iface)))) {
+    const ok = await confirmDialog(
+      L('Enable Kill-Switch with no active VPN tunnel?', 'Aktif VPN tüneli yokken Kill-Switch açılsın mı?', '当前无活动 VPN 隧道，确定启用 Kill-Switch 吗？'),
+      L('Enable Kill-Switch', 'Kill-Switch Aç', '启用断网保护'),
+      {
+        body: L(
+          `No active VPN interface (${iface || 'auto'}) is currently connected. Enabling Kill-Switch will immediately drop internet traffic for routed hotspot devices until a VPN tunnel comes up.`,
+          `Şu an bağlı aktif bir VPN arayüzü (${iface || 'otomatik'}) bulunmuyor. Kill-Switch açıldığında VPN tüneli kurulana kadar kapsamdaki hotspot cihazlarının internet çıkışı anında kesilecektir.`,
+          `当前没有已连接的活动 VPN 接口（${iface || '自动'}）。启用 Kill-Switch 后，在 VPN 隧道建立之前，所选热点设备的互联网访问将立即被阻断。`,
+        ),
+      },
+    );
+    if (!ok) return;
+  } else if (enabled && mode === 'selected' && selectedVpnCount === 0) {
+    const ok = await confirmDialog(
+      L('Save "Selected devices only" with 0 devices?', '"Yalnızca seçili cihazlar" modu 0 cihazla kaydedilsin mi?', '尚未选择任何设备，确定保存“仅所选设备”模式吗？'),
+      L('Save', 'Kaydet', '保存'),
+      {
+        tone: 'primary',
+        body: L(
+          'No devices are assigned to "Route via VPN" below yet, so no hotspot client will use the VPN until you add devices.',
+          'Aşağıdaki listede henüz "VPN\'den geçir" olarak atanmış cihaz yok; cihaz ekleyene kadar hiçbir istemci VPN kullanmayacak.',
+          '下方列表尚未添加任何“经 VPN 路由”的设备，在添加设备前不会有任何客户端经由 VPN 上网。',
+        ),
+      },
+    );
+    if (!ok) return;
+  }
   act('/api/network', {
-    vpn: { enabled: g('vpn_en').checked, interface: g('vpn_if').value, mode: g('vpn_mode').value, killSwitch: g('vpn_ks').checked },
+    vpn: { enabled, interface: iface, mode, killSwitch },
   }, L('VPN routing saved', 'VPN yönlendirme kaydedildi', 'VPN 路由已保存'));
 }
 function addVpnClientRule() {
@@ -3263,57 +3724,219 @@ function removeVpnClientRule(rawMac) {
     } : null,
   );
 }
-function importWgConf() {
+async function importWgConf() {
   const confText = g('wg_conf')?.value.trim() || '';
   if (!confText) { toast(L('Paste .conf content', '.conf içeriğini yapıştırın', '粘贴 .conf 内容'), true); return; }
-  act('/api/network/wireguard', { confText, autoRouteHotspot: g('wg_auto').checked }, L('WireGuard .conf imported', 'WireGuard .conf içe aktarıldı', 'WireGuard .conf 已导入'));
+  const r = await act('/api/network/wireguard', { confText, autoRouteHotspot: g('wg_auto') ? g('wg_auto').checked : true }, L('WireGuard .conf imported', 'WireGuard .conf içe aktarıldı', 'WireGuard .conf 已导入'));
+  if (r) S.wgRoleDraft = null;
 }
-function toggleWg(enabled) {
+async function toggleWg(enabled) {
   const cur = S.data?.network?.wireguard || {};
-  act('/api/network/wireguard', {
-    wireguard: { ...cur, enabled, role: g('wg_role').value, address: g('wg_addr').value.trim(), listenPort: +g('wg_port').value || 51820, autoRouteHotspot: g('wg_auto').checked },
+  const role = g('wg_role')?.value || cur.role || 'client';
+  const r = await act('/api/network/wireguard', {
+    wireguard: {
+      ...cur,
+      enabled,
+      role,
+      address: (g('wg_addr')?.value || cur.address || '').trim(),
+      dns: g('wg_dns') ? g('wg_dns').value.trim() : (cur.dns || ''),
+      listenPort: g('wg_port') ? (+g('wg_port').value || 51820) : (cur.listenPort || 51820),
+      autoRouteHotspot: g('wg_auto') ? g('wg_auto').checked : (cur.autoRouteHotspot !== false),
+    },
     keepPrivateKey: true,
   }, enabled ? L('WireGuard saved', 'WireGuard kaydedildi', 'WireGuard 已保存') : L('WireGuard disabled', 'WireGuard kapatıldı', 'WireGuard 已停用'));
+  if (r) S.wgRoleDraft = null;
 }
 async function wgKeygenServer() {
+  const cur = S.data?.network?.wireguard || {};
+  const ns = S.data?.network?.status || {};
+  const peerCount = (cur.peers || []).length;
+  if (ns.wgPublicKey || peerCount > 0) {
+    const ok = await confirmDialog(
+      L('Rotate WireGuard server key?', 'WireGuard sunucu anahtarı yenilensin mi?', '确定轮换 WireGuard 服务器密钥吗？'),
+      L('Generate New Key', 'Yeni Anahtar Üret', '生成新密钥'),
+      {
+        body: peerCount > 0
+          ? L(
+            `Generating a new server key overwrites the current private key and permanently invalidates all ${peerCount} existing client .conf profiles. Every peer will need a newly generated .conf.`,
+            `Yeni sunucu anahtarı üretmek mevcut özel anahtarı ezer ve kayıtlı ${peerCount} istemcinin mevcut .conf profillerini kalıcı olarak geçersiz kılar. Tüm eşlere yeni .conf dağıtmanız gerekir.`,
+            `生成新服务器密钥会覆盖当前私钥，并使现有的 ${peerCount} 个客户端 .conf 配置永久失效。所有对等端都需要重新分发新配置。`,
+          )
+          : L(
+            'Generating a new server keypair replaces the currently saved WireGuard server key.',
+            'Yeni sunucu anahtar çifti üretmek mevcut kayıtlı WireGuard sunucu anahtarını değiştirecektir.',
+            '生成新的服务器密钥对将替换当前已保存的 WireGuard 服务器密钥。',
+          ),
+      },
+    );
+    if (!ok) return;
+  }
   try {
     const d = await api('/api/vpn/wg/keygen', {});
-    const cur = S.data?.network?.wireguard || {};
-    await act('/api/network/wireguard', {
-      wireguard: { ...cur, enabled: true, role: 'server', privateKey: d.privateKey, address: g('wg_addr').value.trim() || '10.66.0.1/24', listenPort: +g('wg_port').value || 51820 },
+    const r = await act('/api/network/wireguard', {
+      wireguard: { ...cur, enabled: true, role: 'server', privateKey: d.privateKey, address: g('wg_addr')?.value.trim() || '10.66.0.1/24', listenPort: +g('wg_port')?.value || 51820 },
       keepPrivateKey: false,
     }, L('Server key pair generated', 'Sunucu anahtar çifti üretildi', '服务器密钥对已生成'));
+    if (r) S.wgRoleDraft = null;
   } catch (e) { toast(e.message, true); }
 }
 async function addWgPeer() {
+  const srvPub = String(S.data?.network?.status?.wgPublicKey || '').trim();
+  if (!srvPub) {
+    toast(L('Generate and enable the WireGuard server key first.', 'Önce "Sunucu Anahtarı Üret" ile sunucu anahtarını oluşturun.', '请先点击“生成服务器密钥”创建并启用服务器密钥。'), true);
+    return;
+  }
   const name = (g('wg_pname')?.value || '').trim() || L('Client', 'İstemci', '客户端');
-  const ip = (g('wg_pip')?.value || '').trim() || '10.66.0.2/32';
-  const ep = (g('wg_ep')?.value || '').trim() || `${L('<PHONE_IP>', '<TELEFON_IP>', '<PHONE_IP>')}:${+g('wg_port').value || 51820}`;
+  const ip = (g('wg_pip')?.value || '').trim();
+  if (!parseIpv4Cidr(ip)) {
+    toast(L('Enter a valid client IPv4 CIDR (e.g. 10.66.0.2/32).', 'Geçerli bir istemci IPv4 CIDR girin (örn. 10.66.0.2/32).', '请输入有效的客户端 IPv4 CIDR（如 10.66.0.2/32）。'), true);
+    return;
+  }
+  const ep = (g('wg_ep')?.value || '').trim();
+  if (!ep || /[<>]/.test(ep) || !/^[^\s:]+:\d{1,5}$/.test(ep)) {
+    toast(L('Enter a valid server endpoint (host:port, e.g. 203.0.113.10:51820) before generating .conf.', '.conf üretmeden önce geçerli bir sunucu uç noktası (IP:port, örn. 203.0.113.10:51820) girin.', '生成 .conf 前请输入有效的服务器地址（主机:端口，如 203.0.113.10:51820）。'), true);
+    g('wg_ep')?.focus();
+    return;
+  }
   try {
     const d = await api('/api/vpn/wg/keygen', {});
     const cur = S.data?.network?.wireguard || {};
     const peers = [...(cur.peers || []), { name, publicKey: d.publicKey, allowedIps: [ip] }];
-    const srvPub = S.data?.network?.status?.wgPublicKey || L('<SERVER_PUBLIC_KEY>', '<SUNUCU_ACIK_ANAHTARI>', '<SERVER_PUBLIC_KEY>');
-    S.wgOutConf = `[Interface]\nPrivateKey = ${d.privateKey}\nAddress = ${ip}\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = ${srvPub}\nEndpoint = ${ep}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25`;
-    await act('/api/network/wireguard', { wireguard: { ...cur, role: 'server', peers }, keepPrivateKey: true }, L('Peer added', 'Eş eklendi', '对等端已添加'));
+    const conf = `[Interface]\nPrivateKey = ${d.privateKey}\nAddress = ${ip}\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = ${srvPub}\nEndpoint = ${ep}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n`;
+    const r = await act('/api/network/wireguard', { wireguard: { ...cur, role: 'server', peers }, keepPrivateKey: true }, L('Peer added', 'Eş eklendi', '对等端已添加'));
+    if (r) {
+      S.wgOutConf = conf;
+      S.wgOutPeerName = name;
+      renderPage();
+    }
   } catch (e) { toast(e.message, true); }
+}
+function downloadWgPeerConf() {
+  if (!S.wgOutConf) return;
+  const slug = String(S.wgOutPeerName || 'peer').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'peer';
+  downloadBlobFile(`wg-${slug}.conf`, S.wgOutConf);
 }
 function removeWgPeer(i) {
   const cur = S.data?.network?.wireguard || {};
-  act('/api/network/wireguard', { wireguard: { ...cur, peers: (cur.peers || []).filter((_, idx) => idx !== i) }, keepPrivateKey: true }, L('Peer deleted', 'Eş silindi', '对等端已删除'));
+  const peers = cur.peers || [];
+  const removed = peers[i];
+  act(
+    '/api/network/wireguard',
+    { wireguard: { ...cur, peers: peers.filter((_, idx) => idx !== i) }, keepPrivateKey: true },
+    L('Peer deleted', 'Eş silindi', '对等端已删除'),
+    removed ? {
+      actionLabel: L('Undo', 'Geri al', '撤销'),
+      onAction: () => {
+        const latest = S.data?.network?.wireguard || {};
+        const next = [...(latest.peers || [])];
+        if (!next.some(p => p.publicKey === removed.publicKey)) {
+          next.splice(Math.min(i, next.length), 0, removed);
+          act('/api/network/wireguard', { wireguard: { ...latest, peers: next }, keepPrivateKey: true }, L('Peer restored', 'Eş geri alındı', '对等端已恢复'));
+        }
+      },
+    } : null,
+  );
 }
 function saveOvpn() {
   const content = (g('ovpn_txt')?.value || '').trim();
-  if (!content) { toast(L('Paste .ovpn content', '.ovpn içeriğini yapıştırın', '粘贴 .ovpn 内容'), true); return; }
-  act('/api/network/openvpn', { openvpn: { enabled: !!S.data?.network?.status?.openvpnBinaryAvailable, profileName: (g('ovpn_name')?.value || 'profile.ovpn').trim() }, content }, L('.ovpn profile saved', '.ovpn profili kaydedildi', '.ovpn 配置已保存'));
+  const curOv = S.data?.network?.openvpn || {};
+  const stored = !!S.data?.network?.status?.openvpnProfileStored;
+  if (!content && !stored) { toast(L('Paste .ovpn content', '.ovpn içeriğini yapıştırın', '粘贴 .ovpn 内容'), true); return; }
+  const profileName = (g('ovpn_name')?.value || curOv.profileName || 'profile.ovpn').trim();
+  const autoRouteHotspot = g('ovpn_auto') ? g('ovpn_auto').checked : (curOv.autoRouteHotspot !== false);
+  const enabled = content ? !!S.data?.network?.status?.openvpnBinaryAvailable : !!curOv.enabled;
+  act('/api/network/openvpn', { openvpn: { ...curOv, enabled, profileName, autoRouteHotspot }, content }, L('.ovpn profile saved', '.ovpn profili kaydedildi', '.ovpn 配置已保存'));
 }
-function saveDhcp() {
+function toggleOvpn(enabled) {
+  const curOv = S.data?.network?.openvpn || {};
+  const autoRouteHotspot = g('ovpn_auto') ? g('ovpn_auto').checked : (curOv.autoRouteHotspot !== false);
+  const profileName = (g('ovpn_name')?.value || curOv.profileName || 'profile.ovpn').trim();
+  act('/api/network/openvpn', { openvpn: { ...curOv, enabled: !!enabled, profileName, autoRouteHotspot } }, enabled ? L('OpenVPN enabled', 'OpenVPN etkinleştirildi', 'OpenVPN 已启用') : L('OpenVPN disabled', 'OpenVPN kapatıldı', 'OpenVPN 已停用'));
+}
+async function deleteOvpnProfile() {
+  const curOv = S.data?.network?.openvpn || {};
+  const name = curOv.profileName || 'openvpn.ovpn';
+  const ok = await confirmDialog(
+    L(`Delete OpenVPN profile "${name}"?`, `"${name}" OpenVPN profili silinsin mi?`, `确定删除 OpenVPN 配置“${name}”吗？`),
+    L('Delete Profile', 'Profili Sil', '删除配置'),
+    {
+      body: L(
+        'If tunpr0 is currently active, the OpenVPN tunnel will be stopped and the stored .ovpn file will be removed from the device.',
+        'tunpr0 tüneli aktifse durdurulacak ve kayıtlı .ovpn profili cihazdan kalıcı olarak silinecektir.',
+        '如果 tunpr0 当前处于活动状态，OpenVPN 隧道将被停止，且已保存的 .ovpn 文件将从设备移除。',
+      ),
+    },
+  );
+  if (!ok) return;
+  act('/api/network/openvpn', { delete: true }, L('OpenVPN profile deleted', 'OpenVPN profili silindi', 'OpenVPN 配置已删除'));
+}
+async function saveDhcp() {
   const cur = S.data?.network?.dhcp || {};
+  const enabled = g('dh_en').checked;
+  const mode = g('dh_mode').value;
+  const customSubnet = g('dh_sub').value.trim();
+  const poolStart = g('dh_ps').value.trim();
+  const poolEnd = g('dh_pe').value.trim();
+  const leaseSeconds = +g('dh_ls').value || 3600;
+  const dnsServer = g('dh_dns').value.trim();
+
+  if (dnsServer && !isValidIpv4Str(dnsServer)) {
+    toast(L('Enter a valid DHCP DNS IPv4 address.', 'Geçerli bir DHCP DNS IPv4 adresi girin.', '请输入有效的 DHCP DNS IPv4 地址。'), true);
+    return;
+  }
+  let parsedSub = null;
+  if (customSubnet) {
+    parsedSub = parseIpv4Cidr(customSubnet);
+    if (!parsedSub || parsedSub.prefix < 16 || parsedSub.prefix > 29 || parsedSub.ipInt === parsedSub.netInt || parsedSub.ipInt === parsedSub.bcastInt) {
+      toast(L('Custom subnet must be a valid host CIDR (/16–/29), e.g. 192.168.50.1/24.', 'Özel alt ağ geçerli bir yönlendirici IP/CIDR (/16–/29) olmalıdır, örn. 192.168.50.1/24.', '自定义子网必须是有效的网关主机 CIDR（/16–/29），如 192.168.50.1/24。'), true);
+      return;
+    }
+  }
+  if (poolStart || poolEnd) {
+    const psInt = ipv4ToInt(poolStart);
+    const peInt = ipv4ToInt(poolEnd);
+    if (psInt === null || peInt === null) {
+      toast(L('Enter valid IPv4 addresses for both pool start and pool end.', 'Havuz başlangıç ve bitişi için geçerli IPv4 adresleri girin.', '请为地址池起始和结束输入有效的 IPv4 地址。'), true);
+      return;
+    }
+    if (psInt > peInt) {
+      toast(L('DHCP pool start IP cannot be greater than pool end IP.', 'DHCP havuz başlangıç IP adresi bitiş IP adresinden büyük olamaz.', 'DHCP 地址池起始 IP 不能大于结束 IP。'), true);
+      return;
+    }
+    if (parsedSub) {
+      const inSub = x => ((x & parsedSub.maskInt) >>> 0) === parsedSub.netInt && x !== parsedSub.netInt && x !== parsedSub.bcastInt && x !== parsedSub.ipInt;
+      if (!inSub(psInt) || !inSub(peInt)) {
+        toast(L(`Pool range must fall inside ${customSubnet} and not use the gateway IP (${parsedSub.ip}).`, `Havuz aralığı ${customSubnet} alt ağı içinde olmalı ve ağ geçidi IP'sini (${parsedSub.ip}) kullanmamalıdır.`, `地址池范围必须位于 ${customSubnet} 内，且不能使用网关 IP（${parsedSub.ip}）。`), true);
+        return;
+      }
+    }
+  }
+  const subChanged = customSubnet !== (cur.customSubnet || '').trim();
+  const fullActivating = enabled && mode === 'full' && (subChanged || !cur.enabled || cur.mode !== 'full');
+  if (fullActivating && parsedSub) {
+    const wpPort = S.data?.webPanel?.port || 8080;
+    const newUrl = `${window.location.protocol}//${parsedSub.ip}:${wpPort}`;
+    const outsideRes = (cur.reservations || []).filter(r => {
+      const rip = ipv4ToInt(r.ipv4);
+      return rip !== null && (((rip & parsedSub.maskInt) >>> 0) !== parsedSub.netInt);
+    }).length;
+    const ok = await confirmDialog(
+      L('Apply custom DHCP subnet?', 'Özel DHCP alt ağı uygulansın mı?', '应用自定义 DHCP 子网吗？'),
+      L('Apply DHCP Subnet', 'Alt Ağı Uygula', '应用子网'),
+      {
+        body: L(
+          `Connected Wi-Fi devices will need to renew their IP lease (or toggle Wi-Fi) to move to ${customSubnet}.\n\nNew Web Panel address: ${newUrl}${outsideRes > 0 ? `\n\nNote: ${outsideRes} existing reservation(s) are outside ${customSubnet}.` : ''}`,
+          `Bağlı Wi-Fi cihazlarının ${customSubnet} alt ağına geçmek için IP yenilemesi (veya Wi-Fi kapat/aç) yapması gerekecektir.\n\nYeni Web Panel adresi: ${newUrl}${outsideRes > 0 ? `\n\nNot: Mevcut ${outsideRes} sabit IP rezervasyonu bu alt ağın dışında kalıyor.` : ''}`,
+          `已连接的 Wi-Fi 设备需要重新获取租约（或重连 Wi-Fi）以切换到 ${customSubnet}。\n\n新的 Web 面板地址：${newUrl}${outsideRes > 0 ? `\n\n注意：现有 ${outsideRes} 条保留地址不在 ${customSubnet} 范围内。` : ''}`,
+        ),
+      },
+    );
+    if (!ok) return;
+  }
   act('/api/network/dhcp', {
     dhcp: {
-      enabled: g('dh_en').checked, mode: g('dh_mode').value,
-      customSubnet: g('dh_sub').value.trim(), poolStart: g('dh_ps').value.trim(), poolEnd: g('dh_pe').value.trim(),
-      leaseSeconds: +g('dh_ls').value || 3600, dnsServer: g('dh_dns').value.trim(), reservations: cur.reservations || [],
+      enabled, mode, customSubnet, poolStart, poolEnd,
+      leaseSeconds, dnsServer, reservations: cur.reservations || [],
     },
   }, L('DHCP saved', 'DHCP kaydedildi', 'DHCP 已保存'));
 }
@@ -3437,11 +4060,37 @@ function cancelEditStaticRoute() {
   S.editSrIdx = null;
   renderPage();
 }
-function addStaticRoute() {
+async function addStaticRoute() {
   const destination = g('sr_dest').value.trim();
   const gateway = g('sr_gw').value.trim();
   const iface = g('sr_if').value.trim();
   if (!destination || (!gateway && !iface)) { toast(L('CIDR and gateway/interface are required', 'CIDR ve ağ geçidi/arayüz gerekli', '必须填写 CIDR 和网关/接口'), true); return; }
+  const isDefaultRoute = destination === '0.0.0.0/0' || destination === '::/0' || destination === '0.0.0.0' || /^0\.0\.0\.0\/[01]$/.test(destination);
+  const dstCidr = parseIpv4Cidr(destination);
+  const hsIpInt = ipv4ToInt(S.data?.hotspotIp || '');
+  const overlapsLan = !!(dstCidr && hsIpInt !== null && (((hsIpInt & dstCidr.maskInt) >>> 0) === dstCidr.netInt));
+  if (isDefaultRoute || overlapsLan) {
+    const ok = await confirmDialog(
+      isDefaultRoute
+        ? L('Add a default static route?', 'Varsayılan (0.0.0.0/0) statik rota eklensin mi?', '添加默认静态路由吗？')
+        : L('Add static route overlapping hotspot LAN?', 'Hotspot yerel ağıyla çakışan statik rota eklensin mi?', '添加与热点局域网重叠的静态路由吗？'),
+      L('Add Route', 'Rotayı Ekle', '添加路由'),
+      {
+        body: isDefaultRoute
+          ? L(
+            `Routing ${destination} overrides the router's default internet path and can cut off WAN connectivity.`,
+            `${destination} rotası yönlendiricinin varsayılan internet çıkışını ezer ve tüm WAN bağlantısını kesebilir.`,
+            `添加 ${destination} 将覆盖路由器的默认互联网出口，可能导致所有外网连接中断。`,
+          )
+          : L(
+            `${destination} overlaps the active hotspot LAN (${S.data?.hotspotIp}) and can disconnect this Web Panel session.`,
+            `${destination} aktif hotspot yerel ağıyla (${S.data?.hotspotIp}) çakışıyor ve Web Panel bağlantınızı koparabilir.`,
+            `${destination} 与当前热点局域网（${S.data?.hotspotIp}）重叠，可能导致 Web 面板连接断开。`,
+          ),
+      },
+    );
+    if (!ok) return;
+  }
   const curList = S.data?.network?.staticRoutes || [];
   const editing = S.editSrIdx !== null && curList[S.editSrIdx];
   const entry = {
@@ -3662,6 +4311,7 @@ function buildGroupDeviceOptions(d, extraMacs) {
     const isUnnamed = !resolved;
     const online = c.presenceKnown !== false && !!c.isOnline;
     const presenceKnown = c.presenceKnown !== false;
+    const isViewer = isViewerDevice(mac, online ? c.address : '');
     byMac.set(mac, {
       mac,
       realName: resolved,
@@ -3670,6 +4320,7 @@ function buildGroupDeviceOptions(d, extraMacs) {
       isUnnamed,
       isOnline: online,
       presenceKnown,
+      isViewer,
       groupId: c.groupId || '',
       groupName: c.groupName || '',
     });
@@ -3679,6 +4330,7 @@ function buildGroupDeviceOptions(d, extraMacs) {
     if (!mac || byMac.has(mac)) return;
     const leaseName = leaseHostByMac.get(mac) || '';
     const isUnnamed = !leaseName;
+    const isViewer = isViewerDevice(mac, '');
     byMac.set(mac, {
       mac,
       realName: leaseName,
@@ -3687,6 +4339,7 @@ function buildGroupDeviceOptions(d, extraMacs) {
       isUnnamed,
       isOnline: false,
       presenceKnown: false,
+      isViewer,
       groupId: '',
       groupName: '',
     });
@@ -3703,12 +4356,14 @@ function renderDeviceSelectOptions(d, opts = {}) {
   const selectedMac = String(opts.selectedMac || '').trim().toLowerCase();
   const extraMacs = opts.extraMacs || [];
   const exclude = new Set((opts.excludeMacs || []).map(m => String(m || '').trim().toLowerCase()));
+  const selfSuffix = ` · ${L('This device', 'Bu cihaz', '本设备')}`;
   return buildGroupDeviceOptions(d, extraMacs)
     .filter(o => !exclude.has(o.mac) || (selectedMac && o.mac === selectedMac))
     .map(o => {
       const sel = selectedMac && o.mac === selectedMac ? ' selected' : '';
       const onlineAttr = o.presenceKnown ? (o.isOnline ? '1' : '0') : '';
-      return `<option value="${esc(o.mac)}" data-title="${esc(o.title)}" data-name="${esc(o.realName || '')}" data-sub="${esc(o.mac)}" data-online="${onlineAttr}"${sel}>${esc(o.title)} · ${esc(o.mac)}</option>`;
+      const titleLabel = o.isViewer ? `${o.title}${selfSuffix}` : o.title;
+      return `<option value="${esc(o.mac)}" data-title="${esc(titleLabel)}" data-name="${esc(o.realName || '')}" data-sub="${esc(o.mac)}" data-online="${onlineAttr}"${sel}>${esc(titleLabel)} · ${esc(o.mac)}</option>`;
     }).join('');
 }
 function onPickDhcpDevice(sel) {
@@ -3886,7 +4541,7 @@ function renderGroupDevicePickerItems() {
     return `<button class="m3-list-item picker-item ${checked ? 'selected' : ''}" type="button" role="checkbox" aria-checked="${checked}" onclick="toggleGroupMember('${esc(o.mac)}')">
       <span class="picker-check" aria-hidden="true">${checked ? '✓' : ''}</span>
       <span class="m3-item-body">
-        <span class="m3-item-title">${esc(o.title)}</span>
+        <span class="row" style="gap:6px;min-width:0;flex-wrap:nowrap"><span class="m3-item-title">${esc(o.title)}</span>${o.isViewer ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span>
         <span class="m3-item-sub mono tnum">${esc(o.mac)}</span>
       </span>
       <span class="m3-item-trail" style="gap:6px">
@@ -4340,10 +4995,10 @@ function renderToolsPage(d) {
   return `
   <section class="m3-card">
     <div class="m3-card-header">
-      <div><h2 class="m3-title-lg">${L('Live Connections (Conntrack)', 'Canlı Bağlantılar (Conntrack)', '实时连接（连接跟踪）')}</h2><div class="mut sm tnum">${S.ctData?.ok ? L(`${S.ctData.totalCount || 0} active IPv4 sessions`, `${S.ctData.totalCount || 0} aktif IPv4 oturumu`, `${S.ctData.totalCount || 0} 个活动 IPv4 会话`) : L('Live session table with one-click termination', 'Anlık oturum tablosu ve tek tıkla kesme', '可一键终止的实时会话表')}</div></div>
+      <div><h2 class="m3-title-lg">${L('Live Connections (Conntrack)', 'Canlı Bağlantılar (Conntrack)', '实时连接（连接跟踪）')}</h2><div id="ct_sub_meta" class="mut sm tnum">${S.ctData?.ok ? L(`${S.ctData.totalCount || 0} active IPv4 sessions`, `${S.ctData.totalCount || 0} aktif IPv4 oturumu`, `${S.ctData.totalCount || 0} 个活动 IPv4 会话`) : L('Live session table with one-click termination', 'Anlık oturum tablosu ve tek tıkla kesme', '可一键终止的实时会话表')}</div></div>
       <div class="row">
         <label class="check-chip"><input type="checkbox" ${S.ctAuto ? 'checked' : ''} onchange="toggleCtAuto(this.checked)"> ${L('Auto-refresh (3s)', 'Oto-yenile (3 sn)', '自动刷新（3 秒）')}</label>
-        <button class="m3-btn tonal sm" type="button" onclick="loadConntrack()" ${S.ctBusy ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Refresh', 'Yenile', '刷新')}</button>
+        <button id="ct_refresh_btn" class="m3-btn tonal sm" type="button" onclick="loadConntrack()" ${S.ctBusy ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Refresh', 'Yenile', '刷新')}</button>
       </div>
     </div>
     <div class="row">
@@ -4406,13 +5061,29 @@ function renderToolsPage(d) {
   </section>` : ''}`;
 }
 
+function syncConntrackDom() {
+  const tbody = g('ct_tbody');
+  if (!tbody) {
+    if (S.page === 'tools') renderPage();
+    return;
+  }
+  tbody.innerHTML = renderConntrackRows();
+  const sub = g('ct_sub_meta');
+  if (sub && S.ctData?.ok) {
+    sub.textContent = L(`${S.ctData.totalCount || 0} active IPv4 sessions`, `${S.ctData.totalCount || 0} aktif IPv4 oturumu`, `${S.ctData.totalCount || 0} 个活动 IPv4 会话`);
+  }
+  const btn = g('ct_refresh_btn');
+  if (btn) btn.disabled = !!S.ctBusy;
+}
 async function loadConntrack(mac) {
   S.ctBusy = true;
   if (mac !== undefined) S.ctMac = mac;
+  const btn = g('ct_refresh_btn');
+  if (btn) btn.disabled = true;
   const q = S.ctMac ? `?mac=${encodeURIComponent(S.ctMac)}` : '';
   try { S.ctData = await api('/api/conntrack' + q); }
   catch (e) { S.ctData = { ok: false, entries: [], error: e.message }; }
-  finally { S.ctBusy = false; if (S.page === 'tools') renderPage(); }
+  finally { S.ctBusy = false; if (S.page === 'tools') syncConntrackDom(); }
 }
 async function loadModalConntrack(mac) {
   S.ctModalMac = mac;
@@ -4421,6 +5092,23 @@ async function loadModalConntrack(mac) {
   if (S.sheetMac === mac) renderSheet();
 }
 async function killConntrack(proto, srcIp, srcPort, dstIp, dstPort, modalMac) {
+  const wpPort = S.data?.webPanel?.port || 8080;
+  const vip = String(S.data?.viewerIp || '').trim();
+  const isPanelSession = vip && (srcIp === vip || dstIp === vip) && (Number(srcPort) === wpPort || Number(dstPort) === wpPort);
+  if (isPanelSession) {
+    const ok = await confirmDialog(
+      L('Terminate active Web Panel connection?', 'Aktif Web Panel bağlantısı kesilsin mi?', '要终止当前活动的 Web 面板连接吗？'),
+      L('Terminate Session', 'Bağlantıyı Kes', '终止连接'),
+      {
+        body: L(
+          `This TCP flow (${srcIp}:${srcPort} → ${dstIp}:${dstPort}) is your browser's connection to port ${wpPort}.`,
+          `Bu akış (${srcIp}:${srcPort} → ${dstIp}:${dstPort}) tarayıcınızın ${wpPort} portundaki aktif yönetim bağlantısıdır.`,
+          `该连接（${srcIp}:${srcPort} → ${dstIp}:${dstPort}）是当前浏览器与管理端口 ${wpPort} 的活动会话。`,
+        ),
+      },
+    );
+    if (!ok) return;
+  }
   try {
     const r = await api('/api/conntrack/kill', { protocol: proto, srcIp, srcPort, dstIp, dstPort });
     toast(r.message || L('Connection killed', 'Bağlantı kesildi', '连接已终止'));
@@ -4526,11 +5214,12 @@ function renderSystemPage(d) {
       </div>
     </div>
     ${wp.tlsEnabled ? `<div class="row between sm"><span class="mut">${L('TLS certificate', 'TLS sertifikası', 'TLS 证书')}${wp.certFingerprint ? ` · ${esc(wp.certFingerprint.slice(0, 23))}…` : ''}</span><a class="m3-btn outlined sm" href="/cert.pem">${ico('download', 'ico-sm')} ${L('Certificate (.pem)', 'Sertifika (.pem)', '证书（.pem）')}</a></div>` : ''}
-    <div class="row">
-      <input id="wp_cur_pw" type="password" placeholder="${esc(L('Current password', 'Mevcut parola', '当前密码'))}" autocomplete="current-password" class="grow">
-      <input id="wp_new_pw" type="password" placeholder="${esc(L('New password (min. 6)', 'Yeni parola (min. 6)', '新密码（至少 6 位）'))}" autocomplete="new-password" class="grow">
-      <button class="m3-btn tonal sm" type="button" onclick="changeWebPassword()">${L('Update Password', 'Parolayı Güncelle', '更新密码')}</button>
+    <div class="grid-3">
+      ${pwInputMarkup('wp_cur_pw', L('Current password', 'Mevcut parola', '当前密码'), 'current-password')}
+      ${pwInputMarkup('wp_new_pw', L('New password (min. 6)', 'Yeni parola (min. 6)', '新密码（至少 6 位）'), 'new-password')}
+      ${pwInputMarkup('wp_confirm_pw', L('Confirm new password', 'Yeni parolayı doğrula', '确认新密码'), 'new-password')}
     </div>
+    <div><button class="m3-btn tonal sm" type="button" onclick="changeWebPassword()">${L('Update Password', 'Parolayı Güncelle', '更新密码')}</button></div>
   </section>` : ''}
   ${cm ? `
   <section class="m3-card">
@@ -4542,7 +5231,7 @@ function renderSystemPage(d) {
       </div>
     </div>
     ${cm.errBytes > 0 ? `<div class="sm err-text">${L(`pocketd.err is not empty (${cm.errBytes} bytes).`, `pocketd.err boş değil (${cm.errBytes} bayt).`, `pocketd.err 不为空（${cm.errBytes} 字节）。`)}</div>` : ''}
-    <div><button class="m3-btn tonal sm" type="button" onclick="act('/api/core/restart',{})" ${cm.installed && !cm.disabled ? '' : 'disabled'}>${L('Restart Service', 'Servisi Yeniden Başlat', '重启服务')}</button></div>
+    <div><button class="m3-btn tonal sm" type="button" onclick="restartCoreService()" ${cm.installed && !cm.disabled ? '' : 'disabled'}>${L('Restart Service', 'Servisi Yeniden Başlat', '重启服务')}</button></div>
   </section>` : ''}
 
   <section class="m3-card">
@@ -4595,7 +5284,7 @@ function renderSystemPage(d) {
   <section class="grid-2">
     <div class="m3-card">
       <h2 class="m3-title-lg">${L('Backup & Export', 'Yedekleme &amp; Dışa Aktarma', '备份与导出')}</h2>
-      <div class="mut sm">${L('All device names, profiles, schedules, and network settings are exported as JSON.', 'Tüm cihaz adları, profiller, zaman planları ve ağ ayarları JSON olarak saklanır.', '所有设备名称、配置、日程和网络设置都会导出为 JSON。')}</div>
+      <div class="mut sm">${L('Exports device names, profiles, schedules, and network settings as JSON (includes plaintext WireGuard keys, webhook URL, and portal codes — store securely).', 'Cihaz adları, profiller, zaman planları ve ağ ayarlarını JSON olarak dışa aktarır (düz metin WireGuard anahtarları, webhook URL\'si ve portal kodlarını içerir; güvenli saklayın).', '将设备名称、配置、日程和网络设置导出为 JSON（包含明文 WireGuard 密钥、Webhook URL 和门户兑换码，请妥善保管）。')}</div>
       <div class="row">
         <a class="m3-btn sm" href="/api/backup?counters=1">${ico('download', 'ico-sm')} ${L('Download with Counters', 'Sayaçlarla İndir', '下载（含计数）')}</a>
         <a class="m3-btn tonal sm" href="/api/backup?counters=0">${L('Settings Only', 'Sadece Ayarlar', '仅设置')}</a>
@@ -4683,28 +5372,92 @@ async function clearAllPolicies() {
   if (!ok) return;
   act('/api/policies/clear-all', {}, L('All rules removed', 'Tüm kurallar kaldırıldı', '全部规则已移除'));
 }
+async function restartCoreService() {
+  const ok = await confirmDialog(
+    L('Restart pocketd core service?', 'pocketd çekirdek servisi yeniden başlatılsın mı?', '确定重启 pocketd 核心服务吗？'),
+    L('Restart Service', 'Yeniden Başlat', '重启服务'),
+    {
+      body: L(
+        'The background daemon will restart and re-apply all active firewall, DNS, DHCP, and VPN rules. This console will reconnect within a few seconds.',
+        'Arka plan servisi yeniden başlatılıp tüm aktif güvenlik duvarı, DNS, DHCP ve VPN kuralları tekrar uygulanacak. Konsol birkaç saniye içinde yeniden bağlanır.',
+        '后台守护进程将重启并重新应用所有活动的防火墙、DNS、DHCP 和 VPN 规则。控制台将在几秒钟内恢复连接。',
+      ),
+    },
+  );
+  if (!ok) return;
+  await act('/api/core/restart', {}, L('Restarting pocketd…', 'pocketd yeniden başlatılıyor…', '正在重启 pocketd…'));
+}
 function restoreBackup() {
-  const file = g('bk_file')?.files?.[0];
+  const fileEl = g('bk_file');
+  const file = fileEl?.files?.[0];
   if (!file) { toast(L('Select a JSON backup file', 'JSON yedek dosyası seçin', '选择 JSON 备份文件'), true); return; }
   const reader = new FileReader();
   reader.onload = async () => {
-    try { await act('/api/backup/restore', JSON.parse(String(reader.result || '')), L('Backup restored', 'Yedek geri yüklendi', '备份已恢复')); }
-    catch (e) { toast(L('Invalid JSON: ', 'Geçersiz JSON: ', 'JSON 无效： ') + e.message, true); }
+    let doc;
+    try {
+      doc = JSON.parse(String(reader.result || ''));
+    } catch (e) {
+      toast(L('Invalid JSON: ', 'Geçersiz JSON: ', 'JSON 无效： ') + e.message, true);
+      return;
+    }
+    if (!doc || typeof doc !== 'object' || doc.version !== 1) {
+      toast(L('Unsupported or invalid Pocket Router backup file.', 'Desteklenmeyen veya geçersiz Pocket Router yedek dosyası.', '不支持或无效的 Pocket Router 备份文件。'), true);
+      return;
+    }
+    const devCount = Array.isArray(doc.clients) ? doc.clients.length : 0;
+    const nameCount = doc.deviceNames && typeof doc.deviceNames === 'object' ? Object.keys(doc.deviceNames).length : 0;
+    const exportedStr = doc.exportedAtMillis ? new Date(doc.exportedAtMillis).toLocaleString(localeTag()) : '—';
+    const np = doc.networkPolicy || {};
+    const subNote = np.dhcp?.enabled && np.dhcp?.mode === 'full' && np.dhcp?.customSubnet
+      ? `\n• ${L('Custom DHCP subnet:', 'Özel DHCP alt ağı:', '自定义 DHCP 子网：')} ${np.dhcp.customSubnet}`
+      : '';
+    const fwNote = np.firewall?.allowlistMode || np.firewall?.allowWebPanel === false
+      ? `\n• ${L('Warning: Strict firewall / Web Panel restriction enabled in backup!', 'Uyarı: Yedekte katı güvenlik duvarı / Web Panel kısıtlaması açık!', '警告：备份中启用了严格的防火墙 / Web 面板限制！')}`
+      : '';
+    const summary = [
+      `• ${L('File:', 'Dosya:', '文件：')} ${file.name}`,
+      `• ${L('Exported:', 'Yedek tarihi:', '导出时间：')} ${exportedStr}`,
+      `• ${L('Content:', 'İçerik:', '内容：')} ${L(`${devCount} device profiles, ${nameCount} custom names`, `${devCount} cihaz profili, ${nameCount} özel ad`, `${devCount} 个设备配置，${nameCount} 个自定义名称`)}${doc.includeCounters ? ` (${L('with counters', 'sayaçlar dahil', '含流量计数')})` : ''}`,
+    ].join('\n') + subNote + fwNote + '\n\n' + L(
+      'Restoring will overwrite current device rules and network policies immediately.',
+      'Geri yükleme işlemi mevcut cihaz kurallarının ve ağ politikalarının üzerine anında yazacaktır.',
+      '恢复操作将立即覆盖当前的设备规则和网络策略。',
+    );
+    const ok = await confirmDialog(
+      L('Restore router backup?', 'Router yedeği geri yüklensin mi?', '确定恢复路由器备份吗？'),
+      L('Restore Backup', 'Yedeği Geri Yükle', '恢复备份'),
+      { body: summary },
+    );
+    if (!ok) return;
+    const r = await act('/api/backup/restore', doc, L('Backup restored', 'Yedek geri yüklendi', '备份已恢复'));
+    if (r && fileEl) fileEl.value = '';
   };
   reader.readAsText(file);
 }
 
-/* M3 confirm dialog */
-function confirmDialog(message, okLabel) {
+/* M3 Basic Confirm Dialog */
+let confirmDialogSeq = 0;
+function confirmDialog(message, okLabel, opts = {}) {
   return new Promise(resolve => {
+    const uid = ++confirmDialogSeq;
+    const titleId = `m3_dlg_t_${uid}`;
+    const bodyId = `m3_dlg_b_${uid}`;
+    const bodyText = opts && typeof opts.body === 'string' ? opts.body.trim() : '';
+    const tone = opts?.tone || 'danger';
+    const btnCls = tone === 'primary' ? 'm3-btn' : (tone === 'tonal' ? 'm3-btn tonal' : 'm3-btn danger');
     const d = document.createElement('dialog');
     d.className = 'm3-dialog';
-    d.innerHTML = `<form method="dialog" class="col">
-      <h2 class="m3-title-lg">${esc(message)}</h2>
+    d.setAttribute('role', 'alertdialog');
+    d.setAttribute('aria-labelledby', titleId);
+    if (bodyText) d.setAttribute('aria-describedby', bodyId);
+    d.innerHTML = `<form method="dialog" class="dialog-form">
+      <h2 id="${titleId}" class="dialog-title">${esc(message)}</h2>
+      ${bodyText ? `<p id="${bodyId}" class="dialog-body">${esc(bodyText)}</p>` : ''}
       <div class="dialog-actions">
         <button class="m3-btn text" value="" autofocus>${L('Cancel', 'Vazgeç', '取消')}</button>
-        <button class="m3-btn danger" value="ok">${esc(okLabel)}</button>
+        <button class="${btnCls}" value="ok">${esc(okLabel)}</button>
       </div></form>`;
+    d.addEventListener('click', e => { if (e.target === d) d.close(''); });
     d.addEventListener('keydown', e => e.stopPropagation());
     d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'ok'); });
     document.body.appendChild(d);

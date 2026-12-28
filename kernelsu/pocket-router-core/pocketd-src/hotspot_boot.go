@@ -536,16 +536,76 @@ func (e *Engine) waitHotspotState(ctx context.Context, wantActive bool, polls in
 	return lastIface, false, lastErr
 }
 
-// executeHotspotToggle handles manual start/stop requests consistently for both
-// the loopback control API and the Web Panel API within the CLI timeout budget.
+// executeHotspotToggle handles manual start/stop/restart requests consistently
+// for both the loopback control API and the Web Panel API.
 func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, lang string) (int, map[string]any) {
 	action := strings.ToLower(strings.TrimSpace(rawAction))
-	if action != "start" && action != "stop" {
+	if action != "start" && action != "stop" && action != "restart" {
 		return http.StatusBadRequest, map[string]any{
 			"ok":    false,
-			"error": trMsg(lang, "Invalid action (use start or stop).", "Geçersiz işlem (start veya stop kullanın).", "操作无效（请使用 start 或 stop）。"),
+			"error": trMsg(lang, "Invalid action (use start, stop, or restart).", "Geçersiz işlem (start, stop veya restart kullanın).", "操作无效（请使用 start、stop 或 restart）。"),
 		}
 	}
+
+	invalidatePanelCaches := func() {
+		if e.webPanel != nil {
+			e.webPanel.InvalidateScanCache()
+			e.webPanel.rateMu.Lock()
+			e.webPanel.lastHSInfoAt = time.Time{}
+			e.webPanel.rateMu.Unlock()
+			e.webPanel.BumpMutation()
+		}
+	}
+
+	if action == "restart" {
+		// Detach from the HTTP request context so a Wi-Fi Web Panel client's
+		// disconnected socket during SoftAP stop never aborts the start leg.
+		opCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+
+		_ = e.controlHotspotTethering(opCtx, "stop")
+		_, _, _ = e.waitHotspotState(opCtx, false, hotspotToggleVerifyPolls)
+		time.Sleep(450 * time.Millisecond)
+
+		if err := e.controlHotspotTethering(opCtx, "start"); err != nil {
+			e.recordAudit(source, "Hotspot restart", err.Error(), false)
+			invalidatePanelCaches()
+			e.triggerAsyncReconcile(10 * time.Second)
+			return http.StatusInternalServerError, map[string]any{
+				"ok":     false,
+				"action": action,
+				"error":  err.Error(),
+			}
+		}
+		hsIf, reached, _ := e.waitHotspotState(opCtx, true, hotspotToggleVerifyPolls)
+		active := hsIf != ""
+		invalidatePanelCaches()
+		e.triggerAsyncReconcile(10 * time.Second)
+		if reached && active {
+			msg := trMsg(lang, "Hotspot restarted.", "Hotspot yeniden başlatıldı.", "热点已重启。")
+			e.recordAudit(source, "Hotspot restart", msg, true)
+			return http.StatusOK, map[string]any{
+				"ok":        true,
+				"verified":  true,
+				"action":    action,
+				"active":    true,
+				"interface": hsIf,
+				"message":   msg,
+			}
+		}
+		msg := trMsg(lang, "Restart requested; hotspot is coming back up.", "Yeniden başlatma istendi; hotspot tekrar açılıyor.", "已请求重启，热点正在重新开启。")
+		e.recordAudit(source, "Hotspot restart", msg, true)
+		return http.StatusOK, map[string]any{
+			"ok":        true,
+			"verified":  false,
+			"pending":   true,
+			"action":    action,
+			"active":    false,
+			"interface": "",
+			"message":   msg,
+		}
+	}
+
 	if err := e.controlHotspotTethering(ctx, action); err != nil {
 		e.recordAudit(source, "Hotspot "+action, err.Error(), false)
 		return http.StatusInternalServerError, map[string]any{
@@ -559,10 +619,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 	hsIf, reached, obsErr := e.waitHotspotState(ctx, wantActive, hotspotToggleVerifyPolls)
 	active := hsIf != ""
 
-	if e.webPanel != nil {
-		e.webPanel.InvalidateScanCache()
-		e.webPanel.BumpMutation()
-	}
+	invalidatePanelCaches()
 	e.triggerAsyncReconcile(10 * time.Second)
 
 	if action == "start" {
