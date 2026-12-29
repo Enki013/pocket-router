@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +66,7 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -101,6 +105,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -800,13 +806,12 @@ internal fun HotspotDnsSection(
                                 isError = !validServer,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            ConnectedChoiceButtonGroup(
+                            ExpressivePresetChipRow(
                                 options = dnsPresets,
                                 selected = dnsPresets.firstOrNull { (ip, _) -> serverText.trim() == ip },
                                 label = { (ip, label) -> "$label ($ip)" },
                                 enabled = { !isApplying },
                                 onSelect = { (ip, _) -> serverText = ip },
-                                scrollable = true,
                             )
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -929,13 +934,12 @@ internal fun HotspotDnsSection(
                                     "Quad9" to "https://dns.quad9.net/dns-query",
                                     "AdGuard" to "https://dns.adguard-dns.com/dns-query",
                                 )
-                                ConnectedChoiceButtonGroup(
+                                ExpressivePresetChipRow(
                                     options = dohPresets,
                                     selected = dohPresets.firstOrNull { (_, url) -> upstreamUrl == url },
                                     label = { it.first },
                                     enabled = { !isApplying },
                                     onSelect = { (_, url) -> upstreamUrl = url },
-                                    scrollable = true,
                                 )
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -3585,7 +3589,7 @@ internal fun CaptivePortalSection(
                 180 to loc("3 hr", "3 saat", "3 小时"),
                 1440 to loc("24 hr", "24 saat", "24 小时"),
             )
-            ConnectedChoiceButtonGroup(
+            ExpressivePresetChipRow(
                 options = sessionPresets,
                 selected = sessionPresets.firstOrNull { (mins, _) -> parsedSessionMin == mins },
                 label = { it.second },
@@ -3593,7 +3597,6 @@ internal fun CaptivePortalSection(
                     sessionMinText = mins.toString()
                     newDurText = mins.toString()
                 },
-                scrollable = true,
             )
 
             if (knownDevices.isNotEmpty()) {
@@ -4970,7 +4973,9 @@ internal fun LiveConnectionsScreen(
         }
     }
 
-    Column(modifier.fillMaxSize()) {
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val horizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+    Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         TopAppBar(
             title = { Text(loc("Live connections", "Canlı bağlantılar", "实时连接")) },
             navigationIcon = {
@@ -4979,19 +4984,19 @@ internal fun LiveConnectionsScreen(
                 }
             },
             actions = {
-                FilledTonalToggleButton(
+                FilledTonalIconToggleButton(
                     checked = autoRefresh,
                     onCheckedChange = { autoRefresh = it },
-                    shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shapes = IconButtonDefaults.toggleableShapes(),
                 ) {
                     Icon(
                         if (autoRefresh) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        contentDescription = if (autoRefresh) {
+                            loc("Pause 3s auto-refresh", "3 sn otomatik yenilemeyi duraklat", "暂停 3 秒自动刷新")
+                        } else {
+                            loc("Resume 3s auto-refresh", "3 sn otomatik yenilemeyi sürdür", "恢复 3 秒自动刷新")
+                        },
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (autoRefresh) loc("3s", "3 sn", "3 秒") else loc("Paused", "Durdu", "已暂停"), maxLines = 1, softWrap = false)
                 }
                 IconButton(
                     onClick = { scope.launch { refreshOnce() } },
@@ -5001,11 +5006,13 @@ internal fun LiveConnectionsScreen(
                     Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh", "Yenile", "刷新"))
                 }
             },
+            scrollBehavior = scrollBehavior,
         )
 
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+            contentPadding = PaddingValues(start = horizontalMargin, end = horizontalMargin, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             item(key = "conntrack_filters", contentType = "filters") {
@@ -5014,11 +5021,13 @@ internal fun LiveConnectionsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     snapshot?.takeIf { it.ok }?.let { snap ->
+                        val refreshNote = if (autoRefresh) loc(" · Auto 3s", " · Otomatik 3 sn", " · 自动 3 秒") else loc(" · Paused", " · Duraklatıldı", " · 已暂停")
                         val summary = loc("${snap.totalCount} active flows", "${snap.totalCount} aktif akış", "${snap.totalCount} 条活跃流") +
-                            if (snap.hotspotInterface.isNotBlank()) " · ${snap.hotspotInterface}" else ""
+                            (if (snap.hotspotInterface.isNotBlank()) " · ${snap.hotspotInterface}" else "") +
+                            refreshNote
                         Text(
                             summary,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -5120,7 +5129,7 @@ internal fun LiveConnectionsScreen(
                             )
                             Text(
                                 trafficLine,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -5152,12 +5161,13 @@ internal fun LiveConnectionsScreen(
                 ) {
                     Text(
                         "${entry.dstIp}:${entry.dstPort}" + (service?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        style = MaterialTheme.typography.titleSmallEmphasized.copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
         }
     }
 }
@@ -5852,11 +5862,26 @@ internal fun DeviceGroupsSection(
         }
 
         val editorScrollState = rememberScrollState()
+        val isCompactDialog = LocalConfiguration.current.screenWidthDp < 600
+        var pickingGroupStartClock by remember { mutableStateOf(false) }
+        var pickingGroupEndClock by remember { mutableStateOf(false) }
         Dialog(
             onDismissRequest = requestDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = !isCompactDialog,
+            ),
         ) {
             Scaffold(
+                modifier = if (isCompactDialog) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .padding(24.dp)
+                        .widthIn(max = 560.dp)
+                        .heightIn(max = 760.dp)
+                        .clip(MaterialTheme.shapes.extraLarge)
+                },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 topBar = {
                     TopAppBar(
@@ -6027,9 +6052,7 @@ internal fun DeviceGroupsSection(
                         supportingContent = {
                             Text(loc("Block or throttle during selected hours", "Belirli saatlerde engelle veya yavaşlat", "在选定时段内阻断或限速"))
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { role = Role.Checkbox },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(loc("Schedule", "Zaman planı", "计划"))
                     }
@@ -6046,18 +6069,42 @@ internal fun DeviceGroupsSection(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
                                 value = schedStart,
-                                onValueChange = { schedStart = it.take(5) },
+                                onValueChange = { schedStart = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
                                 label = { Text(loc("Start", "Başlangıç", "开始")) },
                                 placeholder = { Text("22:00") },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { pickingGroupStartClock = true },
+                                        enabled = !isApplying,
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Schedule,
+                                            contentDescription = loc("Pick start time", "Başlangıç saati seç", "选择开始时间"),
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 isError = startInvalid || (attemptedSave && schedTimesSame),
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedTextField(
                                 value = schedEnd,
-                                onValueChange = { schedEnd = it.take(5) },
+                                onValueChange = { schedEnd = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
                                 label = { Text(loc("End", "Bitiş", "结束")) },
                                 placeholder = { Text("07:00") },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { pickingGroupEndClock = true },
+                                        enabled = !isApplying,
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Schedule,
+                                            contentDescription = loc("Pick end time", "Bitiş saati seç", "选择结束时间"),
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 isError = endInvalid || (attemptedSave && schedTimesSame),
                                 modifier = Modifier.weight(1f),
@@ -6212,9 +6259,7 @@ internal fun DeviceGroupsSection(
                                 supportingContent = {
                                     Text(loc("Skip AdBlock filtering for group members", "Grup üyeleri için AdBlock filtresini atla", "为分组成员跳过 AdBlock 过滤"))
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .semantics { role = Role.Checkbox },
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(loc("Bypass AdBlock", "AdBlock Muaf", "跳过 AdBlock"))
                             }
@@ -6329,6 +6374,28 @@ internal fun DeviceGroupsSection(
                             Text(loc("Discard", "Vazgeç", "放弃"), color = MaterialTheme.colorScheme.error)
                         }
                     },
+                )
+            }
+            if (pickingGroupStartClock) {
+                ExpressiveTimePickerDialog(
+                    title = loc("Group schedule start", "Grup planı başlangıç", "分组计划开始时间"),
+                    initialTime = schedStart.ifBlank { "22:00" },
+                    onConfirm = { picked ->
+                        schedStart = picked
+                        pickingGroupStartClock = false
+                    },
+                    onDismiss = { pickingGroupStartClock = false },
+                )
+            }
+            if (pickingGroupEndClock) {
+                ExpressiveTimePickerDialog(
+                    title = loc("Group schedule end", "Grup planı bitiş", "分组计划结束时间"),
+                    initialTime = schedEnd.ifBlank { "07:00" },
+                    onConfirm = { picked ->
+                        schedEnd = picked
+                        pickingGroupEndClock = false
+                    },
+                    onDismiss = { pickingGroupEndClock = false },
                 )
             }
         }

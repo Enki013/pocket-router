@@ -14,9 +14,11 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +27,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -89,6 +93,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -602,13 +607,18 @@ private fun SystemHubScreen(
     }.joinToString(" · ")
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val hubHorizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
     Column(modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
             title = { Text(loc("System settings", "Sistem ayarları", "系统设置")) },
             scrollBehavior = scrollBehavior,
         )
+        Box(
+            modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 20.dp),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = hubHorizontalMargin),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(4.dp))
@@ -616,6 +626,7 @@ private fun SystemHubScreen(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = loc("Search settings", "Ayarlarda ara", "搜索设置"),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             )
 
             if (trimmedQuery.isNotEmpty()) {
@@ -787,6 +798,7 @@ private fun SystemHubScreen(
                 }
             }
             Spacer(Modifier.height(20.dp))
+        }
         }
     }
 }
@@ -991,7 +1003,9 @@ private fun SystemCategoryScreen(
         else -> loc("System settings", "Sistem ayarları", "系统设置")
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    val categoryScrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val catHorizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+    Column(modifier = modifier.fillMaxSize().nestedScroll(categoryScrollBehavior.nestedScrollConnection)) {
         TopAppBar(
             title = { Text(title) },
             navigationIcon = {
@@ -999,9 +1013,14 @@ private fun SystemCategoryScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = loc("Back", "Geri", "返回"))
                 }
             },
+            scrollBehavior = categoryScrollBehavior,
         )
+        Box(
+            modifier = Modifier.fillMaxSize().verticalScroll(categoryScroll),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(categoryScroll).padding(horizontal = 20.dp),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = catHorizontalMargin),
         ) {
             Spacer(Modifier.height(8.dp))
 
@@ -1088,13 +1107,12 @@ private fun SystemCategoryScreen(
                             }
                             ExpressiveExpandable(visible = v4Supported && ipv4EnabledDraft, verticalSpacing = 8.dp) {
                                 val ttlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)", "64（默认）"), 65 to "65 (+1 Hop)", 128 to "128")
-                                ConnectedChoiceButtonGroup(
+                                ExpressivePresetChipRow(
                                     options = ttlPresets,
                                     selected = ttlPresets.firstOrNull { (preset, _) -> parsedV4Ttl == preset },
                                     label = { it.second },
                                     onSelect = { (preset, _) -> ipv4TtlText = preset.toString() },
                                     enabled = { !isApplyingTtl },
-                                    scrollable = true,
                                 )
                                 OutlinedTextField(
                                     value = ipv4TtlText,
@@ -1145,13 +1163,12 @@ private fun SystemCategoryScreen(
                             }
                             ExpressiveExpandable(visible = v6Supported && ipv6EnabledDraft, verticalSpacing = 8.dp) {
                                 val hlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)", "64（默认）"), 65 to "65 (+1 Hop)", 128 to "128")
-                                ConnectedChoiceButtonGroup(
+                                ExpressivePresetChipRow(
                                     options = hlPresets,
                                     selected = hlPresets.firstOrNull { (preset, _) -> parsedV6Hl == preset },
                                     label = { it.second },
                                     onSelect = { (preset, _) -> ipv6HlText = preset.toString() },
                                     enabled = { !isApplyingTtl },
-                                    scrollable = true,
                                 )
                                 OutlinedTextField(
                                     value = ipv6HlText,
@@ -1526,6 +1543,7 @@ private fun SystemCategoryScreen(
                                     }
                                 },
                                 onSelect = { lang -> AppLocale.setLanguage(context, lang) },
+                                scrollable = true,
                             )
                         }
                     }
@@ -1844,6 +1862,7 @@ private fun SystemCategoryScreen(
             }
             Spacer(Modifier.height(28.dp))
         }
+        }
     }
     qrPanelUrl?.let { url ->
         QrCodeDialog(
@@ -2109,6 +2128,8 @@ private fun SystemDiagnosticsScreen(
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val diagHorizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+    var showClearAuditConfirm by remember { mutableStateOf(false) }
     val currentLanguage = AppLocale.currentLanguage
     val dateTimeFormatter = remember(currentLanguage) {
         java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM, AppLocale.locale())
@@ -2124,194 +2145,218 @@ private fun SystemDiagnosticsScreen(
             },
             scrollBehavior = scrollBehavior,
         )
-        Column(
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+        LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .widthIn(max = 840.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = diagHorizontalMargin, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(loc("Root and networking capabilities detected on this device", "Cihazda bulunan root ve ağ yetenekleri", "此设备检测到的 root 与网络能力"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onScan, enabled = !isScanning, shapes = ButtonDefaults.shapes()) {
-                Icon(Icons.Outlined.Refresh, null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (isScanning) loc("Scanning…", "Taranıyor…", "正在扫描…") else loc("Run scan", "Taramayı çalıştır", "开始扫描"))
+            item(key = "diag_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(loc("Root and networking capabilities detected on this device", "Cihazda bulunan root ve ağ yetenekleri", "此设备检测到的 root 与网络能力"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onScan, enabled = !isScanning, shapes = ButtonDefaults.shapes()) {
+                        Icon(Icons.Outlined.Refresh, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isScanning) loc("Scanning…", "Taranıyor…", "正在扫描…") else loc("Run scan", "Taramayı çalıştır", "开始扫描"))
+                    }
+                }
             }
 
             if (result == null) {
-                EmptyState(Icons.AutoMirrored.Outlined.FactCheck, loc("No diagnostics yet", "Henüz tanılama yok", "暂无诊断信息"), loc("Scan has not been run yet.", "Tarama henüz yapılmadı.", "尚未执行扫描。"))
-            } else {
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(loc("Network tools", "Ağ araçları", "网络工具"))
-                        listOf("ip", "tc", "nft", "iptables", "ip6tables").forEach { name ->
-                            val status = result.tools[name] ?: loc("Unknown", "Bilinmiyor", "未知")
-                            ToolRow(name, status)
-                        }
-                    }
+                item(key = "diag_empty") {
+                    EmptyState(Icons.AutoMirrored.Outlined.FactCheck, loc("No diagnostics yet", "Henüz tanılama yok", "暂无诊断信息"), loc("Scan has not been run yet.", "Tarama henüz yapılmadı.", "尚未执行扫描。"))
                 }
-
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(loc("Network interfaces", "Ağ arayüzleri", "网络接口"))
-                        if (result.interfaces.isEmpty()) {
-                            Text(loc("Could not retrieve interface info.", "Arayüz bilgisi alınamadı.", "无法获取接口信息。"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            result.interfaces.forEach { info ->
-                                ToolRow(info.name, info.addresses.joinToString().ifBlank { loc("No IP address", "IP adresi yok", "无 IP 地址") })
+            } else {
+                item(key = "diag_tools") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(loc("Network tools", "Ağ araçları", "网络工具"))
+                            listOf("ip", "tc", "nft", "iptables", "ip6tables").forEach { name ->
+                                val status = result.tools[name] ?: loc("Unknown", "Bilinmiyor", "未知")
+                                ToolRow(name, status)
                             }
                         }
                     }
                 }
 
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(loc("Neighbor table", "Komşu tablosu", "邻居表"))
-                        Text(
-                            loc(
-                                "${result.neighbors.size} IPv4 entries. Not all may be hotspot clients.",
-                                "${result.neighbors.size} IPv4 kaydı. Hepsi hotspot istemcisi olmayabilir.",
-                                "${result.neighbors.size} 条 IPv4 记录。并非全部都是热点客户端。",
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        result.neighbors.forEach { neighbor ->
-                            ToolRow(neighbor.address, "${neighbor.mac ?: loc("No MAC", "MAC yok", "无 MAC")} · ${neighbor.interfaceName ?: "?"} · ${neighbor.state}")
+                item(key = "diag_ifaces") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(loc("Network interfaces", "Ağ arayüzleri", "网络接口"))
+                            if (result.interfaces.isEmpty()) {
+                                Text(loc("Could not retrieve interface info.", "Arayüz bilgisi alınamadı.", "无法获取接口信息。"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                result.interfaces.forEach { info ->
+                                    ToolRow(info.name, info.addresses.joinToString().ifBlank { loc("No IP address", "IP adresi yok", "无 IP 地址") })
+                                }
+                            }
                         }
                     }
                 }
 
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(loc("Hotspot clients", "Hotspot istemcileri", "热点客户端"))
-                        val onlineCount = result.hotspotClients.count { it.isPresenceKnown && it.isOnline }
-                        val offlineCount = result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }
-                        val unknownCount = result.hotspotClients.count { !it.isPresenceKnown }
-                        Text(
-                            when {
-                                onlineCount > 0 -> loc(
-                                    "$onlineCount connected client(s) verified; $offlineCount known device(s) offline.",
-                                    "$onlineCount bağlı istemci doğrulandı; $offlineCount bilinen cihaz çevrimdışı.",
-                                    "已确认 $onlineCount 台已连接客户端；$offlineCount 台已知设备离线。",
-                                )
-                                offlineCount > 0 -> loc(
-                                    "No connected devices right now; $offlineCount known device(s) offline.",
-                                    "Şu an bağlı cihaz yok; $offlineCount bilinen cihaz çevrimdışı.",
-                                    "当前没有已连接设备；$offlineCount 台已知设备离线。",
-                                )
-                                unknownCount > 0 -> loc(
-                                    "Connection state unavailable; showing last record for $unknownCount device(s).",
-                                    "Bağlantı durumu alınamadı; $unknownCount cihazın son kaydı gösteriliyor.",
-                                    "连接状态不可用；显示 $unknownCount 台设备的最后记录。",
-                                )
-                                else -> loc(
-                                    "Could not read client list from Android tethering service.",
-                                    "Android tethering servisinden istemci bilgisi alınamadı.",
-                                    "无法从 Android 网络共享服务读取客户端列表。",
-                                )
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                item(key = "diag_neighbors") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(loc("Neighbor table", "Komşu tablosu", "邻居表"))
+                            Text(
+                                loc(
+                                    "${result.neighbors.size} IPv4 entries. Not all may be hotspot clients.",
+                                    "${result.neighbors.size} IPv4 kaydı. Hepsi hotspot istemcisi olmayabilir.",
+                                    "${result.neighbors.size} 条 IPv4 记录。并非全部都是热点客户端。",
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            result.neighbors.forEach { neighbor ->
+                                ToolRow(neighbor.address, "${neighbor.mac ?: loc("No MAC", "MAC yok", "无 MAC")} · ${neighbor.interfaceName ?: "?"} · ${neighbor.state}")
+                            }
+                        }
                     }
                 }
 
-                FilledTonalButton(
-                    onClick = {
-                        copyReport(context, result, ttlState)
-                        onFeedback(loc("Diagnostic summary copied to clipboard.", "Tanı özeti panoya kopyalandı.", "诊断摘要已复制到剪贴板。"), false)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(loc("Copy diagnostic summary", "Tanı özetini kopyala", "复制诊断摘要"))
+                item(key = "diag_clients") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(loc("Hotspot clients", "Hotspot istemcileri", "热点客户端"))
+                            val onlineCount = result.hotspotClients.count { it.isPresenceKnown && it.isOnline }
+                            val offlineCount = result.hotspotClients.count { it.isPresenceKnown && !it.isOnline }
+                            val unknownCount = result.hotspotClients.count { !it.isPresenceKnown }
+                            Text(
+                                when {
+                                    onlineCount > 0 -> loc(
+                                        "$onlineCount connected client(s) verified; $offlineCount known device(s) offline.",
+                                        "$onlineCount bağlı istemci doğrulandı; $offlineCount bilinen cihaz çevrimdışı.",
+                                        "已确认 $onlineCount 台已连接客户端；$offlineCount 台已知设备离线。",
+                                    )
+                                    offlineCount > 0 -> loc(
+                                        "No connected devices right now; $offlineCount known device(s) offline.",
+                                        "Şu an bağlı cihaz yok; $offlineCount bilinen cihaz çevrimdışı.",
+                                        "当前没有已连接设备；$offlineCount 台已知设备离线。",
+                                    )
+                                    unknownCount > 0 -> loc(
+                                        "Connection state unavailable; showing last record for $unknownCount device(s).",
+                                        "Bağlantı durumu alınamadı; $unknownCount cihazın son kaydı gösteriliyor.",
+                                        "连接状态不可用；显示 $unknownCount 台设备的最后记录。",
+                                    )
+                                    else -> loc(
+                                        "Could not read client list from Android tethering service.",
+                                        "Android tethering servisinden istemci bilgisi alınamadı.",
+                                        "无法从 Android 网络共享服务读取客户端列表。",
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                item(key = "diag_copy_summary") {
+                    FilledTonalButton(
+                        onClick = {
+                            copyReport(context, result, ttlState)
+                            onFeedback(loc("Diagnostic summary copied to clipboard.", "Tanı özeti panoya kopyalandı.", "诊断摘要已复制到剪贴板。"), false)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.FactCheck, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(loc("Copy diagnostic summary", "Tanı özetini kopyala", "复制诊断摘要"))
+                    }
                 }
             }
 
             if (daemonErrTail.isNotBlank()) {
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                loc("pocketd.err error log", "pocketd.err hata günlüğü", "pocketd.err 错误日志"),
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = {
-                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("pocketd.err", daemonErrTail))
-                                    onFeedback(loc("Error log copied to clipboard.", "Hata günlüğü panoya kopyalandı.", "错误日志已复制到剪贴板。"), false)
-                                },
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(loc("Copy", "Kopyala", "复制"), maxLines = 1, softWrap = false)
+                item(key = "diag_err_tail") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    loc("pocketd.err error log", "pocketd.err hata günlüğü", "pocketd.err 错误日志"),
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("pocketd.err", daemonErrTail))
+                                        onFeedback(loc("Error log copied to clipboard.", "Hata günlüğü panoya kopyalandı.", "错误日志已复制到剪贴板。"), false)
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(loc("Copy", "Kopyala", "复制"), maxLines = 1, softWrap = false)
+                                }
                             }
-                        }
-                        SelectionContainer {
-                            Text(
-                                daemonErrTail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
+                            SelectionContainer {
+                                Text(
+                                    daemonErrTail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (daemonEvents.isNotEmpty()) {
-                Card(
-                    shape = MaterialTheme.shapes.largeIncreased,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(loc("Unknown device events", "Bilinmeyen cihaz olayları", "未知设备事件"))
-                        daemonEvents.takeLast(10).reversed().forEach { ev ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("${ev.mac} · ${ev.ip}", style = MaterialTheme.typography.bodySmallEmphasized)
-                                    Text(
-                                        if (ev.seenAtMillis > 0L) dateTimeFormatter.format(java.util.Date(ev.seenAtMillis)) else "—",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (ev.blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                item(key = "diag_unknown_events") {
+                    Card(
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(loc("Unknown device events", "Bilinmeyen cihaz olayları", "未知设备事件"))
+                            daemonEvents.takeLast(10).reversed().forEach { ev ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        if (ev.blocked) loc("Blocked", "Engellendi", "已阻止") else loc("Detected", "Algılandı", "已检测"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (ev.blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${ev.mac} · ${ev.ip}", style = MaterialTheme.typography.bodySmallEmphasized)
+                                        Text(
+                                            if (ev.seenAtMillis > 0L) dateTimeFormatter.format(java.util.Date(ev.seenAtMillis)) else "—",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (ev.blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            if (ev.blocked) loc("Blocked", "Engellendi", "已阻止") else loc("Detected", "Algılandı", "已检测"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (ev.blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2319,79 +2364,120 @@ private fun SystemDiagnosticsScreen(
                 }
             }
 
-            Card(
-                shape = MaterialTheme.shapes.largeIncreased,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(loc("Local action log", "Yerel işlem günlüğü", "本地操作日志"), style = MaterialTheme.typography.titleMediumEmphasized)
-                            Text(loc("Stored only on this device", "Yalnızca bu cihazda saklanır", "仅存储在此设备上"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item(key = "diag_audit_log") {
+                Card(
+                    shape = MaterialTheme.shapes.largeIncreased,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(loc("Local action log", "Yerel işlem günlüğü", "本地操作日志"), style = MaterialTheme.typography.titleMediumEmphasized)
+                                Text(loc("Stored only on this device", "Yalnızca bu cihazda saklanır", "仅存储在此设备上"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = onRefreshLogs, shapes = ButtonDefaults.shapes()) { Text(loc("Refresh", "Yenile", "刷新")) }
                         }
-                        TextButton(onClick = onRefreshLogs, shapes = ButtonDefaults.shapes()) { Text(loc("Refresh", "Yenile", "刷新")) }
-                    }
-                    if (auditEntries.isEmpty()) {
-                        Text(
-                            loc("No policy or recovery actions recorded yet.", "Henüz kaydedilmiş bir politika veya kurtarma işlemi yok.", "尚未记录任何策略或恢复操作。"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        auditEntries.take(25).forEach { entry ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = when {
-                                        !entry.success -> MaterialTheme.colorScheme.errorContainer
-                                        entry.source == "Web" -> MaterialTheme.colorScheme.tertiaryContainer
-                                        else -> MaterialTheme.colorScheme.secondaryContainer
-                                    },
+                        if (auditEntries.isEmpty()) {
+                            Text(
+                                loc("No policy or recovery actions recorded yet.", "Henüz kaydedilmiş bir politika veya kurtarma işlemi yok.", "尚未记录任何策略或恢复操作。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            auditEntries.take(25).forEach { entry ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
                                 ) {
-                                    Text(
-                                        entry.source,
-                                        style = MaterialTheme.typography.labelSmall,
+                                    Surface(
+                                        shape = CircleShape,
                                         color = when {
-                                            !entry.success -> MaterialTheme.colorScheme.onErrorContainer
-                                            entry.source == "Web" -> MaterialTheme.colorScheme.onTertiaryContainer
-                                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            !entry.success -> MaterialTheme.colorScheme.errorContainer
+                                            entry.source == "Web" -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                            else -> MaterialTheme.colorScheme.secondaryContainer
                                         },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        entry.action,
-                                        style = MaterialTheme.typography.bodySmallEmphasized,
-                                        color = if (entry.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                                    )
-                                    if (entry.detail.isNotBlank()) {
+                                    ) {
                                         Text(
-                                            entry.detail,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            entry.source,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = when {
+                                                !entry.success -> MaterialTheme.colorScheme.onErrorContainer
+                                                entry.source == "Web" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         )
                                     }
-                                    if (entry.timestampMillis > 0L) {
+                                    Column(Modifier.weight(1f)) {
                                         Text(
-                                            dateTimeFormatter.format(java.util.Date(entry.timestampMillis)),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            entry.action,
+                                            style = MaterialTheme.typography.bodySmallEmphasized,
+                                            color = if (entry.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                                         )
+                                        if (entry.detail.isNotBlank()) {
+                                            Text(
+                                                entry.detail,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (entry.timestampMillis > 0L) {
+                                            Text(
+                                                dateTimeFormatter.format(java.util.Date(entry.timestampMillis)),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                            TextButton(
+                                onClick = { showClearAuditConfirm = true },
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(loc("Clear log", "Günlüğü temizle", "清空日志"), color = MaterialTheme.colorScheme.error)
+                            }
                         }
-                        TextButton(onClick = onClearAuditLog, shapes = ButtonDefaults.shapes()) { Text(loc("Clear log", "Günlüğü temizle", "清空日志")) }
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            item(key = "diag_bottom_spacer") {
+                Spacer(Modifier.height(24.dp))
+            }
         }
+        }
+    }
+    if (showClearAuditConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAuditConfirm = false },
+            title = { Text(loc("Clear local action log?", "Yerel işlem günlüğü temizlensin mi?", "清空本地操作日志？")) },
+            text = {
+                Text(
+                    loc(
+                        "All recorded local audit entries will be permanently deleted.",
+                        "Kaydedilmiş tüm yerel denetim kayıtları kalıcı olarak silinecektir.",
+                        "所有已记录的本地审计条目将被永久删除。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAuditConfirm = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAuditConfirm = false
+                        onClearAuditLog()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Clear log", "Temizle", "清空"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }
 

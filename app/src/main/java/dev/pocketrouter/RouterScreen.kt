@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -94,6 +95,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -119,6 +121,7 @@ internal fun RouterScreen(
     hotspotBootStatus: HotspotBootStatus? = null,
     isTogglingHotspot: Boolean = false,
     onlineClientCount: Int,
+    speedUnit: SpeedUnit = SpeedUnit.MBPS,
     webPasswordConfigured: Boolean,
     isApplyingNetwork: Boolean,
     onNavigateSystem: (SystemSubScreen) -> Unit,
@@ -182,11 +185,18 @@ internal fun RouterScreen(
             },
             scrollBehavior = scrollBehavior,
         )
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp),
+                .verticalScroll(scrollState),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+        val horizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxWidth()
+                .padding(horizontal = horizontalMargin),
         ) {
             Spacer(Modifier.height(12.dp))
             when {
@@ -252,7 +262,7 @@ internal fun RouterScreen(
             }
 
             if (result?.rootGranted == true) {
-                LiveTrafficSection(result = result, telemetry = telemetry)
+                LiveTrafficSection(result = result, telemetry = telemetry, speedUnit = speedUnit)
                 deviceHealth?.takeIf { it.battery.available || it.thermal.available || it.cellular.available }?.let { health ->
                     DeviceHealthSection(health = health)
                 }
@@ -339,6 +349,7 @@ internal fun RouterScreen(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
         }
     }
     if (showStopHotspotDialog) {
@@ -932,7 +943,7 @@ private fun StatusTile(
     Card(
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.padding(16.dp)) {
             Icon(icon, contentDescription = null, tint = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -948,6 +959,7 @@ private fun StatusTile(
 private fun LiveTrafficSection(
     result: RootScanResult,
     telemetry: LiveTelemetryState,
+    speedUnit: SpeedUnit,
 ) {
     val liveHotspotCounters = telemetry.liveHotspotCounters
     val liveWanCounters = telemetry.liveWanCounters
@@ -963,6 +975,7 @@ private fun LiveTrafficSection(
                 title = loc("Hotspot", "Hotspot", "热点") + " (${result.hotspotInterfaceName ?: "LAN"})",
                 rate = liveHotspotRate,
                 counters = liveHotspotCounters,
+                speedUnit = speedUnit,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -971,6 +984,7 @@ private fun LiveTrafficSection(
                 title = "WAN (${result.upstreamInterfaceName ?: loc("Mobile", "Mobil", "移动网络")})",
                 rate = liveWanRate,
                 counters = liveWanCounters,
+                speedUnit = speedUnit,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1321,7 +1335,7 @@ private fun GlobalQuotaCard(
     val progress = (globalPolicy.usedBytes.toDouble() / globalPolicy.quotaBytes.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "router_global_quota_progress",
     )
     val containerColor = if (globalPolicy.exhausted) {
@@ -1346,24 +1360,36 @@ private fun GlobalQuotaCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     loc("Shared quota (${globalPolicy.period.label})", "Ortak kota (${globalPolicy.period.label})", "共享配额（${globalPolicy.period.label}）"),
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     color = contentColor,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     "${formatBytes(globalPolicy.usedBytes)} / ${formatBytes(globalPolicy.quotaBytes)}",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     color = contentColor,
+                )
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = contentColor.copy(alpha = 0.72f),
                 )
             }
             LinearWavyProgressIndicator(
                 progress = { animatedProgress },
                 modifier = Modifier.fillMaxWidth(),
-                color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                color = if (globalPolicy.exhausted) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
+                trackColor = if (globalPolicy.exhausted) {
+                    MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.24f)
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
             )
             Text(
                 loc(
@@ -1371,7 +1397,7 @@ private fun GlobalQuotaCard(
                     "Kalan: ${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · Eylem: ${globalPolicy.action.label}",
                     "剩余：${formatBytes((globalPolicy.quotaBytes - globalPolicy.usedBytes).coerceAtLeast(0L))} · 操作：${globalPolicy.action.label}",
                 ),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = contentColor.copy(alpha = 0.8f),
             )
         }

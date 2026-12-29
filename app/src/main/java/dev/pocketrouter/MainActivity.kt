@@ -20,10 +20,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -44,8 +50,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.NavigationItemIconPosition
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarArrangement
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -68,8 +78,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -108,12 +121,43 @@ private enum class Destination(
         }
 }
 
+private fun expressiveDarkFallbackColorScheme() = darkColorScheme(
+    primary = Color(0xFFABC7FF),
+    onPrimary = Color(0xFF002F65),
+    primaryContainer = Color(0xFF1F477D),
+    onPrimaryContainer = Color(0xFFD7E3FF),
+    secondary = Color(0xFFBEC6DC),
+    onSecondary = Color(0xFF283041),
+    secondaryContainer = Color(0xFF3E4759),
+    onSecondaryContainer = Color(0xFFDAE2F9),
+    tertiary = Color(0xFFDDBCE0),
+    onTertiary = Color(0xFF3F2844),
+    tertiaryContainer = Color(0xFF573E5C),
+    onTertiaryContainer = Color(0xFFFAD8FD),
+    background = Color(0xFF111318),
+    onBackground = Color(0xFFE2E2E9),
+    surface = Color(0xFF111318),
+    onSurface = Color(0xFFE2E2E9),
+    surfaceVariant = Color(0xFF44474E),
+    onSurfaceVariant = Color(0xFFC4C6D0),
+    surfaceContainerLowest = Color(0xFF0C0E13),
+    surfaceContainerLow = Color(0xFF191C20),
+    surfaceContainer = Color(0xFF1D2024),
+    surfaceContainerHigh = Color(0xFF282A2F),
+    surfaceContainerHighest = Color(0xFF33353A),
+    outline = Color(0xFF8E9099),
+    outlineVariant = Color(0xFF44474E),
+    inverseSurface = Color(0xFFE2E2E9),
+    inverseOnSurface = Color(0xFF2E3036),
+    inversePrimary = Color(0xFF3A5F96),
+)
+
 @Composable
 private fun PocketRouterTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val colors = if (darkTheme) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(context) else darkColorScheme()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(context) else expressiveDarkFallbackColorScheme()
     } else {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicLightColorScheme(context) else expressiveLightColorScheme()
     }
@@ -223,6 +267,7 @@ private fun PocketRouterApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var activeActionSnackbar by remember { mutableStateOf(false) }
 
     fun logAction(action: String, detail: String, success: Boolean = true) {
         val source = loc("App", "Uygulama", "应用")
@@ -233,6 +278,7 @@ private fun PocketRouterApp() {
 
     fun showFeedback(message: String, isError: Boolean = false) {
         scope.launch {
+            if (activeActionSnackbar && !isError) return@launch
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
@@ -243,14 +289,20 @@ private fun PocketRouterApp() {
 
     fun showUndoFeedback(message: String, onUndo: () -> Unit) {
         scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val res = snackbarHostState.showSnackbar(
-                message = message,
-                actionLabel = loc("Undo", "Geri al", "撤销"),
-                duration = SnackbarDuration.Long,
-            )
-            if (res == SnackbarResult.ActionPerformed) {
-                onUndo()
+            activeActionSnackbar = true
+            try {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val res = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = loc("Undo", "Geri al", "撤销"),
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Indefinite,
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    onUndo()
+                }
+            } finally {
+                activeActionSnackbar = false
             }
         }
     }
@@ -578,14 +630,22 @@ private fun PocketRouterApp() {
             handleUnknownClients(scanned)
             scanned.error?.let { scanError ->
                 scope.launch {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    val res = snackbarHostState.showSnackbar(
-                        message = scanError,
-                        actionLabel = loc("Retry", "Tekrar dene", "重试"),
-                        duration = SnackbarDuration.Long,
-                    )
-                    if (res == SnackbarResult.ActionPerformed && !isScanning) {
-                        scanAndRefreshPolicies()
+                    if (!activeActionSnackbar) {
+                        activeActionSnackbar = true
+                        try {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val res = snackbarHostState.showSnackbar(
+                                message = scanError,
+                                actionLabel = loc("Retry", "Tekrar dene", "重试"),
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Indefinite,
+                            )
+                            if (res == SnackbarResult.ActionPerformed && !isScanning) {
+                                scanAndRefreshPolicies()
+                            }
+                        } finally {
+                            activeActionSnackbar = false
+                        }
                     }
                 }
             }
@@ -834,62 +894,77 @@ private fun PocketRouterApp() {
     val onlineClientCount = remember(scanResult?.hotspotClients) {
         scanResult?.hotspotClients?.count { it.isPresenceKnown && it.isOnline } ?: 0
     }
+    val attentionDeviceCount = remember(autoBlockedMacs, hotspotClientsWithNames) {
+        hotspotClientsWithNames.count { it.mac.lowercase() in autoBlockedMacs }
+    }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isExpandedWindow = screenWidthDp >= 840
+    val isMediumWindow = screenWidthDp in 600..839
+
+    fun onSelectTopDestination(index: Int, destination: Destination) {
+        val selected = selectedDestination == index
+        if (selected && activeSelectedClient == null) {
+            if (destination == Destination.System) {
+                requestedSystemSubScreen = SystemSubScreen.MAIN
+            }
+            scope.launch {
+                when (destination) {
+                    Destination.Router -> routerScrollState.animateScrollTo(0)
+                    Destination.Devices -> devicesListState.animateScrollToItem(0)
+                    Destination.System -> systemScrollState.animateScrollTo(0)
+                }
+            }
+        } else {
+            selectedClientMac = null
+            fallbackSelectedClient = null
+            selectedDestination = index
+        }
+    }
+
+    @Composable
+    fun DestinationNavIcon(destination: Destination, selected: Boolean) {
+        val icon = if (selected) destination.selectedIcon else destination.unselectedIcon
+        if (destination == Destination.Devices && attentionDeviceCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge {
+                        Text(if (attentionDeviceCount > 99) "99+" else attentionDeviceCount.toString())
+                    }
+                },
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = loc(
+                        "$attentionDeviceCount auto-blocked device(s) awaiting review",
+                        "$attentionDeviceCount otomatik engellenen cihaz inceleme bekliyor",
+                        "$attentionDeviceCount 台自动阻止的设备待处理",
+                    ),
+                )
+            }
+        } else {
+            Icon(icon, contentDescription = null)
+        }
+    }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.navigationBars,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             AnimatedVisibility(
-                visible = activeSelectedClient == null,
+                visible = activeSelectedClient == null && !isExpandedWindow,
                 enter = expandVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeIn(animationSpec = motionScheme.fastEffectsSpec()),
                 exit = shrinkVertically(animationSpec = motionScheme.fastSpatialSpec()) + fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
             ) {
-                ShortNavigationBar {
+                ShortNavigationBar(
+                    arrangement = if (isMediumWindow) ShortNavigationBarArrangement.Centered else ShortNavigationBarArrangement.EqualWeight,
+                ) {
                     Destination.entries.forEachIndexed { index, destination ->
                         val selected = selectedDestination == index
                         ShortNavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                if (selected && activeSelectedClient == null) {
-                                    if (destination == Destination.System) {
-                                        requestedSystemSubScreen = SystemSubScreen.MAIN
-                                    }
-                                    scope.launch {
-                                        when (destination) {
-                                            Destination.Router -> routerScrollState.animateScrollTo(0)
-                                            Destination.Devices -> devicesListState.animateScrollToItem(0)
-                                            Destination.System -> systemScrollState.animateScrollTo(0)
-                                        }
-                                    }
-                                } else {
-                                    selectedClientMac = null
-                                    fallbackSelectedClient = null
-                                    selectedDestination = index
-                                }
-                            },
-                            icon = {
-                                val icon = if (selected) destination.selectedIcon else destination.unselectedIcon
-                                if (destination == Destination.Devices && !selected && onlineClientCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge {
-                                                Text(if (onlineClientCount > 999) "999+" else onlineClientCount.toString())
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            icon,
-                                            contentDescription = loc(
-                                                "$onlineClientCount connected hotspot clients",
-                                                "$onlineClientCount bağlı hotspot istemcisi",
-                                                "$onlineClientCount 个已连接的热点客户端",
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    Icon(icon, contentDescription = null)
-                                }
-                            },
+                            onClick = { onSelectTopDestination(index, destination) },
+                            iconPosition = if (isMediumWindow) NavigationItemIconPosition.Start else NavigationItemIconPosition.Top,
+                            icon = { DestinationNavIcon(destination, selected) },
                             label = { Text(destination.label) },
                         )
                     }
@@ -897,16 +972,41 @@ private fun PocketRouterApp() {
             }
         },
     ) { innerPadding ->
-        AnimatedContent(
-            targetState = Destination.entries[selectedDestination],
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentKey = { it },
-            transitionSpec = {
-                val effectsSpec = motionScheme.fastEffectsSpec<Float>()
-                fadeIn(animationSpec = effectsSpec) togetherWith fadeOut(animationSpec = effectsSpec)
-            },
-            label = "top_level_destination_transition",
-        ) { destination ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
+            if (isExpandedWindow && activeSelectedClient == null) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    Destination.entries.forEachIndexed { index, destination ->
+                        val selected = selectedDestination == index
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { onSelectTopDestination(index, destination) },
+                            icon = { DestinationNavIcon(destination, selected) },
+                            label = { Text(destination.label) },
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+            AnimatedContent(
+                targetState = Destination.entries[selectedDestination],
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                contentKey = { it },
+                transitionSpec = {
+                    val effectsSpec = motionScheme.fastEffectsSpec<Float>()
+                    fadeIn(animationSpec = effectsSpec) togetherWith fadeOut(animationSpec = effectsSpec)
+                },
+                label = "top_level_destination_transition",
+            ) { destination ->
         when (destination) {
             Destination.Router -> RouterScreen(
                 result = scanResult,
@@ -920,6 +1020,7 @@ private fun PocketRouterApp() {
                 hotspotBootStatus = hotspotBootStatus,
                 isTogglingHotspot = isTogglingHotspot,
                 onlineClientCount = onlineClientCount,
+                speedUnit = speedUnit,
                 webPasswordConfigured = webPasswordConfigured,
                 isApplyingNetwork = isApplyingNetwork,
                 onNavigateSystem = ::openSystemSection,
@@ -1211,40 +1312,38 @@ private fun PocketRouterApp() {
                                 true,
                             )
                             if (blocked) {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                scope.launch {
-                                    val snackResult = snackbarHostState.showSnackbar(
-                                        message = loc(
-                                            "$displayName internet access cut off.",
-                                            "$displayName internet erişimi kesildi.",
-                                            "$displayName 的网络访问已切断。",
-                                        ),
-                                        actionLabel = loc("Undo", "Geri al", "撤销"),
-                                        duration = SnackbarDuration.Long,
-                                    )
-                                    if (snackResult == SnackbarResult.ActionPerformed && !isApplyingRateLimit) {
-                                        isApplyingRateLimit = true
-                                        val undoResult = QuotaManager.setBlocked(
-                                            interfaceName,
-                                            client.address,
-                                            client.mac,
-                                            false,
-                                            tcPreference,
-                                        )
-                                        if (undoResult.success) {
-                                            telemetry.policyStates = QuotaManager.readAll()
-                                            showFeedback(
-                                                loc(
-                                                    "$displayName internet access restored.",
-                                                    "$displayName internet erişimi geri açıldı.",
-                                                    "$displayName 的网络访问已恢复。",
-                                                ),
+                                showUndoFeedback(
+                                    loc(
+                                        "$displayName internet access cut off.",
+                                        "$displayName internet erişimi kesildi.",
+                                        "$displayName 的网络访问已切断。",
+                                    ),
+                                ) {
+                                    if (!isApplyingRateLimit) {
+                                        scope.launch {
+                                            isApplyingRateLimit = true
+                                            val undoResult = QuotaManager.setBlocked(
+                                                interfaceName,
+                                                client.address,
+                                                client.mac,
+                                                false,
+                                                tcPreference,
                                             )
-                                            logAction(loc("Device block undone", "Cihaz engeli geri alındı", "设备阻止已撤销"), client.displayName ?: client.mac, true)
-                                        } else {
-                                            showFeedback(undoResult.message, isError = true)
+                                            if (undoResult.success) {
+                                                telemetry.policyStates = QuotaManager.readAll()
+                                                showFeedback(
+                                                    loc(
+                                                        "$displayName internet access restored.",
+                                                        "$displayName internet erişimi geri açıldı.",
+                                                        "$displayName 的网络访问已恢复。",
+                                                    ),
+                                                )
+                                                logAction(loc("Device block undone", "Cihaz engeli geri alındı", "设备阻止已撤销"), client.displayName ?: client.mac, true)
+                                            } else {
+                                                showFeedback(undoResult.message, isError = true)
+                                            }
+                                            isApplyingRateLimit = false
                                         }
-                                        isApplyingRateLimit = false
                                     }
                                 }
                             } else {
@@ -1996,6 +2095,7 @@ private fun PocketRouterApp() {
                 requestedSubScreen = requestedSystemSubScreen,
                 onConsumeRequestedSubScreen = { requestedSystemSubScreen = null },
             )
+        }
         }
         }
     }

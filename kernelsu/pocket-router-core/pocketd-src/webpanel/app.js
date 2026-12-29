@@ -4,13 +4,21 @@
 const ICONS = {
   router: '<path d="M20.2 5.9l.8-.8C19.6 3.7 17.8 3 16 3s-3.6.7-5 2.1l.8.8C13 4.8 14.5 4.2 16 4.2s3 .6 4.2 1.7zm-.9.8c-.9-.9-2.1-1.4-3.3-1.4s-2.4.5-3.3 1.4l.8.8c.7-.7 1.6-1 2.5-1s1.8.3 2.5 1l.8-.8zM19 13h-2V9h-2v4H5c-1.1 0-2 .9-2 2v4c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-4c0-1.1-.9-2-2-2zM8 18H6v-2h2v2zm3.5 0h-2v-2h2v2zm3.5 0h-2v-2h2v2z"/>',
   overview: '<path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>',
+  overviewOut: '<path d="M19 5v2h-4V5h4M9 5v6H5V5h4m10 8v6h-4v-6h4M9 17v2H5v-2h4M21 3h-8v6h8V3zM11 3H3v10h8V3zm10 8h-8v10h8V11zm-10 4H3v6h8v-6z"/>',
   devices: '<path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>',
-  wifi: '<path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/>',
-  shield: '<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
+  devicesOut: '<path d="M22 4H4c-1.1 0-2 .9-2 2v11H0v2h14v-2H4V6h18v1h2V6c0-1.1-.9-2-2-2zm1 4h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>',
+  wifi: '<path d="M12 3C7.79 3 3.7 4.41.38 7L12 21.5 23.62 7C20.3 4.41 16.21 3 12 3z"/>',
+  wifiOut: '<path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/>',
+  shield: '<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>',
+  shieldOut: '<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 19.92C7.83 19.63 5 15.86 5 11.2V6.3l7-3.11 7 3.11v4.9c0 4.66-2.83 8.43-7 9.72z"/>',
   route: '<path d="M19 15.18V7c0-2.21-1.79-4-4-4s-4 1.79-4 4v10c0 1.1-.9 2-2 2s-2-.9-2-2V8.82C8.16 8.4 9 7.3 9 6c0-1.66-1.34-3-3-3S3 4.34 3 6c0 1.3.84 2.4 2 2.82V17c0 2.21 1.79 4 4 4s4-1.79 4-4V7c0-1.1.9-2 2-2s2 .9 2 2v8.18c-1.16.41-2 1.51-2 2.82 0 1.66 1.34 3 3 3s3-1.34 3-3c0-1.3-.84-2.4-2-2.82z"/>',
-  speed: '<path d="M20.38 8.57l-1.23 1.85a8 8 0 01-.22 7.58H5.07A8 8 0 0115.58 6.85l1.85-1.23A10 10 0 003.35 19a2 2 0 001.72 1h13.85a2 2 0 001.74-1 10 10 0 00-.27-10.44zm-9.79 6.84a2 2 0 002.83 0l5.66-8.49-8.49 5.66a2 2 0 000 2.83z"/>',
+  routeOut: '<path d="M19 15.18V7c0-2.21-1.79-4-4-4s-4 1.79-4 4v10c0 1.1-.9 2-2 2s-2-.9-2-2V8.82C8.16 8.4 9 7.3 9 6c0-1.66-1.34-3-3-3S3 4.34 3 6c0 1.3.84 2.4 2 2.82V17c0 2.21 1.79 4 4 4s4-1.79 4-4V7c0-1.1.9-2 2-2s2 .9 2 2v8.18c-1.16.41-2 1.51-2 2.82 0 1.66 1.34 3 3 3s3-1.34 3-3c0-1.3-.84-2.4-2-2.82zM6 7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm12 12c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>',
+  speed: '<path d="M12 4C6.48 4 2 8.48 2 14c0 2.25.75 4.33 2.01 6h15.98c1.26-1.67 2.01-3.75 2.01-6 0-5.52-4.48-10-10-10zm1.41 11.41a2 2 0 01-2.82-2.82l5.65-3.77-2.83 6.59z"/>',
+  speedOut: '<path d="M20.38 8.57l-1.23 1.85a8 8 0 01-.22 7.58H5.07A8 8 0 0115.58 6.85l1.85-1.23A10 10 0 003.35 19a2 2 0 001.72 1h13.85a2 2 0 001.74-1 10 10 0 00-.27-10.44zm-9.79 6.84a2 2 0 002.83 0l5.66-8.49-8.49 5.66a2 2 0 000 2.83z"/>',
   tools: '<path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>',
+  toolsOut: '<path d="M22.61 18.99l-9.08-9.08c.93-2.34.45-5.1-1.44-7C9.79.61 6.21.4 3.66 2.26L7.5 6.11 6.08 7.52 2.25 3.69C.39 6.23.6 9.82 2.9 12.11c1.86 1.86 4.57 2.35 6.89 1.48l9.11 9.11c.39.39 1.02.39 1.41 0l2.3-2.3c.4-.38.4-1.01 0-1.41zm-3 1.6l-9.46-9.46c-.61.45-1.29.72-2 .82-1.36.2-2.79-.21-3.83-1.25C3.37 9.76 2.93 8.5 3 7.26l3.09 3.09 4.24-4.24-3.09-3.09c1.24-.07 2.49.37 3.44 1.31 1.08 1.08 1.49 2.57 1.24 3.96-.12.71-.42 1.37-.88 1.96l9.45 9.45-.88.89z"/>',
   settings: '<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>',
+  settingsOut: '<path d="M19.43 12.98c.04-.32.07-.64.07-.98 0-.34-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.09-.16-.26-.25-.44-.25-.06 0-.12.01-.17.03l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.06-.02-.12-.03-.18-.03-.17 0-.34.09-.43.25l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98 0 .33.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.09.16.26.25.44.25.06 0 .12-.01.17-.03l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.06.02.12.03.18.03.17 0 .34-.09.43-.25l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zm-1.98-1.71c.04.31.05.52.05.73 0 .21-.02.43-.05.73l-.14 1.13.89.7 1.08.84-.7 1.21-1.27-.51-1.04-.42-.9.68c-.43.32-.84.56-1.25.73l-1.06.43-.16 1.13-.2 1.35h-1.4l-.19-1.35-.16-1.13-1.06-.43c-.43-.18-.83-.41-1.23-.71l-.91-.7-1.06.43-1.27.51-.7-1.21 1.08-.84.89-.7-.14-1.13c-.03-.31-.05-.54-.05-.74s.02-.43.05-.73l.14-1.13-.89-.7-1.08-.84.7-1.21 1.27.51 1.04.42.9-.68c.43-.32.84-.56 1.25-.73l1.06-.43.16-1.13.2-1.35h1.39l.19 1.35.16 1.13 1.06.43c.43.18.83.41 1.23.71l.91.7 1.06-.43 1.27-.51.7 1.21-1.07.85-.89.7.14 1.13zM12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>',
   globe: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>',
   search: '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   refresh: '<path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
@@ -43,14 +51,14 @@ function ico(name, cls = '') {
 
 function getNavItems() {
   return [
-    { id: 'overview', label: L('Overview', 'Genel Bakış', '概览'), icon: 'overview' },
-    { id: 'clients', label: L('Devices', 'Cihazlar', '设备'), icon: 'devices', badge: true },
-    { id: 'wifi', label: L('Wi-Fi & Guest', 'Wi-Fi & Misafir', 'Wi-Fi 与访客'), icon: 'wifi' },
-    { id: 'security', label: L('DNS & Security', 'DNS & Güvenlik', 'DNS 与安全'), icon: 'shield' },
-    { id: 'routing', label: L('VPN & Routing', 'VPN & Yönlendirme', 'VPN 与路由'), icon: 'route' },
-    { id: 'qos', label: L('QoS & Groups', 'QoS & Gruplar', 'QoS 与分组'), icon: 'speed' },
-    { id: 'tools', label: L('Connections & Tools', 'Bağlantılar & Araçlar', '连接与工具'), icon: 'tools' },
-    { id: 'system', label: L('System', 'Sistem', '系统'), icon: 'settings' },
+    { id: 'overview', label: L('Overview', 'Genel Bakış', '概览'), shortLabel: L('Overview', 'Genel', '概览'), icon: 'overview', iconOut: 'overviewOut' },
+    { id: 'clients', label: L('Devices', 'Cihazlar', '设备'), shortLabel: L('Devices', 'Cihazlar', '设备'), icon: 'devices', iconOut: 'devicesOut', badge: true },
+    { id: 'wifi', label: L('Wi-Fi & Guest', 'Wi-Fi & Misafir', 'Wi-Fi 与访客'), shortLabel: 'Wi-Fi', icon: 'wifi', iconOut: 'wifiOut' },
+    { id: 'security', label: L('DNS & Security', 'DNS & Güvenlik', 'DNS 与安全'), shortLabel: L('Security', 'Güvenlik', '安全'), icon: 'shield', iconOut: 'shieldOut' },
+    { id: 'routing', label: L('VPN & Routing', 'VPN & Yönlendirme', 'VPN 与路由'), shortLabel: 'VPN', icon: 'route', iconOut: 'routeOut' },
+    { id: 'qos', label: L('QoS & Groups', 'QoS & Gruplar', 'QoS 与分组'), shortLabel: 'QoS', icon: 'speed', iconOut: 'speedOut' },
+    { id: 'tools', label: L('Connections & Tools', 'Bağlantılar & Araçlar', '连接与工具'), shortLabel: L('Tools', 'Araçlar', '工具'), icon: 'tools', iconOut: 'toolsOut' },
+    { id: 'system', label: L('System', 'Sistem', '系统'), shortLabel: L('System', 'Sistem', '系统'), icon: 'settings', iconOut: 'settingsOut' },
   ];
 }
 
@@ -108,6 +116,7 @@ const S = {
   toolHost: '1.1.1.1',
   toolMac: '',
   toolBusy: false,
+  toolActiveKind: null,
   toolRes: null,
   wgOutConf: '',
   portalDraft: null,
@@ -137,10 +146,19 @@ function fmtB(b) {
 }
 function fmtS(b) {
   const n = Number(b) || 0;
+  if (S.speedUnit === 'mbps') {
+    const bits = n * 8;
+    if (bits <= 0) return '0 bit/s';
+    if (bits < 1000) return `${Math.round(bits)} bit/s`;
+    if (bits < 1000000) return `${(bits / 1000).toFixed(1)} Kbit/s`;
+    if (bits < 1000000000) return `${(bits / 1000000).toFixed(2)} Mbit/s`;
+    return `${(bits / 1000000000).toFixed(2)} Gbit/s`;
+  }
   if (n <= 0) return '0 B/s';
   if (n < 1024) return `${Math.round(n)} B/s`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KB/s`;
-  return `${(n / 1048576).toFixed(2)} MB/s`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(2)} MB/s`;
+  return `${(n / 1073741824).toFixed(2)} GB/s`;
 }
 function speedLabelFor(unit) { return unit === 'mbs' ? 'MB/s' : 'Mbit/s'; }
 function speedLabel() { return speedLabelFor(S.speedUnit); }
@@ -280,11 +298,23 @@ function parseLocalRecordLines(raw) {
     return p.length >= 2 ? { domain: p[0].toLowerCase(), ipv4: p[1] } : null;
   }).filter(Boolean);
 }
-function toast(msg, isErr = false, opts = null) {
+function dismissToast() {
   const t = g('toast');
   if (!t) return;
   clearTimeout(t._id);
-  if (opts && opts.actionLabel && typeof opts.onAction === 'function') {
+  t._actionable = false;
+  t.style.display = 'none';
+}
+function toast(msg, isErr = false, opts = null) {
+  const t = g('toast');
+  if (!t) return;
+  const isActionable = !!(opts && opts.actionLabel && typeof opts.onAction === 'function');
+  if (!isActionable && !isErr && t._actionable && t.style.display !== 'none') {
+    return;
+  }
+  clearTimeout(t._id);
+  if (isActionable) {
+    t._actionable = true;
     const msgSpan = document.createElement('span');
     msgSpan.className = 'm3-snackbar-msg';
     msgSpan.textContent = msg;
@@ -293,20 +323,28 @@ function toast(msg, isErr = false, opts = null) {
     actBtn.className = 'm3-snackbar-action';
     actBtn.textContent = opts.actionLabel;
     actBtn.addEventListener('click', () => {
-      clearTimeout(t._id);
-      t.style.display = 'none';
+      dismissToast();
       opts.onAction();
     });
-    t.replaceChildren(msgSpan, actBtn);
-    t.className = 'm3-snackbar actionable';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'm3-snackbar-close';
+    closeBtn.setAttribute('aria-label', L('Dismiss', 'Kapat', '关闭'));
+    closeBtn.innerHTML = ico('close', 'ico-sm');
+    closeBtn.addEventListener('click', dismissToast);
+    t.replaceChildren(msgSpan, actBtn, closeBtn);
+    t.className = 'm3-snackbar actionable' + (isErr ? ' err' : '');
     t.style.display = 'inline-flex';
-    t._id = setTimeout(() => { t.style.display = 'none'; }, opts.durationMs || 6500);
+    if (opts.durationMs && opts.durationMs > 0) {
+      t._id = setTimeout(dismissToast, opts.durationMs);
+    }
     return;
   }
+  t._actionable = false;
   t.textContent = msg;
-  t.className = 'm3-snackbar ' + (isErr ? 'err' : 'ok');
+  t.className = 'm3-snackbar' + (isErr ? ' err' : '');
   t.style.display = 'inline-flex';
-  t._id = setTimeout(() => { t.style.display = 'none'; }, (opts && opts.durationMs) || 3500);
+  t._id = setTimeout(dismissToast, (opts && opts.durationMs) || 3800);
 }
 function copyText(text, label) {
   const lbl = label || L('Copied', 'Kopyalandı', '已复制');
@@ -460,10 +498,40 @@ function hasFocusedFormControl() {
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
+let lastModalTrigger = null;
+function rememberModalTrigger() {
+  const el = document.activeElement;
+  if (el && el !== document.body && el !== document.documentElement) {
+    lastModalTrigger = el;
+  }
+}
+function restoreModalTriggerFocus() {
+  const el = lastModalTrigger;
+  lastModalTrigger = null;
+  if (el && el.isConnected && typeof el.focus === 'function') {
+    requestAnimationFrame(() => el.focus({ preventScroll: true }));
+  }
+}
+function getFocusableElements(container) {
+  if (!container) return [];
+  return [...container.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.hidden && el.offsetParent !== null);
+}
+function focusFirstInModal(container) {
+  if (!container) return;
+  requestAnimationFrame(() => {
+    if (container.contains(document.activeElement)) return;
+    const focusables = getFocusableElements(container);
+    const target = focusables.find(el => !el.classList.contains('drawer-close-btn') && el.getAttribute('aria-label') !== L('Close', 'Kapat', '关闭')) || focusables[0];
+    target?.focus({ preventScroll: true });
+  });
+}
 function capturePageFocus(container) {
   const active = document.activeElement;
   if (!container || !active || active === document.body || !container.contains(active)) return null;
   if (active.id) return { id: active.id };
+  const focusKey = active.getAttribute('data-focus-key') || '';
+  if (focusKey) return { focusKey };
   const onclick = active.getAttribute('onclick') || '';
   const href = active.getAttribute('href') || '';
   const tag = active.tagName;
@@ -474,6 +542,11 @@ function restorePageFocus(container, desc) {
   if (!container || !desc) return;
   if (desc.id) {
     g(desc.id)?.focus({ preventScroll: true });
+    return;
+  }
+  if (desc.focusKey) {
+    const keyed = container.querySelector(`[data-focus-key="${CSS.escape ? CSS.escape(desc.focusKey) : desc.focusKey}"]`);
+    keyed?.focus({ preventScroll: true });
     return;
   }
   const candidates = container.querySelectorAll(desc.tag || 'button');
@@ -590,6 +663,7 @@ async function logout() {
 function setPage(id) {
   S.page = id;
   S.drawerOpen = false;
+  lastModalTrigger = null;
   const rail = g('nav-rail');
   const scrim = g('drawer-scrim');
   if (rail) rail.classList.remove('open');
@@ -614,12 +688,17 @@ function setPage(id) {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 function toggleDrawer(open) {
+  if (open && !S.drawerOpen) rememberModalTrigger();
+  const wasOpen = S.drawerOpen;
   S.drawerOpen = open;
-  g('nav-rail')?.classList.toggle('open', open);
+  const rail = g('nav-rail');
+  rail?.classList.toggle('open', open);
   g('drawer-scrim')?.classList.toggle('open', open);
+  if (open && rail) focusFirstInModal(rail);
+  else if (!open && wasOpen) restoreModalTriggerFocus();
 }
 function toggleNav() {
-  if (window.innerWidth < 960) {
+  if (window.innerWidth < 840) {
     toggleDrawer(!S.drawerOpen);
   } else {
     S.railCollapsed = !S.railCollapsed;
@@ -714,24 +793,25 @@ function mountShell() {
       </header>
       <main id="page-content" class="page-content"></main>
     </div>
-    <nav id="bottom-nav" class="bottom-nav" aria-label="${esc(L('Quick menu', 'Hızlı menü', '快捷菜单'))}"></nav>
   </div>`;
   S.shellMounted = true;
+  g('top-bar')?.classList.toggle('scrolled', window.scrollY > 4);
   updateChrome();
   renderPage();
 }
 
 function getClientCounts() {
   const clients = S.data?.clients || [];
-  let online = 0, offline = 0, blocked = 0, limited = 0;
+  let online = 0, offline = 0, blocked = 0, limited = 0, attention = 0;
   for (const c of clients) {
     if (c.presenceKnown !== false && c.isOnline) online++;
     else if (c.presenceKnown !== false) offline++;
     const isBlk = !!c.blocked || !!c.isTimedBlocked || c.activeReason === 'schedule_block' || c.activeReason === 'group_schedule_block' || (c.quota && c.quota.exhausted && c.quota.action === 'block');
     if (isBlk) blocked++;
+    if (c.autoBlocked || c.activeReason === 'unknown_client') attention++;
     if (c.rateLimit || c.quota || c.rules?.schedule?.enabled) limited++;
   }
-  return { total: clients.length, online, offline, blocked, limited };
+  return { total: clients.length, online, offline, blocked, limited, attention };
 }
 
 function updateChrome() {
@@ -777,13 +857,18 @@ function updateChrome() {
   }
   const railNav = g('rail-nav');
   if (railNav) {
-    railNav.innerHTML = navItems.map(n => `
-      <button class="rail-item ${S.page === n.id ? 'active' : ''}" type="button" title="${esc(n.label)}" onclick="setPage('${n.id}')">
-        ${ico(n.icon)}
+    railNav.innerHTML = navItems.map(n => {
+      const active = S.page === n.id;
+      const badgeVal = n.badge ? (counts.attention > 0 ? counts.attention : counts.online) : 0;
+      const badgeAlert = n.badge && counts.attention > 0;
+      return `
+      <button class="rail-item ${active ? 'active' : ''}" type="button" aria-current="${active ? 'page' : 'false'}" title="${esc(n.label)}" onclick="setPage('${n.id}')">
+        <span class="rail-ind">${ico(active ? n.icon : (n.iconOut || n.icon))}${badgeVal > 0 ? `<span class="rail-ind-badge${badgeAlert ? ' alert' : ''} tnum">${badgeVal > 99 ? '99+' : badgeVal}</span>` : ''}</span>
         <span class="rail-item-label">${esc(n.label)}</span>
-        ${n.badge && counts.online > 0 ? `<span class="rail-badge tnum">${counts.online}</span>` : ''}
-      </button>
-    `).join('');
+        <span class="rail-item-short-label">${esc(n.shortLabel || n.label)}</span>
+        ${badgeVal > 0 ? `<span class="rail-badge${badgeAlert ? ' alert' : ''} tnum">${badgeVal}</span>` : ''}
+      </button>`;
+    }).join('');
   }
   const cm = d.coreModule;
   const railFooter = g('rail-footer');
@@ -804,23 +889,6 @@ function updateChrome() {
   }
   const tlsEl = g('topbar-tls');
   if (tlsEl) tlsEl.innerHTML = S.auth?.tlsEnabled ? `<a class="m3-pill ok" href="/cert.pem" style="text-decoration:none" title="${esc(L('Download public TLS certificate', 'Açık TLS sertifikasını indir', '下载公共 TLS 证书'))}">HTTPS</a>` : '';
-  const bnav = g('bottom-nav');
-  if (bnav) {
-    bnav.setAttribute('aria-label', L('Quick menu', 'Hızlı menü', '快捷菜单'));
-    const mobileTabs = [
-      { id: 'overview', label: L('Overview', 'Genel', '概览'), icon: 'overview' },
-      { id: 'clients', label: L('Devices', 'Cihazlar', '设备'), icon: 'devices', badge: counts.online },
-      { id: 'security', label: L('Security', 'Güvenlik', '安全'), icon: 'shield' },
-      { id: 'system', label: L('System', 'Sistem', '系统'), icon: 'settings' },
-    ];
-    bnav.innerHTML = mobileTabs.map(t => {
-      const active = S.page === t.id;
-      return `<button class="bnav-item ${active ? 'active' : ''}" type="button" onclick="setPage('${t.id}')">
-        <span class="bnav-ind">${ico(t.icon)}${!active && t.badge > 0 ? `<span class="bnav-badge tnum">${t.badge > 99 ? '99+' : t.badge}</span>` : ''}</span>
-        <span>${t.label}</span>
-      </button>`;
-    }).join('');
-  }
   if (S.page === 'system') updateHotspotBootLiveElements(d);
 }
 
@@ -846,7 +914,7 @@ function renderPage() {
 /* ==================== PAGE 1: OVERVIEW ==================== */
 function buildLiveSvg(mode) {
   const pts = S.liveHistory;
-  const W = 640, H = 148, padTop = 10, padBot = 8;
+  const W = 640, H = 148, padTop = 12, padBot = 8;
   if (pts.length < 2) {
     return `<div class="empty-state" style="padding:26px"><div>${L('Collecting live traffic samples…', 'Canlı trafik örnekleri toplanıyor…', '正在采集实时流量样本…')}</div></div>`;
   }
@@ -857,13 +925,17 @@ function buildLiveSvg(mode) {
   const dlLine = vals.map((v, i) => `${(i * stepX).toFixed(1)},${yOf(v.dl).toFixed(1)}`).join(' ');
   const ulLine = vals.map((v, i) => `${(i * stepX).toFixed(1)},${yOf(v.ul).toFixed(1)}`).join(' ');
   const dlArea = `0,${H - padBot} ${dlLine} ${((vals.length - 1) * stepX).toFixed(1)},${H - padBot}`;
-  return `<svg class="live-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(L('Live traffic chart', 'Canlı trafik grafiği', '实时流量图表'))}">
-    <line x1="0" y1="${padTop}" x2="${W}" y2="${padTop}" stroke="var(--md-outline-variant)" stroke-dasharray="4 4" stroke-opacity="0.45"/>
-    <line x1="0" y1="${(H / 2).toFixed(1)}" x2="${W}" y2="${(H / 2).toFixed(1)}" stroke="var(--md-outline-variant)" stroke-dasharray="4 4" stroke-opacity="0.35"/>
-    <polygon points="${dlArea}" fill="var(--md-primary)" fill-opacity="0.16"/>
-    <polyline points="${dlLine}" fill="none" stroke="var(--md-primary)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-    <polyline points="${ulLine}" fill="none" stroke="var(--md-tertiary)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-opacity="0.9"/>
-  </svg>`;
+  return `<div class="live-chart-wrap">
+    <svg class="live-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(L(`Live traffic chart, scale peak ${fmtS(maxY)}`, `Canlı trafik grafiği, ölçek tavanı ${fmtS(maxY)}`, `实时流量图表，刻度峰值 ${fmtS(maxY)}`))}">
+      <line x1="0" y1="${padTop}" x2="${W}" y2="${padTop}" stroke="var(--md-outline-variant)" stroke-dasharray="4 4" stroke-opacity="0.45" vector-effect="non-scaling-stroke"/>
+      <line x1="0" y1="${(H / 2).toFixed(1)}" x2="${W}" y2="${(H / 2).toFixed(1)}" stroke="var(--md-outline-variant)" stroke-dasharray="4 4" stroke-opacity="0.35" vector-effect="non-scaling-stroke"/>
+      <polygon points="${dlArea}" fill="var(--md-primary)" fill-opacity="0.16"/>
+      <polyline points="${dlLine}" fill="none" stroke="var(--md-primary)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+      <polyline points="${ulLine}" fill="none" stroke="var(--md-tertiary)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-opacity="0.9" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <span class="live-y-label top tnum" aria-hidden="true">${esc(fmtS(maxY))}</span>
+    <span class="live-y-label mid tnum" aria-hidden="true">${esc(fmtS(maxY / 2))}</span>
+  </div>`;
 }
 
 function formatUptime(sec) {
@@ -1013,10 +1085,11 @@ function renderOverviewPage(d) {
     const dl = b.downloadBytes || 0, ul = b.uploadBytes || 0, tot = dl + ul;
     const dlH = Math.min(100, tot > 0 ? Math.max(2, Math.round((dl / maxVal) * 100)) : 0);
     const ulH = Math.min(100 - dlH, ul > 0 ? Math.max(2, Math.round((ul / maxVal) * 100)) : 0);
-    return `<div class="chart-col ${i === selIdx ? 'sel' : ''}" title="${esc(b.key)}: ↓ ${fmtB(dl)} ↑ ${fmtB(ul)}" onclick="S.chartIdx=${i};renderPage()">
-      ${ul > 0 ? `<div class="seg-ul" style="height:${ulH}%"></div>` : ''}
-      <div class="seg-dl" style="height:${dl > 0 ? dlH : (tot > 0 ? 0 : 1)}%"></div>
-    </div>`;
+    const barLabel = `${b.key}: ↓ ${fmtB(dl)} ↑ ${fmtB(ul)}`;
+    return `<button class="chart-col ${i === selIdx ? 'sel' : ''}" type="button" data-focus-key="chart-${i}" aria-pressed="${i === selIdx ? 'true' : 'false'}" aria-label="${esc(barLabel)}" title="${esc(barLabel)}" onclick="S.chartIdx=${i};renderPage()">
+      ${ul > 0 ? `<span class="seg-ul" style="height:${ulH}%"></span>` : ''}
+      <span class="seg-dl" style="height:${dl > 0 ? dlH : (tot > 0 ? 0 : 1)}%"></span>
+    </button>`;
   }).join('');
 
   const topClients = [...(d.clients || [])].sort((a, b) => (b.lifetimeUsedBytes || 0) - (a.lifetimeUsedBytes || 0)).slice(0, 5);
@@ -1074,16 +1147,16 @@ function renderOverviewPage(d) {
       <div class="stat-value tnum">↓ ${wanT ? fmtS(wanT.downloadSpeedBps) : '—'}</div>
       <div class="stat-sub tnum">${wanT ? `↑ ${fmtS(wanT.uploadSpeedBps)} · ${L('Tot.', 'Top.', '总计')} ${fmtB((wanT.downloadBytes || 0) + (wanT.uploadBytes || 0))}` : L('No counter', 'Sayaç yok', '无计数器')}</div>
     </div>
-    <div class="m3-card" style="gap:6px;cursor:pointer" onclick="setPage('security')">
-      <div class="m3-label">${L('DNS & Protection', 'DNS &amp; Koruma', 'DNS 与防护')}</div>
-      <div class="stat-value" style="font-size:17px">${esc(dnsLabel)}</div>
-      <div class="stat-sub">${ns.isolationApplied ? L('Isolation on', 'İzolasyon açık', '隔离已开启') : L('Standard LAN', 'Standart LAN', '标准局域网')}${ns.synFloodApplied ? ` · ${L('SYN shield', 'SYN koruması', 'SYN 防护')}` : ''}</div>
-    </div>
-    <div class="m3-card" style="gap:6px;cursor:pointer" onclick="setPage('routing')">
-      <div class="m3-label">${L('VPN Tunnel', 'VPN Tüneli', 'VPN 隧道')}</div>
-      <div class="stat-value" style="font-size:17px">${esc(vpnLabel)}</div>
-      <div class="stat-sub">${ns.vpnKillSwitchActive ? L('Kill-Switch active', 'Kill-Switch aktif', 'Kill-Switch 已启用') : (ns.wgKernelSupported ? L('Kernel WireGuard ready', 'Çekirdek WireGuard hazır', '内核 WireGuard 已就绪') : L('Tunnel inactive', 'Tünel pasif', '隧道未启用'))}</div>
-    </div>
+    <button class="m3-card m3-card-action" type="button" style="gap:6px" onclick="setPage('security')">
+      <span class="row between" style="width:100%;flex-wrap:nowrap"><span class="m3-label">${L('DNS & Protection', 'DNS &amp; Koruma', 'DNS 与防护')}</span>${ico('chevronRight', 'ico-sm')}</span>
+      <span class="stat-value" style="font-size:17px">${esc(dnsLabel)}</span>
+      <span class="stat-sub">${ns.isolationApplied ? L('Isolation on', 'İzolasyon açık', '隔离已开启') : L('Standard LAN', 'Standart LAN', '标准局域网')}${ns.synFloodApplied ? ` · ${L('SYN shield', 'SYN koruması', 'SYN 防护')}` : ''}</span>
+    </button>
+    <button class="m3-card m3-card-action" type="button" style="gap:6px" onclick="setPage('routing')">
+      <span class="row between" style="width:100%;flex-wrap:nowrap"><span class="m3-label">${L('VPN Tunnel', 'VPN Tüneli', 'VPN 隧道')}</span>${ico('chevronRight', 'ico-sm')}</span>
+      <span class="stat-value" style="font-size:17px">${esc(vpnLabel)}</span>
+      <span class="stat-sub">${ns.vpnKillSwitchActive ? L('Kill-Switch active', 'Kill-Switch aktif', 'Kill-Switch 已启用') : (ns.wgKernelSupported ? L('Kernel WireGuard ready', 'Çekirdek WireGuard hazır', '内核 WireGuard 已就绪') : L('Tunnel inactive', 'Tünel pasif', '隧道未启用'))}</span>
+    </button>
   </section>
 
   ${gp && gp.enabled && gp.quotaBytes > 0 ? `
@@ -1122,14 +1195,14 @@ function renderOverviewPage(d) {
         </div>
         <button class="m3-btn text sm" type="button" onclick="setPage('clients')">${L('View all', 'Tümünü gör', '查看全部')}</button>
       </div>
-      <div class="col" style="gap:10px">
+      <div class="col" style="gap:4px">
         ${topClients.map(c => {
           const pct = Math.max(2, Math.round(((c.lifetimeUsedBytes || 0) / topMax) * 100));
           const isSelf = isViewerDevice(c.mac, c.isOnline ? c.address : '');
-          return `<div class="col-sm" style="cursor:pointer" onclick="openSheet('${esc(c.mac)}')">
-            <div class="row between sm"><span class="row" style="gap:6px;min-width:0"><strong>${esc(c.displayName)}</strong>${isSelf ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span><span class="mut tnum">↓ ${fmtB(c.downloadBytes)} · ↑ ${fmtB(c.uploadBytes)}</span></div>
-            <div class="m3-bar"><i style="width:${pct}%"></i></div>
-          </div>`;
+          return `<button class="top-client-row" type="button" data-focus-key="top-${esc(c.mac)}" onclick="openSheet('${esc(c.mac)}')">
+            <span class="row between sm" style="width:100%"><span class="row" style="gap:6px;min-width:0"><strong>${esc(c.displayName)}</strong>${isSelf ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span><span class="row" style="gap:4px"><span class="mut tnum">↓ ${fmtB(c.downloadBytes)} · ↑ ${fmtB(c.uploadBytes)}</span>${ico('chevronRight', 'ico-sm')}</span></span>
+            <span class="m3-bar" style="width:100%"><i style="width:${pct}%"></i></span>
+          </button>`;
         }).join('') || `<div class="mut sm">${L('No device traffic data yet.', 'Henüz cihaz trafiği verisi yok.', '尚无设备流量数据。')}</div>`}
       </div>
     </div>
@@ -1165,8 +1238,9 @@ function clientBadge(c) {
     return { text: '', cls: 'warn', l2Until: c.l2KickUntilEpoch };
   }
   if (isClientBlocked(c)) return { text: c.isTimedBlocked ? L('Timed block', 'Süreli engelli', '定时拦截') : L('Blocked', 'Engelli', '已拦截'), cls: 'err' };
+  if (c.quota?.exhausted) return { text: L('Quota reached', 'Kota doldu', '配额已用尽'), cls: 'err' };
   if (c.rateLimit) return { text: `${c.rateLimit.downloadMbps}/${c.rateLimit.uploadMbps}M`, cls: 'pri' };
-  if (c.quota) return { text: c.quota.exhausted ? L('Quota reached', 'Kota doldu', '配额已用尽') : L('Quota', 'Kota', '配额'), cls: c.quota.exhausted ? 'err' : 'ter' };
+  if (c.quota) return { text: L('Quota', 'Kota', '配额'), cls: 'ter' };
   if (c.groupName) return { text: c.groupName.slice(0, 12), cls: '' };
   if (c.inAllowlist) return { text: L('Allowlist', 'Allowlist', '白名单'), cls: 'warn' };
   return null;
@@ -1222,12 +1296,16 @@ function renderClientsListBody(d) {
     </div>`;
   }
   if (offline.length) {
-    const expanded = S.showOffline || !online.length || !!S.clientQuery || S.clientFilter !== 'all';
+    const forceExpand = !online.length || !!S.clientQuery || S.clientFilter !== 'all';
+    const expanded = S.showOffline || forceExpand;
     html += `<div class="col-sm">
-      <button class="section-hdr clickable" type="button" onclick="S.showOffline=!S.showOffline;renderPage()">
+      ${forceExpand ? `<div class="section-hdr">
+        <span>${L('Recently seen devices', 'Son görülen cihazlar', '最近在线设备')}</span>
+        <span class="mut tnum">${offline.length}</span>
+      </div>` : `<button class="section-hdr clickable" type="button" aria-expanded="${expanded ? 'true' : 'false'}" onclick="S.showOffline=!S.showOffline;renderPage()">
         <span>${L('Recently seen devices', 'Son görülen cihazlar', '最近在线设备')}</span>
         <span class="row" style="gap:6px"><span class="mut tnum">${offline.length}</span>${ico(expanded ? 'expandLess' : 'expandMore', 'ico-sm')}</span>
-      </button>
+      </button>`}
       ${expanded ? `<div class="m3-segmented-list">${offline.map(renderClientRow).join('')}</div>` : ''}
     </div>`;
   }
@@ -1242,11 +1320,11 @@ function renderClientsPage(d) {
         ${ico('search')}
         <input id="client_search" type="text" aria-label="${esc(L('Search device, IP, or MAC', 'Cihaz, IP veya MAC ara', '搜索设备、IP 或 MAC'))}" value="${esc(S.clientQuery)}" placeholder="${esc(L('Search device, IP, or MAC…', 'Cihaz, IP veya MAC ara…', '搜索设备、IP 或 MAC…'))}" oninput="onClientSearch(this.value)">
       </div>
-      <div class="m3-connected-group">
-        <button class="m3-cg-btn ${S.clientFilter === 'all' ? 'active' : ''}" type="button" onclick="S.clientFilter='all';renderPage()">${L('All', 'Tümü', '全部')} (${counts.total})</button>
-        <button class="m3-cg-btn ${S.clientFilter === 'online' ? 'active' : ''}" type="button" onclick="S.clientFilter='online';renderPage()">${L('Online', 'Bağlı', '在线')} (${counts.online})</button>
-        <button class="m3-cg-btn ${S.clientFilter === 'blocked' ? 'active' : ''}" type="button" onclick="S.clientFilter='blocked';renderPage()">${L('Blocked', 'Engelli', '已拦截')} (${counts.blocked})</button>
-        <button class="m3-cg-btn ${S.clientFilter === 'limited' ? 'active' : ''}" type="button" onclick="S.clientFilter='limited';renderPage()">${L('Limited', 'Limitli', '已限速')} (${counts.limited})</button>
+      <div class="m3-filter-chips" role="group" aria-label="${esc(L('Device filters', 'Cihaz filtreleri', '设备筛选'))}">
+        <button class="m3-filter-chip ${S.clientFilter === 'all' ? 'active' : ''}" type="button" aria-pressed="${S.clientFilter === 'all' ? 'true' : 'false'}" onclick="S.clientFilter='all';renderPage()">${L('All', 'Tümü', '全部')} (${counts.total})</button>
+        <button class="m3-filter-chip ${S.clientFilter === 'online' ? 'active' : ''}" type="button" aria-pressed="${S.clientFilter === 'online' ? 'true' : 'false'}" onclick="S.clientFilter='online';renderPage()">${L('Online', 'Bağlı', '在线')} (${counts.online})</button>
+        <button class="m3-filter-chip ${S.clientFilter === 'blocked' ? 'active' : ''}" type="button" aria-pressed="${S.clientFilter === 'blocked' ? 'true' : 'false'}" onclick="S.clientFilter='blocked';renderPage()">${L('Blocked', 'Engelli', '已拦截')} (${counts.blocked})</button>
+        <button class="m3-filter-chip ${S.clientFilter === 'limited' ? 'active' : ''}" type="button" aria-pressed="${S.clientFilter === 'limited' ? 'true' : 'false'}" onclick="S.clientFilter='limited';renderPage()">${L('Limited', 'Limitli', '已限速')} (${counts.limited})</button>
       </div>
     </div>
   </section>
@@ -1278,6 +1356,7 @@ function isClientSheetDirty() {
   return !!cur && cur !== S.sheetInitialSig;
 }
 function openSheet(mac) {
+  if (!S.sheetMac && !S.groupSheet && !S.dcpSheet) rememberModalTrigger();
   S.groupSheet = null;
   S.dcpSheet = null;
   S.sheetMac = mac;
@@ -1291,6 +1370,22 @@ function closeSheet() {
   S.sheetDcpDraft = null;
   S.sheetInitialSig = '';
   renderSheet();
+  restoreModalTriggerFocus();
+}
+async function onSheetTabKey(e) {
+  const order = ['control', 'network', 'flows'];
+  const cur = order.indexOf(S.sheetTab);
+  let nextIdx = -1;
+  if (e.key === 'ArrowRight') nextIdx = (cur + 1) % order.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (cur - 1 + order.length) % order.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = order.length - 1;
+  if (nextIdx >= 0) {
+    e.preventDefault();
+    const targetTab = order[nextIdx];
+    await setSheetTab(targetTab);
+    if (S.sheetTab === targetTab) g(`sheet-tab-${targetTab}`)?.focus();
+  }
 }
 async function requestCloseSheet() {
   if (!S.sheetMac) return;
@@ -1376,26 +1471,26 @@ function renderSheet() {
           <span class="m3-label">${L('Kick from Wi-Fi (L2)', "Wi-Fi'dan at (L2)", '从 Wi-Fi 断开（L2）')}</span>
           ${l2Active ? `<span class="m3-pill warn tnum" data-l2-until="${l2Until}" data-l2-prefix="${esc(L('Kicked · ', 'Uzaklaştırıldı · ', '已断开 · '))}">${L('Kicked · ', 'Uzaklaştırıldı · ', '已断开 · ')}${formatCountdown(l2Until - nowSec)}</span>` : ''}
         </div>
-        <div class="m3-connected-group">
-          <button class="m3-cg-btn" type="button" onclick="kickClient('${esc(mc.mac)}',60)">${L('1m', '1 dk', '1 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="kickClient('${esc(mc.mac)}',300)">${L('5m', '5 dk', '5 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="kickClient('${esc(mc.mac)}',900)">${L('15m', '15 dk', '15 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="kickClient('${esc(mc.mac)}',1800)">${L('30m', '30 dk', '30 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="kickClient('${esc(mc.mac)}',3600)">${L('1h', '1 saat', '1 小时')}</button>
-          <button class="m3-cg-btn" type="button" onclick="openCustomDialog('l2','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
-          ${l2Active ? `<button class="m3-cg-btn danger" type="button" onclick="cancelKickClient('${esc(mc.mac)}')">${L('Cancel', 'İptal et', '取消')}</button>` : ''}
+        <div class="m3-preset-chips">
+          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',60)">${L('1m', '1 dk', '1 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',300)">${L('5m', '5 dk', '5 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',900)">${L('15m', '15 dk', '15 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',1800)">${L('30m', '30 dk', '30 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',3600)">${L('1h', '1 saat', '1 小时')}</button>
+          <button class="m3-chip-btn" type="button" onclick="openCustomDialog('l2','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
+          ${l2Active ? `<button class="m3-chip-btn danger" type="button" onclick="cancelKickClient('${esc(mc.mac)}')">${L('Cancel', 'İptal et', '取消')}</button>` : ''}
         </div>
       </div>
       <div class="col-sm">
         <span class="m3-label">${L('Timed block', 'Belirli süreli engelle', '定时拦截')}</span>
-        <div class="m3-connected-group">
-          <button class="m3-cg-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 900})">${L('15m', '15 dk', '15 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 1800})">${L('30m', '30 dk', '30 分钟')}</button>
-          <button class="m3-cg-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 3600})">${L('1h', '1 saat', '1 小时')}</button>
-          <button class="m3-cg-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 7200})">${L('2h', '2 saat', '2 小时')}</button>
-          <button class="m3-cg-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${tomorrowStartSec})">${L('Until tomorrow', 'Yarına kadar', '直到明天')}</button>
-          <button class="m3-cg-btn" type="button" onclick="openCustomDialog('timed','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
-          ${mc.isTimedBlocked ? `<button class="m3-cg-btn danger" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},0)">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+        <div class="m3-preset-chips">
+          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 900})">${L('15m', '15 dk', '15 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 1800})">${L('30m', '30 dk', '30 分钟')}</button>
+          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 3600})">${L('1h', '1 saat', '1 小时')}</button>
+          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 7200})">${L('2h', '2 saat', '2 小时')}</button>
+          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${tomorrowStartSec})">${L('Until tomorrow', 'Yarına kadar', '直到明天')}</button>
+          <button class="m3-chip-btn" type="button" onclick="openCustomDialog('timed','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
+          ${mc.isTimedBlocked ? `<button class="m3-chip-btn danger" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},0)">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
         </div>
       </div>
     </div>
@@ -1659,7 +1754,7 @@ function renderSheet() {
       if (!S.ctModalData.ok) return `<div class="sm err-text">${esc(S.ctModalData.error || L('Failed to read', 'Okunamadı', '读取失败'))}</div>`;
       const list = (S.ctModalData.entries || []).slice(0, 20);
       if (!list.length) return `<div class="mut sm">${L('No active IPv4 sessions.', 'Aktif IPv4 oturumu yok.', '没有活动的 IPv4 会话。')}</div>`;
-      return list.map(e => `<div class="row between sm" style="padding:6px 0;border-bottom:1px solid rgba(142,144,153,.14)">
+      return list.map(e => `<div class="row between sm" style="padding:6px 0;border-bottom:1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent)">
         <div style="min-width:0;flex:1"><strong class="tnum">${esc(e.dstIp)}:${e.dstPort}</strong>${e.service ? ` · ${esc(e.service)}` : ''}<div class="mut sm tnum">${esc(e.protocol.toUpperCase())} ${esc(e.state)}${(e.txBytes + e.rxBytes) > 0 ? ` · ↓ ${fmtB(e.rxBytes)} ↑ ${fmtB(e.txBytes)}` : ''}</div></div>
         <button class="m3-btn danger sm" type="button" onclick="killConntrack('${esc(e.protocol)}','${esc(e.srcIp)}',${e.srcPort},'${esc(e.dstIp)}',${e.dstPort},'${esc(mc.mac)}')">${L('Kill', 'Kes', '终止')}</button>
       </div>`).join('');
@@ -1684,16 +1779,16 @@ function renderSheet() {
   const titleBadgeHtml = isSelfSheet ? ` <span class="m3-pill pri" style="vertical-align:middle">${L('This device', 'Bu cihaz', '本设备')}</span>` : '';
   const metaHtml = `<div class="mut sm tnum">${online ? `<span class="ok-text">● ${L('Online', 'Bağlı', '在线')}</span> · ${esc(mc.address)} · ` : `${L('Offline', 'Çevrimdışı', '离线')} · `}${esc(mc.mac)}</div>
     ${!online ? `<div class="mut sm">${L('Last seen', 'Son görülme', '最近在线')}: ${esc(formatRelativeLastSeen(mc.lastSeenAtMillis))}</div>` : ''}`;
-  const tabsHtml = `<div class="m3-connected-group full">
-      <button class="m3-cg-btn ${S.sheetTab === 'control' ? 'active' : ''}" type="button" onclick="setSheetTab('control')">${L('Control', 'Kontrol', '控制')}</button>
-      <button class="m3-cg-btn ${S.sheetTab === 'network' ? 'active' : ''}" type="button" onclick="setSheetTab('network')">${L('Network', 'Ağ', '网络')}</button>
-      <button class="m3-cg-btn ${S.sheetTab === 'flows' ? 'active' : ''}" type="button" onclick="setSheetTab('flows')">${L('Connections', 'Bağlantılar', '连接')}</button>
+  const tabsHtml = `<div class="m3-tabs" role="tablist" aria-label="${esc(L('Device sections', 'Cihaz bölümleri', '设备分区'))}" onkeydown="onSheetTabKey(event)">
+      <button id="sheet-tab-control" class="m3-tab" role="tab" type="button" aria-selected="${S.sheetTab === 'control' ? 'true' : 'false'}" tabindex="${S.sheetTab === 'control' ? '0' : '-1'}" onclick="setSheetTab('control')">${L('Control', 'Kontrol', '控制')}</button>
+      <button id="sheet-tab-network" class="m3-tab" role="tab" type="button" aria-selected="${S.sheetTab === 'network' ? 'true' : 'false'}" tabindex="${S.sheetTab === 'network' ? '0' : '-1'}" onclick="setSheetTab('network')">${L('Network', 'Ağ', '网络')}</button>
+      <button id="sheet-tab-flows" class="m3-tab" role="tab" type="button" aria-selected="${S.sheetTab === 'flows' ? 'true' : 'false'}" tabindex="${S.sheetTab === 'flows' ? '0' : '-1'}" onclick="setSheetTab('flows')">${L('Connections', 'Bağlantılar', '连接')}</button>
     </div>`;
 
   const sheetEl = root.querySelector('.m3-side-sheet[data-kind="client"]');
   if (!sheetEl) {
     root.innerHTML = `<div class="sheet-scrim" onclick="if(event.target===this)requestCloseSheet()">
-      <aside class="m3-side-sheet" data-kind="client" role="dialog" aria-label="${esc(mc.displayName)}" data-mac="${esc(S.sheetMac)}" data-tab="${esc(S.sheetTab)}">
+      <aside class="m3-side-sheet" data-kind="client" role="dialog" aria-modal="true" aria-label="${esc(mc.displayName)}" data-mac="${esc(S.sheetMac)}" data-tab="${esc(S.sheetTab)}">
         <div class="sheet-header">
           <div style="min-width:0;flex:1">
             <h2 id="sheet-title" class="m3-title-lg" style="word-break:break-word">${esc(mc.displayName)}${titleBadgeHtml}</h2>
@@ -1705,6 +1800,7 @@ function renderSheet() {
         <div id="sheet-body" class="sheet-body">${bodyHtml}</div>
       </aside>
     </div>`;
+    focusFirstInModal(root.querySelector('.m3-side-sheet[data-kind="client"]'));
   } else {
     sheetEl.setAttribute('aria-label', mc.displayName);
     const titleEl = g('sheet-title');
@@ -1714,10 +1810,14 @@ function renderSheet() {
     if (titleEl) titleEl.innerHTML = `${esc(mc.displayName)}${titleBadgeHtml}`;
     if (metaEl) metaEl.innerHTML = metaHtml;
     if (tabsEl) {
-      const btns = tabsEl.querySelectorAll('.m3-cg-btn');
+      const btns = tabsEl.querySelectorAll('.m3-tab');
       const order = ['control', 'network', 'flows'];
       if (btns.length === 3) {
-        btns.forEach((b, i) => b.classList.toggle('active', order[i] === S.sheetTab));
+        btns.forEach((b, i) => {
+          const sel = order[i] === S.sheetTab;
+          b.setAttribute('aria-selected', sel ? 'true' : 'false');
+          b.setAttribute('tabindex', sel ? '0' : '-1');
+        });
       } else {
         tabsEl.innerHTML = tabsHtml;
       }
@@ -1735,7 +1835,9 @@ function renderSheet() {
 }
 
 /* Custom Duration / Clock Dialog (shared for L2 & Timed Block) */
+let lastCustomDialogTrigger = null;
 function openCustomDialog(kind, mac, address, tcPreference) {
+  if (!S.customDialog) lastCustomDialogTrigger = document.activeElement;
   const d = new Date(Date.now() + 3600_000);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
@@ -1747,8 +1849,17 @@ function openCustomDialog(kind, mac, address, tcPreference) {
     clock: `${hh}:${mm}`,
   };
   renderCustomDialog();
+  focusFirstInModal(g('dialog-root')?.querySelector('.m3-dialog'));
 }
-function closeCustomDialog() { S.customDialog = null; renderCustomDialog(); }
+function closeCustomDialog() {
+  const prev = lastCustomDialogTrigger;
+  lastCustomDialogTrigger = null;
+  S.customDialog = null;
+  renderCustomDialog();
+  if (prev && prev.isConnected && typeof prev.focus === 'function') {
+    requestAnimationFrame(() => prev.focus({ preventScroll: true }));
+  }
+}
 function renderCustomDialog() {
   const root = g('dialog-root');
   if (!root) return;
@@ -2041,10 +2152,10 @@ function renderWifiPage(d) {
       <span>${L('Restart pending — live SoftAP radio is still running on the previous band/channel. Restart hotspot to apply the saved override.', 'Yeniden başlatma bekliyor — canlı SoftAP radyosu hâlâ önceki bant/kanalda çalışıyor. Kayıtlı zorlamayı devreye almak için hotspot\'u yeniden başlatın.', '等待重启 — 当前 SoftAP 仍运行在旧频段/信道。重启热点以应用已保存的设置。')}</span>
       <button class="m3-btn tonal sm" type="button" onclick="restartHotspotForRadio()" ${d.hotspotBoot?.helperAvailable === false ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Restart Hotspot', "Hotspot'u Yeniden Başlat", '重启热点')}</button>
     </div>` : ''}
-    <div class="grid-3">
-      <div class="stat-tile"><div class="m3-label">${L('Network Name (SSID)', 'Ağ Adı (SSID)', '网络名称（SSID）')}</div><div class="stat-value">${esc(hs.ssid || '—')}</div></div>
-      <div class="stat-tile"><div class="m3-label">${L('Live Radio', 'Canlı Radyo', '当前无线电')}</div><div class="stat-value tnum" style="font-size:17px">${hs.activeFreqMhz > 0 ? `${L('Ch', 'K', '信道')}${hs.activeChannel} (${hs.activeFreqMhz} MHz)` : esc(hs.bandLabel || '—')}</div><div class="stat-sub">${esc([hs.activeBandwidthLabel, hs.wifiStandardLabel].filter(Boolean).join(' · '))}</div></div>
-      <div class="stat-tile"><div class="m3-label">${L('Capabilities', 'Özellikler', '支持能力')}</div><div class="stat-value" style="font-size:17px">${hs.wifi6Enabled ? 'Wi-Fi 6' : L('Standard', 'Standart', '标准')}${hs.apClientIsolation ? ` · ${L('L2 Isolated', 'L2 İzole', 'L2 隔离')}` : ''}</div><div class="stat-sub">${esc((hs.supportedFeatures || []).slice(0, 3).join(', '))}</div></div>
+    <div class="kv-strip">
+      <div class="kv-item"><div class="m3-label">${L('Network Name (SSID)', 'Ağ Adı (SSID)', '网络名称（SSID）')}</div><div class="stat-value">${esc(hs.ssid || '—')}</div></div>
+      <div class="kv-item"><div class="m3-label">${L('Live Radio', 'Canlı Radyo', '当前无线电')}</div><div class="stat-value tnum" style="font-size:17px">${hs.activeFreqMhz > 0 ? `${L('Ch', 'K', '信道')}${hs.activeChannel} (${hs.activeFreqMhz} MHz)` : esc(hs.bandLabel || '—')}</div><div class="stat-sub">${esc([hs.activeBandwidthLabel, hs.wifiStandardLabel].filter(Boolean).join(' · '))}</div></div>
+      <div class="kv-item"><div class="m3-label">${L('Capabilities', 'Özellikler', '支持能力')}</div><div class="stat-value" style="font-size:17px">${hs.wifi6Enabled ? 'Wi-Fi 6' : L('Standard', 'Standart', '标准')}${hs.apClientIsolation ? ` · ${L('L2 Isolated', 'L2 İzole', 'L2 隔离')}` : ''}</div><div class="stat-sub">${esc((hs.supportedFeatures || []).slice(0, 3).join(', '))}</div></div>
     </div>
     <div class="row" style="gap:8px;align-items:center">
       <div class="m3-connected-group">
@@ -2829,6 +2940,7 @@ function resetDcpCats(scope) {
   DNS_POLICY_CATEGORIES.forEach(c => updateDcpCatsDom(scope, c));
 }
 function openDcpSheet(rawMac = '') {
+  if (!S.sheetMac && !S.groupSheet && !S.dcpSheet) rememberModalTrigger();
   if (S.page === 'security') captureDnsFormDraft();
   S.sheetMac = null;
   S.groupSheet = null;
@@ -2862,6 +2974,7 @@ async function requestCloseDcpSheet() {
   S.dcpSheet = null;
   const root = g('sheet-root');
   if (root) root.innerHTML = '';
+  restoreModalTriggerFocus();
 }
 function renderDcpSheet(preserveScroll = false) {
   const root = g('sheet-root');
@@ -2929,6 +3042,7 @@ function renderDcpSheet(preserveScroll = false) {
         <div id="dcp-sheet-footer" class="sheet-footer">${footerHtml}</div>
       </aside>
     </div>`;
+    focusFirstInModal(root.querySelector('.m3-side-sheet[data-kind="dcp"]'));
   } else {
     sheetEl.setAttribute('aria-label', titleText);
     const titleEl = g('dcp-sheet-title');
@@ -3011,6 +3125,7 @@ function saveDcpSheet() {
     S.dcpSheet = null;
     const root = g('sheet-root');
     if (root) root.innerHTML = '';
+    restoreModalTriggerFocus();
   });
 }
 function restoreDnsClientPolicy(entry) {
@@ -3045,6 +3160,7 @@ function removeDcpFromSheet() {
       S.dcpSheet = null;
       const root = g('sheet-root');
       if (root) root.innerHTML = '';
+      restoreModalTriggerFocus();
     }
   });
 }
@@ -3321,15 +3437,15 @@ function renderSecurityPage(d) {
         ${clientPolicies.map((cp, i) => {
           const mac = (cp.mac || '').toLowerCase();
           const tags = formatDcpPolicySummary(cp, 'inherit');
-          return `<div class="m3-list-item" role="button" tabindex="0" onclick="openDcpSheet('${esc(mac)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDcpSheet('${esc(mac)}');}">
-            <span class="m3-item-body">
-              <span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
-              <span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span>
-            </span>
-            <span class="m3-item-trail">
-              <button class="m3-btn danger sm" type="button" onclick="event.stopPropagation();removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>
+          return `<div class="m3-list-row-wrap">
+            <button class="m3-list-row-main" type="button" onclick="openDcpSheet('${esc(mac)}')" ${blMutDisabled}>
+              <span class="m3-item-body">
+                <span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
+                <span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span>
+              </span>
               ${ico('chevronRight', 'ico-sm')}
-            </span>
+            </button>
+            <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>
           </div>`;
         }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
       </div>
@@ -4705,7 +4821,7 @@ function renderQosPage(d) {
         ${(net.groups || []).length ? `<span class="m3-pill pri tnum">${esc(L(`${(net.groups || []).length} groups · ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)} assigned`, `${(net.groups || []).length} grup · ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)} atanmış`, `${(net.groups || []).length} 个分组 · 已分配 ${ns.groupMembersCount || (net.groups || []).reduce((acc, gr) => acc + (gr.members || []).length, 0)}`))}</span>` : ''}
         <div class="m3-split-btn">
           <button class="m3-split-lead" type="button" onclick="openGroupSheet(null)">${ico('add', 'ico-sm')}<span>${L('New group', 'Yeni grup', '新建分组')}</span></button>
-          <button class="m3-split-trail" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(L('Quick templates', 'Hazır şablonlar', '快捷模板'))}" onclick="toggleGroupTemplatesMenu(this)">${ico('expandMore', 'ico-sm')}</button>
+          <button class="m3-split-trail" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(L('Quick templates', 'Hazır şablonlar', '快捷模板'))}" onclick="toggleGroupTemplatesMenu(this)" onkeydown="if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();toggleGroupTemplatesMenu(this);}">${ico('expandMore', 'ico-sm')}</button>
         </div>
       </div>
     </div>
@@ -4726,16 +4842,16 @@ function renderQosPage(d) {
           catSum,
           gr.qosPriority && gr.qosPriority !== 'normal' ? `QoS ${gr.qosPriority === 'high' ? L('High', 'Yüksek', '高') : L('Low', 'Düşük', '低')}` : '',
         ].filter(Boolean).join(' · ') || L('Default profile', 'Varsayılan profil', '默认配置');
-        return `<div class="m3-list-item" role="button" tabindex="0" onclick="openGroupSheet('${esc(gr.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGroupSheet('${esc(gr.id)}');}">
-          <span class="m3-item-body">
-            <span class="m3-item-overline tnum">${esc(memLine)}</span>
-            <span class="m3-item-title">${esc(gr.name)}</span>
-            <span class="m3-item-sub tnum">${esc(summary)}</span>
-          </span>
-          <span class="m3-item-trail">
-            <button class="m3-icon-btn danger" type="button" aria-label="${esc(L('Delete group', 'Grubu sil', '删除分组'))}" onclick="event.stopPropagation();removeGroup('${esc(gr.id)}')">${ico('trash', 'ico-sm')}</button>
+        return `<div class="m3-list-row-wrap">
+          <button class="m3-list-row-main" type="button" onclick="openGroupSheet('${esc(gr.id)}')">
+            <span class="m3-item-body">
+              <span class="m3-item-overline tnum">${esc(memLine)}</span>
+              <span class="m3-item-title">${esc(gr.name)}</span>
+              <span class="m3-item-sub tnum">${esc(summary)}</span>
+            </span>
             ${ico('chevronRight', 'ico-sm')}
-          </span>
+          </button>
+          <button class="m3-icon-btn danger" type="button" aria-label="${esc(L(`Delete group ${gr.name}`, `${gr.name} grubunu sil`, `删除分组 ${gr.name}`))}" onclick="removeGroup('${esc(gr.id)}')">${ico('trash', 'ico-sm')}</button>
         </div>`;
       }).join('')}
     </div>` : `<div class="mut sm">${L('No device groups yet. Create a group or pick a quick template from the menu.', 'Henüz cihaz grubu yok. Yeni grup oluşturabilir veya menüden hazır şablon seçebilirsin.', '暂无设备分组。可新建分组或从菜单选择快捷模板。')}</div>`}
@@ -4869,15 +4985,28 @@ function isValidIpv4Str(v) {
   return parts.every(p => /^\d{1,3}$/.test(p) && +p >= 0 && +p <= 255);
 }
 
-let grpTplMenu = null; // { btn, el }
-function closeGroupTemplatesMenu() {
+let grpTplMenu = null; // { btn, el, items, index }
+function closeGroupTemplatesMenu(returnFocus = false) {
   if (!grpTplMenu) return;
-  grpTplMenu.btn.setAttribute('aria-expanded', 'false');
+  const btn = grpTplMenu.btn;
+  btn.setAttribute('aria-expanded', 'false');
   grpTplMenu.el.remove();
   grpTplMenu = null;
+  if (returnFocus && btn.isConnected) btn.focus({ preventScroll: true });
+}
+function highlightGroupTemplateItem(i) {
+  if (!grpTplMenu) return;
+  const rows = grpTplMenu.el.children;
+  rows[grpTplMenu.index]?.classList.remove('focus');
+  grpTplMenu.index = i;
+  const next = rows[i];
+  if (next) {
+    next.classList.add('focus');
+    next.focus({ preventScroll: true });
+  }
 }
 function toggleGroupTemplatesMenu(btn) {
-  if (grpTplMenu?.btn === btn) { closeGroupTemplatesMenu(); return; }
+  if (grpTplMenu?.btn === btn) { closeGroupTemplatesMenu(true); return; }
   closeSelectMenu();
   closeGroupTemplatesMenu();
   const el = document.createElement('div');
@@ -4888,11 +5017,19 @@ function toggleGroupTemplatesMenu(btn) {
     { kind: 'misafirler', title: L('Guests', 'Misafirler', '访客'), sub: L(`↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Low QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Düşük QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · 低 QoS`) },
     { kind: 'is', title: L('Work', 'İş', '工作'), sub: L('Unlimited · AdBlock · High QoS', 'Limitsiz · AdBlock · Yüksek QoS', '不限速 · AdBlock · 高 QoS') },
   ];
-  items.forEach(it => {
+  items.forEach((it, idx) => {
     const row = document.createElement('div');
     row.className = 'm3-menu-item two-line';
     row.setAttribute('role', 'menuitem');
+    row.setAttribute('tabindex', '-1');
     row.innerHTML = `<span>${esc(it.title)}</span><span class="m3-menu-item-sub">${esc(it.sub)}</span>`;
+    row.addEventListener('mouseenter', () => {
+      if (grpTplMenu) {
+        grpTplMenu.el.children[grpTplMenu.index]?.classList.remove('focus');
+        grpTplMenu.index = idx;
+        row.classList.add('focus');
+      }
+    });
     row.addEventListener('click', () => { closeGroupTemplatesMenu(); addGroupTemplate(it.kind); });
     el.appendChild(row);
   });
@@ -4909,7 +5046,8 @@ function toggleGroupTemplatesMenu(btn) {
   else el.style.top = `${wrap.bottom + 4}px`;
   el.style.transformOrigin = up ? 'bottom right' : 'top right';
   btn.setAttribute('aria-expanded', 'true');
-  grpTplMenu = { btn, el };
+  grpTplMenu = { btn, el, items, index: 0 };
+  highlightGroupTemplateItem(0);
 }
 document.addEventListener('mousedown', e => {
   if (grpTplMenu && !grpTplMenu.el.contains(e.target) && !grpTplMenu.btn.contains(e.target)) {
@@ -4976,6 +5114,7 @@ function addGroupTemplate(kind) {
   const tpl = tpls[kind];
   if (!tpl) return;
   if (list.some(x => x.id === tpl.id)) { openGroupSheet(tpl.id); return; }
+  if (!S.sheetMac && !S.groupSheet && !S.dcpSheet) rememberModalTrigger();
   const draft = makeGroupDraft(tpl);
   S.sheetMac = null;
   S.dcpSheet = null;
@@ -5016,6 +5155,7 @@ function makeGroupDraft(gr) {
 function openGroupSheet(id) {
   const gr = id ? (S.data?.network?.groups || []).find(x => x.id === id) : null;
   if (id && !gr) return;
+  if (!S.sheetMac && !S.groupSheet && !S.dcpSheet) rememberModalTrigger();
   const draft = makeGroupDraft(gr);
   S.sheetMac = null;
   S.dcpSheet = null;
@@ -5045,6 +5185,7 @@ async function requestCloseGroupSheet() {
   S.groupSheet = null;
   const root = g('sheet-root');
   if (root) root.innerHTML = '';
+  restoreModalTriggerFocus();
 }
 function renderGroupDevicePickerItems() {
   const gs = S.groupSheet;
@@ -5374,6 +5515,7 @@ function renderGroupSheet(preserveScroll = false) {
         </div>
       </aside>
     </div>`;
+    focusFirstInModal(root.querySelector('.m3-side-sheet[data-kind="group"]'));
   } else {
     sheetEl.setAttribute('aria-label', titleText);
     const titleEl = g('grp-sheet-title');
@@ -5467,6 +5609,7 @@ async function saveGroupSheet() {
     const root = g('sheet-root');
     if (root) root.innerHTML = '';
     renderPage();
+    restoreModalTriggerFocus();
   }
 }
 async function removeGroup(id) {
@@ -5597,8 +5740,12 @@ function renderToolsPage(d) {
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('Live Connections (Conntrack)', 'Canlı Bağlantılar (Conntrack)', '实时连接（连接跟踪）')}</h2><div id="ct_sub_meta" class="mut sm tnum">${esc(formatConntrackSubMeta())}</div></div>
-      <div class="row">
-        <label class="check-chip"><input type="checkbox" ${S.ctAuto ? 'checked' : ''} onchange="toggleCtAuto(this.checked)"> ${L('Auto-refresh (3s)', 'Oto-yenile (3 sn)', '自动刷新（3 秒）')}</label>
+      <div class="row" style="gap:14px">
+        <label class="m3-switch-row compact">
+          <span class="sm">${L('Auto-refresh (3s)', 'Oto-yenile (3 sn)', '自动刷新（3 秒）')}</span>
+          <input type="checkbox" ${S.ctAuto ? 'checked' : ''} onchange="toggleCtAuto(this.checked)">
+          <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+        </label>
         <button id="ct_refresh_btn" class="m3-btn tonal sm" type="button" onclick="loadConntrack()" ${S.ctBusy ? 'disabled' : ''}>${ico('refresh', 'ico-sm')} ${L('Refresh', 'Yenile', '刷新')}</button>
       </div>
     </div>
@@ -5627,10 +5774,10 @@ function renderToolsPage(d) {
         <label for="tl_host">${L('Target domain or IP', 'Hedef alan adı veya IP', '目标域名或 IP')}</label>
         <input id="tl_host" type="text" value="${esc(S.toolHost)}" placeholder="1.1.1.1 / example.com" oninput="S.toolHost=this.value">
       </div>
-      <div class="m3-connected-group">
-        <button class="m3-cg-btn" type="button" onclick="runNetTool('ping')" ${S.toolBusy ? 'disabled' : ''}>Ping</button>
-        <button class="m3-cg-btn" type="button" onclick="runNetTool('traceroute')" ${S.toolBusy ? 'disabled' : ''}>${L('Traceroute', 'Traceroute', '路由追踪')}</button>
-        <button class="m3-cg-btn" type="button" onclick="runNetTool('dns')" ${S.toolBusy ? 'disabled' : ''}>DNS</button>
+      <div class="row" style="gap:8px">
+        <button class="m3-btn tonal" type="button" onclick="runNetTool('ping')" ${S.toolBusy ? 'disabled' : ''}>${S.toolBusy && S.toolActiveKind === 'ping' ? '<span class="btn-spinner" aria-hidden="true"></span>' : ''}Ping</button>
+        <button class="m3-btn tonal" type="button" onclick="runNetTool('traceroute')" ${S.toolBusy ? 'disabled' : ''}>${S.toolBusy && S.toolActiveKind === 'traceroute' ? '<span class="btn-spinner" aria-hidden="true"></span>' : ''}${L('Traceroute', 'Traceroute', '路由追踪')}</button>
+        <button class="m3-btn tonal" type="button" onclick="runNetTool('dns')" ${S.toolBusy ? 'disabled' : ''}>${S.toolBusy && S.toolActiveKind === 'dns' ? '<span class="btn-spinner" aria-hidden="true"></span>' : ''}DNS</button>
       </div>
     </div>
     <div class="row" style="align-items:flex-end">
@@ -5647,7 +5794,7 @@ function renderToolsPage(d) {
       </div>
       <button class="m3-btn tonal sm" type="button" onclick="sendWol('')">${L('Wake (WoL)', 'Uyandır (WoL)', '唤醒（WoL）')}</button>
     </div>
-    ${S.toolRes ? `<div class="stat-tile"><div class="row between" style="align-items:center"><strong>${esc(S.toolRes.title)}</strong><div class="row" style="gap:8px;align-items:center"><span class="mut sm tnum">${S.toolRes.durationMs || 0} ms</span>${S.toolRes.output ? `<button class="m3-btn text sm" type="button" onclick="copyText(S.toolRes.output,L('Output copied','Çıktı kopyalandı','输出已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button>` : ''}</div></div><div class="sm ${S.toolRes.ok ? 'ok-text' : 'err-text'}">${esc(S.toolRes.message || '')}</div>${S.toolRes.output ? `<pre class="term">${esc(S.toolRes.output)}</pre>` : ''}</div>` : ''}
+    ${S.toolRes ? `<div class="tool-output-box"><div class="row between" style="align-items:center"><strong>${esc(S.toolRes.title)}</strong><div class="row" style="gap:8px;align-items:center"><span class="mut sm tnum">${S.toolRes.durationMs || 0} ms</span>${S.toolRes.output ? `<button class="m3-btn text sm" type="button" onclick="copyText(S.toolRes.output,L('Output copied','Çıktı kopyalandı','输出已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button>` : ''}</div></div><div class="sm ${S.toolRes.ok ? 'ok-text' : 'err-text'}">${esc(S.toolRes.message || '')}</div>${S.toolRes.output ? `<pre class="term">${esc(S.toolRes.output)}</pre>` : ''}</div>` : ''}
   </section>
 
   ${ttl && ttl.capabilities ? `
@@ -5660,8 +5807,8 @@ function renderToolsPage(d) {
         <button class="m3-btn tonal sm" type="button" onclick="applyGlobalTtl()">${L('Apply', 'Uygula', '应用')}</button>
       </div>
     </div>
-    <div class="grid-2">
-      <div class="stat-tile" style="gap:8px">
+    <div class="ttl-split-grid">
+      <div class="ttl-col">
         <label class="m3-switch-row"><strong>IPv4 TTL</strong><input id="g_v4_en" type="checkbox" ${v4En ? 'checked' : ''} ${ttl.capabilities.ipv4Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
         <div class="mut sm">${esc(ttl.capabilities.ipv4Reason)}</div>
         <div class="field">
@@ -5669,7 +5816,7 @@ function renderToolsPage(d) {
           <input id="g_v4_val" type="number" min="1" max="255" value="${esc(v4Val)}" ${ttl.capabilities.ipv4Supported ? '' : 'disabled'} oninput="onTtlFormEdit()">
         </div>
       </div>
-      <div class="stat-tile" style="gap:8px">
+      <div class="ttl-col">
         <label class="m3-switch-row"><strong>${L('IPv6 Hop-Limit', 'IPv6 Atlama Sınırı', 'IPv6 跳数限制')}</strong><input id="g_v6_en" type="checkbox" ${v6En ? 'checked' : ''} ${ttl.capabilities.ipv6Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
         <div class="mut sm">${esc(ttl.capabilities.ipv6Reason)}</div>
         <div class="field">
@@ -5742,11 +5889,12 @@ async function runNetTool(kind) {
   S.toolHost = host;
   if (!host) { toast(L('Enter a target', 'Hedef girin', '输入目标'), true); return; }
   S.toolBusy = true;
+  S.toolActiveKind = kind;
   S.toolRes = { ok: true, title: kind.toUpperCase(), message: L('Running…', 'Çalışıyor…', '正在运行…'), output: '', durationMs: 0 };
   renderPage();
   try { S.toolRes = await api('/api/tools/' + kind, { host }); }
   catch (e) { S.toolRes = { ok: false, title: kind.toUpperCase(), message: e.message, output: '', durationMs: 0 }; toast(e.message, true); }
-  finally { captureTtlDraft(); S.toolBusy = false; renderPage(); }
+  finally { captureTtlDraft(); S.toolBusy = false; S.toolActiveKind = null; renderPage(); }
 }
 async function sendWol(mac) {
   captureTtlDraft();
@@ -5894,7 +6042,8 @@ function renderSystemPage(d) {
         <span class="m3-pill ${cm.pocketTtlRunning ? 'ok' : ''}">pocket_ttl: ${cm.pocketTtlRunning ? L('Active', 'Aktif', '已启用') : L('Inactive', 'Pasif', '未启用')}</span>
       </div>
     </div>
-    ${cm.errBytes > 0 ? `<div class="sm err-text">${L(`pocketd.err is not empty (${cm.errBytes} bytes).`, `pocketd.err boş değil (${cm.errBytes} bayt).`, `pocketd.err 不为空（${cm.errBytes} 字节）。`)}</div>` : ''}
+    ${cm.errBytes > 0 ? `<div class="row between sm" style="align-items:center"><span class="err-text">${L(`pocketd.err is not empty (${cm.errBytes} bytes).`, `pocketd.err boş değil (${cm.errBytes} bayt).`, `pocketd.err 不为空（${cm.errBytes} 字节）。`)}</span>${d.pocketdErrTail ? `<button class="m3-btn text sm" type="button" onclick="copyText(S.data.pocketdErrTail,L('Error log copied','Hata günlüğü kopyalandı','错误日志已复制'))">${ico('copy', 'ico-sm')} ${L('Copy', 'Kopyala', '复制')}</button>` : ''}</div>` : ''}
+    ${d.pocketdErrTail ? `<pre class="term err-text">${esc(d.pocketdErrTail)}</pre>` : ''}
     <div><button class="m3-btn tonal sm" type="button" onclick="restartCoreService()" ${cm.installed && !cm.disabled ? '' : 'disabled'}>${L('Restart Service', 'Servisi Yeniden Başlat', '重启服务')}</button></div>
   </section>` : ''}
 
@@ -5982,16 +6131,15 @@ function renderSystemPage(d) {
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('Local Audit Log', 'Yerel İşlem Günlüğü', '本地审计日志')}</h2><div class="mut sm">${L('Recent policy and system actions', 'Son politika ve sistem işlemleri', '最近策略与系统操作')}</div></div>
-      <button class="m3-btn tonal sm" type="button" onclick="act('/api/audit/clear',{},L('Log cleared','Günlük temizlendi', '日志已清空'))">${L('Clear Log', 'Günlüğü Temizle', '清空日志')}</button>
+      <button class="m3-btn tonal sm" type="button" onclick="clearAuditLog()">${L('Clear Log', 'Günlüğü Temizle', '清空日志')}</button>
     </div>
-    ${d.pocketdErrTail ? `<pre class="term err-text">${esc(d.pocketdErrTail)}</pre>` : ''}
     <div class="m3-segmented-list">
       ${(d.auditLog || []).slice(0, 25).map(ev => `<div class="m3-list-item static">
         <span class="m3-item-body">
           <span class="m3-item-title">${esc(ev.action)}</span>
           <span class="m3-item-sub">${esc(ev.detail || '')} · ${esc(formatRelativeLastSeen(ev.timestampMillis))}</span>
         </span>
-        <span class="m3-pill ${!ev.success ? 'err' : (ev.source === 'Web' ? 'warn' : 'ok')}">${esc(ev.source)}</span>
+        <span class="m3-pill ${!ev.success ? 'err' : (ev.source === 'Web' ? '' : 'pri')}">${esc(ev.source)}</span>
       </div>`).join('') || `<div class="mut sm">${L('No audit entries yet.', 'Henüz işlem kaydı yok.', '暂无审计记录。')}</div>`}
     </div>
   </section>`;
@@ -6048,6 +6196,15 @@ async function saveAlerts() {
     },
   }, L('Alert settings saved', 'Bildirim ayarları kaydedildi', '提醒设置已保存'));
   if (r) { S.alertDraft = null; renderPage(); }
+}
+async function clearAuditLog() {
+  if (!(S.data?.auditLog || []).length) return;
+  const ok = await confirmDialog(
+    L('Clear local audit log?', 'Yerel işlem günlüğü temizlensin mi?', '确定清空本地审计日志吗？'),
+    L('Clear Log', 'Günlüğü Temizle', '清空日志'),
+  );
+  if (!ok) return;
+  await act('/api/audit/clear', {}, L('Log cleared', 'Günlük temizlendi', '日志已清空'));
 }
 async function clearAllPolicies() {
   const ok = await confirmDialog(
@@ -6264,11 +6421,61 @@ document.addEventListener('touchend', e => {
   if (selMenu?.select === select) closeSelectMenu();
   else openSelectMenu(select);
 }, { passive: false, capture: true });
+let selTypeBuf = '';
+let selTypeTimer = null;
+function findTypeAheadOption(select, query, startAfter) {
+  const opts = select.options;
+  const len = opts.length;
+  if (!len) return -1;
+  const q = query.toLowerCase();
+  for (let step = 0; step < len; step++) {
+    const idx = (startAfter + step + len) % len;
+    const o = opts[idx];
+    if (o.disabled) continue;
+    const txt = String(o.dataset?.title || o.textContent || '').trim().toLowerCase();
+    if (txt.startsWith(q)) return idx;
+  }
+  return -1;
+}
 document.addEventListener('keydown', e => {
+  if (grpTplMenu) {
+    if (e.key === 'Tab') { closeGroupTemplatesMenu(); return; }
+    if (['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const total = grpTplMenu.items.length;
+      if (e.key === 'Escape') closeGroupTemplatesMenu(true);
+      else if (e.key === 'ArrowDown') highlightGroupTemplateItem((grpTplMenu.index + 1) % total);
+      else if (e.key === 'ArrowUp') highlightGroupTemplateItem((grpTplMenu.index - 1 + total) % total);
+      else if (e.key === 'Home') highlightGroupTemplateItem(0);
+      else if (e.key === 'End') highlightGroupTemplateItem(total - 1);
+      else if (e.key === 'Enter' || e.key === ' ') {
+        const picked = grpTplMenu.items[grpTplMenu.index];
+        closeGroupTemplatesMenu();
+        if (picked) addGroupTemplate(picked.kind);
+      }
+      return;
+    }
+  }
   const t = e.target;
   if (t.tagName !== 'SELECT') return;
+  const isPrintable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ';
   if (selMenu?.select !== t) {
-    if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openSelectMenu(t); }
+    if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openSelectMenu(t); return; }
+    if (isPrintable) {
+      e.preventDefault();
+      clearTimeout(selTypeTimer);
+      const sameChar = selTypeBuf.length === 1 && selTypeBuf.toLowerCase() === e.key.toLowerCase();
+      selTypeBuf = sameChar ? e.key : (selTypeBuf + e.key);
+      selTypeTimer = setTimeout(() => { selTypeBuf = ''; }, 500);
+      const startFrom = selTypeBuf.length === 1 ? t.selectedIndex + 1 : t.selectedIndex;
+      const hit = findTypeAheadOption(t, selTypeBuf, startFrom);
+      if (hit >= 0 && hit !== t.selectedIndex) {
+        t.selectedIndex = hit;
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+        t.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
     return;
   }
   if (e.key === 'Tab') { closeSelectMenu(); return; }
@@ -6281,16 +6488,62 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowUp') highlightOption(stepOption(i, -1));
   else if (e.key === 'Home') highlightOption(stepOption(-1, 1));
   else if (e.key === 'End') highlightOption(stepOption(t.options.length, -1));
+  else if (isPrintable) {
+    clearTimeout(selTypeTimer);
+    const sameChar = selTypeBuf.length === 1 && selTypeBuf.toLowerCase() === e.key.toLowerCase();
+    selTypeBuf = sameChar ? e.key : (selTypeBuf + e.key);
+    selTypeTimer = setTimeout(() => { selTypeBuf = ''; }, 500);
+    const startFrom = selTypeBuf.length === 1 ? i + 1 : Math.max(0, i);
+    const hit = findTypeAheadOption(t, selTypeBuf, startFrom);
+    if (hit >= 0) highlightOption(hit);
+  }
 }, true);
 document.addEventListener('focusout', e => { if (selMenu?.select === e.target) closeSelectMenu(); });
-window.addEventListener('resize', closeSelectMenu);
-window.addEventListener('scroll', e => { if (selMenu && !selMenu.el.contains(e.target)) closeSelectMenu(); }, true);
+window.addEventListener('resize', () => {
+  closeSelectMenu();
+  if (window.innerWidth >= 840 && S.drawerOpen) toggleDrawer(false);
+});
+window.addEventListener('scroll', e => {
+  if (selMenu && !selMenu.el.contains(e.target)) closeSelectMenu();
+  if (e.target === document || e.target === window) {
+    g('top-bar')?.classList.toggle('scrolled', window.scrollY > 4);
+  }
+}, true);
 new MutationObserver(() => { if (selMenu && !selMenu.select.isConnected) closeSelectMenu(); })
   .observe(document.body, { childList: true, subtree: true });
 
 document.addEventListener('keydown', e => {
+  if (e.altKey && (e.key === 'g' || e.key === 'G' || e.code === 'KeyG')) {
+    const actBtn = document.querySelector('#toast .m3-snackbar-action');
+    const toastEl = g('toast');
+    if (actBtn && toastEl && toastEl.style.display !== 'none') {
+      e.preventDefault();
+      actBtn.focus();
+      return;
+    }
+  }
+  if (e.key === 'Tab') {
+    const activeModal = g('dialog-root')?.querySelector('.m3-dialog')
+      || g('sheet-root')?.querySelector('.m3-side-sheet')
+      || (S.drawerOpen && window.innerWidth < 840 ? g('nav-rail') : null);
+    if (activeModal) {
+      const focusables = getFocusableElements(activeModal);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !activeModal.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !activeModal.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+  }
   if (e.key !== 'Escape') return;
-  if (grpTplMenu) closeGroupTemplatesMenu();
+  if (grpTplMenu) closeGroupTemplatesMenu(true);
   else if (S.customDialog) closeCustomDialog();
   else if (S.groupSheet) requestCloseGroupSheet();
   else if (S.dcpSheet) requestCloseDcpSheet();
@@ -6298,10 +6551,7 @@ document.addEventListener('keydown', e => {
   else if (S.drawerOpen) toggleDrawer(false);
   else {
     const t = g('toast');
-    if (t && t.style.display !== 'none') {
-      clearTimeout(t._id);
-      t.style.display = 'none';
-    }
+    if (t && t.style.display !== 'none') dismissToast();
   }
 });
 

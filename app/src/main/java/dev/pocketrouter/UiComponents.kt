@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -37,11 +38,14 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
@@ -70,6 +74,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -77,9 +82,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +96,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -199,33 +211,34 @@ internal fun TrafficSummaryTile(
     title: String,
     rate: LiveTrafficRate?,
     counters: InterfaceCounters,
+    speedUnit: SpeedUnit = SpeedUnit.MBS,
     modifier: Modifier = Modifier,
 ) {
     Card(
         modifier = modifier,
         shape = MaterialTheme.shapes.largeIncreased,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (rate != null) "↓ ${formatSpeed(rate.downloadBytesPerSec)}" else "↓ —",
-                style = MaterialTheme.typography.titleLargeEmphasized,
+                if (rate != null) "↓ ${formatSpeed(rate.downloadBytesPerSec, speedUnit)}" else "↓ —",
+                style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (rate != null) "↑ ${formatSpeed(rate.uploadBytesPerSec)}" else "↑ —",
-                style = MaterialTheme.typography.titleMedium,
+                if (rate != null) "↑ ${formatSpeed(rate.uploadBytesPerSec, speedUnit)}" else "↑ —",
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 "↓ ${formatBytes(counters.downloadBytes)} · ↑ ${formatBytes(counters.uploadBytes)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -288,6 +301,7 @@ internal fun ExpressiveSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
 ) {
     TextField(
         value = value,
@@ -306,8 +320,8 @@ internal fun ExpressiveSearchField(
         singleLine = true,
         shape = CircleShape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
@@ -349,11 +363,15 @@ internal fun <T> ConnectedChoiceButtonGroup(
     enabled: (T) -> Boolean = { true },
     scrollable: Boolean = false,
 ) {
+    val fontScale = LocalDensity.current.fontScale
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val shouldScroll = scrollable || fontScale >= 1.3f || (options.size >= 4 && screenWidthDp < 400)
     Row(
-        modifier = if (scrollable) modifier.horizontalScroll(rememberScrollState()) else modifier.fillMaxWidth(),
+        modifier = if (shouldScroll) modifier.horizontalScroll(rememberScrollState()) else modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
         options.forEachIndexed { index, option ->
+            val isSelected = selected == option
             val shapes = when {
                 options.size <= 1 -> ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size)
                 index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -361,18 +379,152 @@ internal fun <T> ConnectedChoiceButtonGroup(
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
             }
             FilledTonalToggleButton(
-                checked = selected == option,
+                checked = isSelected,
                 onCheckedChange = { if (it) onSelect(option) },
                 enabled = enabled(option),
                 shapes = shapes,
-                modifier = (if (scrollable) Modifier.widthIn(min = 72.dp) else Modifier.weight(1f))
+                modifier = (if (shouldScroll) Modifier.widthIn(min = 56.dp) else Modifier.weight(1f))
                     .semantics { role = Role.RadioButton },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Text(label(option), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                if (isSelected) {
+                    Icon(
+                        Icons.Outlined.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    label(option),
+                    style = if (isSelected) MaterialTheme.typography.labelLargeEmphasized else MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
+}
+
+/** M3 SuggestionChip FlowRow for stateless quick-fill input presets (never use a connected toggle group for non-toggles). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun <T> ExpressivePresetChipRow(
+    options: List<T>,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    selected: T? = null,
+    enabled: (T) -> Boolean = { true },
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val isCurrent = selected != null && selected == option
+            SuggestionChip(
+                onClick = { onSelect(option) },
+                enabled = enabled(option),
+                icon = if (isCurrent) {
+                    {
+                        Icon(
+                            Icons.Outlined.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else null,
+                label = {
+                    Text(
+                        label(option),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** M3 modal time picker dialog supporting both Dial (TimePicker) and Input (TimeInput) with keyboard/clock toggle. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveTimePickerDialog(
+    title: String,
+    initialTime: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val is24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
+    val parts = remember(initialTime) {
+        val split = initialTime.trim().split(':')
+        val h = split.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 22
+        val m = split.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        h to m
+    }
+    val pickerState = rememberTimePickerState(
+        initialHour = parts.first,
+        initialMinute = parts.second,
+        is24Hour = is24Hour,
+    )
+    var inputMode by remember { mutableStateOf(screenHeightDp < 560) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = { inputMode = !inputMode },
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        imageVector = if (inputMode) Icons.Outlined.Schedule else Icons.Outlined.Keyboard,
+                        contentDescription = if (inputMode) {
+                            loc("Switch to clock dial", "Saat kadranına geç", "切换到时钟表盘")
+                        } else {
+                            loc("Switch to keyboard input", "Klavye girişine geç", "切换到键盘输入")
+                        },
+                    )
+                }
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (inputMode) {
+                    TimeInput(state = pickerState)
+                } else {
+                    TimePicker(state = pickerState)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(loc("Cancel", "İptal", "取消"))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(String.format(Locale.ROOT, "%02d:%02d", pickerState.hour, pickerState.minute))
+                },
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(loc("OK", "Tamam", "确定"))
+            }
+        },
+    )
 }
 
 /** M3 Expressive connected toggle button group for multi-select options (e.g. days of week). */
@@ -819,6 +971,7 @@ internal fun ExpressiveDeviceMultiPicker(
 
     if (showSheet) {
         val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        var draftSelected by remember(showSheet) { mutableStateOf(normalizedSelected) }
         val filtered = remember(options, searchQuery) {
             val q = searchQuery.trim().lowercase(Locale.ROOT)
             if (q.isEmpty()) options
@@ -829,7 +982,7 @@ internal fun ExpressiveDeviceMultiPicker(
             }
         }
         val allIds = remember(options) { options.map { it.id.trim().lowercase(Locale.ROOT) }.toSet() }
-        val allSelected = allIds.isNotEmpty() && allIds.all { it in normalizedSelected }
+        val allSelected = allIds.isNotEmpty() && allIds.all { it in draftSelected }
 
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
@@ -858,11 +1011,21 @@ internal fun ExpressiveDeviceMultiPicker(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        FilledTonalButton(
+                        TextButton(
                             onClick = { showSheet = false },
                             shapes = ButtonDefaults.shapes(),
                         ) {
-                            Text(loc("Done", "Tamam", "完成"), maxLines = 1, softWrap = false)
+                            Text(loc("Cancel", "İptal", "取消"), maxLines = 1, softWrap = false)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onSelectionChange(draftSelected)
+                                showSheet = false
+                            },
+                            enabled = enabled,
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(loc("Apply", "Uygula", "应用"), maxLines = 1, softWrap = false)
                         }
                     }
                     Row(
@@ -872,9 +1035,9 @@ internal fun ExpressiveDeviceMultiPicker(
                     ) {
                         Text(
                             loc(
-                                "${normalizedSelected.size} of ${options.size} selected",
-                                "${options.size} cihazdan ${normalizedSelected.size} seçili",
-                                "已选择 ${normalizedSelected.size}/${options.size}",
+                                "${draftSelected.size} of ${options.size} selected",
+                                "${options.size} cihazdan ${draftSelected.size} seçili",
+                                "已选择 ${draftSelected.size}/${options.size}",
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -883,7 +1046,7 @@ internal fun ExpressiveDeviceMultiPicker(
                         if (options.isNotEmpty()) {
                             TextButton(
                                 onClick = {
-                                    onSelectionChange(if (allSelected) emptySet() else allIds)
+                                    draftSelected = if (allSelected) emptySet() else allIds
                                 },
                                 enabled = enabled,
                                 shapes = ButtonDefaults.shapes(),
@@ -919,12 +1082,11 @@ internal fun ExpressiveDeviceMultiPicker(
                     ) {
                         itemsIndexed(filtered, key = { _, opt -> opt.id }) { idx, opt ->
                             val key = opt.id.trim().lowercase(Locale.ROOT)
-                            val isSelected = key in normalizedSelected
+                            val isSelected = key in draftSelected
                             SegmentedListItem(
                                 selected = isSelected,
                                 onClick = {
-                                    val next = if (isSelected) normalizedSelected - key else normalizedSelected + key
-                                    onSelectionChange(next)
+                                    draftSelected = if (isSelected) draftSelected - key else draftSelected + key
                                 },
                                 enabled = enabled,
                                 shapes = ListItemDefaults.segmentedShapes(index = idx, count = filtered.size),
@@ -960,7 +1122,6 @@ internal fun ExpressiveDeviceMultiPicker(
                                         )
                                     }
                                 } else null,
-                                modifier = Modifier.semantics { role = Role.Checkbox },
                             ) {
                                 Text(opt.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -1244,12 +1405,17 @@ internal fun ExpressiveCategoryOverridesPicker(
 
     if (showSheet) {
         val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        var draftExtra by remember(showSheet) { mutableStateOf(cleanExtra) }
+        var draftDisabled by remember(showSheet) { mutableStateOf(cleanDisabled) }
         val choices = listOf(
             "default" to loc("Default", "Genel", "默认"),
             "extra" to loc("Block", "Engelle", "拦截"),
             "disabled" to loc("Allow", "İzin ver", "放行"),
         )
         val standardSet = remember { STANDARD_DNS_OVERRIDE_CATEGORIES.toSet() }
+        val draftHasStandardOverride = remember(draftExtra, draftDisabled) {
+            STANDARD_DNS_OVERRIDE_CATEGORIES.any { it in draftExtra || it in draftDisabled }
+        }
 
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
@@ -1278,11 +1444,21 @@ internal fun ExpressiveCategoryOverridesPicker(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        FilledTonalButton(
+                        TextButton(
                             onClick = { showSheet = false },
                             shapes = ButtonDefaults.shapes(),
                         ) {
-                            Text(loc("Done", "Tamam", "完成"), maxLines = 1, softWrap = false)
+                            Text(loc("Cancel", "İptal", "取消"), maxLines = 1, softWrap = false)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onChange(draftExtra, draftDisabled)
+                                showSheet = false
+                            },
+                            enabled = enabled,
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(loc("Apply", "Uygula", "应用"), maxLines = 1, softWrap = false)
                         }
                     }
                     Row(
@@ -1300,10 +1476,11 @@ internal fun ExpressiveCategoryOverridesPicker(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        if (hasStandardOverride) {
+                        if (draftHasStandardOverride) {
                             TextButton(
                                 onClick = {
-                                    onChange(cleanExtra - standardSet, cleanDisabled - standardSet)
+                                    draftExtra = draftExtra - standardSet
+                                    draftDisabled = draftDisabled - standardSet
                                 },
                                 enabled = enabled,
                                 shapes = ButtonDefaults.shapes(),
@@ -1323,8 +1500,8 @@ internal fun ExpressiveCategoryOverridesPicker(
                 ) {
                     STANDARD_DNS_OVERRIDE_CATEGORIES.forEach { cat ->
                         val selectedKey = when {
-                            cat in cleanExtra -> "extra"
-                            cat in cleanDisabled -> "disabled"
+                            cat in draftExtra -> "extra"
+                            cat in draftDisabled -> "disabled"
                             else -> "default"
                         }
                         Surface(
@@ -1346,9 +1523,18 @@ internal fun ExpressiveCategoryOverridesPicker(
                                     enabled = { enabled },
                                     onSelect = { next ->
                                         when (next) {
-                                            "extra" -> onChange(cleanExtra + cat, cleanDisabled - cat)
-                                            "disabled" -> onChange(cleanExtra - cat, cleanDisabled + cat)
-                                            else -> onChange(cleanExtra - cat, cleanDisabled - cat)
+                                            "extra" -> {
+                                                draftExtra = draftExtra + cat
+                                                draftDisabled = draftDisabled - cat
+                                            }
+                                            "disabled" -> {
+                                                draftExtra = draftExtra - cat
+                                                draftDisabled = draftDisabled + cat
+                                            }
+                                            else -> {
+                                                draftExtra = draftExtra - cat
+                                                draftDisabled = draftDisabled - cat
+                                            }
                                         }
                                     },
                                 )
@@ -1396,6 +1582,13 @@ internal fun QrCodeDialog(
     onDismiss: () -> Unit,
 ) {
     val matrix = remember(payload) { QrCodeGenerator.encode(payload) }
+    var copiedInline by remember(payload) { mutableStateOf(false) }
+    LaunchedEffect(copiedInline) {
+        if (copiedInline) {
+            kotlinx.coroutines.delay(2400L)
+            copiedInline = false
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -1457,10 +1650,19 @@ internal fun QrCodeDialog(
         confirmButton = {
             if (onCopy != null) {
                 FilledTonalButton(
-                    onClick = onCopy,
+                    onClick = {
+                        copiedInline = true
+                        onCopy()
+                    },
                     shapes = ButtonDefaults.shapes(),
                 ) {
-                    Text(loc("Copy", "Kopyala", "复制"))
+                    if (copiedInline) {
+                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(loc("Copied", "Kopyalandı", "已复制"))
+                    } else {
+                        Text(loc("Copy", "Kopyala", "复制"))
+                    }
                 }
             } else {
                 TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(loc("Close", "Kapat", "关闭")) }
