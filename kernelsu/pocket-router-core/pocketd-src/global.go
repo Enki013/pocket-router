@@ -228,6 +228,19 @@ func writeGlobalState(base string, state globalState) error {
 	)
 }
 
+func resetGlobalQuotaPeriod(base string, dt deviceTime) error {
+	state, _ := loadGlobalState(base)
+	policy := loadGlobalPolicy(base)
+	if policy.Enabled && policy.Quota > 0 {
+		if key, _, err := globalPeriodKey(policy, dt); err == nil && key != "" {
+			state.PeriodKey = key
+		}
+	}
+	state.PeriodBase = saturatingAdd(state.Down, state.Up)
+	state.Exhausted = false
+	return writeGlobalState(base, state)
+}
+
 // readHotspotNetDev reads total download (to client = tx_bytes) and upload
 // (from client = rx_bytes) bytes for the hotspot interface from `/proc/net/dev`,
 // ensuring clients without per-device tc rules and IPv6 traffic are also counted.

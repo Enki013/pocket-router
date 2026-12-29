@@ -295,4 +295,26 @@ class NetworkPolicyManagerTest {
         assertNull(badPreview)
         assertNotNull(badErr)
     }
+
+    @Test
+    fun testSpeedUnitConversionsAndFirewallDefault() {
+        assertEquals("0", formatSpeedLimitInput(0, SpeedUnit.MBPS))
+        assertEquals("0", formatSpeedLimitInput(0, SpeedUnit.MBS))
+        assertEquals("10", formatSpeedLimitInput(10, SpeedUnit.MBPS))
+        assertEquals("1.25", formatSpeedLimitInput(10, SpeedUnit.MBS))
+        assertEquals("0.13", formatSpeedLimitInput(1, SpeedUnit.MBS))
+
+        assertEquals(0, parseSpeedLimitToMbps("0", SpeedUnit.MBPS, minMbps = 0, maxMbps = 1000))
+        assertEquals(0, parseSpeedLimitToMbps("0", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertNull(parseSpeedLimitToMbps("0", SpeedUnit.MBS, minMbps = 1, maxMbps = 1000))
+        assertEquals(10, parseSpeedLimitToMbps("1.25", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertEquals(10, parseSpeedLimitToMbps("1,25", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertEquals(1, parseSpeedLimitToMbps("0.13", SpeedUnit.MBS, minMbps = 1, maxMbps = 1000))
+        assertEquals(1000, parseSpeedLimitToMbps("125", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertNull(parseSpeedLimitToMbps("126", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+
+        assertTrue(NetworkPolicyManager.FirewallPolicy().isDefault)
+        assertFalse(NetworkPolicyManager.FirewallPolicy(clientIsolation = true).isDefault)
+        assertFalse(NetworkPolicyManager.FirewallPolicy(blockedPorts = listOf(445)).isDefault)
+    }
 }

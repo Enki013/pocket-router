@@ -31,14 +31,16 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import java.time.LocalDate
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,32 +62,49 @@ internal fun GlobalQuotaSection(
     onChangeSpeedUnit: (SpeedUnit) -> Unit,
     onSave: (Long, QuotaPeriod, QuotaAction, String?, String?, Boolean, Int, Int, Int) -> Unit,
     onExportCsv: () -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     // Drafts reset only when the saved policy changes; incoming usage updates
     // during scans must not interrupt editing.
-    val policyKey = globalPolicy?.copy(usedBytes = 0L, periodKey = "", exhausted = false, lastEvaluatedAtMillis = 0L)
-    var enabled by remember(policyKey) { mutableStateOf(globalPolicy?.enabled == true) }
-    var quotaText by remember(policyKey) {
+    val policySig = globalPolicy?.let {
+        "${it.enabled}|${it.quotaBytes}|${it.period.key}|${it.action.key}|${it.startDate.orEmpty()}|${it.endDate.orEmpty()}|${it.downMbps}|${it.upMbps}|${it.throttleMbps}"
+    } ?: "none"
+    var enabled by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.enabled == true) }
+    var quotaText by rememberSaveable(policySig) {
         mutableStateOf(if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20")
     }
-    var period by remember(policyKey) { mutableStateOf(globalPolicy?.period ?: QuotaPeriod.MONTHLY) }
-    var action by remember(policyKey) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
-    var startText by remember(policyKey) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
-    var endText by remember(policyKey) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
-    var downSpeedText by remember(policyKey) {
+    var period by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.period ?: QuotaPeriod.MONTHLY) }
+    var action by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
+    var startText by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.startDate.orEmpty()) }
+    var endText by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.endDate.orEmpty()) }
+    var downSpeedText by rememberSaveable(policySig) {
         mutableStateOf(formatSpeedLimitInput(globalPolicy?.downMbps ?: 0, speedUnit))
     }
-    var upSpeedText by remember(policyKey) {
+    var upSpeedText by rememberSaveable(policySig) {
         mutableStateOf(formatSpeedLimitInput(globalPolicy?.upMbps ?: 0, speedUnit))
     }
-    var throttleText by remember(policyKey) {
+    var throttleText by rememberSaveable(policySig) {
         mutableStateOf(formatSpeedLimitInput(globalPolicy?.throttleMbps ?: 1, speedUnit))
+    }
+    var lastSpeedUnit by rememberSaveable(policySig) { mutableStateOf(speedUnit) }
+    LaunchedEffect(speedUnit) {
+        if (lastSpeedUnit != speedUnit) {
+            val prev = lastSpeedUnit
+            lastSpeedUnit = speedUnit
+            parseSpeedLimitToMbps(downSpeedText, prev, 0, 1000)?.let { downSpeedText = formatSpeedLimitInput(it, speedUnit) }
+            parseSpeedLimitToMbps(upSpeedText, prev, 0, 1000)?.let { upSpeedText = formatSpeedLimitInput(it, speedUnit) }
+            parseSpeedLimitToMbps(throttleText, prev, 1, 1000)?.let { throttleText = formatSpeedLimitInput(it, speedUnit) }
+        }
     }
 
     val quotaBytes = parseGigabytes(quotaText)
     val parsedDownMbps = parseSpeedLimitToMbps(downSpeedText, speedUnit, minMbps = 0, maxMbps = 1000)
     val parsedUpMbps = parseSpeedLimitToMbps(upSpeedText, speedUnit, minMbps = 0, maxMbps = 1000)
     val parsedThrottleMbps = parseSpeedLimitToMbps(throttleText, speedUnit, minMbps = 1, maxMbps = 1000)
+    val parsedStartDate = remember(startText) { runCatching { LocalDate.parse(startText.trim()) }.getOrNull() }
+    val parsedEndDate = remember(endText) { runCatching { LocalDate.parse(endText.trim()) }.getOrNull() }
+    val customDatesOrderInvalid = parsedStartDate != null && parsedEndDate != null && parsedStartDate.isAfter(parsedEndDate)
+    val customDatesValid = parsedStartDate != null && parsedEndDate != null && !customDatesOrderInvalid
     val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) {
         androidx.compose.ui.text.input.KeyboardType.Decimal
     } else {
@@ -102,8 +121,21 @@ internal fun GlobalQuotaSection(
             parsedUpMbps != globalPolicy.upMbps ||
             (action == QuotaAction.THROTTLE && parsedThrottleMbps != globalPolicy.throttleMbps) ||
             (enabled && quotaBytes != globalPolicy.quotaBytes) ||
-            (enabled && period == QuotaPeriod.CUSTOM && (startText != globalPolicy.startDate.orEmpty() || endText != globalPolicy.endDate.orEmpty()))
+            (enabled && period == QuotaPeriod.CUSTOM && (startText.trim() != globalPolicy.startDate.orEmpty() || endText.trim() != globalPolicy.endDate.orEmpty()))
         )
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
+
+    fun discardGlobalDraft() {
+        enabled = globalPolicy?.enabled == true
+        quotaText = if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20"
+        period = globalPolicy?.period ?: QuotaPeriod.MONTHLY
+        action = globalPolicy?.action ?: QuotaAction.BLOCK
+        startText = globalPolicy?.startDate.orEmpty()
+        endText = globalPolicy?.endDate.orEmpty()
+        downSpeedText = formatSpeedLimitInput(globalPolicy?.downMbps ?: 0, speedUnit)
+        upSpeedText = formatSpeedLimitInput(globalPolicy?.upMbps ?: 0, speedUnit)
+        throttleText = formatSpeedLimitInput(globalPolicy?.throttleMbps ?: 1, speedUnit)
+    }
 
     Card(
         shape = MaterialTheme.shapes.extraLarge,
@@ -129,12 +161,6 @@ internal fun GlobalQuotaSection(
                     label = { it.label },
                     onSelect = { unit ->
                         if (speedUnit != unit) {
-                            val curDown = parseSpeedLimitToMbps(downSpeedText, speedUnit, 0, 1000) ?: 0
-                            val curUp = parseSpeedLimitToMbps(upSpeedText, speedUnit, 0, 1000) ?: 0
-                            val curThrottle = parseSpeedLimitToMbps(throttleText, speedUnit, 1, 1000) ?: 1
-                            downSpeedText = formatSpeedLimitInput(curDown, unit)
-                            upSpeedText = formatSpeedLimitInput(curUp, unit)
-                            throttleText = formatSpeedLimitInput(curThrottle, unit)
                             onChangeSpeedUnit(unit)
                         }
                     },
@@ -213,7 +239,7 @@ internal fun GlobalQuotaSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = { enabled = it })
+                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it })
             }
             if (globalPolicy?.quotaConfigured == true) {
                 val animatedGlobalQuotaProgress by animateFloatAsState(
@@ -277,17 +303,34 @@ internal fun GlobalQuotaSection(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = startText,
-                            onValueChange = { startText = it.take(10) },
+                            onValueChange = { startText = it.filter { ch -> ch.isDigit() || ch == '-' }.take(10) },
                             label = { Text(loc("Start (YYYY-MM-DD)", "Başlangıç (YYYY-AA-GG)", "开始（YYYY-MM-DD）")) },
+                            placeholder = { Text("2026-01-01") },
+                            isError = startText.isNotBlank() && (parsedStartDate == null || customDatesOrderInvalid),
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = endText,
-                            onValueChange = { endText = it.take(10) },
-                            label = { Text(loc("End", "Bitiş", "结束")) },
+                            onValueChange = { endText = it.filter { ch -> ch.isDigit() || ch == '-' }.take(10) },
+                            label = { Text(loc("End (YYYY-MM-DD)", "Bitiş (YYYY-AA-GG)", "结束（YYYY-MM-DD）")) },
+                            placeholder = { Text("2026-01-31") },
+                            isError = endText.isNotBlank() && (parsedEndDate == null || customDatesOrderInvalid),
                             singleLine = true,
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if ((startText.isNotBlank() && parsedStartDate == null) || (endText.isNotBlank() && parsedEndDate == null)) {
+                        Text(
+                            loc("Enter valid calendar dates in YYYY-MM-DD format.", "YYYY-AA-GG biçiminde geçerli takvim tarihleri girin.", "请按 YYYY-MM-DD 格式输入有效日期。"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else if (customDatesOrderInvalid) {
+                        Text(
+                            loc("End date cannot be earlier than start date.", "Bitiş tarihi başlangıç tarihinden önce olamaz.", "结束日期不能早于开始日期。"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -330,15 +373,15 @@ internal fun GlobalQuotaSection(
                     }
                 }
             }
-            UnsavedChangesBanner(visible = hasUnsavedChanges)
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardGlobalDraft)
             FilledTonalButton(
                 onClick = {
                     onSave(
                         quotaBytes ?: 0L,
                         period,
                         action,
-                        startText.takeIf(String::isNotBlank),
-                        endText.takeIf(String::isNotBlank),
+                        startText.trim().takeIf(String::isNotBlank),
+                        endText.trim().takeIf(String::isNotBlank),
                         enabled,
                         parsedDownMbps ?: 0,
                         parsedUpMbps ?: 0,
@@ -348,7 +391,7 @@ internal fun GlobalQuotaSection(
                 enabled = !isApplying && parsedDownMbps != null && parsedUpMbps != null &&
                     (!enabled || quotaBytes != null) &&
                     (!enabled || action != QuotaAction.THROTTLE || parsedThrottleMbps != null) &&
-                    (period != QuotaPeriod.CUSTOM || !enabled || (startText.length == 10 && endText.length == 10)),
+                    (period != QuotaPeriod.CUSTOM || !enabled || customDatesValid),
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) {

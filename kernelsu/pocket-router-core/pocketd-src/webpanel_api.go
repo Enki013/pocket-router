@@ -1188,11 +1188,22 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 	if nsData, err := os.ReadFile(filepath.Join(wm.engine.base, "network.status.json")); err == nil {
 		_ = json.Unmarshal(nsData, &netStatus)
 	}
+	if netStatus == nil {
+		netStatus = map[string]any{}
+	}
 	hsInfo := wm.readCachedHotspotInfo(ctx, hsIf)
 	unkPol, _, _ := loadUnknownPolicy(wm.engine.base)
 	unkEv := loadUnknownEvents(wm.engine.base)
 
 	nowSec := time.Now().Unix()
+	if wm.engine.portalServer != nil {
+		liveSessions, liveUses := wm.engine.portalServer.SnapshotSessions(nowSec)
+		netStatus["portalVoucherUses"] = liveUses
+		if netCfg.Portal.Enabled {
+			netStatus["portalSessions"] = liveSessions
+			netStatus["portalSessionsCount"] = len(liveSessions)
+		}
+	}
 	activeKicks := map[string]int64{}
 	if wm.engine.l2Guard != nil {
 		for _, k := range wm.engine.l2Guard.Snapshot(nowSec) {
@@ -2121,6 +2132,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 
 	case method == http.MethodPost && path == "/api/global":
 		var body struct {
+			Op           string   `json:"op"`
 			Enabled      bool     `json:"enabled"`
 			QuotaBytes   *int64   `json:"quotaBytes"`
 			QuotaGB      *float64 `json:"quotaGb"`
@@ -2135,6 +2147,17 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			ThrottleMbps int64    `json:"throttleMbps"`
 		}
 		if !decodeJSONBody(w, r, 4096, &body) {
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(body.Op), "reset") {
+			if err := resetGlobalQuotaPeriod(base, wm.engine.now(ctx)); err != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			wm.engine.removeGlobalBlock(ctx)
+			wm.engine.recordAudit("Web", trMsg(lang, "Shared quota reset", "Ortak kota sıfırlama", "共享配额重置"), trMsg(lang, "Counter reset", "Sayaç sıfırlandı", "计数已重置"), true)
+			wm.triggerApply()
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Shared quota counter reset.", "Ortak kota sayacı sıfırlandı.", "共享配额计数已重置。")})
 			return
 		}
 		qBytes := int64(0)

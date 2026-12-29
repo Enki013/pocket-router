@@ -1,5 +1,8 @@
 package dev.pocketrouter
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.window.Dialog
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Hub
@@ -88,6 +94,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -556,6 +563,7 @@ internal fun HotspotDnsSection(
     onSaveClientDnsFilter: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit = { _, _ -> },
     onTest: (String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
@@ -567,28 +575,28 @@ internal fun HotspotDnsSection(
         else -> HotspotDnsMode.DEFAULT
     }
 
-    var mode by remember(savedMode) { mutableStateOf(savedMode) }
-    var serverText by remember(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
-    var enforce by remember(dns.enforce) { mutableStateOf(dns.enforce) }
+    var mode by rememberSaveable(savedMode) { mutableStateOf(savedMode) }
+    var serverText by rememberSaveable(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
+    var enforce by rememberSaveable(dns.enforce) { mutableStateOf(dns.enforce) }
 
-    var upstreamMode by remember(filter.upstreamMode) { mutableStateOf(filter.upstreamMode) }
-    var upstreamUrl by remember(filter.upstreamUrl) { mutableStateOf(filter.upstreamUrl) }
+    var upstreamMode by rememberSaveable(filter.upstreamMode) { mutableStateOf(filter.upstreamMode) }
+    var upstreamUrl by rememberSaveable(filter.upstreamUrl) { mutableStateOf(filter.upstreamUrl) }
     var categories by remember(filter.categories) { mutableStateOf(filter.categories.toSet()) }
-    var customBlockText by remember(filter.customBlock) { mutableStateOf(filter.customBlock.joinToString("\n")) }
-    var customAllowText by remember(filter.customAllow) { mutableStateOf(filter.customAllow.joinToString("\n")) }
-    var autoRouterLan by remember(filter.autoRouterLan) { mutableStateOf(filter.autoRouterLan) }
-    var autoDhcpLan by remember(filter.autoDhcpLan) { mutableStateOf(filter.autoDhcpLan) }
-    var safeSearchEnabled by remember(filter.safeSearch.enabled) { mutableStateOf(filter.safeSearch.enabled) }
-    var safeSearchGoogle by remember(filter.safeSearch.google) { mutableStateOf(filter.safeSearch.google) }
-    var safeSearchYouTube by remember(filter.safeSearch.youtube) { mutableStateOf(filter.safeSearch.youtube) }
-    var safeSearchBing by remember(filter.safeSearch.bing) { mutableStateOf(filter.safeSearch.bing) }
-    var safeSearchYtMode by remember(filter.safeSearch.youtubeMode) { mutableStateOf(filter.safeSearch.youtubeMode) }
+    var customBlockText by rememberSaveable(filter.customBlock) { mutableStateOf(filter.customBlock.joinToString("\n")) }
+    var customAllowText by rememberSaveable(filter.customAllow) { mutableStateOf(filter.customAllow.joinToString("\n")) }
+    var autoRouterLan by rememberSaveable(filter.autoRouterLan) { mutableStateOf(filter.autoRouterLan) }
+    var autoDhcpLan by rememberSaveable(filter.autoDhcpLan) { mutableStateOf(filter.autoDhcpLan) }
+    var safeSearchEnabled by rememberSaveable(filter.safeSearch.enabled) { mutableStateOf(filter.safeSearch.enabled) }
+    var safeSearchGoogle by rememberSaveable(filter.safeSearch.google) { mutableStateOf(filter.safeSearch.google) }
+    var safeSearchYouTube by rememberSaveable(filter.safeSearch.youtube) { mutableStateOf(filter.safeSearch.youtube) }
+    var safeSearchBing by rememberSaveable(filter.safeSearch.bing) { mutableStateOf(filter.safeSearch.bing) }
+    var safeSearchYtMode by rememberSaveable(filter.safeSearch.youtubeMode) { mutableStateOf(filter.safeSearch.youtubeMode) }
     var blocklists by remember(filter.blocklists) { mutableStateOf(filter.blocklists) }
     var pendingDeleteBlocklist by remember { mutableStateOf<NetworkPolicyManager.DnsBlocklistSource?>(null) }
-    var newBlocklistName by remember { mutableStateOf("") }
-    var newBlocklistUrl by remember { mutableStateOf("") }
+    var newBlocklistName by rememberSaveable { mutableStateOf("") }
+    var newBlocklistUrl by rememberSaveable { mutableStateOf("") }
     var isSyncingBlocklists by remember { mutableStateOf(false) }
-    var showBlocklists by remember { mutableStateOf(false) }
+    var showBlocklists by rememberSaveable { mutableStateOf(false) }
     val clientPolicies = filter.clientPolicies
     var showClientPolicies by remember { mutableStateOf(false) }
     var selectedPolicyMac by remember { mutableStateOf("") }
@@ -643,6 +651,7 @@ internal fun HotspotDnsSection(
             safeSearchYtMode != filter.safeSearch.youtubeMode ||
             blocklists != filter.blocklists
     }
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
 
     fun buildUpdatedDnsPolicy(): NetworkPolicyManager.DnsPolicy = dns.copy(
         enabled = mode == HotspotDnsMode.CUSTOM,
@@ -1730,18 +1739,19 @@ internal fun FirewallPolicySection(
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.FirewallPolicy) -> Unit,
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
     val status = networkState?.status
-    var isolation by remember(fw.clientIsolation) { mutableStateOf(fw.clientIsolation) }
-    var blockRouter by remember(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
-    var blockIpv6 by remember(fw.blockIpv6) { mutableStateOf(fw.blockIpv6) }
-    var allowWeb by remember(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
-    var allowlistMode by remember(fw.allowlistMode) { mutableStateOf(fw.allowlistMode) }
-    var synFlood by remember(fw.synFloodProtection) { mutableStateOf(fw.synFloodProtection) }
-    var synRateText by remember(fw.synRatePerSec) { mutableStateOf(fw.synRatePerSec.toString()) }
-    var synBurstText by remember(fw.synBurst) { mutableStateOf(fw.synBurst.toString()) }
-    var portsText by remember(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
+    var isolation by rememberSaveable(fw.clientIsolation) { mutableStateOf(fw.clientIsolation) }
+    var blockRouter by rememberSaveable(fw.blockRouterAccess) { mutableStateOf(fw.blockRouterAccess) }
+    var blockIpv6 by rememberSaveable(fw.blockIpv6) { mutableStateOf(fw.blockIpv6) }
+    var allowWeb by rememberSaveable(fw.allowWebPanel) { mutableStateOf(fw.allowWebPanel) }
+    var allowlistMode by rememberSaveable(fw.allowlistMode) { mutableStateOf(fw.allowlistMode) }
+    var synFlood by rememberSaveable(fw.synFloodProtection) { mutableStateOf(fw.synFloodProtection) }
+    var synRateText by rememberSaveable(fw.synRatePerSec) { mutableStateOf(fw.synRatePerSec.toString()) }
+    var synBurstText by rememberSaveable(fw.synBurst) { mutableStateOf(fw.synBurst.toString()) }
+    var portsText by rememberSaveable(fw.blockedPorts) { mutableStateOf(fw.blockedPorts.joinToString(", ")) }
     var rules by remember(fw.rules) { mutableStateOf(fw.rules) }
     val parsedPorts = NetworkPolicyManager.parsePorts(portsText)
     val parsedSynRate = synRateText.toIntOrNull()?.takeIf { it in 5..500 }
@@ -1757,6 +1767,7 @@ internal fun FirewallPolicySection(
         (parsedPorts ?: emptyList()) != fw.blockedPorts ||
         (parsedPorts == null && portsText.isNotBlank()) ||
         rules != fw.rules
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
 
     fun discardFirewallDraft() {
         isolation = fw.clientIsolation
@@ -1771,13 +1782,13 @@ internal fun FirewallPolicySection(
         rules = fw.rules
     }
 
-    var showAddRule by remember { mutableStateOf(false) }
-    var ruleName by remember { mutableStateOf("") }
-    var ruleMac by remember { mutableStateOf("") }
-    var ruleAction by remember { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
-    var ruleProto by remember { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
-    var ruleDest by remember { mutableStateOf("") }
-    var rulePort by remember { mutableStateOf("") }
+    var showAddRule by rememberSaveable { mutableStateOf(false) }
+    var ruleName by rememberSaveable { mutableStateOf("") }
+    var ruleMac by rememberSaveable { mutableStateOf("") }
+    var ruleAction by rememberSaveable { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
+    var ruleProto by rememberSaveable { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
+    var ruleDest by rememberSaveable { mutableStateOf("") }
+    var rulePort by rememberSaveable { mutableStateOf("") }
     val destValid = ruleDest.isBlank() || NetworkPolicyManager.isValidFirewallDest(ruleDest)
     val portAllowed = ruleProto == NetworkPolicyManager.FirewallProtocol.TCP ||
         ruleProto == NetworkPolicyManager.FirewallProtocol.UDP ||
@@ -2046,9 +2057,12 @@ internal fun FirewallPolicySection(
                         )
                         OutlinedTextField(
                             value = rulePort,
-                            onValueChange = { rulePort = it.filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
+                            onValueChange = { rulePort = it.replace('-', ':').filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
                             label = { Text(loc("Port / Range", "Port / Aralık", "端口 / 范围")) },
                             placeholder = { Text("443 / 8000:8080") },
+                            supportingText = if (!portValid) {
+                                { Text(loc("e.g. 443 or 8000:8080", "Ör. 443 veya 8000:8080", "例如 443 或 8000:8080")) }
+                            } else null,
                             singleLine = true,
                             enabled = portAllowed,
                             isError = !portValid,
@@ -2181,21 +2195,55 @@ internal fun FirewallPolicySection(
 @Composable
 internal fun QosPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
+    speedUnit: SpeedUnit = SpeedUnit.MBPS,
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.QosPolicy) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val current = networkState?.qos ?: NetworkPolicyManager.QosPolicy()
     val status = networkState?.status
-    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
-    var profile by remember(current.profile) { mutableStateOf(current.profile) }
-    var fairQueue by remember(current.fairQueue) { mutableStateOf(current.fairQueue) }
-    var shaperMode by remember(current.shaperMode) { mutableStateOf(current.shaperMode) }
-    var totalDownText by remember(current.totalDownMbps) { mutableStateOf(current.totalDownMbps.toString()) }
-    var totalUpText by remember(current.totalUpMbps) { mutableStateOf(current.totalUpMbps.toString()) }
-    var minPctText by remember(current.minGuaranteePct) { mutableStateOf(current.minGuaranteePct.toString()) }
-    val parsedDown = totalDownText.toLongOrNull()?.takeIf { it in 0L..1000L }
-    val parsedUp = totalUpText.toLongOrNull()?.takeIf { it in 0L..1000L }
+    var enabled by rememberSaveable(current.enabled) { mutableStateOf(current.enabled) }
+    var profile by rememberSaveable(current.profile) { mutableStateOf(current.profile) }
+    var fairQueue by rememberSaveable(current.fairQueue) { mutableStateOf(current.fairQueue) }
+    var shaperMode by rememberSaveable(current.shaperMode) { mutableStateOf(current.shaperMode) }
+    var totalDownText by rememberSaveable(current.totalDownMbps) {
+        mutableStateOf(formatSpeedLimitInput(current.totalDownMbps.toInt(), speedUnit))
+    }
+    var totalUpText by rememberSaveable(current.totalUpMbps) {
+        mutableStateOf(formatSpeedLimitInput(current.totalUpMbps.toInt(), speedUnit))
+    }
+    var minPctText by rememberSaveable(current.minGuaranteePct) { mutableStateOf(current.minGuaranteePct.toString()) }
+    var lastQosSpeedUnit by rememberSaveable { mutableStateOf(speedUnit) }
+    LaunchedEffect(speedUnit) {
+        if (lastQosSpeedUnit != speedUnit) {
+            val prev = lastQosSpeedUnit
+            lastQosSpeedUnit = speedUnit
+            parseSpeedLimitToMbps(totalDownText, prev, 0, 1000)?.let { totalDownText = formatSpeedLimitInput(it, speedUnit) }
+            parseSpeedLimitToMbps(totalUpText, prev, 0, 1000)?.let { totalUpText = formatSpeedLimitInput(it, speedUnit) }
+        }
+    }
+    val parsedDownMbps = parseSpeedLimitToMbps(totalDownText, speedUnit, minMbps = 0, maxMbps = 1000)
+    val parsedUpMbps = parseSpeedLimitToMbps(totalUpText, speedUnit, minMbps = 0, maxMbps = 1000)
     val parsedMinPct = minPctText.toIntOrNull()?.takeIf { it in 10..100 }
+    val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) KeyboardType.Decimal else KeyboardType.Number
+    val hasUnsavedChanges = enabled != current.enabled ||
+        profile != current.profile ||
+        fairQueue != current.fairQueue ||
+        shaperMode != current.shaperMode ||
+        parsedDownMbps?.toLong() != current.totalDownMbps ||
+        parsedUpMbps?.toLong() != current.totalUpMbps ||
+        parsedMinPct != current.minGuaranteePct
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
+
+    fun discardQosDraft() {
+        enabled = current.enabled
+        profile = current.profile
+        fairQueue = current.fairQueue
+        shaperMode = current.shaperMode
+        totalDownText = formatSpeedLimitInput(current.totalDownMbps.toInt(), speedUnit)
+        totalUpText = formatSpeedLimitInput(current.totalUpMbps.toInt(), speedUnit)
+        minPctText = current.minGuaranteePct.toString()
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -2208,9 +2256,9 @@ internal fun QosPolicySection(
                     Text(loc("Global QoS prioritization", "Genel QoS önceliklendirme", "全局 QoS 优先级"), style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         loc(
-                            "DSCP packet classification and HTB/CAKE bandwidth sharing.",
-                            "DSCP paket sınıflandırma ve HTB/CAKE bant genişliği paylaşımı.",
-                            "DSCP 数据包分类与 HTB/CAKE 带宽共享。",
+                            "DSCP packet classification and HTB/CAKE shaper ceiling (0 = unlimited).",
+                            "DSCP paket sınıflandırma ve HTB/CAKE şekillendirici tavanı (0 = sınırsız).",
+                            "DSCP 数据包分类与 HTB/CAKE 流量整形上限（0 = 不限速）。",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2248,23 +2296,40 @@ internal fun QosPolicySection(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = totalDownText,
-                    onValueChange = { totalDownText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(loc("Total download", "Toplam indirme", "总下载")) },
-                    suffix = { Text("Mbit/s") },
+                    onValueChange = { value ->
+                        totalDownText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                        else value.filter(Char::isDigit).take(4)
+                    },
+                    label = { Text(loc("Shaper ↓ ceiling", "Şekillendirici ↓ tavanı", "整形 ↓ 上限")) },
+                    suffix = { Text(speedUnit.label) },
                     singleLine = true,
-                    isError = parsedDown == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = parsedDownMbps == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = totalUpText,
-                    onValueChange = { totalUpText = it.filter(Char::isDigit).take(4) },
-                    label = { Text(loc("Total upload", "Toplam yükleme", "总上传")) },
-                    suffix = { Text("Mbit/s") },
+                    onValueChange = { value ->
+                        totalUpText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                        else value.filter(Char::isDigit).take(4)
+                    },
+                    label = { Text(loc("Shaper ↑ ceiling", "Şekillendirici ↑ tavanı", "整形 ↑ 上限")) },
+                    suffix = { Text(speedUnit.label) },
                     singleLine = true,
-                    isError = parsedUp == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = parsedUpMbps == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                     modifier = Modifier.weight(1f),
+                )
+            }
+            if ((parsedDownMbps ?: 0) > 0 || (parsedUpMbps ?: 0) > 0) {
+                Text(
+                    loc(
+                        "Equivalent: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                        "Eşdeğeri: ↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                        "等效：↓ ${formatSpeedEquivalent(parsedDownMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUpMbps ?: 0, speedUnit)}",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             OutlinedTextField(
@@ -2325,6 +2390,7 @@ internal fun QosPolicySection(
                     color = if (status.qosApplied || status.shaperBackend == "htb" || status.shaperBackend == "cake") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardQosDraft)
             Button(
                 onClick = {
                     onSave(
@@ -2333,13 +2399,13 @@ internal fun QosPolicySection(
                             profile = profile,
                             fairQueue = fairQueue,
                             shaperMode = shaperMode,
-                            totalDownMbps = parsedDown ?: 0L,
-                            totalUpMbps = parsedUp ?: 0L,
+                            totalDownMbps = (parsedDownMbps ?: 0).toLong(),
+                            totalUpMbps = (parsedUpMbps ?: 0).toLong(),
                             minGuaranteePct = parsedMinPct ?: 40,
                         ),
                     )
                 },
-                enabled = !isApplying && parsedDown != null && parsedUp != null && parsedMinPct != null,
+                enabled = !isApplying && parsedDownMbps != null && parsedUpMbps != null && parsedMinPct != null,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save QoS policy", "QoS politikasını kaydet", "保存 QoS 策略")) }
@@ -2355,14 +2421,15 @@ internal fun VpnPolicySection(
     deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.VpnPolicy) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val current = networkState?.vpn ?: NetworkPolicyManager.VpnPolicy()
     val status = networkState?.status
     val available = status?.vpnAvailableInterfaces.orEmpty()
-    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
-    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
-    var mode by remember(current.mode) { mutableStateOf(current.mode) }
-    var killSwitch by remember(current.killSwitch) { mutableStateOf(current.killSwitch) }
+    var enabled by rememberSaveable(current.enabled) { mutableStateOf(current.enabled) }
+    var iface by rememberSaveable(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var mode by rememberSaveable(current.mode) { mutableStateOf(current.mode) }
+    var killSwitch by rememberSaveable(current.killSwitch) { mutableStateOf(current.killSwitch) }
     var vpnClients by remember(current.clients) { mutableStateOf(current.clients) }
     var pendingVpnConfirm by remember { mutableStateOf<Pair<NetworkPolicyManager.VpnPolicy, String>?>(null) }
 
@@ -2383,6 +2450,7 @@ internal fun VpnPolicySection(
         mode != current.mode ||
         killSwitch != current.killSwitch ||
         vpnClients != current.clients
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -2574,6 +2642,7 @@ internal fun WireGuardSection(
     onCopyText: (String, String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val wg = networkState?.wireguard ?: NetworkPolicyManager.WireGuardPolicy()
@@ -2581,13 +2650,13 @@ internal fun WireGuardSection(
     val status = networkState?.status
     val scope = rememberCoroutineScope()
 
-    var enabled by remember(wg.enabled) { mutableStateOf(wg.enabled) }
-    var role by remember(wg.role) { mutableStateOf(wg.role) }
-    var address by remember(wg.address) { mutableStateOf(wg.address.ifBlank { if (wg.role == NetworkPolicyManager.WgRole.SERVER) "10.66.0.1/24" else "" }) }
-    var listenPortText by remember(wg.listenPort) { mutableStateOf(if (wg.listenPort > 0) wg.listenPort.toString() else "51820") }
-    var privateKey by remember(wg.privateKey) { mutableStateOf(wg.privateKey) }
-    var publicKeyPreview by remember(status?.wgPublicKey) { mutableStateOf(status?.wgPublicKey.orEmpty()) }
-    var autoRoute by remember(wg.autoRouteHotspot) { mutableStateOf(wg.autoRouteHotspot) }
+    var enabled by rememberSaveable(wg.enabled) { mutableStateOf(wg.enabled) }
+    var role by rememberSaveable(wg.role) { mutableStateOf(wg.role) }
+    var address by rememberSaveable(wg.address) { mutableStateOf(wg.address.ifBlank { if (wg.role == NetworkPolicyManager.WgRole.SERVER) "10.66.0.1/24" else "" }) }
+    var listenPortText by rememberSaveable(wg.listenPort) { mutableStateOf(if (wg.listenPort > 0) wg.listenPort.toString() else "51820") }
+    var privateKey by rememberSaveable(wg.privateKey) { mutableStateOf(wg.privateKey) }
+    var publicKeyPreview by rememberSaveable(status?.wgPublicKey) { mutableStateOf(status?.wgPublicKey.orEmpty()) }
+    var autoRoute by rememberSaveable(wg.autoRouteHotspot) { mutableStateOf(wg.autoRouteHotspot) }
     var peers by remember(wg.peers) { mutableStateOf(wg.peers) }
 
     val parsedPort = listenPortText.toIntOrNull()?.takeIf { it in 0..65535 } ?: NetworkPolicyManager.DEFAULT_WG_PORT
@@ -2595,12 +2664,12 @@ internal fun WireGuardSection(
         status?.wanAvailable?.firstOrNull { it.hasDefaultRoute && it.ipv4.isNotBlank() }?.ipv4
             ?: status?.wanAvailable?.firstOrNull { it.ipv4.isNotBlank() }?.ipv4
     }
-    var confInput by remember { mutableStateOf("") }
-    var serverEndpoint by remember(detectedWanIp) {
+    var confInput by rememberSaveable { mutableStateOf("") }
+    var serverEndpoint by rememberSaveable(detectedWanIp) {
         mutableStateOf(if (!detectedWanIp.isNullOrBlank()) "$detectedWanIp:$parsedPort" else "")
     }
-    var newPeerName by remember { mutableStateOf("") }
-    var newPeerIp by remember { mutableStateOf("10.66.0.2/32") }
+    var newPeerName by rememberSaveable { mutableStateOf("") }
+    var newPeerIp by rememberSaveable { mutableStateOf("10.66.0.2/32") }
     var generatedClientConf by remember { mutableStateOf<String?>(null) }
     var showClientQr by remember { mutableStateOf<String?>(null) }
     var keygenBusy by remember { mutableStateOf(false) }
@@ -2650,6 +2719,9 @@ internal fun WireGuardSection(
         privateKey.trim() != wg.privateKey ||
         autoRoute != wg.autoRouteHotspot ||
         peers != wg.peers
+    LaunchedEffect(hasUnsavedChanges, confInput, ovpnContent) {
+        onDirtyChange(hasUnsavedChanges || confInput.isNotBlank() || ovpnContent.isNotBlank())
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -3390,21 +3462,28 @@ internal fun CaptivePortalSection(
     onCopyText: (String, String) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val portal = networkState?.portal ?: NetworkPolicyManager.PortalPolicy()
     val status = networkState?.status
 
-    var enabled by remember(portal.enabled) { mutableStateOf(portal.enabled) }
-    var mode by remember(portal.mode) { mutableStateOf(portal.mode) }
-    var title by remember(portal.title) { mutableStateOf(portal.title) }
-    var message by remember(portal.message) { mutableStateOf(portal.message) }
-    var sessionMinText by remember(portal.sessionMinutes) { mutableStateOf(portal.sessionMinutes.toString()) }
-    var bypassMacs by remember(portal.bypassMacs) { mutableStateOf(portal.bypassMacs) }
+    val savedBypassCsv = remember(portal.bypassMacs) {
+        portal.bypassMacs.map { it.lowercase().trim() }.filter(String::isNotEmpty).distinct().sorted().joinToString(",")
+    }
+    var enabled by rememberSaveable(portal.enabled) { mutableStateOf(portal.enabled) }
+    var mode by rememberSaveable(portal.mode) { mutableStateOf(portal.mode) }
+    var title by rememberSaveable(portal.title) { mutableStateOf(portal.title) }
+    var message by rememberSaveable(portal.message) { mutableStateOf(portal.message) }
+    var sessionMinText by rememberSaveable(portal.sessionMinutes) { mutableStateOf(portal.sessionMinutes.toString()) }
+    var bypassMacsCsv by rememberSaveable(savedBypassCsv) { mutableStateOf(savedBypassCsv) }
+    val bypassMacs = remember(bypassMacsCsv) {
+        if (bypassMacsCsv.isBlank()) emptyList() else bypassMacsCsv.split(',').filter(String::isNotEmpty)
+    }
     var vouchers by remember(portal.vouchers) { mutableStateOf(portal.vouchers) }
 
-    var newLabel by remember { mutableStateOf("") }
-    var newDurText by remember { mutableStateOf("60") }
-    var newMaxText by remember { mutableStateOf("1") }
+    var newLabel by rememberSaveable { mutableStateOf("") }
+    var newDurText by rememberSaveable { mutableStateOf("60") }
+    var newMaxText by rememberSaveable { mutableStateOf("1") }
     var qrVoucher by remember { mutableStateOf<NetworkPolicyManager.PortalVoucher?>(null) }
 
     val parsedSessionMin = sessionMinText.toIntOrNull()?.coerceIn(5, 43200) ?: 60
@@ -3415,6 +3494,7 @@ internal fun CaptivePortalSection(
         parsedSessionMin != portal.sessionMinutes ||
         bypassMacs != portal.bypassMacs ||
         vouchers != portal.vouchers
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
     val knownDevices = remember(clients, deviceNames, bypassMacs) {
         buildDevicePickerOptions(
             clients = clients,
@@ -3520,8 +3600,10 @@ internal fun CaptivePortalSection(
                 ExpressiveDeviceMultiPicker(
                     title = loc("Exempt devices (skip portal)", "Muaf cihazlar (portal sormaz)", "豁免设备（跳过认证门户）"),
                     options = knownDevices,
-                    selectedIds = bypassMacs.map { it.lowercase() }.toSet(),
-                    onSelectionChange = { bypassMacs = it.sorted() },
+                    selectedIds = bypassMacs.toSet(),
+                    onSelectionChange = { next ->
+                        bypassMacsCsv = next.map { it.lowercase().trim() }.filter(String::isNotEmpty).distinct().sorted().joinToString(",")
+                    },
                     enabled = !isApplying,
                 )
             }
@@ -3688,7 +3770,7 @@ internal fun CaptivePortalSection(
                     title = portal.title
                     message = portal.message
                     sessionMinText = portal.sessionMinutes.toString()
-                    bypassMacs = portal.bypassMacs
+                    bypassMacsCsv = savedBypassCsv
                     vouchers = portal.vouchers
                 },
             )
@@ -3734,18 +3816,19 @@ internal fun WanPolicySection(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.WanPolicy) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val current = networkState?.wan ?: NetworkPolicyManager.WanPolicy()
     val status = networkState?.status
     val available = status?.wanAvailable.orEmpty()
-    var mode by remember(current.mode) { mutableStateOf(current.mode) }
-    var iface by remember(current.interfaceName) { mutableStateOf(current.interfaceName) }
-    var fallback by remember(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
-    var failoverEnabled by remember(current.failoverEnabled) { mutableStateOf(current.failoverEnabled) }
-    var backupMode by remember(current.backupMode) { mutableStateOf(current.backupMode) }
-    var watchdogHost by remember(current.watchdogHost) { mutableStateOf(current.watchdogHost) }
-    var checkIntervalText by remember(current.checkIntervalSec) { mutableStateOf(current.checkIntervalSec.toString()) }
-    var failThresholdText by remember(current.failThreshold) { mutableStateOf(current.failThreshold.toString()) }
+    var mode by rememberSaveable(current.mode) { mutableStateOf(current.mode) }
+    var iface by rememberSaveable(current.interfaceName) { mutableStateOf(current.interfaceName) }
+    var fallback by rememberSaveable(current.fallbackToAuto) { mutableStateOf(current.fallbackToAuto) }
+    var failoverEnabled by rememberSaveable(current.failoverEnabled) { mutableStateOf(current.failoverEnabled) }
+    var backupMode by rememberSaveable(current.backupMode) { mutableStateOf(current.backupMode) }
+    var watchdogHost by rememberSaveable(current.watchdogHost) { mutableStateOf(current.watchdogHost) }
+    var checkIntervalText by rememberSaveable(current.checkIntervalSec) { mutableStateOf(current.checkIntervalSec.toString()) }
+    var failThresholdText by rememberSaveable(current.failThreshold) { mutableStateOf(current.failThreshold.toString()) }
 
     val sameFailoverMode = failoverEnabled && mode != NetworkPolicyManager.WanMode.AUTO && backupMode == mode
     val validWatchdog = !failoverEnabled || (watchdogHost.trim().isNotEmpty() && NetworkToolsManager.isValidHost(watchdogHost.trim()))
@@ -3755,6 +3838,28 @@ internal fun WanPolicySection(
         !sameFailoverMode &&
         validWatchdog &&
         (!failoverEnabled || (parsedInterval != null && parsedThreshold != null))
+    val hasUnsavedChanges = mode != current.mode ||
+        iface.trim() != current.interfaceName ||
+        fallback != current.fallbackToAuto ||
+        failoverEnabled != current.failoverEnabled ||
+        (failoverEnabled && (
+            backupMode != current.backupMode ||
+                watchdogHost.trim() != current.watchdogHost ||
+                checkIntervalText.trim() != current.checkIntervalSec.toString() ||
+                failThresholdText.trim() != current.failThreshold.toString()
+            ))
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
+
+    fun discardWanDraft() {
+        mode = current.mode
+        iface = current.interfaceName
+        fallback = current.fallbackToAuto
+        failoverEnabled = current.failoverEnabled
+        backupMode = current.backupMode
+        watchdogHost = current.watchdogHost
+        checkIntervalText = current.checkIntervalSec.toString()
+        failThresholdText = current.failThreshold.toString()
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -3905,6 +4010,7 @@ internal fun WanPolicySection(
                     },
                 )
             }
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardWanDraft)
             FilledTonalButton(
                 onClick = {
                     onSave(
@@ -3936,16 +4042,19 @@ internal fun PortForwardSection(
     deviceNames: Map<String, String> = emptyMap(),
     isApplying: Boolean,
     onSave: (List<NetworkPolicyManager.PortForwardRule>) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val rules = networkState?.portForwards.orEmpty()
     val applied = networkState?.status?.portForwardsApplied ?: 0
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-    var name by remember { mutableStateOf("") }
-    var proto by remember { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
-    var extPortText by remember { mutableStateOf("") }
-    var tgtPortText by remember { mutableStateOf("") }
-    var targetMac by remember { mutableStateOf("") }
-    var targetIp by remember { mutableStateOf("") }
+    var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var proto by rememberSaveable { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
+    var extPortText by rememberSaveable { mutableStateOf("") }
+    var tgtPortText by rememberSaveable { mutableStateOf("") }
+    var targetMac by rememberSaveable { mutableStateOf("") }
+    var targetIp by rememberSaveable { mutableStateOf("") }
+    val pfDraftDirty = editingIndex != null || name.isNotBlank() || extPortText.isNotBlank() || tgtPortText.isNotBlank() || targetMac.isNotBlank() || targetIp.isNotBlank()
+    LaunchedEffect(pfDraftDirty) { onDirtyChange(pfDraftDirty) }
 
     fun resetForm() {
         editingIndex = null
@@ -4146,15 +4255,18 @@ internal fun StaticRoutesSection(
     networkState: NetworkPolicyManager.NetworkState?,
     isApplying: Boolean,
     onSave: (List<NetworkPolicyManager.StaticRouteRule>) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val rules = networkState?.staticRoutes.orEmpty()
     val applied = networkState?.status?.staticRoutesApplied ?: 0
     val activeLanSubnet = networkState?.status?.dhcpSubnet.orEmpty()
-    var name by remember { mutableStateOf("") }
-    var destination by remember { mutableStateOf("") }
-    var gateway by remember { mutableStateOf("") }
-    var iface by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var destination by rememberSaveable { mutableStateOf("") }
+    var gateway by rememberSaveable { mutableStateOf("") }
+    var iface by rememberSaveable { mutableStateOf("") }
     var pendingDangerousRoute by remember { mutableStateOf<Pair<NetworkPolicyManager.StaticRouteRule, String>?>(null) }
+    val srDraftDirty = name.isNotBlank() || destination.isNotBlank() || gateway.isNotBlank() || iface.isNotBlank()
+    LaunchedEffect(srDraftDirty) { onDirtyChange(srDraftDirty) }
 
     val destValid = destination.isBlank() || NetworkPolicyManager.isValidIpCidr(destination)
     val gwValid = gateway.isBlank() || (if (destination.contains(':')) NetworkPolicyManager.isValidIpv6(gateway) else NetworkPolicyManager.isValidDnsIpv4(gateway))
@@ -4297,23 +4409,24 @@ internal fun DhcpPolicySection(
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.DhcpPolicy) -> Unit,
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val cur = networkState?.dhcp ?: NetworkPolicyManager.DhcpPolicy()
     val status = networkState?.status
-    var enabled by remember(cur.enabled) { mutableStateOf(cur.enabled) }
-    var mode by remember(cur.mode) { mutableStateOf(cur.mode) }
-    var customSubnet by remember(cur.customSubnet) { mutableStateOf(cur.customSubnet) }
-    var poolStart by remember(cur.poolStart) { mutableStateOf(cur.poolStart) }
-    var poolEnd by remember(cur.poolEnd) { mutableStateOf(cur.poolEnd) }
-    var leaseText by remember(cur.leaseSeconds) { mutableStateOf(cur.leaseSeconds.toString()) }
-    var dnsServer by remember(cur.dnsServer) { mutableStateOf(cur.dnsServer) }
+    var enabled by rememberSaveable(cur.enabled) { mutableStateOf(cur.enabled) }
+    var mode by rememberSaveable(cur.mode) { mutableStateOf(cur.mode) }
+    var customSubnet by rememberSaveable(cur.customSubnet) { mutableStateOf(cur.customSubnet) }
+    var poolStart by rememberSaveable(cur.poolStart) { mutableStateOf(cur.poolStart) }
+    var poolEnd by rememberSaveable(cur.poolEnd) { mutableStateOf(cur.poolEnd) }
+    var leaseText by rememberSaveable(cur.leaseSeconds) { mutableStateOf(cur.leaseSeconds.toString()) }
+    var dnsServer by rememberSaveable(cur.dnsServer) { mutableStateOf(cur.dnsServer) }
     var reservations by remember(cur.reservations) { mutableStateOf(cur.reservations) }
     var pendingSubnetChangePolicy by remember { mutableStateOf<NetworkPolicyManager.DhcpPolicy?>(null) }
 
-    var showAdd by remember { mutableStateOf(false) }
-    var resMac by remember { mutableStateOf("") }
-    var resIp by remember { mutableStateOf("") }
-    var resHost by remember { mutableStateOf("") }
+    var showAdd by rememberSaveable { mutableStateOf(false) }
+    var resMac by rememberSaveable { mutableStateOf("") }
+    var resIp by rememberSaveable { mutableStateOf("") }
+    var resHost by rememberSaveable { mutableStateOf("") }
     val subnetValid = customSubnet.isBlank() || NetworkPolicyManager.isValidHostIpv4Cidr(customSubnet)
     val startValid = poolStart.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolStart)
     val endValid = poolEnd.isBlank() || NetworkPolicyManager.isValidDnsIpv4(poolEnd)
@@ -4332,6 +4445,7 @@ internal fun DhcpPolicySection(
         leaseText.trim() != cur.leaseSeconds.toString() ||
         dnsServer.trim() != cur.dnsServer ||
         reservations != cur.reservations
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
 
     fun discardDhcpDraft() {
         enabled = cur.enabled
@@ -4647,15 +4761,24 @@ internal fun NetworkToolsSection(
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var hostInput by remember { mutableStateOf("1.1.1.1") }
-    var macInput by remember { mutableStateOf("") }
+    var hostInput by rememberSaveable { mutableStateOf("1.1.1.1") }
+    var macInput by rememberSaveable { mutableStateOf("") }
     var isRunning by remember { mutableStateOf(false) }
     var activeTool by remember { mutableStateOf<String?>(null) }
     var toolResult by remember { mutableStateOf<NetworkToolsManager.ToolResult?>(null) }
 
     val validHost = NetworkToolsManager.isValidHost(hostInput)
     val validMac = NetworkToolsManager.isValidMac(macInput)
+    val wolDeviceOptions = remember(clients, deviceNames, macInput) {
+        buildDevicePickerOptions(
+            clients = clients,
+            deviceNames = deviceNames,
+            extraMacs = listOfNotNull(macInput.takeIf { it.isNotBlank() && validMac }),
+            includeAllDeviceNames = true,
+        )
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -4701,14 +4824,16 @@ internal fun NetworkToolsSection(
                 isError = macInput.isNotBlank() && !validMac,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (clients.isNotEmpty()) {
-                val wolClients = clients.take(6)
-                ConnectedChoiceButtonGroup(
-                    options = wolClients,
-                    selected = wolClients.firstOrNull { macInput.equals(it.mac, ignoreCase = true) },
-                    label = { client -> deviceNames[client.mac.lowercase()] ?: client.displayName ?: client.address },
-                    onSelect = { client -> macInput = client.mac.lowercase() },
-                    scrollable = true,
+            if (wolDeviceOptions.isNotEmpty()) {
+                ExpressiveDeviceSinglePicker(
+                    title = loc("Fill MAC from known device", "Kayıtlı cihazdan MAC seç", "从已知设备填充 MAC"),
+                    options = wolDeviceOptions,
+                    selectedId = wolDeviceOptions.firstOrNull { it.id.equals(macInput, ignoreCase = true) }?.id.orEmpty(),
+                    enabled = !isRunning,
+                    allOptionLabel = loc("Manual MAC entry", "Manuel MAC girişi", "手动输入 MAC"),
+                    onSelect = { opt ->
+                        if (opt.id.isNotBlank()) macInput = opt.id.lowercase()
+                    },
                 )
             }
             FilledTonalButton(
@@ -4737,6 +4862,7 @@ internal fun NetworkToolsSection(
             }
 
             toolResult?.let { res ->
+                val copyPayload = res.output.ifBlank { res.summary }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = if (res.ok) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.errorContainer,
@@ -4748,11 +4874,31 @@ internal fun NetworkToolsSection(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (res.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer,
                             )
-                            Text(
-                                "${res.durationMs} ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "${res.durationMs} ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                if (copyPayload.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText(res.title, copyPayload))
+                                            onFeedback(loc("Diagnostic output copied.", "Tanılama çıktısı kopyalandı.", "诊断输出已复制。"), false)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.ContentCopy,
+                                            contentDescription = loc("Copy output", "Çıktıyı kopyala", "复制输出"),
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Text(
                             res.summary,
@@ -4760,11 +4906,13 @@ internal fun NetworkToolsSection(
                             color = if (res.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onErrorContainer,
                         )
                         if (res.output.isNotBlank()) {
-                            Text(
-                                res.output,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
-                            )
+                            SelectionContainer {
+                                Text(
+                                    res.output,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
                         }
                     }
                 }
@@ -5021,18 +5169,35 @@ internal fun AlertPolicySection(
     isApplying: Boolean,
     onSave: (NetworkPolicyManager.AlertPolicy) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val current = networkState?.alerts ?: NetworkPolicyManager.AlertPolicy()
-    var enabled by remember(current.enabled) { mutableStateOf(current.enabled) }
-    var webhookUrl by remember(current.webhookUrl) { mutableStateOf(current.webhookUrl) }
-    var notifyQuota80 by remember(current.notifyQuota80) { mutableStateOf(current.notifyQuota80) }
-    var notifyQuota100 by remember(current.notifyQuota100) { mutableStateOf(current.notifyQuota100) }
-    var notifyUnknown by remember(current.notifyUnknownClient) { mutableStateOf(current.notifyUnknownClient) }
-    var notifyFailover by remember(current.notifyWanFailover) { mutableStateOf(current.notifyWanFailover) }
+    var enabled by rememberSaveable(current.enabled) { mutableStateOf(current.enabled) }
+    var webhookUrl by rememberSaveable(current.webhookUrl) { mutableStateOf(current.webhookUrl) }
+    var notifyQuota80 by rememberSaveable(current.notifyQuota80) { mutableStateOf(current.notifyQuota80) }
+    var notifyQuota100 by rememberSaveable(current.notifyQuota100) { mutableStateOf(current.notifyQuota100) }
+    var notifyUnknown by rememberSaveable(current.notifyUnknownClient) { mutableStateOf(current.notifyUnknownClient) }
+    var notifyFailover by rememberSaveable(current.notifyWanFailover) { mutableStateOf(current.notifyWanFailover) }
     var isTesting by remember { mutableStateOf(false) }
     var alertsSnap by remember { mutableStateOf<AlertManager.AlertsSnapshot?>(null) }
-    var showFeed by remember { mutableStateOf(false) }
+    var showFeed by rememberSaveable { mutableStateOf(false) }
+    val hasUnsavedChanges = enabled != current.enabled ||
+        webhookUrl.trim() != current.webhookUrl ||
+        notifyQuota80 != current.notifyQuota80 ||
+        notifyQuota100 != current.notifyQuota100 ||
+        notifyUnknown != current.notifyUnknownClient ||
+        notifyFailover != current.notifyWanFailover
+    LaunchedEffect(hasUnsavedChanges) { onDirtyChange(hasUnsavedChanges) }
+
+    fun discardAlertDraft() {
+        enabled = current.enabled
+        webhookUrl = current.webhookUrl
+        notifyQuota80 = current.notifyQuota80
+        notifyQuota100 = current.notifyQuota100
+        notifyUnknown = current.notifyUnknownClient
+        notifyFailover = current.notifyWanFailover
+    }
 
     Card(
         shape = MaterialTheme.shapes.largeIncreased,
@@ -5045,9 +5210,9 @@ internal fun AlertPolicySection(
                     Text(loc("Send events via webhook", "Webhook ile olay gönder", "通过 Webhook 发送事件"), style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(
                         loc(
-                            "Sends JSON notifications to Discord, Slack, ntfy, or a custom HTTP endpoint.",
-                            "Discord, Slack, ntfy veya özel HTTP uç noktasına JSON bildirimi gönderir.",
-                            "向 Discord、Slack、ntfy 或自定义 HTTP 端点发送 JSON 通知。",
+                            "Pushes JSON notifications to Discord, Slack, ntfy, or a custom HTTP endpoint. Selected events below are always logged locally even when Webhook is off.",
+                            "Discord, Slack, ntfy veya özel HTTP uç noktasına JSON bildirimi gönderir. Aşağıda seçilen olaylar Webhook kapalıyken de yerel geçmişe ve bildirimlere kaydedilir.",
+                            "向 Discord、Slack、ntfy 或自定义 HTTP 端点发送 JSON 通知。即使关闭 Webhook，下方选中的事件也始终记录在本地。",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -5078,22 +5243,37 @@ internal fun AlertPolicySection(
                 ) { Text(if (isTesting) loc("Sending…", "Gönderiliyor…", "发送中…") else loc("Send test webhook", "Test webhook gönder", "发送测试 Webhook")) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("Quota 80% alert", "Kota %80 uyarısı", "配额达到 80% 时提醒"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                ExpressiveSwitch(checked = notifyQuota80, onCheckedChange = { notifyQuota80 = it }, enabled = !isApplying)
+            Text(
+                loc("Monitored events", "İzlenen olaylar", "监控事件"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val eventRows = listOf(
+                Triple(notifyQuota80, loc("Quota 80% alert", "Kota %80 uyarısı", "配额达到 80% 时提醒")) { v: Boolean -> notifyQuota80 = v },
+                Triple(notifyQuota100, loc("Quota 100% reached alert", "Kota %100 doldu uyarısı", "配额达到 100% 时提醒")) { v: Boolean -> notifyQuota100 = v },
+                Triple(notifyUnknown, loc("Unknown new device", "Bilinmeyen yeni cihaz", "未知新设备")) { v: Boolean -> notifyUnknown = v },
+                Triple(notifyFailover, loc("WAN failover / recovery", "WAN failover / kurtarma", "WAN 故障切换 / 恢复")) { v: Boolean -> notifyFailover = v },
+            )
+            eventRows.forEach { (checked, label, setter) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .toggleable(
+                            value = checked,
+                            enabled = !isApplying,
+                            role = Role.Checkbox,
+                            onValueChange = setter,
+                        )
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = null, enabled = !isApplying)
+                    Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("Quota 100% reached alert", "Kota %100 doldu uyarısı", "配额达到 100% 时提醒"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                ExpressiveSwitch(checked = notifyQuota100, onCheckedChange = { notifyQuota100 = it }, enabled = !isApplying)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("Unknown new device", "Bilinmeyen yeni cihaz", "未知新设备"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                ExpressiveSwitch(checked = notifyUnknown, onCheckedChange = { notifyUnknown = it }, enabled = !isApplying)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("WAN failover / recovery", "WAN failover / kurtarma", "WAN 故障切换 / 恢复"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                ExpressiveSwitch(checked = notifyFailover, onCheckedChange = { notifyFailover = it }, enabled = !isApplying)
-            }
+            UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardAlertDraft)
             FilledTonalButton(
                 onClick = {
                     onSave(
@@ -5107,7 +5287,7 @@ internal fun AlertPolicySection(
                         ),
                     )
                 },
-                enabled = !isApplying,
+                enabled = !isApplying && (!enabled || webhookUrl.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) { Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save alert settings", "Bildirim ayarlarını kaydet", "保存提醒设置")) }
@@ -5143,10 +5323,16 @@ internal fun AlertPolicySection(
                     !snap.ok -> Text(snap.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     snap.entries.isEmpty() -> Text(loc("No alerts recorded yet.", "Henüz kaydedilen bir uyarı yok.", "暂无提醒记录。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> snap.entries.take(15).forEach { ev ->
+                        val timeSuffix = if (ev.timestampMillis > 0L) " · ${formatRelativeLastSeen(ev.timestampMillis)}" else ""
+                        val webhookSuffix = when {
+                            ev.webhookSent -> " ✓"
+                            ev.webhookError.isNotBlank() -> loc(" · Webhook error: ${ev.webhookError}", " · Webhook hata: ${ev.webhookError}", " · Webhook 错误：${ev.webhookError}")
+                            else -> ""
+                        }
                         Text(
-                            "${ev.title} · ${ev.message}" + if (ev.webhookSent) " ✓" else if (ev.webhookError.isNotBlank()) loc(" (webhook error)", " (webhook hata)", " (Webhook 错误)") else "",
+                            "${ev.title} · ${ev.message}$timeSuffix$webhookSuffix",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (ev.severity == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (ev.severity == "error" || ev.webhookError.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -5182,11 +5368,14 @@ internal fun DeviceGroupsSection(
     networkState: NetworkPolicyManager.NetworkState?,
     clients: List<HotspotClient>,
     deviceNames: Map<String, String>,
+    speedUnit: SpeedUnit = SpeedUnit.MBPS,
     isApplying: Boolean,
     onSave: (List<NetworkPolicyManager.DeviceGroup>) -> Unit,
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val savedGroups = networkState?.groups.orEmpty()
     val status = networkState?.status
+    val scope = rememberCoroutineScope()
     var editingGroupId by remember { mutableStateOf<String?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var templateMenuExpanded by remember { mutableStateOf(false) }
@@ -5195,14 +5384,14 @@ internal fun DeviceGroupsSection(
     var initialDraft by remember { mutableStateOf<GroupEditorDraft?>(null) }
 
     var nameText by remember { mutableStateOf("") }
-    var downText by remember { mutableStateOf("0") }
-    var upText by remember { mutableStateOf("0") }
+    var downText by remember { mutableStateOf(formatSpeedLimitInput(0, speedUnit)) }
+    var upText by remember { mutableStateOf(formatSpeedLimitInput(0, speedUnit)) }
     var schedEnabled by remember { mutableStateOf(false) }
     var schedMode by remember { mutableStateOf("block") }
     var schedStart by remember { mutableStateOf("22:00") }
     var schedEnd by remember { mutableStateOf("07:00") }
     var schedDays by remember { mutableStateOf("1234567") }
-    var schedThrottleText by remember { mutableStateOf("1") }
+    var schedThrottleText by remember { mutableStateOf(formatSpeedLimitInput(1, speedUnit)) }
     var dnsMode by remember { mutableStateOf(NetworkPolicyManager.DnsClientMode.INHERIT) }
     var dnsServerText by remember { mutableStateOf("") }
     var grpBypassAdBlock by remember { mutableStateOf(false) }
@@ -5213,6 +5402,26 @@ internal fun DeviceGroupsSection(
     var qosPrio by remember { mutableStateOf(NetworkPolicyManager.QosPriority.NORMAL) }
     var selectedMembers by remember { mutableStateOf(setOf<String>()) }
     var pendingDeleteGroup by remember { mutableStateOf<NetworkPolicyManager.DeviceGroup?>(null) }
+    var lastGroupSpeedUnit by remember { mutableStateOf(speedUnit) }
+    LaunchedEffect(speedUnit) {
+        if (lastGroupSpeedUnit != speedUnit) {
+            val prev = lastGroupSpeedUnit
+            lastGroupSpeedUnit = speedUnit
+            val nextDown = parseSpeedLimitToMbps(downText, prev, 0, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: downText
+            val nextUp = parseSpeedLimitToMbps(upText, prev, 0, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: upText
+            val nextThr = parseSpeedLimitToMbps(schedThrottleText, prev, 1, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: schedThrottleText
+            downText = nextDown
+            upText = nextUp
+            schedThrottleText = nextThr
+            initialDraft = initialDraft?.let { init ->
+                init.copy(
+                    downText = parseSpeedLimitToMbps(init.downText, prev, 0, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: init.downText,
+                    upText = parseSpeedLimitToMbps(init.upText, prev, 0, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: init.upText,
+                    schedThrottleText = parseSpeedLimitToMbps(init.schedThrottleText, prev, 1, 1000)?.let { formatSpeedLimitInput(it, speedUnit) } ?: init.schedThrottleText,
+                )
+            }
+        }
+    }
 
     val knownDevices = remember(clients, deviceNames, savedGroups, selectedMembers) {
         buildDevicePickerOptions(
@@ -5232,28 +5441,30 @@ internal fun DeviceGroupsSection(
         return clean.ifBlank { "grup-${System.currentTimeMillis() % 10000}" }
     }
 
-    fun openEditor(group: NetworkPolicyManager.DeviceGroup?) {
-        val draft = GroupEditorDraft(
-            name = group?.name.orEmpty(),
-            downText = (group?.downMbps ?: 0L).toString(),
-            upText = (group?.upMbps ?: 0L).toString(),
-            schedEnabled = group?.schedule?.enabled == true,
-            schedMode = group?.schedule?.mode?.takeIf { it == "block" || it == "throttle" } ?: "block",
-            schedStart = group?.schedule?.startTime?.ifBlank { "22:00" } ?: "22:00",
-            schedEnd = group?.schedule?.endTime?.ifBlank { "07:00" } ?: "07:00",
-            schedDays = group?.schedule?.days?.ifBlank { "1234567" } ?: "1234567",
-            schedThrottleText = (group?.schedule?.throttleMbps ?: 1).toString(),
-            dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT,
-            dnsServerText = group?.dnsServer.orEmpty(),
-            bypassAdBlock = group?.bypassAdBlock == true,
-            bypassSafeSearch = group?.bypassSafeSearch == true,
-            forceSafeSearch = group?.forceSafeSearch == true,
-            extraCats = group?.extraCategories?.toSet().orEmpty(),
-            disabledCats = group?.disabledCategories?.toSet().orEmpty(),
-            qosPriority = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL,
-            selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty(),
-        )
-        editingGroupId = group?.id
+    fun buildDraftForGroup(group: NetworkPolicyManager.DeviceGroup?): GroupEditorDraft = GroupEditorDraft(
+        name = group?.name.orEmpty(),
+        downText = formatSpeedLimitInput((group?.downMbps ?: 0L).toInt(), speedUnit),
+        upText = formatSpeedLimitInput((group?.upMbps ?: 0L).toInt(), speedUnit),
+        schedEnabled = group?.schedule?.enabled == true,
+        schedMode = group?.schedule?.mode?.takeIf { it == "block" || it == "throttle" } ?: "block",
+        schedStart = group?.schedule?.startTime?.ifBlank { "22:00" } ?: "22:00",
+        schedEnd = group?.schedule?.endTime?.ifBlank { "07:00" } ?: "07:00",
+        schedDays = group?.schedule?.days?.ifBlank { "1234567" } ?: "1234567",
+        schedThrottleText = formatSpeedLimitInput(group?.schedule?.throttleMbps ?: 1, speedUnit),
+        dnsMode = group?.dnsMode ?: NetworkPolicyManager.DnsClientMode.INHERIT,
+        dnsServerText = group?.dnsServer.orEmpty(),
+        bypassAdBlock = group?.bypassAdBlock == true,
+        bypassSafeSearch = group?.bypassSafeSearch == true,
+        forceSafeSearch = group?.forceSafeSearch == true,
+        extraCats = group?.extraCategories?.toSet().orEmpty(),
+        disabledCats = group?.disabledCategories?.toSet().orEmpty(),
+        qosPriority = group?.qosPriority ?: NetworkPolicyManager.QosPriority.NORMAL,
+        selectedMembers = group?.members?.map { it.lowercase() }?.toSet().orEmpty(),
+    )
+
+    fun openEditor(group: NetworkPolicyManager.DeviceGroup?, asNewTemplate: Boolean = false) {
+        val draft = buildDraftForGroup(group)
+        editingGroupId = if (asNewTemplate) null else group?.id
         nameText = draft.name
         downText = draft.downText
         upText = draft.upText
@@ -5272,33 +5483,25 @@ internal fun DeviceGroupsSection(
         grpDisabledCats = draft.disabledCats
         qosPrio = draft.qosPriority
         selectedMembers = draft.selectedMembers
-        initialDraft = draft
+        initialDraft = if (asNewTemplate) buildDraftForGroup(null) else draft
         attemptedSave = false
         showDiscardDialog = false
         showForm = true
     }
 
-    fun addTemplate(id: String, name: String, down: Long, up: Long, schedule: ClientSchedule, dns: NetworkPolicyManager.DnsClientMode, server: String, qos: NetworkPolicyManager.QosPriority) {
-        if (savedGroups.any { it.id == id }) {
-            openEditor(savedGroups.first { it.id == id })
+    fun openTemplate(tpl: NetworkPolicyManager.DeviceGroup) {
+        val existing = savedGroups.firstOrNull { it.id == tpl.id }
+        if (existing != null) {
+            openEditor(existing)
             return
         }
-        val tpl = NetworkPolicyManager.DeviceGroup(
-            id = id,
-            name = name,
-            downMbps = down,
-            upMbps = up,
-            schedule = schedule,
-            dnsMode = dns,
-            dnsServer = server,
-            qosPriority = qos,
-        )
-        onSave(savedGroups + tpl)
+        openEditor(tpl, asNewTemplate = true)
     }
 
-    val downVal = downText.toLongOrNull()?.takeIf { it in 0L..1000L }
-    val upVal = upText.toLongOrNull()?.takeIf { it in 0L..1000L }
-    val throttleVal = schedThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val downVal = parseSpeedLimitToMbps(downText, speedUnit, minMbps = 0, maxMbps = 1000)?.toLong()
+    val upVal = parseSpeedLimitToMbps(upText, speedUnit, minMbps = 0, maxMbps = 1000)?.toLong()
+    val throttleVal = parseSpeedLimitToMbps(schedThrottleText, speedUnit, minMbps = 1, maxMbps = 1000)
+    val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) KeyboardType.Decimal else KeyboardType.Number
     val dnsValid = dnsMode != NetworkPolicyManager.DnsClientMode.CUSTOM || NetworkPolicyManager.isValidDnsIpv4(dnsServerText)
     val schedTimesSame = schedStart.trim() == schedEnd.trim()
     val schedValid = !schedEnabled || (ClientSchedule.isValidClock(schedStart) && ClientSchedule.isValidClock(schedEnd) && !schedTimesSame && schedDays.isNotBlank() && (schedMode != "throttle" || throttleVal != null))
@@ -5425,21 +5628,25 @@ internal fun DeviceGroupsSection(
                         DropdownMenuItem(
                             onClick = {
                                 templateMenuExpanded = false
-                                addTemplate(
-                                    id = "cocuklar",
-                                    name = loc("Kids", "Çocuklar", "儿童"),
-                                    down = 5L,
-                                    up = 2L,
-                                    schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
-                                    dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                                    server = "1.1.1.3",
-                                    qos = NetworkPolicyManager.QosPriority.LOW,
+                                openTemplate(
+                                    NetworkPolicyManager.DeviceGroup(
+                                        id = "cocuklar",
+                                        name = loc("Kids", "Çocuklar", "儿童"),
+                                        downMbps = 5L,
+                                        upMbps = 2L,
+                                        schedule = ClientSchedule(enabled = true, mode = "block", startTime = "22:00", endTime = "07:00", days = "1234567"),
+                                        dnsMode = NetworkPolicyManager.DnsClientMode.INHERIT,
+                                        forceSafeSearch = true,
+                                        extraCategories = listOf("ads", "malware", "adult", "gambling"),
+                                        qosPriority = NetworkPolicyManager.QosPriority.LOW,
+                                    ),
                                 )
                             },
                             text = { Text(loc("Kids", "Çocuklar", "儿童"), maxLines = 1, softWrap = false) },
                             supportingText = {
+                                val kidsRate = "↓${formatSpeedLimitInput(5, speedUnit)}/↑${formatSpeedLimitInput(2, speedUnit)} ${speedUnit.label}"
                                 Text(
-                                    loc("5/2 Mbit/s · 22:00–07:00 · 1.1.1.3", "5/2 Mbit/s · 22:00–07:00 · 1.1.1.3", "5/2 Mbit/s · 22:00–07:00 · 1.1.1.3"),
+                                    "$kidsRate · 22:00–07:00 · SafeSearch",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -5449,21 +5656,23 @@ internal fun DeviceGroupsSection(
                         DropdownMenuItem(
                             onClick = {
                                 templateMenuExpanded = false
-                                addTemplate(
-                                    id = "misafirler",
-                                    name = loc("Guests", "Misafirler", "访客"),
-                                    down = 10L,
-                                    up = 5L,
-                                    schedule = ClientSchedule(),
-                                    dns = NetworkPolicyManager.DnsClientMode.INHERIT,
-                                    server = "",
-                                    qos = NetworkPolicyManager.QosPriority.LOW,
+                                openTemplate(
+                                    NetworkPolicyManager.DeviceGroup(
+                                        id = "misafirler",
+                                        name = loc("Guests", "Misafirler", "访客"),
+                                        downMbps = 10L,
+                                        upMbps = 5L,
+                                        schedule = ClientSchedule(),
+                                        dnsMode = NetworkPolicyManager.DnsClientMode.INHERIT,
+                                        qosPriority = NetworkPolicyManager.QosPriority.LOW,
+                                    ),
                                 )
                             },
                             text = { Text(loc("Guests", "Misafirler", "访客"), maxLines = 1, softWrap = false) },
                             supportingText = {
+                                val guestRate = "↓${formatSpeedLimitInput(10, speedUnit)}/↑${formatSpeedLimitInput(5, speedUnit)} ${speedUnit.label}"
                                 Text(
-                                    loc("10/5 Mbit/s · Low QoS", "10/5 Mbit/s · Düşük QoS", "10/5 Mbit/s · 低 QoS"),
+                                    loc("$guestRate · Low QoS", "$guestRate · Düşük QoS", "$guestRate · 低 QoS"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -5473,21 +5682,23 @@ internal fun DeviceGroupsSection(
                         DropdownMenuItem(
                             onClick = {
                                 templateMenuExpanded = false
-                                addTemplate(
-                                    id = "is",
-                                    name = loc("Work", "İş", "工作"),
-                                    down = 0L,
-                                    up = 0L,
-                                    schedule = ClientSchedule(),
-                                    dns = NetworkPolicyManager.DnsClientMode.CUSTOM,
-                                    server = "1.1.1.1",
-                                    qos = NetworkPolicyManager.QosPriority.HIGH,
+                                openTemplate(
+                                    NetworkPolicyManager.DeviceGroup(
+                                        id = "is",
+                                        name = loc("Work", "İş", "工作"),
+                                        downMbps = 0L,
+                                        upMbps = 0L,
+                                        schedule = ClientSchedule(),
+                                        dnsMode = NetworkPolicyManager.DnsClientMode.INHERIT,
+                                        extraCategories = listOf("ads", "malware"),
+                                        qosPriority = NetworkPolicyManager.QosPriority.HIGH,
+                                    ),
                                 )
                             },
                             text = { Text(loc("Work", "İş", "工作"), maxLines = 1, softWrap = false) },
                             supportingText = {
                                 Text(
-                                    loc("Unlimited · 1.1.1.1 · High QoS", "Limitsiz · 1.1.1.1 · Yüksek QoS", "不限速 · 1.1.1.1 · 高 QoS"),
+                                    loc("Unlimited · AdBlock · High QoS", "Limitsiz · AdBlock · Yüksek QoS", "不限速 · AdBlock · 高 QoS"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -5516,8 +5727,13 @@ internal fun DeviceGroupsSection(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                     val summary = buildList {
-                        if (group.downMbps > 0 || group.upMbps > 0) add("↓${group.downMbps}/↑${group.upMbps} Mbit/s")
-                        if (group.schedule.enabled) add("${group.schedule.startTime}–${group.schedule.endTime} ${if (group.schedule.mode == "block") loc("block", "engel", "阻断") else "${group.schedule.throttleMbps} Mbit/s"}")
+                        if (group.downMbps > 0 || group.upMbps > 0) {
+                            add("↓${formatSpeedLimitInput(group.downMbps.toInt(), speedUnit)}/↑${formatSpeedLimitInput(group.upMbps.toInt(), speedUnit)} ${speedUnit.label}")
+                        }
+                        if (group.schedule.enabled) {
+                            val schedRate = if (group.schedule.mode == "block") loc("block", "engel", "阻断") else "${formatSpeedLimitInput(group.schedule.throttleMbps, speedUnit)} ${speedUnit.label}"
+                            add("${group.schedule.startTime}–${group.schedule.endTime} $schedRate")
+                        }
                         if (group.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) add("DNS ${group.dnsServer}")
                         if (group.dnsMode == NetworkPolicyManager.DnsClientMode.BYPASS) add(loc("DNS exempt", "DNS muaf", "DNS 直连"))
                         if (group.bypassAdBlock) add(loc("AdBlock off", "AdBlock muaf", "跳过 AdBlock"))
@@ -5635,6 +5851,7 @@ internal fun DeviceGroupsSection(
             showForm = false
         }
 
+        val editorScrollState = rememberScrollState()
         Dialog(
             onDismissRequest = requestDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -5665,7 +5882,21 @@ internal fun DeviceGroupsSection(
                             TextButton(
                                 onClick = {
                                     attemptedSave = true
-                                    if (isFormValid) saveGroupAction()
+                                    if (isFormValid) {
+                                        saveGroupAction()
+                                    } else {
+                                        val errReason = when {
+                                            nameText.isBlank() -> loc("Enter a group name.", "Bir grup adı girin.", "请输入分组名称。")
+                                            downVal == null || upVal == null -> loc("Check download/upload speed limits.", "İndirme/yükleme hız sınırlarını kontrol edin.", "请检查下载/上传限速。")
+                                            !schedValid -> loc("Check schedule times, days, or speed limit.", "Zaman planı saatlerini, günlerini veya hız sınırını kontrol edin.", "请检查计划时间、星期或限速。")
+                                            !dnsValid -> loc("Enter a valid IPv4 DNS address.", "Geçerli bir IPv4 DNS adresi girin.", "请输入有效的 IPv4 DNS 地址。")
+                                            else -> loc("Resolve SafeSearch / DNS conflicts below.", "Aşağıdaki SafeSearch / DNS çakışmasını giderin.", "请解决下方的安全搜索 / DNS 冲突。")
+                                        }
+                                        onFeedback(errReason, true)
+                                        if (nameText.isBlank()) {
+                                            scope.launch { editorScrollState.animateScrollTo(0) }
+                                        }
+                                    }
                                 },
                                 enabled = !isApplying,
                                 shapes = ButtonDefaults.shapes(),
@@ -5681,7 +5912,8 @@ internal fun DeviceGroupsSection(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .verticalScroll(editorScrollState)
                         .padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -5737,30 +5969,37 @@ internal fun DeviceGroupsSection(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val maxHint = if (speedUnit == SpeedUnit.MBS) "0–125" else "0–1000"
                         OutlinedTextField(
                             value = downText,
-                            onValueChange = { downText = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { value ->
+                                downText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                else value.filter(Char::isDigit).take(4)
+                            },
                             label = { Text(loc("Download", "İndirme", "下载")) },
-                            suffix = { Text("Mbit/s") },
+                            suffix = { Text(speedUnit.label) },
                             singleLine = true,
                             isError = downVal == null,
                             supportingText = if (downVal == null) {
-                                { Text("0–1000") }
+                                { Text(maxHint) }
                             } else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = upText,
-                            onValueChange = { upText = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { value ->
+                                upText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                else value.filter(Char::isDigit).take(4)
+                            },
                             label = { Text(loc("Upload", "Yükleme", "上传")) },
-                            suffix = { Text("Mbit/s") },
+                            suffix = { Text(speedUnit.label) },
                             singleLine = true,
                             isError = upVal == null,
                             supportingText = if (upVal == null) {
-                                { Text("0–1000") }
+                                { Text(maxHint) }
                             } else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -5838,17 +6077,21 @@ internal fun DeviceGroupsSection(
                             )
                         }
                         if (schedMode == "throttle") {
+                            val thrHint = if (speedUnit == SpeedUnit.MBS) "0.2–125" else "1–1000"
                             OutlinedTextField(
                                 value = schedThrottleText,
-                                onValueChange = { schedThrottleText = it.filter(Char::isDigit).take(4) },
+                                onValueChange = { value ->
+                                    schedThrottleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                    else value.filter(Char::isDigit).take(4)
+                                },
                                 label = { Text(loc("Speed limit", "Hız sınırı", "限速")) },
-                                suffix = { Text("Mbit/s") },
+                                suffix = { Text(speedUnit.label) },
                                 singleLine = true,
                                 isError = throttleVal == null,
                                 supportingText = if (throttleVal == null) {
-                                    { Text("1–1000") }
+                                    { Text(thrHint) }
                                 } else null,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

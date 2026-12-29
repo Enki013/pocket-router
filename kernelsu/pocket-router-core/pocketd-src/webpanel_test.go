@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -450,5 +451,76 @@ func TestHotspotRadioOverridePersistenceAndRestartPending(t *testing.T) {
 	// Different bandwidth => restart pending
 	if !computeSoftAPRestartPending(5745, "40 MHz", got) {
 		t.Fatalf("expected restartPending=true when live bandwidth is 40 MHz vs forced 80 MHz")
+	}
+}
+
+func TestWebPanelGlobalQuotaResetAndPortalVoucherUses(t *testing.T) {
+	dir := t.TempDir()
+	// Pre-populate portal_state.json before newEngine loads it
+	_ = atomicWrite(filepath.Join(dir, portalStateFile), `{"sessions":[],"voucherUses":{"TEST-CODE":2}}`+"\n", 0600)
+	_ = writeGlobalPolicy(dir, GlobalPolicy{
+		Enabled:      true,
+		Quota:        10 * 1073741824,
+		Period:       "monthly",
+		Action:       "block",
+		ThrottleMbps: 1,
+	})
+	_ = writeGlobalState(dir, globalState{
+		Down:          8 * 1073741824,
+		Up:            4 * 1073741824,
+		PeriodKey:     "2026-12",
+		Exhausted:     true,
+		PeriodBase:    0,
+		PrevIfaceDown: 12345,
+		PrevIfaceUp:   67890,
+		Source:        "netdev:ap0",
+	})
+
+	eng := newEngine(dir, dir)
+	handler := eng.webPanel.handler()
+
+	reqSetup := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewBufferString(`{"password":"secretpassword"}`))
+	reqSetup.RemoteAddr = "127.0.0.1:12345"
+	rrSetup := httptest.NewRecorder()
+	handler.ServeHTTP(rrSetup, reqSetup)
+	var setupResp map[string]any
+	_ = json.Unmarshal(rrSetup.Body.Bytes(), &setupResp)
+	csrf, _ := setupResp["csrfToken"].(string)
+	cookie := rrSetup.Result().Cookies()[0]
+
+	reqReset := httptest.NewRequest(http.MethodPost, "/api/global", bytes.NewBufferString(`{"op":"reset"}`))
+	reqReset.RemoteAddr = "127.0.0.1:12345"
+	reqReset.AddCookie(cookie)
+	reqReset.Header.Set("X-CSRF-Token", csrf)
+	rrReset := httptest.NewRecorder()
+	handler.ServeHTTP(rrReset, reqReset)
+	if rrReset.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/global reset, got %d %s", rrReset.Code, rrReset.Body.String())
+	}
+
+	stAfter, ok := loadGlobalState(dir)
+	if !ok || stAfter.Exhausted || stAfter.PeriodBase != (12*1073741824) || stAfter.PrevIfaceDown != 12345 || stAfter.PrevIfaceUp != 67890 {
+		t.Fatalf("unexpected globalState after reset: %+v", stAfter)
+	}
+
+	reqState := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	reqState.RemoteAddr = "127.0.0.1:12345"
+	reqState.AddCookie(cookie)
+	rrState := httptest.NewRecorder()
+	handler.ServeHTTP(rrState, reqState)
+	if rrState.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/state, got %d %s", rrState.Code, rrState.Body.String())
+	}
+	var stateDoc map[string]any
+	_ = json.Unmarshal(rrState.Body.Bytes(), &stateDoc)
+	gpMap, _ := stateDoc["globalPolicy"].(map[string]any)
+	if used, _ := gpMap["usedBytes"].(float64); used != 0 {
+		t.Fatalf("expected usedBytes=0 after reset, got %v", gpMap["usedBytes"])
+	}
+	netMap, _ := stateDoc["network"].(map[string]any)
+	nsMap, _ := netMap["status"].(map[string]any)
+	usesMap, _ := nsMap["portalVoucherUses"].(map[string]any)
+	if gotUses, _ := usesMap["TEST-CODE"].(float64); gotUses != 2 {
+		t.Fatalf("expected portalVoucherUses[TEST-CODE]=2, got %v", nsMap["portalVoucherUses"])
 	}
 }

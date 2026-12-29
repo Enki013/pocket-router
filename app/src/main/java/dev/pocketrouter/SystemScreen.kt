@@ -83,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -168,7 +169,7 @@ internal fun SystemScreen(
     requestedSubScreen: SystemSubScreen? = null,
     onConsumeRequestedSubScreen: () -> Unit = {},
 ) {
-    var subScreen by remember { mutableStateOf(SystemSubScreen.MAIN) }
+    var subScreen by rememberSaveable { mutableStateOf(SystemSubScreen.MAIN) }
     val motionScheme = MaterialTheme.motionScheme
 
     LaunchedEffect(requestedSubScreen) {
@@ -516,7 +517,7 @@ private fun SystemHubScreen(
     onNavigate: (SystemSubScreen) -> Unit,
     scrollState: ScrollState,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val currentLanguage = AppLocale.currentLanguage
     val currentLocale = AppLocale.locale()
     val trimmedQuery = query.trim().lowercase(currentLocale)
@@ -577,6 +578,8 @@ private fun SystemHubScreen(
         if (netStatus?.wgActive == true) add("WG: ${netStatus.wgInterface ?: "wgpr0"} (${if (netStatus.wgRole == "server") loc("Server", "Sunucu", "服务器") else loc("Client", "İstemci", "客户端")})")
         else if (netWg?.enabled == true) add(loc("WG: Pending", "WG: Bekliyor", "WG：等待中"))
         else if (netStatus?.wgKernelSupported == true) add(loc("Kernel WG ✓", "Çekirdek WG ✓", "内核 WG ✓"))
+        if (netStatus?.openvpnActive == true) add("OpenVPN (tunpr0)")
+        else if (networkState?.openvpn?.enabled == true) add(loc("OpenVPN: Pending", "OpenVPN: Bekliyor", "OpenVPN：等待中"))
         if (netStatus?.vpnApplied == true) add(loc("Tunnel: ${netStatus.vpnInterface ?: "?"}", "Tünel: ${netStatus.vpnInterface ?: "?"}", "隧道：${netStatus.vpnInterface ?: "?"}"))
         else if (netVpn?.enabled == true) add(loc("Tunnel pending", "Tünel bekliyor", "隧道等待中"))
     }.joinToString(" · ").ifBlank { loc("WireGuard, OpenVPN & tunnel", "WireGuard, OpenVPN ve tünel", "WireGuard、OpenVPN 与隧道") }
@@ -665,42 +668,67 @@ private fun SystemHubScreen(
                         icon = Icons.Outlined.Wifi,
                         title = loc("Wi-Fi & Guest", "Wi-Fi & Misafir", "Wi-Fi 与访客"),
                         summary = wifiSummary,
-                        active = netStatus?.portalActive == true,
+                        active = netStatus?.portalActive == true ||
+                            netPortal?.enabled == true ||
+                            ttlState?.ipv4Active == true ||
+                            ttlState?.ipv6Active == true ||
+                            (hotspotInfo?.forcedBand ?: 0) > 0 ||
+                            (hotspotInfo?.forcedFreqMhz ?: 0) > 0,
                         target = SystemSubScreen.WIFI_GUEST,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Public,
                         title = loc("Internet & Routing", "İnternet & Yönlendirme", "互联网与路由"),
                         summary = internetSummary,
-                        active = netStatus?.wanFailoverActive == true || (netStatus?.portForwardsApplied ?: 0) > 0,
+                        active = (netWan != null && (netWan.mode != NetworkPolicyManager.WanMode.AUTO || netWan.failoverEnabled)) ||
+                            netStatus?.wanFailoverActive == true ||
+                            netStatus?.dhcpServerActive == true ||
+                            netDhcp?.enabled == true ||
+                            (netStatus?.portForwardsApplied ?: 0) > 0 ||
+                            (netStatus?.staticRoutesApplied ?: 0) > 0,
                         target = SystemSubScreen.INTERNET_ROUTING,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Shield,
                         title = loc("DNS & Security", "DNS & Güvenlik", "DNS 与安全"),
                         summary = dnsSecSummary,
-                        active = netStatus?.dnsFilterActive == true || netStatus?.isolationApplied == true || hiddenClientsBlocked,
+                        active = netStatus?.dnsFilterActive == true ||
+                            netStatus?.dnsApplied == true ||
+                            netDns?.enabled == true ||
+                            netFw?.isDefault == false ||
+                            hiddenClientsBlocked,
                         target = SystemSubScreen.DNS_SECURITY,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.VpnKey,
                         title = "VPN",
                         summary = vpnSummary,
-                        active = netStatus?.wgActive == true || netStatus?.vpnApplied == true,
+                        active = netStatus?.wgActive == true ||
+                            netWg?.enabled == true ||
+                            netStatus?.openvpnActive == true ||
+                            networkState?.openvpn?.enabled == true ||
+                            netStatus?.vpnApplied == true ||
+                            netVpn?.enabled == true,
                         target = SystemSubScreen.VPN,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Tune,
                         title = loc("Quota, QoS & Groups", "Kota, QoS & Gruplar", "配额、QoS 与分组"),
                         summary = quotaSummary,
-                        active = globalPolicy?.enabled == true || netStatus?.qosApplied == true,
+                        active = globalPolicy?.quotaConfigured == true ||
+                            globalPolicy?.speedLimitConfigured == true ||
+                            netStatus?.qosApplied == true ||
+                            netQos?.enabled == true ||
+                            networkState?.groups?.isNotEmpty() == true,
                         target = SystemSubScreen.QUOTA_QOS,
                     ),
                     SystemCategoryItem(
                         icon = Icons.Outlined.Build,
                         title = loc("System & Tools", "Sistem & Araçlar", "系统与工具"),
                         summary = toolsSummary,
-                        active = webPanelStatus.running || hotspotBootStatus?.autoStartOnBoot == true,
+                        active = webPanelStatus.running ||
+                            hotspotBootStatus?.autoStartOnBoot == true ||
+                            networkState?.alerts?.enabled == true,
                         target = SystemSubScreen.SYSTEM_TOOLS,
                     ),
                 )
@@ -890,26 +918,68 @@ private fun SystemCategoryScreen(
     var showClearAllDialog by remember { mutableStateOf(false) }
     var showUnknownAutoBlockConfirm by remember { mutableStateOf(false) }
     var showRegenCertConfirm by remember { mutableStateOf(false) }
+    var showDiscardCategoryDialog by rememberSaveable(category) { mutableStateOf(false) }
     val webAutoStart = webPanelStatus.autoStart
     val webTlsEnabled = webPanelStatus.tlsEnabled
     var qrPanelUrl by remember { mutableStateOf<String?>(null) }
-    var webPortDraft by remember(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
+    var webPortDraft by rememberSaveable(webPanelStatus.port) { mutableStateOf(webPanelStatus.port.toString()) }
     val parsedWebPort = webPortDraft.toIntOrNull()?.takeIf { it in 1024..65535 }
     val caps = ttlState?.capabilities
-    var ipv4EnabledDraft by remember(ttlState?.ipv4Enabled, caps?.ipv4Supported) {
-        mutableStateOf(ttlState?.ipv4Enabled == true && caps?.ipv4Supported == true)
+    val savedV4En = ttlState?.ipv4Enabled == true && caps?.ipv4Supported == true
+    val savedV4Ttl = ttlState?.ipv4Ttl ?: 65
+    val savedV6En = ttlState?.ipv6Enabled == true && caps?.ipv6Supported == true
+    val savedV6Hl = ttlState?.ipv6HopLimit ?: 65
+    var ipv4EnabledDraft by rememberSaveable(ttlState?.ipv4Enabled, caps?.ipv4Supported) {
+        mutableStateOf(savedV4En)
     }
-    var ipv4TtlText by remember(ttlState?.ipv4Ttl) {
-        mutableStateOf((ttlState?.ipv4Ttl ?: 65).toString())
+    var ipv4TtlText by rememberSaveable(ttlState?.ipv4Ttl) {
+        mutableStateOf(savedV4Ttl.toString())
     }
-    var ipv6EnabledDraft by remember(ttlState?.ipv6Enabled, caps?.ipv6Supported) {
-        mutableStateOf(ttlState?.ipv6Enabled == true && caps?.ipv6Supported == true)
+    var ipv6EnabledDraft by rememberSaveable(ttlState?.ipv6Enabled, caps?.ipv6Supported) {
+        mutableStateOf(savedV6En)
     }
-    var ipv6HlText by remember(ttlState?.ipv6HopLimit) {
-        mutableStateOf((ttlState?.ipv6HopLimit ?: 65).toString())
+    var ipv6HlText by rememberSaveable(ttlState?.ipv6HopLimit) {
+        mutableStateOf(savedV6Hl.toString())
     }
     val parsedV4Ttl = ipv4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
     val parsedV6Hl = ipv6HlText.toIntOrNull()?.takeIf { it in 1..255 }
+    val ttlDirty = ipv4EnabledDraft != savedV4En ||
+        (ipv4EnabledDraft && ipv4TtlText.trim() != savedV4Ttl.toString()) ||
+        ipv6EnabledDraft != savedV6En ||
+        (ipv6EnabledDraft && ipv6HlText.trim() != savedV6Hl.toString())
+
+    var portalDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var wanDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var dhcpDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var portForwardDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var staticRoutesDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var dnsDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var firewallDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var wireGuardDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var vpnDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var globalQuotaDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var qosDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var hotspotBootDirty by rememberSaveable(category) { mutableStateOf(false) }
+    var alertDirty by rememberSaveable(category) { mutableStateOf(false) }
+    val webPortDirty = !webPanelStatus.running && webPortDraft.trim() != webPanelStatus.port.toString()
+
+    val hasCategoryUnsavedChanges = when (category) {
+        SystemSubScreen.WIFI_GUEST -> portalDirty || ttlDirty
+        SystemSubScreen.INTERNET_ROUTING -> wanDirty || dhcpDirty || portForwardDirty || staticRoutesDirty
+        SystemSubScreen.DNS_SECURITY -> dnsDirty || firewallDirty
+        SystemSubScreen.VPN -> wireGuardDirty || vpnDirty
+        SystemSubScreen.QUOTA_QOS -> globalQuotaDirty || qosDirty
+        SystemSubScreen.SYSTEM_TOOLS -> hotspotBootDirty || webPortDirty || alertDirty
+        else -> false
+    }
+    val handleCategoryBack: () -> Unit = {
+        if (hasCategoryUnsavedChanges) {
+            showDiscardCategoryDialog = true
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(enabled = true) { handleCategoryBack() }
 
     val title = when (category) {
         SystemSubScreen.WIFI_GUEST -> loc("Wi-Fi & Guest", "Wi-Fi & Misafir", "Wi-Fi 与访客")
@@ -925,7 +995,7 @@ private fun SystemCategoryScreen(
         TopAppBar(
             title = { Text(title) },
             navigationIcon = {
-                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                IconButton(onClick = handleCategoryBack, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = loc("Back", "Geri", "返回"))
                 }
             },
@@ -965,6 +1035,7 @@ private fun SystemCategoryScreen(
                         },
                         onFeedback = onFeedback,
                         onUndoFeedback = onUndoFeedback,
+                        onDirtyChange = { portalDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Global Hotspot TTL & Hop-Limit", "Genel Hotspot TTL ve Hop-Limit", "全局热点 TTL 与 Hop-Limit"))
@@ -992,14 +1063,24 @@ private fun SystemCategoryScreen(
                                         when {
                                             caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
                                             !v4Supported -> caps.ipv4Reason
-                                            ttlState.ipv4Active -> loc("Active via ${caps.ipv4Backend.label} (TTL = ${ttlState.ipv4Ttl})", "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})", "通过 ${caps.ipv4Backend.label} 生效（TTL = ${ttlState.ipv4Ttl}）")
+                                            ttlState.ipv4Active -> if (!ipv4EnabledDraft) {
+                                                loc("Active (TTL = ${ttlState.ipv4Ttl}) · Draft: turning off", "Etkin (TTL = ${ttlState.ipv4Ttl}) · Taslak: kapatılıyor", "生效中（TTL = ${ttlState.ipv4Ttl}）· 草稿：关闭")
+                                            } else {
+                                                loc("Active via ${caps.ipv4Backend.label} (TTL = ${ttlState.ipv4Ttl})", "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})", "通过 ${caps.ipv4Backend.label} 生效（TTL = ${ttlState.ipv4Ttl}）")
+                                            }
+                                            ipv4EnabledDraft -> loc("Draft on (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（TTL = ${ipv4TtlText.ifBlank { "?" }}）· 请点击下方应用")
                                             else -> loc("${caps.ipv4Reason} · Off", "${caps.ipv4Reason} · Kapalı", "${caps.ipv4Reason} · 已关闭")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (v4Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                        color = when {
+                                            !v4Supported -> MaterialTheme.colorScheme.error
+                                            ipv4EnabledDraft != ttlState.ipv4Active -> MaterialTheme.colorScheme.tertiary
+                                            ttlState.ipv4Active -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     )
                                 }
-                                Switch(
+                                ExpressiveSwitch(
                                     checked = ipv4EnabledDraft,
                                     onCheckedChange = { ipv4EnabledDraft = it },
                                     enabled = v4Supported && !isApplyingTtl,
@@ -1020,6 +1101,10 @@ private fun SystemCategoryScreen(
                                     onValueChange = { ipv4TtlText = it.filter(Char::isDigit).take(3) },
                                     label = { Text(loc("IPv4 TTL value (1–255)", "IPv4 TTL değeri (1–255)", "IPv4 TTL 值（1–255）")) },
                                     singleLine = true,
+                                    isError = parsedV4Ttl == null,
+                                    supportingText = if (parsedV4Ttl == null) {
+                                        { Text(loc("Enter a value between 1 and 255", "1 ile 255 arasında bir değer girin", "请输入 1 到 255 之间的值")) }
+                                    } else null,
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -1035,14 +1120,24 @@ private fun SystemCategoryScreen(
                                         when {
                                             caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
                                             !v6Supported -> caps.ipv6Reason
-                                            ttlState.ipv6Active -> loc("Active via ${caps.ipv6Backend.label} (Hop-Limit = ${ttlState.ipv6HopLimit})", "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})", "通过 ${caps.ipv6Backend.label} 生效（Hop-Limit = ${ttlState.ipv6HopLimit}）")
+                                            ttlState.ipv6Active -> if (!ipv6EnabledDraft) {
+                                                loc("Active (Hop-Limit = ${ttlState.ipv6HopLimit}) · Draft: turning off", "Etkin (Hop-Limit = ${ttlState.ipv6HopLimit}) · Taslak: kapatılıyor", "生效中（Hop-Limit = ${ttlState.ipv6HopLimit}）· 草稿：关闭")
+                                            } else {
+                                                loc("Active via ${caps.ipv6Backend.label} (Hop-Limit = ${ttlState.ipv6HopLimit})", "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})", "通过 ${caps.ipv6Backend.label} 生效（Hop-Limit = ${ttlState.ipv6HopLimit}）")
+                                            }
+                                            ipv6EnabledDraft -> loc("Draft on (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（Hop-Limit = ${ipv6HlText.ifBlank { "?" }}）· 请点击下方应用")
                                             else -> loc("${caps.ipv6Reason} · Off", "${caps.ipv6Reason} · Kapalı", "${caps.ipv6Reason} · 已关闭")
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (v6Supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                        color = when {
+                                            !v6Supported -> MaterialTheme.colorScheme.error
+                                            ipv6EnabledDraft != ttlState.ipv6Active -> MaterialTheme.colorScheme.tertiary
+                                            ttlState.ipv6Active -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     )
                                 }
-                                Switch(
+                                ExpressiveSwitch(
                                     checked = ipv6EnabledDraft,
                                     onCheckedChange = { ipv6EnabledDraft = it },
                                     enabled = v6Supported && !isApplyingTtl,
@@ -1063,6 +1158,10 @@ private fun SystemCategoryScreen(
                                     onValueChange = { ipv6HlText = it.filter(Char::isDigit).take(3) },
                                     label = { Text(loc("IPv6 Hop-Limit value (1–255)", "IPv6 Hop-Limit değeri (1–255)", "IPv6 Hop-Limit 值（1–255）")) },
                                     singleLine = true,
+                                    isError = parsedV6Hl == null,
+                                    supportingText = if (parsedV6Hl == null) {
+                                        { Text(loc("Enter a value between 1 and 255", "1 ile 255 arasında bir değer girin", "请输入 1 到 255 之间的值")) }
+                                    } else null,
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -1084,6 +1183,16 @@ private fun SystemCategoryScreen(
                             ttlState?.lastError?.let { errorMsg ->
                                 Text(errorMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
+
+                            UnsavedChangesBanner(
+                                visible = ttlDirty,
+                                onDiscard = {
+                                    ipv4EnabledDraft = savedV4En
+                                    ipv4TtlText = savedV4Ttl.toString()
+                                    ipv6EnabledDraft = savedV6En
+                                    ipv6HlText = savedV6Hl.toString()
+                                },
+                            )
 
                             if (v4Supported || v6Supported) {
                                 ExpressiveButtonGroup {
@@ -1175,6 +1284,7 @@ private fun SystemCategoryScreen(
                                 updatedWan,
                             )
                         },
+                        onDirtyChange = { wanDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("DHCP reservations & custom pool", "DHCP rezervasyonu ve özel havuz", "DHCP 保留地址与自定义地址池"))
@@ -1185,6 +1295,7 @@ private fun SystemCategoryScreen(
                         isApplying = isApplyingNetwork,
                         onSave = onSaveDhcp,
                         onUndoFeedback = onUndoFeedback,
+                        onDirtyChange = { dhcpDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Active DHCP leases", "Aktif DHCP kiraları", "当前 DHCP 租约"))
@@ -1210,6 +1321,7 @@ private fun SystemCategoryScreen(
                         deviceNames = deviceNames,
                         isApplying = isApplyingNetwork,
                         onSave = onSavePortForwards,
+                        onDirtyChange = { portForwardDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Static routes", "Statik rotalar", "静态路由"))
@@ -1217,6 +1329,7 @@ private fun SystemCategoryScreen(
                         networkState = networkState,
                         isApplying = isApplyingNetwork,
                         onSave = onSaveStaticRoutes,
+                        onDirtyChange = { staticRoutesDirty = it },
                     )
                 }
 
@@ -1240,6 +1353,7 @@ private fun SystemCategoryScreen(
                         onSaveClientDnsFilter = onSaveClientDnsFilter,
                         onTest = onTestDns,
                         onFeedback = onFeedback,
+                        onDirtyChange = { dnsDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("LAN isolation & firewall", "LAN izolasyonu ve güvenlik duvarı", "LAN 隔离与防火墙"))
@@ -1259,6 +1373,7 @@ private fun SystemCategoryScreen(
                             )
                         },
                         onUndoFeedback = onUndoFeedback,
+                        onDirtyChange = { firewallDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Unknown devices", "Bilinmeyen cihazlar", "未知设备"))
@@ -1310,6 +1425,7 @@ private fun SystemCategoryScreen(
                         },
                         onFeedback = onFeedback,
                         onUndoFeedback = onUndoFeedback,
+                        onDirtyChange = { wireGuardDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Hotspot VPN tunnel routing", "Hotspot VPN tünel yönlendirme", "热点 VPN 隧道路由"))
@@ -1327,6 +1443,7 @@ private fun SystemCategoryScreen(
                                 networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                             )
                         },
+                        onDirtyChange = { vpnDirty = it },
                     )
                 }
 
@@ -1342,11 +1459,13 @@ private fun SystemCategoryScreen(
                         onChangeSpeedUnit = onChangeSpeedUnit,
                         onSave = onSaveGlobalPolicy,
                         onExportCsv = onExportUsageCsv,
+                        onDirtyChange = { globalQuotaDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("QoS & priority profiles", "QoS ve öncelik profilleri", "QoS 与优先级配置"))
                     QosPolicySection(
                         networkState = networkState,
+                        speedUnit = speedUnit,
                         isApplying = isApplyingNetwork,
                         onSave = { updatedQos ->
                             onSaveNetworkPolicy(
@@ -1357,6 +1476,7 @@ private fun SystemCategoryScreen(
                                 networkState?.wan ?: NetworkPolicyManager.WanPolicy(),
                             )
                         },
+                        onDirtyChange = { qosDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Device groups & profiles", "Cihaz grupları ve profilleri", "设备分组与配置"))
@@ -1364,8 +1484,10 @@ private fun SystemCategoryScreen(
                         networkState = networkState,
                         clients = hotspotClients,
                         deviceNames = deviceNames,
+                        speedUnit = speedUnit,
                         isApplying = isApplyingNetwork,
                         onSave = onSaveGroups,
+                        onFeedback = onFeedback,
                     )
                 }
 
@@ -1417,6 +1539,7 @@ private fun SystemCategoryScreen(
                         isToggling = isTogglingHotspot,
                         onSave = onSaveHotspotBoot,
                         onToggle = onToggleHotspot,
+                        onDirtyChange = { hotspotBootDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Local Web Admin Panel", "Yerel Web Yönetim Paneli", "本地 Web 管理面板"))
@@ -1530,6 +1653,10 @@ private fun SystemCategoryScreen(
                                 label = { Text(loc("Port", "Port", "端口")) },
                                 singleLine = true,
                                 enabled = !webPanelStatus.running,
+                                isError = !webPanelStatus.running && parsedWebPort == null,
+                                supportingText = if (!webPanelStatus.running && parsedWebPort == null) {
+                                    { Text(loc("1024–65535", "1024–65535", "1024–65535")) }
+                                } else null,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -1547,7 +1674,7 @@ private fun SystemCategoryScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Switch(
+                                ExpressiveSwitch(
                                     checked = webAutoStart,
                                     onCheckedChange = onToggleWebAutoStart,
                                 )
@@ -1566,7 +1693,7 @@ private fun SystemCategoryScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Switch(
+                                ExpressiveSwitch(
                                     checked = webTlsEnabled,
                                     onCheckedChange = onToggleWebTls,
                                 )
@@ -1654,6 +1781,7 @@ private fun SystemCategoryScreen(
                         isApplying = isApplyingNetwork,
                         onSave = onSaveAlertPolicy,
                         onFeedback = onFeedback,
+                        onDirtyChange = { alertDirty = it },
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Network diagnostics & Wake-on-LAN", "Ağ tanılama ve Wake-on-LAN", "网络诊断与局域网唤醒"))
@@ -1724,6 +1852,37 @@ private fun SystemCategoryScreen(
             subtitle = url,
             onCopy = { onCopyWebUrl(url) },
             onDismiss = { qrPanelUrl = null },
+        )
+    }
+    if (showDiscardCategoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardCategoryDialog = false },
+            title = { Text(loc("Discard unsaved changes?", "Kaydedilmemiş değişikliklerden vazgeçilsin mi?", "放弃未保存的更改？")) },
+            text = {
+                Text(
+                    loc(
+                        "You have unsaved changes in $title. Leave without saving?",
+                        "$title ekranında kaydedilmemiş değişiklikleriniz var. Kaydetmeden çıkılsın mı?",
+                        "$title 中有未保存的更改。确定不保存直接离开吗？",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardCategoryDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Keep editing", "Düzenlemeye devam et", "继续编辑"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardCategoryDialog = false
+                        onBack()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Discard", "Vazgeç", "放弃"), color = MaterialTheme.colorScheme.error)
+                }
+            },
         )
     }
     if (showUnknownAutoBlockConfirm) {
@@ -2285,14 +2444,17 @@ private fun HotspotBootControlSection(
     isToggling: Boolean,
     onSave: (Boolean, Int) -> Unit,
     onToggle: (String) -> Unit,
+    onDirtyChange: (Boolean) -> Unit = {},
 ) {
-    var delayDraft by remember(status?.delaySeconds) {
-        mutableStateOf((status?.delaySeconds ?: CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY).toString())
+    val savedDelay = status?.delaySeconds ?: CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY
+    var delayDraft by rememberSaveable(status?.delaySeconds) {
+        mutableStateOf(savedDelay.toString())
     }
     var showStopConfirm by remember { mutableStateOf(false) }
-    val parsedDelay = delayDraft.toIntOrNull()?.coerceIn(0, CoreWebPanelManager.MAX_HOTSPOT_BOOT_DELAY)
-        ?: status?.delaySeconds
-        ?: CoreWebPanelManager.DEFAULT_HOTSPOT_BOOT_DELAY
+    val validDelay = delayDraft.toIntOrNull()?.takeIf { it in 0..CoreWebPanelManager.MAX_HOTSPOT_BOOT_DELAY }
+    val parsedDelay = validDelay ?: savedDelay
+    val delayDirty = status != null && delayDraft.trim() != savedDelay.toString()
+    LaunchedEffect(delayDirty) { onDirtyChange(delayDirty) }
     val helperAvailable = status?.helperAvailable == true
     val controlsReady = status != null && !isUpdating && !isToggling
     val lastBootText = hotspotLastBootText(status?.lastBoot)
@@ -2355,7 +2517,7 @@ private fun HotspotBootControlSection(
                             style = MaterialTheme.typography.titleMediumEmphasized,
                         )
                     }
-                    Switch(
+                    ExpressiveSwitch(
                         checked = status.autoStartOnBoot,
                         onCheckedChange = { enabled -> onSave(enabled, parsedDelay) },
                         enabled = controlsReady,
@@ -2373,6 +2535,10 @@ private fun HotspotBootControlSection(
                         label = { Text(loc("Boot delay (s)", "Açılış gecikmesi (sn)", "开机延迟（秒）")) },
                         singleLine = true,
                         enabled = controlsReady,
+                        isError = validDelay == null,
+                        supportingText = if (validDelay == null) {
+                            { Text("0–${CoreWebPanelManager.MAX_HOTSPOT_BOOT_DELAY}") }
+                        } else null,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
                         ),
@@ -2380,12 +2546,16 @@ private fun HotspotBootControlSection(
                     )
                     FilledTonalButton(
                         onClick = { onSave(status.autoStartOnBoot, parsedDelay) },
-                        enabled = controlsReady,
+                        enabled = controlsReady && validDelay != null,
                         shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(if (isUpdating) loc("Saving…", "Kaydediliyor…", "保存中…") else loc("Save", "Kaydet", "保存"))
                     }
                 }
+                UnsavedChangesBanner(
+                    visible = delayDirty,
+                    onDiscard = { delayDraft = savedDelay.toString() },
+                )
 
                 if (!helperAvailable) {
                     Text(

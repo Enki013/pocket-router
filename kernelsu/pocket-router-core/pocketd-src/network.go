@@ -138,6 +138,7 @@ type networkRuntimeStatus struct {
 	PortalSessionsCount    int                   `json:"portalSessionsCount"`
 	PortalVouchersCount    int                   `json:"portalVouchersCount"`
 	PortalSessions         []PortalSession       `json:"portalSessions,omitempty"`
+	PortalVoucherUses      map[string]int        `json:"portalVoucherUses,omitempty"`
 	LastError              string                `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
@@ -968,14 +969,20 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 	nowEpoch := time.Now().Unix()
 	var portalAuthMACs []string
 	var portalSessions []PortalSession
-	if e.portalServer != nil && cfg.Portal.Enabled {
-		portalAuthMACs = e.portalServer.AuthorizedMACs(nowEpoch)
-		portalSessions, _ = e.portalServer.SnapshotSessions(nowEpoch)
+	var portalVoucherUses map[string]int
+	if e.portalServer != nil {
+		if cfg.Portal.Enabled {
+			portalAuthMACs = e.portalServer.AuthorizedMACs(nowEpoch)
+			portalSessions, portalVoucherUses = e.portalServer.SnapshotSessions(nowEpoch)
+		} else {
+			_, portalVoucherUses = e.portalServer.SnapshotSessions(nowEpoch)
+		}
 	}
 	status.PortalMode = cfg.Portal.Mode
 	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
 	status.PortalSessionsCount = len(portalSessions)
 	status.PortalSessions = portalSessions
+	status.PortalVoucherUses = portalVoucherUses
 	wantPortalNAT := cfg.Portal.Enabled && effectiveIP != ""
 	wantPortalFwd := cfg.Portal.Enabled
 

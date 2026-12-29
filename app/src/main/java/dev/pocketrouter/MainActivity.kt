@@ -183,7 +183,7 @@ private fun PocketRouterApp() {
     var selectedDestination by rememberSaveable { mutableIntStateOf(0) }
     var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
     var fallbackSelectedClient by remember { mutableStateOf<HotspotClient?>(null) }
-    var requestedSystemSubScreen by remember { mutableStateOf<SystemSubScreen?>(null) }
+    var requestedSystemSubScreen by rememberSaveable { mutableStateOf<SystemSubScreen?>(null) }
     var scanResult by remember { mutableStateOf<RootScanResult?>(null) }
     var deviceNames by remember(context) { mutableStateOf(loadSavedDeviceNames(context)) }
     var speedUnit by remember(context) { mutableStateOf(loadSpeedUnit(context)) }
