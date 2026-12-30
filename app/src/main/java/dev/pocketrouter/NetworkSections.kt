@@ -4221,16 +4221,27 @@ internal fun PortForwardSection(
             FilledTonalButton(
                 onClick = {
                     val editIdx = editingIndex
-                    val prevEnabled = editIdx?.let { rules.getOrNull(it)?.enabled } ?: true
-                    val newRule = NetworkPolicyManager.PortForwardRule(
-                        enabled = prevEnabled,
-                        name = name.trim(),
-                        protocol = proto,
-                        externalPort = extPort!!,
-                        targetIp = if (targetMac.isBlank()) targetIp.trim() else "",
-                        targetMac = targetMac,
-                        targetPort = tgtPort!!,
-                    )
+                    val existing = editIdx?.let { rules.getOrNull(it) }
+                    val newRule = if (existing != null) {
+                        existing.copy(
+                            name = name.trim(),
+                            protocol = proto,
+                            externalPort = extPort!!,
+                            targetIp = if (targetMac.isBlank()) targetIp.trim() else "",
+                            targetMac = targetMac,
+                            targetPort = tgtPort!!,
+                        )
+                    } else {
+                        NetworkPolicyManager.PortForwardRule(
+                            enabled = true,
+                            name = name.trim(),
+                            protocol = proto,
+                            externalPort = extPort!!,
+                            targetIp = if (targetMac.isBlank()) targetIp.trim() else "",
+                            targetMac = targetMac,
+                            targetPort = tgtPort!!,
+                        )
+                    }
                     val updated = if (editIdx != null && editIdx in rules.indices) {
                         rules.mapIndexed { i, item -> if (i == editIdx) newRule else item }
                     } else {

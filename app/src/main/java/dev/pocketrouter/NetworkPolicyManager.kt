@@ -2688,10 +2688,30 @@ object NetworkPolicyManager {
         if (res.success) RateLimitResult(true, loc("Alert settings saved.", "Bildirim ayarları kaydedildi.", "告警设置已保存。")) else res
     }
 
+    fun mergeRestoredFirewallRule(
+        firewall: FirewallPolicy,
+        rule: FirewallRule,
+        insertIndex: Int,
+    ): FirewallPolicy {
+        val mergedRules = firewall.rules.toMutableList().apply {
+            if (none { it == rule }) {
+                add(insertIndex.coerceIn(0, size), rule)
+            }
+        }
+        return firewall.copy(rules = mergedRules)
+    }
+
     suspend fun saveFirewall(firewall: FirewallPolicy): RateLimitResult = withContext(Dispatchers.IO) {
         val current = read() ?: NetworkState()
         val res = save(current.dns, firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, loc("Firewall rules saved.", "Güvenlik duvarı kuralları kaydedildi.", "防火墙规则已保存。")) else res
+    }
+
+    suspend fun restoreFirewallRule(rule: FirewallRule, insertIndex: Int): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: NetworkState()
+        val updatedFw = mergeRestoredFirewallRule(current.firewall, rule, insertIndex)
+        val res = save(current.dns, updatedFw, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
+        if (res.success) RateLimitResult(true, loc("Firewall rule restored.", "Güvenlik duvarı kuralı geri alındı.", "防火墙规则已恢复。")) else res
     }
 
     suspend fun saveGroups(groups: List<DeviceGroup>): RateLimitResult = withContext(Dispatchers.IO) {
@@ -2763,7 +2783,8 @@ object NetworkPolicyManager {
 
     fun isValidDnsUpstreamUrl(mode: DnsUpstreamMode, raw: String): Boolean {
         val s = raw.trim()
-        if (s.isEmpty() || s.length > 256 || s.any(Char::isWhitespace)) return false
+        if (s.isEmpty()) return true
+        if (s.length > 256 || s.any(Char::isWhitespace)) return false
         return when (mode) {
             DnsUpstreamMode.DOH -> {
                 if (!s.startsWith("https://")) return false

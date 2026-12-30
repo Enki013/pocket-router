@@ -851,7 +851,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 			return
 		}
 		if body.Delete {
-			if err := engine.deleteOpenVPNProfile(); err != nil {
+			if err := engine.deleteOpenVPNProfile(r.Context()); err != nil {
 				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -899,7 +899,7 @@ func newAPIHandler(engine *Engine, apiToken string) http.Handler {
 		if !requireAuth(w, r) {
 			return
 		}
-		if err := engine.deleteOpenVPNProfile(); err != nil {
+		if err := engine.deleteOpenVPNProfile(r.Context()); err != nil {
 			writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}

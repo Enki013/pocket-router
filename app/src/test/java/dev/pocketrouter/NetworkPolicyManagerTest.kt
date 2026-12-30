@@ -252,14 +252,18 @@ class NetworkPolicyManagerTest {
         assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.50.1", "192.168.50.50"))
         assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.51.10", "192.168.51.50"))
 
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, ""))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "   "))
         assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "https://cloudflare-dns.com/dns-query"))
         assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "http://cloudflare-dns.com/dns-query"))
         assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "not a url"))
 
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, ""))
         assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:853"))
         assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "dns.quad9.net"))
         assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:99999"))
 
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, ""))
         assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "1.1.1.1"))
         assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "9.9.9.9:5353"))
         assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "https://1.1.1.1"))
@@ -314,6 +318,41 @@ class NetworkPolicyManagerTest {
         assertNull(parseSpeedLimitToMbps("126", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
 
         assertTrue(NetworkPolicyManager.FirewallPolicy().isDefault)
+    }
+
+    @Test
+    fun testMergeRestoredFirewallRulePreservesNewerSettings() {
+        val r0 = NetworkPolicyManager.FirewallRule(
+            enabled = true,
+            name = "Block 445",
+            mac = "aa:bb:cc:dd:ee:01",
+            action = NetworkPolicyManager.FirewallAction.DROP,
+            protocol = NetworkPolicyManager.FirewallProtocol.TCP,
+            port = "445",
+        )
+        val r1 = NetworkPolicyManager.FirewallRule(
+            enabled = true,
+            name = "Allow DNS",
+            mac = "aa:bb:cc:dd:ee:01",
+            action = NetworkPolicyManager.FirewallAction.ACCEPT,
+            protocol = NetworkPolicyManager.FirewallProtocol.UDP,
+            port = "53",
+        )
+        val latestFw = NetworkPolicyManager.FirewallPolicy(
+            allowlistMode = true,
+            allowlistClients = listOf("aa:bb:cc:dd:ee:01"),
+            rules = listOf(r1),
+        )
+        val restored = NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, r0, insertIndex = 0)
+        assertTrue(restored.allowlistMode)
+        assertEquals(listOf("aa:bb:cc:dd:ee:01"), restored.allowlistClients)
+        assertEquals(listOf(r0, r1), restored.rules)
+
+        val clamped = NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, r0, insertIndex = 99)
+        assertEquals(listOf(r1, r0), clamped.rules)
+
+        val deduped = NetworkPolicyManager.mergeRestoredFirewallRule(restored, r0, insertIndex = 0)
+        assertEquals(listOf(r0, r1), deduped.rules)
         assertFalse(NetworkPolicyManager.FirewallPolicy(clientIsolation = true).isDefault)
         assertFalse(NetworkPolicyManager.FirewallPolicy(blockedPorts = listOf(445)).isDefault)
     }

@@ -84,6 +84,7 @@ type Engine struct {
 	wgKernelSupported bool
 	wgConfigSig       string
 	appliedWGIface    string
+	ovpnMu            sync.Mutex
 	ovpnCmd           *exec.Cmd
 	ovpnProfileSig    string
 	wanWatchdog       wanWatchdogState

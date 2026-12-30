@@ -1545,6 +1545,25 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
+                onRestoreFirewallRule = { rule, insertIndex ->
+                    if (!isApplyingNetwork) scope.launch {
+                        isApplyingNetwork = true
+                        val result = NetworkPolicyManager.restoreFirewallRule(rule, insertIndex)
+                        if (result.success) {
+                            networkState = NetworkPolicyManager.read()
+                            showFeedback(result.message)
+                            logAction(
+                                loc("Firewall", "Güvenlik duvarı", "防火墙"),
+                                loc("Rule restored", "Kural geri alındı", "规则已恢复"),
+                                true,
+                            )
+                        } else {
+                            showFeedback(result.message, isError = true)
+                            logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
+                        }
+                        isApplyingNetwork = false
+                    }
+                },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
                         isApplyingTtl = true

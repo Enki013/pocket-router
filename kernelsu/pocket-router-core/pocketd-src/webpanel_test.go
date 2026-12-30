@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -523,4 +526,50 @@ func TestWebPanelGlobalQuotaResetAndPortalVoucherUses(t *testing.T) {
 	if gotUses, _ := usesMap["TEST-CODE"].(float64); gotUses != 2 {
 		t.Fatalf("expected portalVoucherUses[TEST-CODE]=2, got %v", nsMap["portalVoucherUses"])
 	}
+}
+
+func TestDeleteOpenVPNProfilePreservesConfigOnLoadError(t *testing.T) {
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, openvpnProfileFile)
+	if err := os.WriteFile(profilePath, []byte("client\nremote vpn.example 1194\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "network.json")
+	raw := `{"firewall":{"blockRouterAccess":true},"openvpn":{"enabled":true,"proto":"invalid-proto"}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	eng := newEngine(dir, dir)
+	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
+		t.Fatal("expected deleteOpenVPNProfile to fail when network.json fails validation")
+	}
+	if _, err := os.Stat(profilePath); err != nil {
+		t.Fatalf("expected %s to remain intact after load error: %v", openvpnProfileFile, err)
+	}
+	got, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"blockRouterAccess":true`) {
+		t.Fatalf("expected blockRouterAccess:true preserved in network.json, got %s", string(got))
+	}
+}
+
+func TestDeleteOpenVPNProfileConcurrentRace(t *testing.T) {
+	dir := t.TempDir()
+	eng := newEngine(dir, dir)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = eng.deleteOpenVPNProfile(context.Background())
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		eng.stopOpenVPN()
+	}()
+	wg.Wait()
 }

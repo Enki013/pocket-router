@@ -96,6 +96,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -181,6 +182,7 @@ internal fun DevicesScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -242,6 +244,7 @@ internal fun DevicesScreen(
                 onSaveClientGroup = onSaveClientGroup,
                 onSaveClientAllowlist = onSaveClientAllowlist,
                 onSaveFirewall = onSaveFirewall,
+                onRestoreFirewallRule = onRestoreFirewallRule,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 speedUnit = speedUnit,
@@ -1007,6 +1010,7 @@ private fun ClientSettingsScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -2117,6 +2121,7 @@ private fun ClientSettingsScreen(
                         isApplying = isApplyingNetwork,
                         onToggleAllowlist = onSaveClientAllowlist,
                         onSaveFirewall = onSaveFirewall,
+                        onRestoreFirewallRule = onRestoreFirewallRule,
                         onDirtyChange = { firewallDraftDirty = it },
                         onUndoFeedback = onUndoFeedback,
                     )
@@ -3380,10 +3385,28 @@ private fun ClientFirewallSection(
     isApplying: Boolean,
     onToggleAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {},
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
+    val latestFw by rememberUpdatedState(fw)
+    val latestOnSaveFirewall by rememberUpdatedState(onSaveFirewall)
+    val latestOnRestoreFirewallRule by rememberUpdatedState(onRestoreFirewallRule)
+    fun deleteRuleAt(idx: Int) {
+        val prevRules = fw.rules
+        if (idx !in prevRules.indices) return
+        val deletedRule = prevRules[idx]
+        onSaveFirewall(fw.copy(rules = prevRules.toMutableList().also { it.removeAt(idx) }))
+        onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
+            val restore = latestOnRestoreFirewallRule
+            if (restore != null) {
+                restore(deletedRule, idx)
+            } else {
+                latestOnSaveFirewall(NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, deletedRule, idx))
+            }
+        }
+    }
     val inAllowlist = fw.allowlistClients.any { it.equals(mac, ignoreCase = true) }
     val clientRules = fw.rules.withIndex().filter { it.value.mac.equals(mac, ignoreCase = true) }
     val matchingAcceptRulesCount = fw.rules.count {
@@ -3443,11 +3466,7 @@ private fun ClientFirewallSection(
                                     if (isLastAccept) {
                                         pendingDeleteLastAcceptIdx = idx
                                     } else {
-                                        val prevRules = fw.rules
-                                        onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) }))
-                                        onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
-                                            onSaveFirewall(fw.copy(rules = prevRules))
-                                        }
+                                        deleteRuleAt(idx)
                                     }
                                 },
                                 enabled = !isApplying,
@@ -3596,13 +3615,7 @@ private fun ClientFirewallSection(
                 TextButton(
                     onClick = {
                         pendingDeleteLastAcceptIdx = null
-                        val prevRules = fw.rules
-                        if (idx in prevRules.indices) {
-                            onSaveFirewall(fw.copy(rules = prevRules.toMutableList().also { it.removeAt(idx) }))
-                            onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
-                                onSaveFirewall(fw.copy(rules = prevRules))
-                            }
-                        }
+                        deleteRuleAt(idx)
                     },
                     shapes = ButtonDefaults.shapes(),
                 ) {

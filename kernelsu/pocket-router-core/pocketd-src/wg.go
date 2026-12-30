@@ -771,16 +771,29 @@ func hasStoredOpenVPNProfile(base string) bool {
 	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
-func (e *Engine) deleteOpenVPNProfile() error {
+func (e *Engine) deleteOpenVPNProfile(ctx context.Context) error {
+	if e.runSlot != nil {
+		select {
+		case e.runSlot <- struct{}{}:
+			defer func() { <-e.runSlot }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	netCfg, err := loadNetworkConfig(e.base)
+	if err != nil {
+		return fmt.Errorf("load network config: %w", err)
+	}
 	e.stopOpenVPN()
 	_ = os.Remove(filepath.Join(e.base, openvpnProfileFile))
 	_ = os.Remove(filepath.Join(e.base, "openvpn.pid"))
-	netCfg, _ := loadNetworkConfig(e.base)
 	netCfg.OpenVPN = defaultOpenVPNConfig()
 	return writeNetworkConfig(e.base, netCfg)
 }
 
 func (e *Engine) stopOpenVPN() {
+	e.ovpnMu.Lock()
+	defer e.ovpnMu.Unlock()
 	if e.ovpnCmd != nil && e.ovpnCmd.Process != nil {
 		_ = e.ovpnCmd.Process.Kill()
 		_, _ = e.ovpnCmd.Process.Wait()
@@ -808,7 +821,10 @@ func (e *Engine) syncOpenVPN(ctx context.Context, cfg OpenVPNConfig) (active, bi
 	}
 	sum := sha256.Sum256(raw)
 	sig := hex.EncodeToString(sum[:])
-	if e.ovpnCmd != nil && e.ovpnCmd.Process != nil && e.ovpnProfileSig == sig {
+	e.ovpnMu.Lock()
+	running := e.ovpnCmd != nil && e.ovpnCmd.Process != nil && e.ovpnProfileSig == sig
+	e.ovpnMu.Unlock()
+	if running {
 		if _, linkErr := e.run(ctx, "ip", "link", "show", "dev", openvpnIface); linkErr == nil {
 			return true, true, nil
 		}
@@ -824,7 +840,9 @@ func (e *Engine) syncOpenVPN(ctx context.Context, cfg OpenVPNConfig) (active, bi
 	if startErr := cmd.Start(); startErr != nil {
 		return false, true, fmt.Errorf("start openvpn: %w", startErr)
 	}
+	e.ovpnMu.Lock()
 	e.ovpnCmd = cmd
 	e.ovpnProfileSig = sig
+	e.ovpnMu.Unlock()
 	return true, true, nil
 }

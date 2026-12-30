@@ -2494,7 +2494,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 		if body.Delete {
-			if err := wm.engine.deleteOpenVPNProfile(); err != nil {
+			if err := wm.engine.deleteOpenVPNProfile(r.Context()); err != nil {
 				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}

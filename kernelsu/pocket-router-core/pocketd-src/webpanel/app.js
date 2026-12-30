@@ -4093,7 +4093,7 @@ function renderRoutingPage(d) {
           <td><span class="m3-pill ok tnum">${esc(l.ipv4)}</span></td>
           <td style="text-align:right">${alreadyRes
             ? `<span class="m3-pill pri">${L('Reserved', 'Sabit IP', '已保留')}</span>`
-            : `<button class="m3-btn tonal sm" type="button" onclick="reserveDhcpLeaseQuick('${esc(lmac)}','${esc(l.ipv4)}','${esc(ltitle === l.mac ? '' : ltitle)}')">${L('Reserve IP', 'Sabit IP Yap', '设为静态 IP')}</button>`}</td>
+            : `<button class="m3-btn tonal sm" type="button" data-mac="${esc(lmac)}" data-ipv4="${esc(l.ipv4)}" data-host="${esc(ltitle === l.mac ? '' : ltitle)}" onclick="reserveDhcpLeaseQuick(this)">${L('Reserve IP', 'Sabit IP Yap', '设为静态 IP')}</button>`}</td>
         </tr>`;
       }).join('') || `<tr><td colspan="4" class="mut">${L('No active leases.', 'Aktif kira yok.', '暂无活动租约。')}</td></tr>`}
     </tbody></table></div>
@@ -4488,10 +4488,11 @@ function cancelEditDhcpRes() {
   S.editDhcpIdx = null;
   renderPage();
 }
-function reserveDhcpLeaseQuick(rawMac, rawIpv4, rawHost) {
-  const mac = String(rawMac || '').trim().toLowerCase();
-  const ipv4 = String(rawIpv4 || '').trim();
-  const hostname = String(rawHost || '').trim();
+function reserveDhcpLeaseQuick(elOrMac, rawIpv4, rawHost) {
+  const fromEl = elOrMac && typeof elOrMac === 'object' && elOrMac.dataset;
+  const mac = String((fromEl ? elOrMac.dataset.mac : elOrMac) || '').trim().toLowerCase();
+  const ipv4 = String((fromEl ? elOrMac.dataset.ipv4 : rawIpv4) || '').trim();
+  const hostname = String((fromEl ? elOrMac.dataset.host : rawHost) || '').trim();
   if (!mac || !ipv4) return;
   const cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
   const prevList = cur.reservations || [];
@@ -5120,6 +5121,7 @@ function addGroupTemplate(kind) {
   S.dcpSheet = null;
   S.groupSheet = {
     editingId: null,
+    templateId: tpl.id,
     initial: JSON.stringify(makeGroupDraft(null)),
     draft,
     search: '',
@@ -5161,6 +5163,7 @@ function openGroupSheet(id) {
   S.dcpSheet = null;
   S.groupSheet = {
     editingId: gr ? gr.id : null,
+    templateId: null,
     initial: JSON.stringify(draft),
     draft,
     search: '',
@@ -5579,7 +5582,7 @@ async function saveGroupSheet() {
     }
   }
 
-  const id = gs.editingId || name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || `grup-${Date.now() % 10000}`;
+  const id = gs.editingId || gs.templateId || name.toLowerCase().replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || `grup-${Date.now() % 10000}`;
   const extraCategories = [...new Set(dr.extraCategories)].sort();
   const extraSet = new Set(extraCategories);
   const disabledCategories = [...new Set(dr.disabledCategories)].filter(c => !extraSet.has(c)).sort();
