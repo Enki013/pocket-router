@@ -4476,10 +4476,11 @@ async function saveDhcp() {
     const ok = await confirmFullDhcpActivation(customSubnet, parsedSub, cur.reservations || []);
     if (!ok) return;
   }
+  const latestReservations = S.data?.network?.dhcp?.reservations ?? cur.reservations ?? [];
   act('/api/network/dhcp', {
     dhcp: {
       enabled, mode, customSubnet, poolStart, poolEnd,
-      leaseSeconds, dnsServer, reservations: cur.reservations || [],
+      leaseSeconds, dnsServer, reservations: latestReservations,
     },
   }, L('DHCP saved', 'DHCP kaydedildi', 'DHCP 已保存'));
 }

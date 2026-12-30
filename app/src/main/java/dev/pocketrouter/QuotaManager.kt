@@ -185,10 +185,12 @@ object QuotaManager {
     private const val MIN_QUOTA_BYTES = 1_048_576L
     private const val MAX_QUOTA_BYTES = 1_073_741_824_000L
 
-    suspend fun readAll(): Map<String, QuotaState> = withContext(Dispatchers.IO) {
-        val output = runRootOutput(profileListScript()) ?: return@withContext emptyMap()
+    suspend fun readAllOrNull(): Map<String, QuotaState>? = withContext(Dispatchers.IO) {
+        val output = runRootOutput(profileListScript()) ?: return@withContext null
         parseProfilesOutput(output).mapValues { it.value.first }
     }
+
+    suspend fun readAll(): Map<String, QuotaState> = readAllOrNull().orEmpty()
 
     suspend fun readLiveSnapshot(
         hotspotInterfaceName: String?,

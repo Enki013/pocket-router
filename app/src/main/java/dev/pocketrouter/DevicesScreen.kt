@@ -2096,6 +2096,7 @@ private fun ClientSettingsScreen(
                     ClientScheduleSection(
                         client = client,
                         currentRules = clientPolicy?.rules ?: ClientRules(),
+                        isPolicyAvailable = telemetry.policyStatesLoaded,
                         speedUnit = speedUnit,
                         inheritedGroup = memberGroup,
                         isApplying = isApplyingRateLimit,
@@ -2131,6 +2132,7 @@ private fun ClientSettingsScreen(
                     ClientDnsSection(
                         client = client,
                         currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
+                        isPolicyAvailable = networkState != null,
                         inheritedGroup = memberGroup,
                         defaultDnsEnabled = networkState?.dns?.enabled == true,
                         defaultDnsServer = networkState?.dns?.server.orEmpty(),
@@ -2145,6 +2147,7 @@ private fun ClientSettingsScreen(
                         ClientAdBlockSection(
                             mac = mac,
                             networkState = networkState,
+                            isPolicyAvailable = networkState != null,
                             isApplying = isApplyingNetwork,
                             onDirtyChange = { adBlockDirty = it },
                             onSave = onSaveClientDnsFilter,
@@ -2157,6 +2160,7 @@ private fun ClientSettingsScreen(
                     ClientQosSection(
                         mac = mac,
                         currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
+                        isPolicyAvailable = networkState != null,
                         inheritedGroup = memberGroup,
                         isApplying = isApplyingNetwork,
                         onDirtyChange = { qosDirty = it },
@@ -2168,6 +2172,7 @@ private fun ClientSettingsScreen(
                     ClientVpnSection(
                         mac = mac,
                         currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
+                        isPolicyAvailable = networkState != null,
                         isApplying = isApplyingNetwork,
                         onDirtyChange = { vpnDirty = it },
                         onSave = onSaveClientVpn,
@@ -2669,6 +2674,7 @@ private fun ClientSettingsScreen(
 private fun ClientScheduleSection(
     client: HotspotClient,
     currentRules: ClientRules,
+    isPolicyAvailable: Boolean = true,
     speedUnit: SpeedUnit,
     inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     isApplying: Boolean,
@@ -2689,14 +2695,19 @@ private fun ClientScheduleSection(
     var throttleText by rememberSaveable(client.mac) {
         mutableStateOf(formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit))
     }
-    if (savedBaseline != baselineSig) {
-        savedBaseline = baselineSig
-        schedEnabled = schedule.enabled
-        mode = schedule.mode
-        startText = schedule.startTime
-        endText = schedule.endTime
-        days = savedDays
-        throttleText = formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit)
+    var hasSyncedBaseline by rememberSaveable(client.mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
+        val unchangedFromPlaceholder = schedEnabled == (savedBaseline.substringBefore('|').toBooleanStrictOrNull() ?: false)
+        if (hasSyncedBaseline || unchangedFromPlaceholder) {
+            savedBaseline = baselineSig
+            schedEnabled = schedule.enabled
+            mode = schedule.mode
+            startText = schedule.startTime
+            endText = schedule.endTime
+            days = savedDays
+            throttleText = formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit)
+        }
+        hasSyncedBaseline = true
     }
     LaunchedEffect(speedUnit) {
         if (lastSchedSpeedUnit != speedUnit) {
@@ -2940,6 +2951,7 @@ private fun ClientScheduleSection(
 private fun ClientAdBlockSection(
     mac: String,
     networkState: NetworkPolicyManager.NetworkState?,
+    isPolicyAvailable: Boolean = true,
     isApplying: Boolean,
     onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit,
@@ -2964,14 +2976,18 @@ private fun ClientAdBlockSection(
     var bypassSafeSearch by rememberSaveable(mac) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
     var extraCatsCsv by rememberSaveable(mac) { mutableStateOf(savedExtraCsv) }
     var disabledCatsCsv by rememberSaveable(mac) { mutableStateOf(savedDisabledCsv) }
-    if (savedBaseline != policySig) {
-        savedBaseline = policySig
-        bypassAdBlock = currentPolicy?.bypassAdBlock == true
-        forceAdBlock = currentPolicy?.forceAdBlock == true
-        forceSafeSearch = currentPolicy?.forceSafeSearch == true
-        bypassSafeSearch = currentPolicy?.bypassSafeSearch == true
-        extraCatsCsv = savedExtraCsv
-        disabledCatsCsv = savedDisabledCsv
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != policySig)) {
+        if (hasSyncedBaseline || (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && extraCatsCsv.isEmpty() && disabledCatsCsv.isEmpty())) {
+            savedBaseline = policySig
+            bypassAdBlock = currentPolicy?.bypassAdBlock == true
+            forceAdBlock = currentPolicy?.forceAdBlock == true
+            forceSafeSearch = currentPolicy?.forceSafeSearch == true
+            bypassSafeSearch = currentPolicy?.bypassSafeSearch == true
+            extraCatsCsv = savedExtraCsv
+            disabledCatsCsv = savedDisabledCsv
+        }
+        hasSyncedBaseline = true
     }
     val extraCats = remember(extraCatsCsv) { extraCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
     val disabledCats = remember(disabledCatsCsv) { disabledCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
@@ -3173,6 +3189,7 @@ private fun ClientAdBlockSection(
 private fun ClientDnsSection(
     client: HotspotClient,
     currentOverride: NetworkPolicyManager.DnsClientOverride,
+    isPolicyAvailable: Boolean = true,
     inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     defaultDnsEnabled: Boolean,
     defaultDnsServer: String,
@@ -3186,10 +3203,14 @@ private fun ClientDnsSection(
     var savedBaseline by rememberSaveable(mac) { mutableStateOf(baselineSig) }
     var mode by rememberSaveable(mac) { mutableStateOf(currentOverride.mode) }
     var serverText by rememberSaveable(mac) { mutableStateOf(savedServer) }
-    if (savedBaseline != baselineSig) {
-        savedBaseline = baselineSig
-        mode = currentOverride.mode
-        serverText = savedServer
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
+        if (hasSyncedBaseline || (mode == NetworkPolicyManager.DnsClientMode.INHERIT && serverText == "1.1.1.3")) {
+            savedBaseline = baselineSig
+            mode = currentOverride.mode
+            serverText = savedServer
+        }
+        hasSyncedBaseline = true
     }
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
     val isDirty = mode != currentOverride.mode ||
@@ -3279,6 +3300,7 @@ private fun ClientDnsSection(
 private fun ClientQosSection(
     mac: String,
     currentPriority: NetworkPolicyManager.QosPriority,
+    isPolicyAvailable: Boolean = true,
     inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     isApplying: Boolean,
     onDirtyChange: (Boolean) -> Unit = {},
@@ -3286,9 +3308,13 @@ private fun ClientQosSection(
 ) {
     var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentPriority) }
     var priority by rememberSaveable(mac) { mutableStateOf(currentPriority) }
-    if (savedBaseline != currentPriority) {
-        savedBaseline = currentPriority
-        priority = currentPriority
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentPriority)) {
+        if (hasSyncedBaseline || priority == NetworkPolicyManager.QosPriority.NORMAL) {
+            savedBaseline = currentPriority
+            priority = currentPriority
+        }
+        hasSyncedBaseline = true
     }
     val isDirty = priority != currentPriority
     LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
@@ -3335,15 +3361,20 @@ private fun ClientQosSection(
 private fun ClientVpnSection(
     mac: String,
     currentAction: NetworkPolicyManager.VpnClientAction,
+    isPolicyAvailable: Boolean = true,
     isApplying: Boolean,
     onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
 ) {
     var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentAction) }
     var action by rememberSaveable(mac) { mutableStateOf(currentAction) }
-    if (savedBaseline != currentAction) {
-        savedBaseline = currentAction
-        action = currentAction
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentAction)) {
+        if (hasSyncedBaseline || action == NetworkPolicyManager.VpnClientAction.INHERIT) {
+            savedBaseline = currentAction
+            action = currentAction
+        }
+        hasSyncedBaseline = true
     }
     val isDirty = action != currentAction
     LaunchedEffect(isDirty) { onDirtyChange(isDirty) }

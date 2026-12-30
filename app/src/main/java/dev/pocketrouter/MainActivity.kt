@@ -173,6 +173,14 @@ private fun PocketRouterTheme(content: @Composable () -> Unit) {
 @Stable
 internal class LiveTelemetryState {
     var policyStates by mutableStateOf<Map<String, QuotaState>>(emptyMap())
+    var policyStatesLoaded by mutableStateOf(false)
+
+    fun updatePolicyStates(states: Map<String, QuotaState>?) {
+        if (states != null) {
+            policyStates = states
+            policyStatesLoaded = true
+        }
+    }
     var trafficUsage by mutableStateOf<Map<String, TrafficUsage>>(emptyMap())
     var liveClientRates by mutableStateOf<Map<String, LiveTrafficRate>>(emptyMap())
     var liveHotspotRate by mutableStateOf<LiveTrafficRate?>(null)
@@ -185,6 +193,7 @@ internal class LiveTelemetryState {
 
     fun applySnapshot(snapshot: LiveTrafficSnapshot) {
         policyStates = snapshot.states
+        policyStatesLoaded = true
         trafficUsage = snapshot.clientTraffic
         liveHotspotCounters = snapshot.hotspotCounters
         liveWanCounters = snapshot.wanCounters
@@ -315,30 +324,38 @@ private fun PocketRouterApp() {
         }
     }
 
+    fun startFirewallRestore(
+        rule: NetworkPolicyManager.FirewallRule,
+        insertIndex: Int,
+        expectedOccurrences: Int,
+    ) {
+        isApplyingNetwork = true
+        scope.launch {
+            try {
+                val result = NetworkPolicyManager.restoreFirewallRule(rule, insertIndex, expectedOccurrences)
+                if (result.success) {
+                    NetworkPolicyManager.read()?.let { networkState = it }
+                    showFeedback(result.message)
+                    logAction(
+                        loc("Firewall", "Güvenlik duvarı", "防火墙"),
+                        loc("Rule restored", "Kural geri alındı", "规则已恢复"),
+                        true,
+                    )
+                } else {
+                    showFeedback(result.message, isError = true)
+                    logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
+                }
+            } finally {
+                isApplyingNetwork = false
+            }
+        }
+    }
+
     LaunchedEffect(isApplyingNetwork, pendingFirewallRestore) {
         if (!isApplyingNetwork) {
             val queued = pendingFirewallRestore ?: return@LaunchedEffect
             pendingFirewallRestore = null
-            isApplyingNetwork = true
-            scope.launch {
-                try {
-                    val result = NetworkPolicyManager.restoreFirewallRule(queued.first, queued.second, queued.third)
-                    if (result.success) {
-                        networkState = NetworkPolicyManager.read()
-                        showFeedback(result.message)
-                        logAction(
-                            loc("Firewall", "Güvenlik duvarı", "防火墙"),
-                            loc("Rule restored", "Kural geri alındı", "规则已恢复"),
-                            true,
-                        )
-                    } else {
-                        showFeedback(result.message, isError = true)
-                        logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
-                    }
-                } finally {
-                    isApplyingNetwork = false
-                }
-            }
+            startFirewallRestore(queued.first, queued.second, queued.third)
         }
     }
 
@@ -643,13 +660,13 @@ private fun PocketRouterApp() {
                 QuotaManager.ensureClientProfiles(iface, scanned.hotspotClients, usedPreferences)
             }
             val live = QuotaManager.readLiveSnapshot(scanned.hotspotInterfaceName, scanned.upstreamInterfaceName)
-            if (live != null) telemetry.applySnapshot(live) else telemetry.policyStates = QuotaManager.readAll()
+            if (live != null) telemetry.applySnapshot(live) else telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
             if (scanned.rootGranted) {
                 ttlState = TtlManager.probeAndReadStatus(
                     scanned.hotspotInterfaceName,
                     context.applicationInfo.nativeLibraryDir,
                 )
-                networkState = NetworkPolicyManager.read()
+                NetworkPolicyManager.read()?.let { networkState = it }
                 hotspotInfo = HotspotConfigManager.read(scanned.hotspotInterfaceName)
                 deviceHealth = CoreWebPanelManager.fetchDeviceHealth()
                     ?: CoreWebPanelManager.readLocalBatteryFallback(context)
@@ -760,9 +777,9 @@ private fun PocketRouterApp() {
                             saveDeviceNames(context, remoteNames)
                         }
                         fallbackSelectedClient = fallbackSelectedClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
-                        telemetry.policyStates = QuotaManager.readAll()
+                        telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                         globalPolicyState = GlobalPolicyManager.read()
-                        networkState = NetworkPolicyManager.read()
+                        NetworkPolicyManager.read()?.let { networkState = it }
                         unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
                         CoreWebPanelManager.fetchAudit()?.let { auditEntries = it }
                         UsageHistory.read()?.let { usageHistorySnapshot = it }
@@ -856,7 +873,7 @@ private fun PocketRouterApp() {
             if (result.success) {
                 deviceNames = loadSavedDeviceNames(context)
                 localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
-                telemetry.policyStates = QuotaManager.readAll()
+                telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                 globalPolicyState = GlobalPolicyManager.read()
                 UsageHistory.read()?.let { usageHistorySnapshot = it }
                 rateLimits = loadSavedRateLimits(context)
@@ -866,7 +883,7 @@ private fun PocketRouterApp() {
                         scanResult?.hotspotInterfaceName,
                         context.applicationInfo.nativeLibraryDir,
                     )
-                    networkState = NetworkPolicyManager.read()
+                    NetworkPolicyManager.read()?.let { networkState = it }
                     hotspotInfo = HotspotConfigManager.read(scanResult?.hotspotInterfaceName)
                 }
                 fallbackSelectedClient = fallbackSelectedClient?.let { it.copy(customName = deviceNames[it.mac.lowercase()]) }
@@ -1563,13 +1580,12 @@ private fun PocketRouterApp() {
                     }
                 },
                 onSaveFirewall = { updatedFirewall ->
-                    if (!isApplyingNetwork) scope.launch {
+                    if (!isApplyingNetwork && pendingFirewallRestore == null) scope.launch {
                         isApplyingNetwork = true
-                        pendingFirewallRestore = null
                         try {
                             val result = NetworkPolicyManager.saveFirewall(updatedFirewall)
                             if (result.success) {
-                                networkState = NetworkPolicyManager.read()
+                                NetworkPolicyManager.read()?.let { networkState = it }
                                 showFeedback(result.message)
                                 logAction(
                                     loc("Firewall", "Güvenlik duvarı", "防火墙"),
@@ -1577,8 +1593,19 @@ private fun PocketRouterApp() {
                                     true,
                                 )
                             } else {
-                                pendingFirewallRestore = null
-                                showFeedback(result.message, isError = true)
+                                if (pendingFirewallRestore != null) {
+                                    pendingFirewallRestore = null
+                                    showFeedback(
+                                        loc(
+                                            "Delete failed; pending undo was not applied: ${result.message}",
+                                            "Silme başarısız oldu; bekleyen geri alma uygulanmadı: ${result.message}",
+                                            "删除失败；待处理的撤销未应用：${result.message}",
+                                        ),
+                                        isError = true,
+                                    )
+                                } else {
+                                    showFeedback(result.message, isError = true)
+                                }
                                 logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
                             }
                         } finally {
@@ -1587,7 +1614,11 @@ private fun PocketRouterApp() {
                     }
                 },
                 onRestoreFirewallRule = { rule, insertIndex, expectedOccurrences ->
-                    pendingFirewallRestore = Triple(rule, insertIndex, expectedOccurrences)
+                    if (!isApplyingNetwork) {
+                        startFirewallRestore(rule, insertIndex, expectedOccurrences)
+                    } else {
+                        pendingFirewallRestore = Triple(rule, insertIndex, expectedOccurrences)
+                    }
                 },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {
@@ -2091,10 +2122,10 @@ private fun PocketRouterApp() {
                         )
                         rateLimits = loadSavedRateLimits(context)
                         unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
-                        telemetry.policyStates = QuotaManager.readAll()
+                        telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                         telemetry.trafficUsage = emptyMap()
                         globalPolicyState = GlobalPolicyManager.read()
-                        networkState = NetworkPolicyManager.read()
+                        NetworkPolicyManager.read()?.let { networkState = it }
                         if (scanResult?.rootGranted == true) {
                             ttlState = TtlManager.probeAndReadStatus(
                                 scanResult?.hotspotInterfaceName,
