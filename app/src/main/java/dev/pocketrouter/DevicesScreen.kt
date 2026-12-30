@@ -2698,8 +2698,8 @@ private fun ClientScheduleSection(
     var hasSyncedBaseline by rememberSaveable(client.mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
         val unchangedFromPlaceholder = schedEnabled == (savedBaseline.substringBefore('|').toBooleanStrictOrNull() ?: false)
+        savedBaseline = baselineSig
         if (hasSyncedBaseline || unchangedFromPlaceholder) {
-            savedBaseline = baselineSig
             schedEnabled = schedule.enabled
             mode = schedule.mode
             startText = schedule.startTime
@@ -2978,8 +2978,8 @@ private fun ClientAdBlockSection(
     var disabledCatsCsv by rememberSaveable(mac) { mutableStateOf(savedDisabledCsv) }
     var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != policySig)) {
+        savedBaseline = policySig
         if (hasSyncedBaseline || (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && extraCatsCsv.isEmpty() && disabledCatsCsv.isEmpty())) {
-            savedBaseline = policySig
             bypassAdBlock = currentPolicy?.bypassAdBlock == true
             forceAdBlock = currentPolicy?.forceAdBlock == true
             forceSafeSearch = currentPolicy?.forceSafeSearch == true
@@ -3205,8 +3205,8 @@ private fun ClientDnsSection(
     var serverText by rememberSaveable(mac) { mutableStateOf(savedServer) }
     var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
+        savedBaseline = baselineSig
         if (hasSyncedBaseline || (mode == NetworkPolicyManager.DnsClientMode.INHERIT && serverText == "1.1.1.3")) {
-            savedBaseline = baselineSig
             mode = currentOverride.mode
             serverText = savedServer
         }
@@ -3310,8 +3310,8 @@ private fun ClientQosSection(
     var priority by rememberSaveable(mac) { mutableStateOf(currentPriority) }
     var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentPriority)) {
+        savedBaseline = currentPriority
         if (hasSyncedBaseline || priority == NetworkPolicyManager.QosPriority.NORMAL) {
-            savedBaseline = currentPriority
             priority = currentPriority
         }
         hasSyncedBaseline = true
@@ -3370,8 +3370,8 @@ private fun ClientVpnSection(
     var action by rememberSaveable(mac) { mutableStateOf(currentAction) }
     var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentAction)) {
+        savedBaseline = currentAction
         if (hasSyncedBaseline || action == NetworkPolicyManager.VpnClientAction.INHERIT) {
-            savedBaseline = currentAction
             action = currentAction
         }
         hasSyncedBaseline = true

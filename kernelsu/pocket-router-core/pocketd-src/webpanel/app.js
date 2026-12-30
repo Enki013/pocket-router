@@ -4472,11 +4472,20 @@ async function saveDhcp() {
   }
   const subChanged = customSubnet !== (cur.customSubnet || '').trim();
   const fullActivating = enabled && mode === 'full' && (subChanged || !cur.enabled || cur.mode !== 'full');
+  let latestDhcp = S.data?.network?.dhcp;
+  let latestReservations = latestDhcp ? (latestDhcp.reservations || []) : (cur.reservations || []);
   if (fullActivating && parsedSub) {
-    const ok = await confirmFullDhcpActivation(customSubnet, parsedSub, cur.reservations || []);
-    if (!ok) return;
+    let confirmedOutsideCount = null;
+    while (true) {
+      const outsideCount = countOutsideSubnetReservations(parsedSub, latestReservations);
+      if (confirmedOutsideCount !== null && outsideCount === confirmedOutsideCount) break;
+      const ok = await confirmFullDhcpActivation(customSubnet, parsedSub, latestReservations);
+      if (!ok) return;
+      confirmedOutsideCount = outsideCount;
+      latestDhcp = S.data?.network?.dhcp;
+      latestReservations = latestDhcp ? (latestDhcp.reservations || []) : (cur.reservations || []);
+    }
   }
-  const latestReservations = S.data?.network?.dhcp?.reservations ?? cur.reservations ?? [];
   act('/api/network/dhcp', {
     dhcp: {
       enabled, mode, customSubnet, poolStart, poolEnd,
@@ -4484,13 +4493,17 @@ async function saveDhcp() {
     },
   }, L('DHCP saved', 'DHCP kaydedildi', 'DHCP 已保存'));
 }
+function countOutsideSubnetReservations(parsedSub, reservations) {
+  if (!parsedSub) return 0;
+  return (reservations || []).filter(r => {
+    const rip = ipv4ToInt(r.ipv4);
+    return rip !== null && (((rip & parsedSub.maskInt) >>> 0) !== parsedSub.netInt);
+  }).length;
+}
 async function confirmFullDhcpActivation(customSubnet, parsedSub, reservations) {
   const wpPort = S.data?.webPanel?.port || 8080;
   const newUrl = parsedSub ? `${window.location.protocol}//${parsedSub.ip}:${wpPort}` : '';
-  const outsideRes = parsedSub ? (reservations || []).filter(r => {
-    const rip = ipv4ToInt(r.ipv4);
-    return rip !== null && (((rip & parsedSub.maskInt) >>> 0) !== parsedSub.netInt);
-  }).length : 0;
+  const outsideRes = countOutsideSubnetReservations(parsedSub, reservations);
   return confirmDialog(
     L('Apply custom DHCP subnet?', 'Özel DHCP alt ağı uygulansın mı?', '应用自定义 DHCP 子网吗？'),
     L('Apply DHCP Subnet', 'Alt Ağı Uygula', '应用子网'),

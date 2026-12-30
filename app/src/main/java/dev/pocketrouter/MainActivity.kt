@@ -403,15 +403,34 @@ private fun PocketRouterApp() {
             val prevRules = networkState?.portForwards.orEmpty()
             val result = NetworkPolicyManager.savePortForwards(rules)
             if (result.success) {
-                networkState = NetworkPolicyManager.read()
+                NetworkPolicyManager.read()?.let { networkState = it }
                 logAction(
                     loc("Port forwarding", "Port yönlendirme", "端口转发"),
                     loc("${rules.size} rules saved", "${rules.size} kural kaydedildi", "${rules.size} 条规则已保存"),
                     true,
                 )
-                if (offerUndo && rules.size == prevRules.size - 1) {
+                val deletedIdx = if (offerUndo && rules.size == prevRules.size - 1) {
+                    prevRules.indices.firstOrNull { i ->
+                        prevRules.filterIndexed { j, _ -> j != i } == rules
+                    }
+                } else null
+                if (deletedIdx != null) {
+                    val deletedRule = prevRules[deletedIdx]
+                    val prevOccurrences = prevRules.count { it == deletedRule }
                     showUndoFeedback(loc("Port forward deleted.", "Port yönlendirme silindi.", "端口转发已删除。")) {
-                        savePortForwardsAction(prevRules, offerUndo = false)
+                        if (!isApplyingNetwork) scope.launch {
+                            val latest = NetworkPolicyManager.read()?.portForwards ?: networkState?.portForwards.orEmpty()
+                            val merged = latest.toMutableList().apply {
+                                if (count { it == deletedRule } < prevOccurrences) {
+                                    add(deletedIdx.coerceIn(0, size), deletedRule)
+                                }
+                            }
+                            if (merged.size > latest.size) {
+                                savePortForwardsAction(merged, offerUndo = false)
+                            } else {
+                                showFeedback(loc("Port forward is already present.", "Port yönlendirme zaten mevcut.", "端口转发已存在。"), isError = true)
+                            }
+                        }
                     }
                 } else {
                     showFeedback(result.message)
@@ -433,15 +452,34 @@ private fun PocketRouterApp() {
             val prevRules = networkState?.staticRoutes.orEmpty()
             val result = NetworkPolicyManager.saveStaticRoutes(rules)
             if (result.success) {
-                networkState = NetworkPolicyManager.read()
+                NetworkPolicyManager.read()?.let { networkState = it }
                 logAction(
                     loc("Static routes", "Statik rotalar", "静态路由"),
                     loc("${rules.size} routes saved", "${rules.size} rota kaydedildi", "${rules.size} 条路由已保存"),
                     true,
                 )
-                if (offerUndo && rules.size == prevRules.size - 1) {
+                val deletedIdx = if (offerUndo && rules.size == prevRules.size - 1) {
+                    prevRules.indices.firstOrNull { i ->
+                        prevRules.filterIndexed { j, _ -> j != i } == rules
+                    }
+                } else null
+                if (deletedIdx != null) {
+                    val deletedRule = prevRules[deletedIdx]
+                    val prevOccurrences = prevRules.count { it == deletedRule }
                     showUndoFeedback(loc("Static route deleted.", "Statik rota silindi.", "静态路由已删除。")) {
-                        saveStaticRoutesAction(prevRules, offerUndo = false)
+                        if (!isApplyingNetwork) scope.launch {
+                            val latest = NetworkPolicyManager.read()?.staticRoutes ?: networkState?.staticRoutes.orEmpty()
+                            val merged = latest.toMutableList().apply {
+                                if (count { it == deletedRule } < prevOccurrences) {
+                                    add(deletedIdx.coerceIn(0, size), deletedRule)
+                                }
+                            }
+                            if (merged.size > latest.size) {
+                                saveStaticRoutesAction(merged, offerUndo = false)
+                            } else {
+                                showFeedback(loc("Static route is already present.", "Statik rota zaten mevcut.", "静态路由已存在。"), isError = true)
+                            }
+                        }
                     }
                 } else {
                     showFeedback(result.message)
@@ -1319,28 +1357,42 @@ private fun PocketRouterApp() {
                                 telemetry.policyStates = QuotaManager.readAll()
                                 logAction(loc("Device quota removed", "Cihaz kotası kaldırıldı", "设备配额已移除"), mac, true)
                                 showUndoFeedback(loc("Quota removed.", "Kota kaldırıldı.", "配额已移除。")) {
-                                    scope.launch {
+                                    if (!isApplyingRateLimit) scope.launch {
                                         isApplyingRateLimit = true
-                                        val restored = QuotaManager.setQuota(
-                                            quota.interfaceName,
-                                            address,
-                                            mac,
-                                            quota.quotaBytes,
-                                            retainSpeed,
-                                            tcPreference,
-                                            quota.quotaPeriod,
-                                            quota.quotaAction,
-                                            quota.customPeriodStartDate,
-                                            quota.customPeriodEndDate,
-                                        )
-                                        if (restored.success) {
-                                            QuotaManager.saveClientRules(quota.interfaceName, address, mac, tcPreference, quota.rules)
-                                            telemetry.policyStates = QuotaManager.readAll()
-                                            showFeedback(loc("Quota restored.", "Kota geri yüklendi.", "配额已恢复。"))
-                                        } else {
-                                            showFeedback(restored.message, isError = true)
+                                        try {
+                                            val latestState = QuotaManager.readAllOrNull()?.get(mac)
+                                            val currentSpeed = rateLimits[mac] ?: latestState?.rateLimit ?: retainSpeed
+                                            val restored = QuotaManager.setQuota(
+                                                quota.interfaceName,
+                                                address,
+                                                mac,
+                                                quota.quotaBytes,
+                                                currentSpeed,
+                                                tcPreference,
+                                                quota.quotaPeriod,
+                                                quota.quotaAction,
+                                                quota.customPeriodStartDate,
+                                                quota.customPeriodEndDate,
+                                            )
+                                            if (restored.success) {
+                                                val latestRules = latestState?.rules ?: ClientRules()
+                                                if (latestRules.throttleMbps != quota.rules.throttleMbps) {
+                                                    QuotaManager.saveClientRules(
+                                                        quota.interfaceName,
+                                                        address,
+                                                        mac,
+                                                        tcPreference,
+                                                        latestRules.copy(throttleMbps = quota.rules.throttleMbps),
+                                                    )
+                                                }
+                                                telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
+                                                showFeedback(loc("Quota restored.", "Kota geri yüklendi.", "配额已恢复。"))
+                                            } else {
+                                                showFeedback(restored.message, isError = true)
+                                            }
+                                        } finally {
+                                            isApplyingRateLimit = false
                                         }
-                                        isApplyingRateLimit = false
                                     }
                                 }
                             } else {
@@ -1833,6 +1885,8 @@ private fun PocketRouterApp() {
                             if (interfaceName != null) {
                                 isApplyingRateLimit = true
                                 val autoBlocked = UnknownClientManager.takeAutoBlocked(context) + UnknownClientManager.takeDaemonAutoBlocked()
+                                localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
+                                daemonAutoBlockedMacs = UnknownClientManager.readDaemonEvents().autoBlocked
                                 var released = 0
                                 telemetry.policyStates.values.filter { state ->
                                     state.blocked && state.macAddress?.lowercase() in autoBlocked
@@ -1840,7 +1894,7 @@ private fun PocketRouterApp() {
                                     val result = QuotaManager.setBlocked(interfaceName, state.address, state.macAddress.orEmpty(), false, state.tcPreference)
                                     if (result.success) released++
                                 }
-                                telemetry.policyStates = QuotaManager.readAll()
+                                telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                                 isApplyingRateLimit = false
                                 if (released > 0) showFeedback(
                                     loc(
@@ -2122,6 +2176,7 @@ private fun PocketRouterApp() {
                         )
                         rateLimits = loadSavedRateLimits(context)
                         unknownBlockEnabled = UnknownClientManager.isBlockEnabled(context)
+                        localAutoBlockedMacs = UnknownClientManager.peekAutoBlocked(context)
                         telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                         telemetry.trafficUsage = emptyMap()
                         globalPolicyState = GlobalPolicyManager.read()
@@ -2131,8 +2186,12 @@ private fun PocketRouterApp() {
                                 scanResult?.hotspotInterfaceName,
                                 context.applicationInfo.nativeLibraryDir,
                             )
-                            daemonEvents = UnknownClientManager.readDaemonEvents().recent
+                            val ev = UnknownClientManager.readDaemonEvents()
+                            daemonEvents = ev.recent
+                            daemonAutoBlockedMacs = ev.autoBlocked
                             daemonErrTail = AuditLogManager.readDaemonErrorTail()
+                        } else {
+                            daemonAutoBlockedMacs = emptySet()
                         }
                         auditEntries = AuditLogManager.read(context)
                         showFeedback(res.message, isError = !res.success)
