@@ -72,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -268,6 +269,7 @@ private fun PocketRouterApp() {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var activeActionSnackbar by remember { mutableStateOf(false) }
+    var actionSnackbarGen by remember { mutableLongStateOf(0L) }
 
     fun logAction(action: String, detail: String, success: Boolean = true) {
         val source = loc("App", "Uygulama", "应用")
@@ -289,6 +291,7 @@ private fun PocketRouterApp() {
 
     fun showUndoFeedback(message: String, onUndo: () -> Unit) {
         scope.launch {
+            val myGen = ++actionSnackbarGen
             activeActionSnackbar = true
             try {
                 snackbarHostState.currentSnackbarData?.dismiss()
@@ -302,7 +305,9 @@ private fun PocketRouterApp() {
                     onUndo()
                 }
             } finally {
-                activeActionSnackbar = false
+                if (actionSnackbarGen == myGen) {
+                    activeActionSnackbar = false
+                }
             }
         }
     }
@@ -631,6 +636,7 @@ private fun PocketRouterApp() {
             scanned.error?.let { scanError ->
                 scope.launch {
                     if (!activeActionSnackbar) {
+                        val myGen = ++actionSnackbarGen
                         activeActionSnackbar = true
                         try {
                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -644,7 +650,9 @@ private fun PocketRouterApp() {
                                 scanAndRefreshPolicies()
                             }
                         } finally {
-                            activeActionSnackbar = false
+                            if (actionSnackbarGen == myGen) {
+                                activeActionSnackbar = false
+                            }
                         }
                     }
                 }
@@ -881,10 +889,8 @@ private fun PocketRouterApp() {
             ?: fallbackSelectedClient?.takeIf { it.mac.equals(mac, ignoreCase = true) }
                 ?.let { it.copy(customName = deviceNames[mac] ?: it.customName) }
     }
-    val autoBlockedMacs = remember(localAutoBlockedMacs, daemonAutoBlockedMacs, daemonEvents) {
-        localAutoBlockedMacs +
-            daemonAutoBlockedMacs +
-            daemonEvents.filter { it.blocked }.map { it.mac.lowercase() }.toSet()
+    val autoBlockedMacs = remember(localAutoBlockedMacs, daemonAutoBlockedMacs) {
+        localAutoBlockedMacs + daemonAutoBlockedMacs
     }
 
     BackHandler(enabled = activeSelectedClient != null) {

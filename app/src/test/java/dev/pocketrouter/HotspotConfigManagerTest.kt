@@ -104,5 +104,24 @@ class HotspotConfigManagerTest {
             </SoftAp>
         """.trimIndent()
         assertNull(HotspotConfigManager.parseWifiShareQr(missingPassWpa))
+
+        val spacedSsidXml = """
+            <SoftAp>
+              <string name="WifiSsid">&quot; Guest &quot;</string>
+              <int name="SecurityType" value="0" />
+            </SoftAp>
+        """.trimIndent()
+        val spacedQr = HotspotConfigManager.parseWifiShareQr(spacedSsidXml)
+        assertNotNull(spacedQr)
+        assertEquals(" Guest ", spacedQr!!.ssid)
+
+        val fallbackSpacedXml = """
+            <SoftAp>
+              <int name="SecurityType" value="0" />
+            </SoftAp>
+        """.trimIndent()
+        val fallbackSpacedQr = HotspotConfigManager.parseWifiShareQr(fallbackSpacedXml, fallbackSsid = " Lab ")
+        assertNotNull(fallbackSpacedQr)
+        assertEquals(" Lab ", fallbackSpacedQr!!.ssid)
     }
 }

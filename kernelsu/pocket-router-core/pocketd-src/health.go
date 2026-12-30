@@ -22,6 +22,7 @@ const (
 // BatteryHealthInfo holds battery telemetry read from sysfs (or dumpsys battery fallback).
 type BatteryHealthInfo struct {
 	Available bool    `json:"available"`
+	HasLevel  bool    `json:"hasLevel"`
 	Level     int     `json:"level"`
 	Status    string  `json:"status"` // "charging" | "discharging" | "full" | "not_charging" | "unknown"
 	Plugged   string  `json:"plugged,omitempty"`
@@ -104,10 +105,34 @@ func (e *Engine) ReadDeviceHealth(ctx context.Context) DeviceHealthSnapshot {
 
 	if needFast {
 		bat := readBatteryHealthSysfs(psPath)
-		if !bat.Available && e.runner != nil {
+		if (!bat.Available || !bat.HasLevel) && e.runner != nil {
 			fctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			if out, err := e.runner.Run(fctx, "dumpsys", "battery"); err == nil {
-				bat = parseDumpsysBattery(out)
+				dumpBat := parseDumpsysBattery(out)
+				if !bat.Available {
+					bat = dumpBat
+				} else {
+					if !bat.HasLevel && dumpBat.HasLevel {
+						bat.Level = dumpBat.Level
+						bat.HasLevel = true
+					}
+					if bat.Status == "unknown" && dumpBat.Status != "unknown" {
+						bat.Status = dumpBat.Status
+					}
+					if !bat.HasTemp && dumpBat.HasTemp {
+						bat.TempC = dumpBat.TempC
+						bat.HasTemp = true
+					}
+					if bat.VoltageMv == 0 && dumpBat.VoltageMv > 0 {
+						bat.VoltageMv = dumpBat.VoltageMv
+					}
+					if bat.Plugged == "" && dumpBat.Plugged != "" {
+						bat.Plugged = dumpBat.Plugged
+					}
+					if bat.Health == "" && dumpBat.Health != "" {
+						bat.Health = dumpBat.Health
+					}
+				}
 			}
 			cancel()
 		}
@@ -182,6 +207,18 @@ func normalizeSysfsTempC(raw float64) (float64, bool) {
 	return round1(c), true
 }
 
+func normalizeBatteryTempC(raw float64) (float64, bool) {
+	c := raw / 10.0
+	if math.Abs(raw) >= 10000 {
+		c = raw / 1000.0
+	}
+	c = round1(c)
+	if math.IsNaN(c) || math.IsInf(c, 0) || c < -20 || c > 120 {
+		return 0, false
+	}
+	return c, true
+}
+
 func normalizeBatteryStatus(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "charging", "2":
@@ -240,6 +277,7 @@ func readBatteryHealthSysfs(powerSupplyDir string) BatteryHealthInfo {
 	if capStr, ok := readTrimmedFile(filepath.Join(batDir, "capacity")); ok {
 		if n, err := strconv.Atoi(capStr); err == nil && n >= 0 && n <= 100 {
 			out.Level = n
+			out.HasLevel = true
 			out.Available = true
 		}
 	}
@@ -252,7 +290,7 @@ func readBatteryHealthSysfs(powerSupplyDir string) BatteryHealthInfo {
 	}
 	if tempStr, ok := readTrimmedFile(filepath.Join(batDir, "temp")); ok {
 		if raw, err := strconv.ParseFloat(tempStr, 64); err == nil {
-			if c, valid := normalizeSysfsTempC(raw); valid && c > 0 && c <= 120 {
+			if c, valid := normalizeBatteryTempC(raw); valid && c > 0 && c <= 120 {
 				out.TempC = c
 				out.HasTemp = true
 				out.Available = true
@@ -304,6 +342,7 @@ func parseDumpsysBattery(out string) BatteryHealthInfo {
 		case "level":
 			if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 100 {
 				info.Level = n
+				info.HasLevel = true
 				info.Available = true
 			}
 		case "status":
@@ -311,7 +350,7 @@ func parseDumpsysBattery(out string) BatteryHealthInfo {
 			info.Available = true
 		case "temperature":
 			if raw, err := strconv.ParseFloat(v, 64); err == nil {
-				if c, valid := normalizeSysfsTempC(raw); valid && c > 0 && c <= 120 {
+				if c, valid := normalizeBatteryTempC(raw); valid && c > 0 && c <= 120 {
 					info.TempC = c
 					info.HasTemp = true
 					info.Available = true
@@ -475,7 +514,7 @@ var (
 	reWCDMASignal      = regexp.MustCompile(`mWcdma=CellSignalStrengthWcdma:\s*([^,\}]+)`)
 	reGSMSignal        = regexp.MustCompile(`mGsm=CellSignalStrengthGsm:\s*([^,\}]+)`)
 	reCDMASignal       = regexp.MustCompile(`mCdma=CellSignalStrengthCdma:\s*([^,\}]+)`)
-	reSignalKV         = regexp.MustCompile(`([a-zA-Z]+)=(-?\d+)`)
+	reSignalKV         = regexp.MustCompile(`([a-zA-Z]+)\s*=\s*(-?\d+)`)
 	rePhysChannelBlock = regexp.MustCompile(`\{[^{}]*mConnectionStatus=[^}]*\}`)
 	rePhysStatus       = regexp.MustCompile(`mConnectionStatus=([A-Za-z]+)`)
 	rePhysBand         = regexp.MustCompile(`mBand=(\d+)`)

@@ -467,6 +467,18 @@ func (e *Engine) controlHotspotTethering(ctx context.Context, action string) err
 	return e.execTetherHelper(ctx, action)
 }
 
+func (e *Engine) controlHotspotStartIfGen(ctx context.Context, gen uint64) (bool, error) {
+	e.hotspotCtrlMu.Lock()
+	defer e.hotspotCtrlMu.Unlock()
+	if e.hotspotToggleGen.Load() != gen {
+		return false, nil
+	}
+	if e.runTetherHelperFn != nil {
+		return true, e.runTetherHelperFn(ctx, "start")
+	}
+	return true, e.execTetherHelper(ctx, "start")
+}
+
 func (e *Engine) bootAutoStartAllowed(bootID string) bool {
 	if bootID == "" {
 		return false
@@ -546,6 +558,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 			"error": trMsg(lang, "Invalid action (use start, stop, or restart).", "Geçersiz işlem (start, stop veya restart kullanın).", "操作无效（请使用 start、stop 或 restart）。"),
 		}
 	}
+	gen := e.hotspotToggleGen.Add(1)
 
 	invalidatePanelCaches := func() {
 		if e.webPanel != nil {
@@ -565,9 +578,22 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 
 		_ = e.controlHotspotTethering(opCtx, "stop")
 		_, _, _ = e.waitHotspotState(opCtx, false, hotspotToggleVerifyPolls)
-		time.Sleep(450 * time.Millisecond)
+		if e.hotspotToggleGen.Load() == gen {
+			waitCtxOrDuration(opCtx, 450*time.Millisecond)
+		}
 
-		if err := e.controlHotspotTethering(opCtx, "start"); err != nil {
+		started, err := e.controlHotspotStartIfGen(opCtx, gen)
+		if !started {
+			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
+			invalidatePanelCaches()
+			return http.StatusConflict, map[string]any{
+				"ok":         false,
+				"superseded": true,
+				"action":     action,
+				"error":      trMsg(lang, "Hotspot restart was superseded by a newer action.", "Hotspot yeniden başlatma daha yeni bir işlemle iptal edildi.", "热点重启已被更新的操作取代。"),
+			}
+		}
+		if err != nil {
 			e.recordAudit(source, "Hotspot restart", err.Error(), false)
 			invalidatePanelCaches()
 			e.triggerAsyncReconcile(10 * time.Second)

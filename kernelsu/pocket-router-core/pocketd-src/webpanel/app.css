@@ -1210,7 +1210,7 @@ textarea { resize: vertical; line-height: 1.45; }
 }
 .chart-col {
   flex: 1;
-  min-width: 8px;
+  min-width: 0;
   height: 100%;
   border: 0;
   background: transparent;
@@ -1620,6 +1620,8 @@ code.inline {
   .topo-link { width: 2px; height: 18px; flex: 0 0 18px; align-self: center; }
   .topo-link.active::after { animation: none; left: -3px; top: 5px; }
   .grid-2, .grid-3, .grid-4, .kv-strip, .ttl-split-grid { grid-template-columns: 1fr; }
+  .chart-bars { gap: 2px; }
+  .chart-col { padding: 0; }
 }
 
 /* M3 Expressive: select + menu */

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -785,7 +786,9 @@ func (e *Engine) deleteOpenVPNProfile(ctx context.Context) error {
 		return fmt.Errorf("load network config: %w", err)
 	}
 	e.stopOpenVPN()
-	_ = os.Remove(filepath.Join(e.base, openvpnProfileFile))
+	if err := os.Remove(filepath.Join(e.base, openvpnProfileFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", openvpnProfileFile, err)
+	}
 	_ = os.Remove(filepath.Join(e.base, "openvpn.pid"))
 	netCfg.OpenVPN = defaultOpenVPNConfig()
 	return writeNetworkConfig(e.base, netCfg)

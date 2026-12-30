@@ -1050,11 +1050,12 @@ private fun ClientSettingsScreen(
     ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
     val currentLanguage = AppLocale.currentLanguage
     val timeFormatter = remember(currentLanguage) { java.text.SimpleDateFormat("HH:mm", AppLocale.locale()) }
+    var lastClientSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
     var downloadLimit by rememberSaveable(client.mac, clientLimit?.downloadMbps) {
-        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, speedUnit) } ?: "")
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, lastClientSpeedUnit) } ?: "")
     }
     var uploadLimit by rememberSaveable(client.mac, clientLimit?.uploadMbps) {
-        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, speedUnit) } ?: "")
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, lastClientSpeedUnit) } ?: "")
     }
     val parsedDownloadMbps = parseSpeedLimitToMbps(downloadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
     val parsedUploadMbps = parseSpeedLimitToMbps(uploadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
@@ -1085,9 +1086,8 @@ private fun ClientSettingsScreen(
         mutableStateOf(savedAction)
     }
     var quotaThrottleText by rememberSaveable(client.mac, savedQuotaThrottleMbps) {
-        mutableStateOf(formatSpeedLimitInput(savedQuotaThrottleMbps, speedUnit))
+        mutableStateOf(formatSpeedLimitInput(savedQuotaThrottleMbps, lastClientSpeedUnit))
     }
-    var lastClientSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
     LaunchedEffect(speedUnit) {
         if (lastClientSpeedUnit != speedUnit) {
             val prev = lastClientSpeedUnit
@@ -2683,10 +2683,10 @@ private fun ClientScheduleSection(
     var startText by rememberSaveable(client.mac, schedule.startTime) { mutableStateOf(schedule.startTime) }
     var endText by rememberSaveable(client.mac, schedule.endTime) { mutableStateOf(schedule.endTime) }
     var days by rememberSaveable(client.mac, savedDays) { mutableStateOf(savedDays) }
-    var throttleText by rememberSaveable(client.mac, schedule.throttleMbps) {
-        mutableStateOf(formatSpeedLimitInput(schedule.throttleMbps, speedUnit))
-    }
     var lastSchedSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
+    var throttleText by rememberSaveable(client.mac, schedule.throttleMbps) {
+        mutableStateOf(formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit))
+    }
     LaunchedEffect(speedUnit) {
         if (lastSchedSpeedUnit != speedUnit) {
             val prev = lastSchedSpeedUnit
@@ -3414,7 +3414,9 @@ private fun ClientFirewallSection(
             (it.mac.isBlank() || it.mac.equals(mac, ignoreCase = true))
     }
     var confirmEmptyAllowlist by remember { mutableStateOf(false) }
-    var pendingDeleteLastAcceptIdx by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteLastAccept by remember {
+        mutableStateOf<Triple<Int, NetworkPolicyManager.FirewallRule, List<NetworkPolicyManager.FirewallRule>>?>(null)
+    }
     var showAdd by rememberSaveable(mac) { mutableStateOf(false) }
     var action by rememberSaveable(mac) { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
     var proto by rememberSaveable(mac) { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
@@ -3464,7 +3466,7 @@ private fun ClientFirewallSection(
                                         r.action == NetworkPolicyManager.FirewallAction.ACCEPT &&
                                         matchingAcceptRulesCount <= 1
                                     if (isLastAccept) {
-                                        pendingDeleteLastAcceptIdx = idx
+                                        pendingDeleteLastAccept = Triple(idx, r, fw.rules)
                                     } else {
                                         deleteRuleAt(idx)
                                     }
@@ -3593,9 +3595,9 @@ private fun ClientFirewallSection(
             },
         )
     }
-    pendingDeleteLastAcceptIdx?.let { idx ->
+    pendingDeleteLastAccept?.let { (idx, targetRule, rulesSnapshot) ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteLastAcceptIdx = null },
+            onDismissRequest = { pendingDeleteLastAccept = null },
             title = { Text(loc("Delete last Allow rule?", "Son izin kuralı silinsin mi?", "删除最后一条允许规则？")) },
             text = {
                 Text(
@@ -3607,15 +3609,17 @@ private fun ClientFirewallSection(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteLastAcceptIdx = null }, shapes = ButtonDefaults.shapes()) {
+                TextButton(onClick = { pendingDeleteLastAccept = null }, shapes = ButtonDefaults.shapes()) {
                     Text(loc("Cancel", "Vazgeç", "取消"))
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pendingDeleteLastAcceptIdx = null
-                        deleteRuleAt(idx)
+                        pendingDeleteLastAccept = null
+                        if (fw.rules == rulesSnapshot && fw.rules.getOrNull(idx) == targetRule) {
+                            deleteRuleAt(idx)
+                        }
                     },
                     shapes = ButtonDefaults.shapes(),
                 ) {

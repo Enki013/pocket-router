@@ -515,16 +515,30 @@ func TestWebPanelGlobalQuotaResetAndPortalVoucherUses(t *testing.T) {
 		t.Fatalf("expected 200 on /api/state, got %d %s", rrState.Code, rrState.Body.String())
 	}
 	var stateDoc map[string]any
-	_ = json.Unmarshal(rrState.Body.Bytes(), &stateDoc)
-	gpMap, _ := stateDoc["globalPolicy"].(map[string]any)
-	if used, _ := gpMap["usedBytes"].(float64); used != 0 {
-		t.Fatalf("expected usedBytes=0 after reset, got %v", gpMap["usedBytes"])
+	if err := json.Unmarshal(rrState.Body.Bytes(), &stateDoc); err != nil {
+		t.Fatalf("unmarshal /api/state: %v", err)
 	}
-	netMap, _ := stateDoc["network"].(map[string]any)
-	nsMap, _ := netMap["status"].(map[string]any)
-	usesMap, _ := nsMap["portalVoucherUses"].(map[string]any)
-	if gotUses, _ := usesMap["TEST-CODE"].(float64); gotUses != 2 {
-		t.Fatalf("expected portalVoucherUses[TEST-CODE]=2, got %v", nsMap["portalVoucherUses"])
+	gpMap, ok := stateDoc["globalPolicy"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected globalPolicy object in /api/state, got %T (%v)", stateDoc["globalPolicy"], stateDoc["globalPolicy"])
+	}
+	if used, ok := gpMap["usedBytes"].(float64); !ok || used != 0 {
+		t.Fatalf("expected usedBytes=0 after reset, got %v (ok=%v)", gpMap["usedBytes"], ok)
+	}
+	netMap, ok := stateDoc["network"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected network object in /api/state, got %T", stateDoc["network"])
+	}
+	nsMap, ok := netMap["status"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected network.status object in /api/state, got %T", netMap["status"])
+	}
+	usesMap, ok := nsMap["portalVoucherUses"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected portalVoucherUses object in /api/state, got %T", nsMap["portalVoucherUses"])
+	}
+	if gotUses, ok := usesMap["TEST-CODE"].(float64); !ok || gotUses != 2 {
+		t.Fatalf("expected portalVoucherUses[TEST-CODE]=2, got %v (ok=%v)", nsMap["portalVoucherUses"], ok)
 	}
 }
 
@@ -572,4 +586,94 @@ func TestDeleteOpenVPNProfileConcurrentRace(t *testing.T) {
 		eng.stopOpenVPN()
 	}()
 	wg.Wait()
+}
+
+type radioRecordingRunner struct {
+	mu   sync.Mutex
+	cmds []string
+}
+
+func (r *radioRecordingRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	r.mu.Lock()
+	r.cmds = append(r.cmds, name+" "+strings.Join(args, " "))
+	r.mu.Unlock()
+	return "", nil
+}
+
+func TestApplyHotspotRadioConsistencyAndPersistError(t *testing.T) {
+	dir := t.TempDir()
+	eng := newEngine(dir, dir)
+	rr := &radioRecordingRunner{}
+	eng.runner = rr
+
+	// Seed a forced 2.4 GHz channel override.
+	if err := saveHotspotRadioOverride(dir, HotspotRadioOverride{
+		ForcedFreqMhz: 2437,
+		ForcedChannel: 6,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Setting band=5 without freqMhz must clear the conflicting 2.4 GHz channel override.
+	code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"band": json.RawMessage("5"),
+	}, "Web", "en")
+	if code != http.StatusOK || resp["ok"] != true {
+		t.Fatalf("expected 200 ok for band=5, got %d %+v", code, resp)
+	}
+	ovr := loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand != 5 || ovr.ForcedFreqMhz != 0 || ovr.ForcedChannel != 0 {
+		t.Fatalf("expected conflicting channel cleared, got %+v", ovr)
+	}
+
+	// Setting freqMhz=2437 without band must clear the conflicting 5 GHz band override.
+	code, resp = eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"freqMhz": json.RawMessage("2437"),
+	}, "Web", "en")
+	if code != http.StatusOK || resp["ok"] != true {
+		t.Fatalf("expected 200 ok for freqMhz=2437, got %d %+v", code, resp)
+	}
+	ovr = loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand != 0 || ovr.ForcedFreqMhz != 2437 || ovr.ForcedChannel != 6 {
+		t.Fatalf("expected conflicting band cleared, got %+v", ovr)
+	}
+
+	// Persistence failure must return 500 with ok=false.
+	roDir := filepath.Join(t.TempDir(), "blocked-base")
+	if err := os.WriteFile(roDir, []byte("not-a-dir"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engFail := newEngine(roDir, roDir)
+	engFail.runner = rr
+	code, resp = engFail.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"band": json.RawMessage("2"),
+	}, "Web", "en")
+	if code != http.StatusInternalServerError || resp["ok"] != false {
+		t.Fatalf("expected 500 ok=false on persist error, got %d %+v", code, resp)
+	}
+}
+
+func TestDeleteOpenVPNProfileRemoveErrorPreservesNetworkConfig(t *testing.T) {
+	dir := t.TempDir()
+	// Make openvpn.ovpn a non-empty directory so os.Remove fails reliably even as root.
+	profileDir := filepath.Join(dir, openvpnProfileFile)
+	if err := os.MkdirAll(filepath.Join(profileDir, "keep"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "network.json")
+	raw := `{"openvpn":{"enabled":true,"proto":"udp","port":1194}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	eng := newEngine(dir, dir)
+	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
+		t.Fatal("expected deleteOpenVPNProfile to fail when removing openvpn.ovpn fails")
+	}
+	got, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"enabled":true`) {
+		t.Fatalf("expected network.json preserved when remove fails, got %s", string(got))
+	}
 }

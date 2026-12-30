@@ -45,12 +45,16 @@ object BackupManager {
             return null to loc("Unsupported backup version.", "Desteklenmeyen yedek sürümü.", "不支持的备份版本。")
         }
         val clients = doc.optJSONArray("clients") ?: JSONArray()
+        var hasCounterState = doc.optString("globalState").trim().isNotEmpty()
         for (i in 0 until clients.length()) {
             val entry = clients.optJSONObject(i) ?: continue
             val mac = entry.optString("mac").lowercase()
             val cfg = entry.optString("config").trim()
             if (!macPattern.matches(mac) || cfg.split('|').size !in 7..12 || !safeLine.matches(cfg)) {
                 return null to loc("Backup contains an invalid device profile ($mac).", "Yedek geçersiz bir cihaz profili içeriyor ($mac).", "备份包含无效的设备配置（$mac）。")
+            }
+            if (entry.optString("state").trim().isNotEmpty()) {
+                hasCounterState = true
             }
         }
         val namesObj = doc.optJSONObject("deviceNames")
@@ -73,7 +77,7 @@ object BackupManager {
             exportedAtMillis = doc.optLong("exportedAtMillis", 0L),
             clientCount = clients.length(),
             nameCount = nameCount,
-            includeCounters = doc.optBoolean("includeCounters", false),
+            includeCounters = doc.optBoolean("includeCounters", false) || hasCounterState,
             customDhcpSubnet = customSub,
             strictFirewallWarning = strictFw,
             document = doc,

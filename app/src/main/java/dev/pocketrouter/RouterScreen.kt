@@ -1011,7 +1011,7 @@ private fun DeviceHealthSection(health: DeviceHealthSnapshot) {
     val cell = health.cellular
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val batLow = bat.available && bat.level <= 20 && bat.status != "charging"
+    val batLow = bat.available && bat.hasLevel && bat.level <= 20 && bat.status != "charging"
     val batIcon = when {
         bat.status == "charging" -> Icons.Outlined.BatteryChargingFull
         batLow -> Icons.Outlined.BatteryAlert
@@ -1037,11 +1037,17 @@ private fun DeviceHealthSection(health: DeviceHealthSnapshot) {
         "warm" -> loc("Warm", "Ilık", "微热")
         else -> loc("Normal", "Normal", "正常")
     }
-    val hasTempReading = th.hasCpu || th.hasBattery
-    val primaryTempLabel = if (th.hasCpu) "CPU" else loc("Temperature", "Sıcaklık", "温度")
+    val hasTempReading = th.hasCpu || th.hasBattery || (th.available && th.maxTempC > 0.0)
+    val primaryTempLabel = when {
+        th.hasCpu -> "CPU"
+        th.hasBattery -> loc("Battery", "Pil", "电池")
+        th.available && th.maxZone.isNotBlank() -> th.maxZone
+        else -> loc("Temperature", "Sıcaklık", "温度")
+    }
     val primaryTempValue = when {
         th.hasCpu -> "${"%.1f".format(th.cpuTempC)}°C"
         th.hasBattery -> "${"%.1f".format(th.batteryTempC)}°C"
+        th.available && th.maxTempC > 0.0 -> "${"%.1f".format(th.maxTempC)}°C"
         else -> "—"
     }
     val uptimeLabel = if (health.uptimeSeconds > 0L) {
@@ -1166,7 +1172,7 @@ private fun DeviceHealthSection(health: DeviceHealthSnapshot) {
                         }
                     }
                     Text(
-                        if (bat.available) "${bat.level}%" else "—",
+                        if (bat.available && bat.hasLevel) "${bat.level}%" else "—",
                         style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                         color = if (batLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     )

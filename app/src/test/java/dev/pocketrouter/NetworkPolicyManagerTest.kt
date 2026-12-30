@@ -356,4 +356,46 @@ class NetworkPolicyManagerTest {
         assertFalse(NetworkPolicyManager.FirewallPolicy(clientIsolation = true).isDefault)
         assertFalse(NetworkPolicyManager.FirewallPolicy(blockedPorts = listOf(445)).isDefault)
     }
+
+    @Test
+    fun testCidrsOverlap() {
+        assertTrue(NetworkPolicyManager.cidrsOverlap("192.168.50.128/25", "192.168.50.0/24"))
+        assertTrue(NetworkPolicyManager.cidrsOverlap("192.168.50.0/23", "192.168.50.0/24"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.51.0/24", "192.168.50.0/24"))
+        assertTrue(NetworkPolicyManager.cidrsOverlap("2001:db8:0:0::/64", "2001:db8::/48"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("2001:db8:1::/64", "2001:db8:0::/64"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.50.0/24", "2001:db8::/48"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("example.com/24", "192.168.50.0/24"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.50.0/33", "192.168.50.0/24"))
+    }
+
+    @Test
+    fun testBackupPreviewDetectsActualCounterState() {
+        val clientStateJson = """
+            {
+              "version": 1,
+              "includeCounters": false,
+              "clients": [
+                {"mac": "aa:bb:cc:dd:ee:01", "config": "ap0|192.168.43.10|aa:bb:cc:dd:ee:01|120|0|0|0", "state": "100 200 0 0 active 0 total"}
+              ]
+            }
+        """.trimIndent()
+        val (p1, e1) = BackupManager.preview("c.json", clientStateJson)
+        assertNull(e1)
+        assertNotNull(p1)
+        assertTrue(p1!!.includeCounters)
+
+        val globalStateJson = """
+            {
+              "version": 1,
+              "includeCounters": false,
+              "globalState": "100 200 0",
+              "clients": []
+            }
+        """.trimIndent()
+        val (p2, e2) = BackupManager.preview("g.json", globalStateJson)
+        assertNull(e2)
+        assertNotNull(p2)
+        assertTrue(p2!!.includeCounters)
+    }
 }

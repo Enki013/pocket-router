@@ -1524,6 +1524,36 @@ object NetworkPolicyManager {
 
     fun isValidIpCidr(raw: String): Boolean = isValidIpv4Cidr(raw) || isValidIpv6Cidr(raw)
 
+    fun cidrsOverlap(cidrA: String, cidrB: String): Boolean {
+        fun parse(raw: String): Pair<ByteArray, Int>? {
+            val parts = raw.trim().split('/')
+            if (parts.size != 2) return null
+            val ip = parts[0].trim()
+            val prefix = parts[1].trim().toIntOrNull() ?: return null
+            val isV4Literal = ipv4Pattern.matches(ip)
+            val isV6Literal = ip.contains(':') && ip.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+            if (!isV4Literal && !isV6Literal) return null
+            val bytes = runCatching { InetAddress.getByName(ip).address }.getOrNull() ?: return null
+            val maxPrefix = bytes.size * 8
+            if (prefix !in 0..maxPrefix) return null
+            return bytes to prefix
+        }
+        val (bytesA, prefixA) = parse(cidrA) ?: return false
+        val (bytesB, prefixB) = parse(cidrB) ?: return false
+        if (bytesA.size != bytesB.size) return false
+        val commonBits = minOf(prefixA, prefixB)
+        val fullBytes = commonBits / 8
+        for (i in 0 until fullBytes) {
+            if (bytesA[i] != bytesB[i]) return false
+        }
+        val remBits = commonBits % 8
+        if (remBits > 0) {
+            val mask = (0xFF shl (8 - remBits)) and 0xFF
+            if ((bytesA[fullBytes].toInt() and mask) != (bytesB[fullBytes].toInt() and mask)) return false
+        }
+        return true
+    }
+
     fun isValidTargetIp(raw: String): Boolean {
         val trimmed = raw.trim()
         if (isValidDnsIpv4(trimmed)) return true
@@ -2857,7 +2887,7 @@ object NetworkPolicyManager {
     suspend fun deleteOpenVpnProfile(): RateLimitResult = withContext(Dispatchers.IO) {
         val token = ConntrackManager.readToken()
         if (!token.isNullOrBlank()) {
-            val apiDone = runCatching {
+            val apiResult: RateLimitResult? = try {
                 val conn = (URL("$POCKETD_BASE_URL/api/vpn/openvpn/delete").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 2500
@@ -2868,17 +2898,28 @@ object NetworkPolicyManager {
                 }
                 try {
                     conn.outputStream.use { it.write("{}".toByteArray(StandardCharsets.UTF_8)) }
-                    conn.responseCode in 200..299
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        RateLimitResult(true, loc("OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。"))
+                    } else {
+                        val errBody = conn.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        val errMsg = runCatching { JSONObject(errBody).optString("error") }.getOrNull()?.takeIf(String::isNotBlank)
+                            ?: loc("Failed to delete OpenVPN profile (HTTP $code).", "OpenVPN profili silinemedi (HTTP $code).", "删除 OpenVPN 配置失败（HTTP $code）。")
+                        RateLimitResult(false, errMsg)
+                    }
                 } finally {
                     conn.disconnect()
                 }
-            }.getOrDefault(false)
-            if (apiDone) {
-                return@withContext RateLimitResult(true, loc("OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。"))
+            } catch (_: java.io.IOException) {
+                null
             }
+            if (apiResult != null) return@withContext apiResult
         }
-        runRootOutput("rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; pkill -f 'openvpn.*pocket-router' 2>/dev/null || true")
-        val current = read() ?: NetworkState()
+        val rmOut = runRootOutput("pkill -f 'openvpn.*pocket-router' 2>/dev/null || true; rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; [ ! -e '$OPENVPN_PROFILE_PATH' ] && echo __GONE__ || true")
+        if (rmOut?.contains("__GONE__") != true) {
+            return@withContext RateLimitResult(false, loc("Could not remove OpenVPN profile file.", "OpenVPN profil dosyası silinemedi.", "无法删除 OpenVPN 配置文件。"))
+        }
+        val current = read() ?: return@withContext RateLimitResult(false, loc("Could not read network configuration.", "Ağ yapılandırması okunamadı.", "无法读取网络配置。"))
         val res = save(current.dns, current.firewall, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp, current.wireguard, OpenVpnPolicy())
         if (res.success) RateLimitResult(true, loc("OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。")) else res
     }

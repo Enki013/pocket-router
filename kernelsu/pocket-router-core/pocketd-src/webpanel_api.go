@@ -2150,11 +2150,25 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			return
 		}
 		if strings.EqualFold(strings.TrimSpace(body.Op), "reset") {
-			if err := resetGlobalQuotaPeriod(base, wm.engine.now(ctx)); err != nil {
-				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			if wm.engine.runSlot != nil {
+				select {
+				case wm.engine.runSlot <- struct{}{}:
+				case <-ctx.Done():
+					writeAPIJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": trMsg(lang, "Timed out waiting for policy engine.", "Politika motoru beklenirken zaman aşımı oluştu.", "等待策略引擎超时。")})
+					return
+				}
+			}
+			resetErr := resetGlobalQuotaPeriod(base, wm.engine.now(ctx))
+			if resetErr == nil {
+				wm.engine.removeGlobalBlock(ctx)
+			}
+			if wm.engine.runSlot != nil {
+				<-wm.engine.runSlot
+			}
+			if resetErr != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": resetErr.Error()})
 				return
 			}
-			wm.engine.removeGlobalBlock(ctx)
 			wm.engine.recordAudit("Web", trMsg(lang, "Shared quota reset", "Ortak kota sıfırlama", "共享配额重置"), trMsg(lang, "Counter reset", "Sayaç sıfırlandı", "计数已重置"), true)
 			wm.triggerApply()
 			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Shared quota counter reset.", "Ortak kota sayacı sıfırlandı.", "共享配额计数已重置。")})
@@ -3013,12 +3027,29 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Network settings saved.", "Ağ ayarları kaydedildi.", "网络设置已保存。")})
 }
 
+func freqBandOf(freqMhz int) int {
+	switch {
+	case freqMhz >= 2412 && freqMhz <= 2484:
+		return 2
+	case freqMhz >= 5170 && freqMhz <= 5885:
+		return 5
+	case freqMhz >= 5925 && freqMhz <= 7115:
+		return 6
+	default:
+		return 0
+	}
+}
+
 func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawMessage, source, lang string) (int, map[string]any) {
 	msgs := []string{}
 	allOK := true
+	persistFailed := false
 	changed := false
 	ovr := loadHotspotRadioOverride(e.base)
-	if v, has := raw["band"]; has {
+	_, hasBand := raw["band"]
+	_, hasFreq := raw["freqMhz"]
+	if hasBand {
+		v := raw["band"]
 		var band *int
 		_ = json.Unmarshal(v, &band)
 		var args []string
@@ -3037,10 +3068,21 @@ func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawM
 		} else {
 			ovr.ForcedBand = nextBand
 			changed = true
+			if nextBand > 0 && !hasFreq && ovr.ForcedFreqMhz > 0 && freqBandOf(ovr.ForcedFreqMhz) != nextBand {
+				if chOut, chErr := e.run(ctx, "/system/bin/cmd", "wifi", "force-softap-channel", "disabled"); chErr != nil {
+					allOK = false
+					msgs = append(msgs, strings.TrimSpace(chOut))
+				} else {
+					ovr.ForcedFreqMhz = 0
+					ovr.ForcedChannel = 0
+					ovr.ForcedBandwidthMhz = 0
+				}
+			}
 			msgs = append(msgs, trMsg(lang, "Band setting applied. Takes effect when hotspot restarts.", "Bant ayarı uygulandı. Hotspot yeniden açıldığında devreye girer.", "频段设置已应用，热点重启后生效。"))
 		}
 	}
-	if v, has := raw["freqMhz"]; has {
+	if hasFreq {
+		v := raw["freqMhz"]
 		var freq *int
 		_ = json.Unmarshal(v, &freq)
 		bw := 0
@@ -3074,6 +3116,14 @@ func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawM
 				ch, _ := freqToChannel(nextFreq)
 				ovr.ForcedChannel = ch
 				ovr.ForcedBandwidthMhz = validBw
+				if !hasBand && ovr.ForcedBand > 0 && freqBandOf(nextFreq) != ovr.ForcedBand {
+					if bOut, bErr := e.run(ctx, "/system/bin/cmd", "wifi", "force-softap-band", "disabled"); bErr != nil {
+						allOK = false
+						msgs = append(msgs, strings.TrimSpace(bOut))
+					} else {
+						ovr.ForcedBand = 0
+					}
+				}
 			} else {
 				ovr.ForcedChannel = 0
 				ovr.ForcedBandwidthMhz = 0
@@ -3083,7 +3133,11 @@ func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawM
 		}
 	}
 	if changed {
-		_ = saveHotspotRadioOverride(e.base, ovr)
+		if err := saveHotspotRadioOverride(e.base, ovr); err != nil {
+			allOK = false
+			persistFailed = true
+			msgs = append(msgs, "failed to persist hotspot_radio.json: "+err.Error())
+		}
 	}
 	summary := strings.TrimSpace(strings.Join(msgs, " "))
 	if summary == "" {
@@ -3097,7 +3151,9 @@ func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawM
 	}
 	e.recordAudit(source, trMsg(lang, "Hotspot radio", "Hotspot radyo", "热点射频"), summary, allOK)
 	code := http.StatusOK
-	if !allOK {
+	if persistFailed {
+		code = http.StatusInternalServerError
+	} else if !allOK {
 		code = http.StatusBadRequest
 	}
 	return code, map[string]any{"ok": allOK, "message": summary, "override": ovr}

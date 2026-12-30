@@ -278,3 +278,84 @@ func TestHealthControlEndpointAndCache(t *testing.T) {
 		t.Fatalf("expected telephony runner to be called once due to cache, got %d", calls)
 	}
 }
+
+type batteryFallbackHealthRunner struct{}
+
+func (batteryFallbackHealthRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	if name == "dumpsys" && len(args) > 0 && args[0] == "battery" {
+		return "  level: 42\n  status: 3\n  temperature: 50\n  voltage: 3850\n  usb powered: true\n", nil
+	}
+	return "", nil
+}
+
+func TestHealthBatteryTempTenthsAndHasLevelMerge(t *testing.T) {
+	// Low battery temperatures in tenths of a degree Celsius must not be misread as °C.
+	for _, tc := range []struct {
+		raw  float64
+		want float64
+	}{
+		{50, 5.0},
+		{100, 10.0},
+		{396, 39.6},
+	} {
+		got, ok := normalizeBatteryTempC(tc.raw)
+		if !ok || got != tc.want {
+			t.Fatalf("normalizeBatteryTempC(%v) = (%v, %v), want (%v, true)", tc.raw, got, ok, tc.want)
+		}
+	}
+
+	ps := t.TempDir()
+	writeHealthFile(t, filepath.Join(ps, "battery", "status"), "Discharging\n")
+	writeHealthFile(t, filepath.Join(ps, "battery", "temp"), "100\n")
+	writeHealthFile(t, filepath.Join(ps, "battery", "current_now"), "250000\n")
+
+	sysfsBat := readBatteryHealthSysfs(ps)
+	if !sysfsBat.Available || sysfsBat.HasLevel {
+		t.Fatalf("expected available without level, got %+v", sysfsBat)
+	}
+	if !sysfsBat.HasTemp || sysfsBat.TempC != 10.0 {
+		t.Fatalf("expected sysfs temp 10.0C, got %+v", sysfsBat)
+	}
+
+	e := newEngine(t.TempDir(), t.TempDir())
+	e.runner = batteryFallbackHealthRunner{}
+	e.powerSupplyPath = ps
+	e.thermalPath = filepath.Join(t.TempDir(), "empty_th")
+	e.uptimePath = filepath.Join(t.TempDir(), "missing_uptime")
+	snap := e.ReadDeviceHealth(context.Background())
+	if !snap.Battery.Available || !snap.Battery.HasLevel || snap.Battery.Level != 42 {
+		t.Fatalf("expected dumpsys level merge -> 42%%, got %+v", snap.Battery)
+	}
+	if snap.Battery.CurrentMa != -250 || snap.Battery.TempC != 10.0 {
+		t.Fatalf("expected sysfs current/temp preserved during merge, got %+v", snap.Battery)
+	}
+
+	// Genuine 0% capacity must report HasLevel=true, Level=0.
+	psZero := t.TempDir()
+	writeHealthFile(t, filepath.Join(psZero, "battery", "capacity"), "0\n")
+	zeroBat := readBatteryHealthSysfs(psZero)
+	if !zeroBat.Available || !zeroBat.HasLevel || zeroBat.Level != 0 {
+		t.Fatalf("expected genuine 0%% with HasLevel=true, got %+v", zeroBat)
+	}
+
+	// Both missing leaves HasLevel=false.
+	missingBat := readBatteryHealthSysfs(filepath.Join(t.TempDir(), "no_ps"))
+	if missingBat.Available || missingBat.HasLevel {
+		t.Fatalf("expected unavailable and HasLevel=false, got %+v", missingBat)
+	}
+}
+
+func TestHealthParseTelephonyNRSpacedFormat(t *testing.T) {
+	sample := `
+  Phone Id=0
+    mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mChannelNumber=627264, mCellBandwidths=[100000], mOperatorAlphaLong=Spaced5G, getRilDataRadioTechnology=20(NR), isUsingCarrierAggregation=false}
+    mSignalStrength=SignalStrength:{mLte=invalid,mNr=CellSignalStrengthNr: ssRsrp = -82 ssRsrq = -11 ssSinr = 18 level = 4}
+    mDataConnectionState=2
+    mTelephonyDisplayInfo=TelephonyDisplayInfo {network=NR, overrideNetwork=NONE, isRoaming=false}
+  mDefaultPhoneId=0
+`
+	cell := parseTelephonyRegistry(sample)
+	if !cell.Available || !cell.HasRsrp || cell.RsrpDbm != -82 || !cell.HasRsrq || cell.RsrqDb != -11 || !cell.HasSinr || cell.SinrDb != 18 || cell.Level != 4 {
+		t.Fatalf("unexpected spaced NR metrics: %+v", cell)
+	}
+}

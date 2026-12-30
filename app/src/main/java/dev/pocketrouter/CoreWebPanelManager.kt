@@ -65,6 +65,7 @@ data class HotspotToggleResult(
 @Immutable
 data class DeviceBatteryHealth(
     val available: Boolean = false,
+    val hasLevel: Boolean = false,
     val level: Int = 0,
     val status: String = "unknown",
     val plugged: String = "none",
@@ -185,6 +186,7 @@ object CoreWebPanelManager {
             uptimeSeconds = SystemClock.elapsedRealtime() / 1000L,
             battery = DeviceBatteryHealth(
                 available = true,
+                hasLevel = level >= 0,
                 level = pct,
                 status = status,
                 plugged = plugged,
@@ -347,7 +349,12 @@ object CoreWebPanelManager {
     suspend fun toggleHotspot(action: String): HotspotToggleResult = withContext(Dispatchers.IO) {
         val normalized = action.trim().lowercase()
         val payload = JSONObject().put("action", normalized)
-        val (code, json) = request("POST", "/api/hotspot/toggle", payload, readTimeoutMs = 20_000)
+        val (code, json) = request(
+            "POST",
+            "/api/hotspot/toggle",
+            payload,
+            readTimeoutMs = if (normalized == "restart") 30_000 else 20_000,
+        )
             ?: return@withContext HotspotToggleResult(
                 ok = false,
                 action = normalized,
@@ -427,6 +434,7 @@ object CoreWebPanelManager {
             battery = if (batObj != null) {
                 DeviceBatteryHealth(
                     available = batObj.optBoolean("available", false),
+                    hasLevel = if (batObj.has("hasLevel")) batObj.optBoolean("hasLevel", false) else batObj.optBoolean("available", false),
                     level = batObj.optInt("level", 0),
                     status = batObj.optString("status", "unknown"),
                     plugged = batObj.optString("plugged", "none"),

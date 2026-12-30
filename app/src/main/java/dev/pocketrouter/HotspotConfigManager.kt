@@ -432,21 +432,47 @@ object HotspotConfigManager {
         return null
     }
 
-    private fun persistRadioOverrideFallback(updateBand: Boolean, band: Int?, updateChannel: Boolean, freqMhz: Int?, bandwidthMhz: Int) {
+    private fun freqToBandNumber(freqMhz: Int): Int = when (freqMhz) {
+        in 2412..2484 -> 2
+        in 5170..5885 -> 5
+        in 5925..7115 -> 6
+        else -> 0
+    }
+
+    private fun readRadioOverrideFallbackJson(): JSONObject {
         val currentRaw = runRootOutput("[ -r '/data/adb/pocket-router/hotspot_radio.json' ] && cat '/data/adb/pocket-router/hotspot_radio.json' || true").orEmpty().trim()
-        val obj = currentRaw.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        return currentRaw.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+    }
+
+    private fun persistRadioOverrideFallback(updateBand: Boolean, band: Int?, updateChannel: Boolean, freqMhz: Int?, bandwidthMhz: Int): Boolean {
+        val obj = readRadioOverrideFallbackJson()
         if (updateBand) {
             obj.put("forcedBand", band ?: 0)
+            if (band != null && band in setOf(2, 5, 6) && !updateChannel) {
+                val existingFreq = obj.optInt("forcedFreqMhz", 0)
+                if (existingFreq > 0 && freqToBandNumber(existingFreq) != band) {
+                    obj.put("forcedFreqMhz", 0)
+                    obj.put("forcedChannel", 0)
+                    obj.put("forcedBandwidthMhz", 0)
+                }
+            }
         }
         if (updateChannel) {
             val f = freqMhz ?: 0
             obj.put("forcedFreqMhz", f)
             obj.put("forcedChannel", if (f > 0) freqToChannel(f).first else 0)
             obj.put("forcedBandwidthMhz", if (f > 0) bandwidthMhz else 0)
+            if (f > 0 && !updateBand) {
+                val existingBand = obj.optInt("forcedBand", 0)
+                if (existingBand > 0 && freqToBandNumber(f) != existingBand) {
+                    obj.put("forcedBand", 0)
+                }
+            }
         }
         obj.put("updatedAtMillis", System.currentTimeMillis())
         val escaped = "'" + obj.toString().replace("'", "'\\''") + "'"
-        runRootOutput("mkdir -p /data/adb/pocket-router && printf '%s\\n' $escaped > /data/adb/pocket-router/hotspot_radio.json.tmp && chmod 600 /data/adb/pocket-router/hotspot_radio.json.tmp && mv -f /data/adb/pocket-router/hotspot_radio.json.tmp /data/adb/pocket-router/hotspot_radio.json")
+        val res = runRootOutput("mkdir -p /data/adb/pocket-router && printf '%s\\n' $escaped > /data/adb/pocket-router/hotspot_radio.json.tmp && chmod 600 /data/adb/pocket-router/hotspot_radio.json.tmp && mv -f /data/adb/pocket-router/hotspot_radio.json.tmp /data/adb/pocket-router/hotspot_radio.json && echo __OK__")
+        return res?.contains("__OK__") == true
     }
 
     suspend fun setForcedBand(band: Int?): RateLimitResult = withContext(Dispatchers.IO) {
@@ -466,7 +492,18 @@ object HotspotConfigManager {
         val cmd = if (band == null) "/system/bin/cmd wifi force-softap-band disabled" else "/system/bin/cmd wifi force-softap-band enabled $band"
         val out = runRootOutput("$cmd 2>&1 && echo __OK__")
         if (out?.contains("__OK__") == true) {
-            persistRadioOverrideFallback(updateBand = true, band = band, updateChannel = false, freqMhz = null, bandwidthMhz = 0)
+            if (band != null) {
+                val existingFreq = readRadioOverrideFallbackJson().optInt("forcedFreqMhz", 0)
+                if (existingFreq > 0 && freqToBandNumber(existingFreq) != band) {
+                    val chClear = runRootOutput("/system/bin/cmd wifi force-softap-channel disabled 2>&1 && echo __OK__")
+                    if (chClear?.contains("__OK__") != true) {
+                        return@withContext RateLimitResult(false, loc("Band set, but failed to clear conflicting channel override.", "Bant ayarlandı ancak çakışan kanal zorlaması kaldırılamadı.", "已设置频段，但清除冲突的信道强制失败。"))
+                    }
+                }
+            }
+            if (!persistRadioOverrideFallback(updateBand = true, band = band, updateChannel = false, freqMhz = null, bandwidthMhz = 0)) {
+                return@withContext RateLimitResult(false, loc("Radio command applied, but failed to save hotspot_radio.json.", "Radyo komutu uygulandı ancak hotspot_radio.json kaydedilemedi.", "射频命令已应用，但保存 hotspot_radio.json 失败。"))
+            }
             val msg = if (band == null) {
                 loc(
                     "Band override cleared (Auto). Takes effect after restarting the hotspot.",
@@ -512,7 +549,18 @@ object HotspotConfigManager {
         }
         val out = runRootOutput("$cmd 2>&1 && echo __OK__")
         if (out?.contains("__OK__") == true) {
-            persistRadioOverrideFallback(updateBand = false, band = null, updateChannel = true, freqMhz = freqMhz, bandwidthMhz = bandwidthMhz)
+            if (freqMhz != null) {
+                val existingBand = readRadioOverrideFallbackJson().optInt("forcedBand", 0)
+                if (existingBand > 0 && freqToBandNumber(freqMhz) != existingBand) {
+                    val bandClear = runRootOutput("/system/bin/cmd wifi force-softap-band disabled 2>&1 && echo __OK__")
+                    if (bandClear?.contains("__OK__") != true) {
+                        return@withContext RateLimitResult(false, loc("Channel set, but failed to clear conflicting band override.", "Kanal ayarlandı ancak çakışan bant zorlaması kaldırılamadı.", "已设置信道，但清除冲突的频段强制失败。"))
+                    }
+                }
+            }
+            if (!persistRadioOverrideFallback(updateBand = false, band = null, updateChannel = true, freqMhz = freqMhz, bandwidthMhz = bandwidthMhz)) {
+                return@withContext RateLimitResult(false, loc("Radio command applied, but failed to save hotspot_radio.json.", "Radyo komutu uygulandı ancak hotspot_radio.json kaydedilemedi.", "射频命令已应用，但保存 hotspot_radio.json 失败。"))
+            }
             val msg = if (freqMhz == null) {
                 loc(
                     "Channel override cleared (Auto). Takes effect after restarting the hotspot.",
@@ -739,10 +787,10 @@ object HotspotConfigManager {
             } else {
                 trimmed
             }
-            unescapeXmlEntities(unwrapped).trim()
+            unescapeXmlEntities(unwrapped)
         }
         val ssid = parsedXmlSsid?.takeIf(String::isNotEmpty)
-            ?: fallbackSsid?.trim()?.takeIf(String::isNotEmpty)
+            ?: fallbackSsid?.takeIf(String::isNotEmpty)
             ?: return null
 
         val rawPass = Regex("<string name=\"(?:Passphrase|PreSharedKey)\">(.*?)</string>", RegexOption.DOT_MATCHES_ALL)

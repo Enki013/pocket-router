@@ -116,6 +116,7 @@ type Engine struct {
 	ttlHelperStop             *atomic.Bool
 	bootIDPath                string
 	hotspotCtrlMu             sync.Mutex
+	hotspotToggleGen          atomic.Uint64
 	runTetherHelperFn         func(ctx context.Context, action string) error
 	hotspotBootBackoffs       []time.Duration
 	hotspotBootPollInterval   time.Duration

@@ -1652,6 +1652,9 @@ internal fun HotspotDnsSection(
                                                                 onClick = {
                                                                     showAdvancedLocal = true
                                                                     if (isBlockedEntry) {
+                                                                        if (cleanDomain in parsedBlockList) {
+                                                                            customBlockText = (parsedBlockList - cleanDomain).joinToString("\n")
+                                                                        }
                                                                         if (cleanDomain !in parsedAllowList) {
                                                                             customAllowText = (parsedAllowList + cleanDomain).joinToString("\n")
                                                                         }
@@ -1664,6 +1667,9 @@ internal fun HotspotDnsSection(
                                                                             false,
                                                                         )
                                                                     } else {
+                                                                        if (cleanDomain in parsedAllowList) {
+                                                                            customAllowText = (parsedAllowList - cleanDomain).joinToString("\n")
+                                                                        }
                                                                         if (cleanDomain !in parsedBlockList) {
                                                                             customBlockText = (parsedBlockList + cleanDomain).joinToString("\n")
                                                                         }
@@ -4050,6 +4056,7 @@ internal fun PortForwardSection(
     val rules = networkState?.portForwards.orEmpty()
     val applied = networkState?.status?.portForwardsApplied ?: 0
     var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editingRule by remember { mutableStateOf<NetworkPolicyManager.PortForwardRule?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var proto by rememberSaveable { mutableStateOf(NetworkPolicyManager.PortForwardProtocol.TCP) }
     var extPortText by rememberSaveable { mutableStateOf("") }
@@ -4061,12 +4068,25 @@ internal fun PortForwardSection(
 
     fun resetForm() {
         editingIndex = null
+        editingRule = null
         name = ""
         proto = NetworkPolicyManager.PortForwardProtocol.TCP
         extPortText = ""
         tgtPortText = ""
         targetMac = ""
         targetIp = ""
+    }
+
+    LaunchedEffect(rules) {
+        val snap = editingRule ?: return@LaunchedEffect
+        val idx = editingIndex
+        if (idx != null && rules.getOrNull(idx) == snap) return@LaunchedEffect
+        val relocated = rules.indexOf(snap)
+        if (relocated >= 0) {
+            editingIndex = relocated
+        } else {
+            resetForm()
+        }
     }
 
     val extPort = extPortText.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -4133,6 +4153,7 @@ internal fun PortForwardSection(
                         IconButton(
                             onClick = {
                                 editingIndex = idx
+                                editingRule = rule
                                 name = rule.name
                                 proto = rule.protocol
                                 extPortText = rule.externalPort.toString()
@@ -4147,7 +4168,11 @@ internal fun PortForwardSection(
                         }
                         IconButton(
                             onClick = {
-                                if (editingIndex == idx) resetForm()
+                                val curEdit = editingIndex
+                                when {
+                                    curEdit == idx -> resetForm()
+                                    curEdit != null && idx < curEdit -> editingIndex = curEdit - 1
+                                }
                                 onSave(rules.filterIndexed { i, _ -> i != idx })
                             },
                             enabled = !isApplying,
@@ -4358,8 +4383,8 @@ internal fun StaticRoutesSection(
                     val cleanDest = destination.trim()
                     val candidate = NetworkPolicyManager.StaticRouteRule(true, name.trim(), cleanDest, gateway.trim(), iface.trim())
                     val isDefaultRoute = cleanDest == "0.0.0.0/0" || cleanDest == "::/0" || cleanDest.endsWith("/0")
-                    val overlapsLan = (activeLanSubnet.isNotBlank() && cleanDest.substringBefore('/') == activeLanSubnet.substringBefore('/')) ||
-                        cleanDest.startsWith("192.168.43.") || cleanDest.startsWith("192.168.1.")
+                    val lanCidrs = listOf(activeLanSubnet, "192.168.43.0/24", "192.168.1.0/24").filter { it.isNotBlank() }
+                    val overlapsLan = lanCidrs.any { NetworkPolicyManager.cidrsOverlap(cleanDest, it) }
                     if (isDefaultRoute || overlapsLan) {
                         val warnMsg = if (isDefaultRoute) {
                             loc(
@@ -4651,9 +4676,12 @@ internal fun DhcpPolicySection(
                         dnsServer = dnsServer.trim(),
                         reservations = reservations,
                     )
-                    val subnetChanged = enabled && mode == NetworkPolicyManager.DhcpMode.FULL &&
-                        candidate.customSubnet != cur.customSubnet &&
+                    val activatingDormantSubnet = (!cur.enabled || cur.mode != NetworkPolicyManager.DhcpMode.FULL) &&
+                        candidate.customSubnet.isNotBlank()
+                    val subnetValueChanged = candidate.customSubnet != cur.customSubnet &&
                         (candidate.customSubnet.isNotBlank() || cur.customSubnet.isNotBlank())
+                    val subnetChanged = enabled && mode == NetworkPolicyManager.DhcpMode.FULL &&
+                        (activatingDormantSubnet || subnetValueChanged)
                     if (subnetChanged) {
                         pendingSubnetChangePolicy = candidate
                     } else {

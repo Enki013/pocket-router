@@ -988,15 +988,21 @@ function renderOverviewHealthStrip(dh) {
   const items = [];
 
   if (bat.available) {
-    const batLow = bat.level <= 20 && bat.status !== 'charging';
+    const hasBatLevel = bat.hasLevel !== undefined ? !!bat.hasLevel : !!bat.available;
+    const batLow = hasBatLevel && bat.level <= 20 && bat.status !== 'charging';
     const batIconColor = batLow ? 'var(--md-error)' : (bat.status === 'charging' ? 'var(--md-primary)' : 'var(--md-on-surface-variant)');
-    items.push(`<span class="topo-health-item"><span style="color:${batIconColor};display:inline-flex">${ico('battery', 'ico-sm')}</span><strong class="tnum"${batLow ? ' style="color:var(--md-error)"' : ''}>${esc(bat.level)}%</strong><span>${esc(batteryStatusLabel(bat.status))}</span>${batLow ? `<span class="m3-pill err">${L('Low', 'Düşük', '低电量')}</span>` : ''}</span>`);
+    const batValue = hasBatLevel ? `${esc(bat.level)}%` : '—';
+    items.push(`<span class="topo-health-item"><span style="color:${batIconColor};display:inline-flex">${ico('battery', 'ico-sm')}</span><strong class="tnum"${batLow ? ' style="color:var(--md-error)"' : ''}>${batValue}</strong><span>${esc(batteryStatusLabel(bat.status))}</span>${batLow ? `<span class="m3-pill err">${L('Low', 'Düşük', '低电量')}</span>` : ''}</span>`);
   }
 
-  if (th.available && (th.hasCpu || th.hasBattery)) {
+  if (th.available && (th.hasCpu || th.hasBattery || th.maxTempC > 0)) {
     const thHot = th.status === 'hot' || th.status === 'critical';
     const thIconColor = thHot ? 'var(--md-error)' : (th.status === 'warm' ? 'var(--md-warn)' : 'var(--md-on-surface-variant)');
-    const tempText = th.hasCpu ? `CPU ${Number(th.cpuTempC).toFixed(1)}°C` : `${L('Battery', 'Pil', '电池')} ${Number(th.batteryTempC).toFixed(1)}°C`;
+    const tempText = th.hasCpu
+      ? `CPU ${Number(th.cpuTempC).toFixed(1)}°C`
+      : (th.hasBattery
+        ? `${L('Battery', 'Pil', '电池')} ${Number(th.batteryTempC).toFixed(1)}°C`
+        : `${th.maxZone ? `${th.maxZone} ` : ''}${Number(th.maxTempC).toFixed(1)}°C`);
     items.push(`<span class="topo-health-item"><span style="color:${thIconColor};display:inline-flex">${ico('thermostat', 'ico-sm')}</span><strong class="tnum"${thHot ? ' style="color:var(--md-error)"' : ''}>${esc(tempText)}</strong>${thHot ? `<span class="m3-pill err">${esc(thermalStatusLabel(th.status))}</span>` : ''}</span>`);
   }
 
@@ -2431,7 +2437,7 @@ async function savePortal() {
       bypassMacs: cur.bypassMacs || [], vouchers,
     },
   }, L('Captive portal saved', 'Captive portal kaydedildi', '认证门户已保存'));
-  if (r) S.portalDraft = null;
+  if (r) { S.portalDraft = null; renderPage(); }
 }
 function addPortalBypass() {
   capturePortalFormDraft();
@@ -4316,6 +4322,19 @@ async function wgKeygenServer() {
     if (r) S.wgRoleDraft = null;
   } catch (e) { toast(e.message, true); }
 }
+function isValidWgEndpoint(ep) {
+  if (!ep || /[\s<>]/.test(ep)) return false;
+  const v6 = ep.match(/^\[([0-9a-fA-F:]+)\]:(\d{1,5})$/);
+  if (v6) {
+    if (!v6[1].includes(':')) return false;
+    const port = Number(v6[2]);
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+  }
+  const host = ep.match(/^[A-Za-z0-9._-]+:(\d{1,5})$/);
+  if (!host) return false;
+  const port = Number(host[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
 async function addWgPeer() {
   const srvPub = String(S.data?.network?.status?.wgPublicKey || '').trim();
   if (!srvPub) {
@@ -4329,7 +4348,7 @@ async function addWgPeer() {
     return;
   }
   const ep = (g('wg_ep')?.value || '').trim();
-  if (!ep || /[<>]/.test(ep) || !/^[^\s:]+:\d{1,5}$/.test(ep)) {
+  if (!isValidWgEndpoint(ep)) {
     toast(L('Enter a valid server endpoint (host:port, e.g. 203.0.113.10:51820) before generating .conf.', '.conf üretmeden önce geçerli bir sunucu uç noktası (IP:port, örn. 203.0.113.10:51820) girin.', '生成 .conf 前请输入有效的服务器地址（主机:端口，如 203.0.113.10:51820）。'), true);
     g('wg_ep')?.focus();
     return;

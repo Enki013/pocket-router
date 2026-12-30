@@ -571,4 +571,70 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 			t.Fatalf("restart must not record manual_stop: %+v", st)
 		}
 	})
+
+	t.Run("restart_superseded_by_stop_aborts_start", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-superseded")
+		runner.hotspotActive = true
+		stopEntered := make(chan struct{})
+		releaseStop := make(chan struct{})
+		var startCalls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				select {
+				case <-stopEntered:
+				default:
+					close(stopEntered)
+					<-releaseStop
+				}
+				runner.mu.Lock()
+				runner.hotspotActive = false
+				runner.mu.Unlock()
+				return nil
+			}
+			if action == "start" {
+				startCalls.Add(1)
+			}
+			return nil
+		}
+
+		resCh := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+			resCh <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+
+		<-stopEntered
+		stopDone := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "stop", "Web", "en")
+			stopDone <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+		// Give the stop request a moment to bump hotspotToggleGen before releasing restart's stop leg.
+		time.Sleep(50 * time.Millisecond)
+		close(releaseStop)
+
+		restartRes := <-resCh
+		stopRes := <-stopDone
+		if stopRes.code != http.StatusOK || stopRes.resp["ok"] != true {
+			t.Fatalf("stop failed: code=%d resp=%+v", stopRes.code, stopRes.resp)
+		}
+		if restartRes.code != http.StatusConflict || restartRes.resp["ok"] != false || restartRes.resp["superseded"] != true {
+			t.Fatalf("expected superseded 409 conflict, got code=%d resp=%+v", restartRes.code, restartRes.resp)
+		}
+		if startCalls.Load() != 0 {
+			t.Fatalf("expected superseded restart not to call start, got %d calls", startCalls.Load())
+		}
+	})
 }
