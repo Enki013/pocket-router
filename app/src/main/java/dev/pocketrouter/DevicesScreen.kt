@@ -2678,14 +2678,25 @@ private fun ClientScheduleSection(
 ) {
     val schedule = currentRules.schedule
     val savedDays = schedule.days.ifEmpty { "1234567" }
-    var schedEnabled by rememberSaveable(client.mac, schedule.enabled) { mutableStateOf(schedule.enabled) }
-    var mode by rememberSaveable(client.mac, schedule.mode) { mutableStateOf(schedule.mode) }
-    var startText by rememberSaveable(client.mac, schedule.startTime) { mutableStateOf(schedule.startTime) }
-    var endText by rememberSaveable(client.mac, schedule.endTime) { mutableStateOf(schedule.endTime) }
-    var days by rememberSaveable(client.mac, savedDays) { mutableStateOf(savedDays) }
+    val baselineSig = "${schedule.enabled}|${schedule.mode}|${schedule.startTime}|${schedule.endTime}|$savedDays|${schedule.throttleMbps}"
+    var savedBaseline by rememberSaveable(client.mac) { mutableStateOf(baselineSig) }
+    var schedEnabled by rememberSaveable(client.mac) { mutableStateOf(schedule.enabled) }
+    var mode by rememberSaveable(client.mac) { mutableStateOf(schedule.mode) }
+    var startText by rememberSaveable(client.mac) { mutableStateOf(schedule.startTime) }
+    var endText by rememberSaveable(client.mac) { mutableStateOf(schedule.endTime) }
+    var days by rememberSaveable(client.mac) { mutableStateOf(savedDays) }
     var lastSchedSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
-    var throttleText by rememberSaveable(client.mac, schedule.throttleMbps) {
+    var throttleText by rememberSaveable(client.mac) {
         mutableStateOf(formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit))
+    }
+    if (savedBaseline != baselineSig) {
+        savedBaseline = baselineSig
+        schedEnabled = schedule.enabled
+        mode = schedule.mode
+        startText = schedule.startTime
+        endText = schedule.endTime
+        days = savedDays
+        throttleText = formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit)
     }
     LaunchedEffect(speedUnit) {
         if (lastSchedSpeedUnit != speedUnit) {
@@ -2946,12 +2957,22 @@ private fun ClientAdBlockSection(
 
     val savedExtraCsv = currentPolicy?.extraCategories?.map { it.lowercase().trim() }?.filter(String::isNotEmpty)?.sorted()?.joinToString(",").orEmpty()
     val savedDisabledCsv = currentPolicy?.disabledCategories?.map { it.lowercase().trim() }?.filter(String::isNotEmpty)?.sorted()?.joinToString(",").orEmpty()
-    var bypassAdBlock by rememberSaveable(mac, policySig) { mutableStateOf(currentPolicy?.bypassAdBlock == true) }
-    var forceAdBlock by rememberSaveable(mac, policySig) { mutableStateOf(currentPolicy?.forceAdBlock == true) }
-    var forceSafeSearch by rememberSaveable(mac, policySig) { mutableStateOf(currentPolicy?.forceSafeSearch == true) }
-    var bypassSafeSearch by rememberSaveable(mac, policySig) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
-    var extraCatsCsv by rememberSaveable(mac, policySig) { mutableStateOf(savedExtraCsv) }
-    var disabledCatsCsv by rememberSaveable(mac, policySig) { mutableStateOf(savedDisabledCsv) }
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(policySig) }
+    var bypassAdBlock by rememberSaveable(mac) { mutableStateOf(currentPolicy?.bypassAdBlock == true) }
+    var forceAdBlock by rememberSaveable(mac) { mutableStateOf(currentPolicy?.forceAdBlock == true) }
+    var forceSafeSearch by rememberSaveable(mac) { mutableStateOf(currentPolicy?.forceSafeSearch == true) }
+    var bypassSafeSearch by rememberSaveable(mac) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
+    var extraCatsCsv by rememberSaveable(mac) { mutableStateOf(savedExtraCsv) }
+    var disabledCatsCsv by rememberSaveable(mac) { mutableStateOf(savedDisabledCsv) }
+    if (savedBaseline != policySig) {
+        savedBaseline = policySig
+        bypassAdBlock = currentPolicy?.bypassAdBlock == true
+        forceAdBlock = currentPolicy?.forceAdBlock == true
+        forceSafeSearch = currentPolicy?.forceSafeSearch == true
+        bypassSafeSearch = currentPolicy?.bypassSafeSearch == true
+        extraCatsCsv = savedExtraCsv
+        disabledCatsCsv = savedDisabledCsv
+    }
     val extraCats = remember(extraCatsCsv) { extraCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
     val disabledCats = remember(disabledCatsCsv) { disabledCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
 
@@ -3161,8 +3182,15 @@ private fun ClientDnsSection(
 ) {
     val mac = client.mac.lowercase()
     val savedServer = currentOverride.server.ifBlank { "1.1.1.3" }
-    var mode by rememberSaveable(mac, currentOverride.mode) { mutableStateOf(currentOverride.mode) }
-    var serverText by rememberSaveable(mac, currentOverride.server) { mutableStateOf(savedServer) }
+    val baselineSig = "${currentOverride.mode.name}|$savedServer"
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(baselineSig) }
+    var mode by rememberSaveable(mac) { mutableStateOf(currentOverride.mode) }
+    var serverText by rememberSaveable(mac) { mutableStateOf(savedServer) }
+    if (savedBaseline != baselineSig) {
+        savedBaseline = baselineSig
+        mode = currentOverride.mode
+        serverText = savedServer
+    }
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
     val isDirty = mode != currentOverride.mode ||
         (mode == NetworkPolicyManager.DnsClientMode.CUSTOM && serverText.trim() != currentOverride.server.trim())
@@ -3311,7 +3339,12 @@ private fun ClientVpnSection(
     onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
 ) {
-    var action by rememberSaveable(mac, currentAction) { mutableStateOf(currentAction) }
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentAction) }
+    var action by rememberSaveable(mac) { mutableStateOf(currentAction) }
+    if (savedBaseline != currentAction) {
+        savedBaseline = currentAction
+        action = currentAction
+    }
     val isDirty = action != currentAction
     LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

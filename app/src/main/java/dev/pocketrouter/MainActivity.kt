@@ -315,6 +315,33 @@ private fun PocketRouterApp() {
         }
     }
 
+    LaunchedEffect(isApplyingNetwork, pendingFirewallRestore) {
+        if (!isApplyingNetwork) {
+            val queued = pendingFirewallRestore ?: return@LaunchedEffect
+            pendingFirewallRestore = null
+            isApplyingNetwork = true
+            scope.launch {
+                try {
+                    val result = NetworkPolicyManager.restoreFirewallRule(queued.first, queued.second, queued.third)
+                    if (result.success) {
+                        networkState = NetworkPolicyManager.read()
+                        showFeedback(result.message)
+                        logAction(
+                            loc("Firewall", "Güvenlik duvarı", "防火墙"),
+                            loc("Rule restored", "Kural geri alındı", "规则已恢复"),
+                            true,
+                        )
+                    } else {
+                        showFeedback(result.message, isError = true)
+                        logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
+                    }
+                } finally {
+                    isApplyingNetwork = false
+                }
+            }
+        }
+    }
+
     fun saveClientDnsFilterAction(
         mac: String,
         policy: NetworkPolicyManager.DnsClientFilterPolicy?,
@@ -1549,23 +1576,6 @@ private fun PocketRouterApp() {
                                     loc("${updatedFirewall.rules.size} rules saved", "${updatedFirewall.rules.size} kural kaydedildi", "${updatedFirewall.rules.size} 条规则已保存"),
                                     true,
                                 )
-                                val queued = pendingFirewallRestore
-                                pendingFirewallRestore = null
-                                if (queued != null) {
-                                    val restoreResult = NetworkPolicyManager.restoreFirewallRule(queued.first, queued.second, queued.third)
-                                    if (restoreResult.success) {
-                                        networkState = NetworkPolicyManager.read()
-                                        showFeedback(restoreResult.message)
-                                        logAction(
-                                            loc("Firewall", "Güvenlik duvarı", "防火墙"),
-                                            loc("Rule restored", "Kural geri alındı", "规则已恢复"),
-                                            true,
-                                        )
-                                    } else {
-                                        showFeedback(restoreResult.message, isError = true)
-                                        logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), restoreResult.message, false)
-                                    }
-                                }
                             } else {
                                 pendingFirewallRestore = null
                                 showFeedback(result.message, isError = true)
@@ -1577,30 +1587,7 @@ private fun PocketRouterApp() {
                     }
                 },
                 onRestoreFirewallRule = { rule, insertIndex, expectedOccurrences ->
-                    if (isApplyingNetwork) {
-                        pendingFirewallRestore = Triple(rule, insertIndex, expectedOccurrences)
-                    } else {
-                        scope.launch {
-                            isApplyingNetwork = true
-                            try {
-                                val result = NetworkPolicyManager.restoreFirewallRule(rule, insertIndex, expectedOccurrences)
-                                if (result.success) {
-                                    networkState = NetworkPolicyManager.read()
-                                    showFeedback(result.message)
-                                    logAction(
-                                        loc("Firewall", "Güvenlik duvarı", "防火墙"),
-                                        loc("Rule restored", "Kural geri alındı", "规则已恢复"),
-                                        true,
-                                    )
-                                } else {
-                                    showFeedback(result.message, isError = true)
-                                    logAction(loc("Firewall", "Güvenlik duvarı", "防火墙"), result.message, false)
-                                }
-                            } finally {
-                                isApplyingNetwork = false
-                            }
-                        }
-                    }
+                    pendingFirewallRestore = Triple(rule, insertIndex, expectedOccurrences)
                 },
                 onSaveClientTtl = { override ->
                     if (!isApplyingTtl) scope.launch {

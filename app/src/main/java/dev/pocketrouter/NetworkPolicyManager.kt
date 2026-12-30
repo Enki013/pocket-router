@@ -2748,6 +2748,16 @@ object NetworkPolicyManager {
             loc("Could not read network configuration.", "Ağ yapılandırması okunamadı.", "无法读取网络配置。"),
         )
         val updatedFw = mergeRestoredFirewallRule(current.firewall, rule, insertIndex, expectedOccurrences)
+        if (updatedFw.rules.size > MAX_FIREWALL_RULES) {
+            return@withContext RateLimitResult(
+                false,
+                loc(
+                    "Firewall rule limit reached. Remove a rule before restoring.",
+                    "Güvenlik duvarı kuralı sınırına ulaşıldı. Geri yüklemeden önce bir kural silin.",
+                    "防火墙规则已达上限。恢复前请先删除一条规则。",
+                ),
+            )
+        }
         if (updatedFw.rules.size == current.firewall.rules.size) {
             return@withContext RateLimitResult(
                 false,

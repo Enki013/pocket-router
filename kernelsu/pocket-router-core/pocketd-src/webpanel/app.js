@@ -4524,20 +4524,20 @@ async function reserveDhcpLeaseQuick(elOrMac, rawIpv4, rawHost) {
     ...(base.reservations || []).filter(r => String(r.mac || '').toLowerCase() !== mac && r.ipv4 !== ipv4),
     { mac, ipv4, hostname },
   ];
-  let cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
-  let list = buildList(cur);
-  let curSub = String(cur.customSubnet || '').trim();
-  if (!cur.enabled && cur.mode === 'full' && curSub) {
-    const ok = await confirmFullDhcpActivation(curSub, parseIpv4Cidr(curSub), list);
-    if (!ok) return;
-    const latestCur = S.data?.network?.dhcp || cur;
-    const latestSub = String(latestCur.customSubnet || '').trim();
-    list = buildList(latestCur);
-    if (!latestCur.enabled && latestCur.mode === 'full' && latestSub && latestSub !== curSub) {
-      const ok2 = await confirmFullDhcpActivation(latestSub, parseIpv4Cidr(latestSub), list);
-      if (!ok2) return;
+  let confirmedSub = '';
+  let cur;
+  let list;
+  while (true) {
+    cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
+    list = buildList(cur);
+    const curSub = String(cur.customSubnet || '').trim();
+    if (!cur.enabled && cur.mode === 'full' && curSub && curSub !== confirmedSub) {
+      const ok = await confirmFullDhcpActivation(curSub, parseIpv4Cidr(curSub), list);
+      if (!ok) return;
+      confirmedSub = curSub;
+      continue;
     }
-    cur = latestCur;
+    break;
   }
   act('/api/network/dhcp', { dhcp: { ...cur, enabled: true, reservations: list } }, L('Static IP reserved', 'Sabit IP rezerve edildi', '静态 IP 已保留'));
 }
