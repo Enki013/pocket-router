@@ -359,3 +359,44 @@ func TestHealthParseTelephonyNRSpacedFormat(t *testing.T) {
 		t.Fatalf("unexpected spaced NR metrics: %+v", cell)
 	}
 }
+
+type batteryStatusMergeRunner struct {
+	statusCode string
+}
+
+func (r batteryStatusMergeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	if name == "dumpsys" && len(args) > 0 && args[0] == "battery" {
+		return "  level: 55\n  status: " + r.statusCode + "\n", nil
+	}
+	return "", nil
+}
+
+func TestHealthBatteryCurrentNormalizedAfterStatusMerge(t *testing.T) {
+	cases := []struct {
+		name       string
+		rawCurrent string
+		dumpStatus string
+		wantStatus string
+		wantMa     int
+	}{
+		{"discharging_positive_raw_becomes_negative", "250000", "3", "discharging", -250},
+		{"charging_negative_raw_becomes_positive", "-320000", "2", "charging", 320},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ps := t.TempDir()
+			// Omit sysfs status and capacity while keeping temp/current_now so dumpsys supplies status and triggers merge.
+			writeHealthFile(t, filepath.Join(ps, "battery", "temp"), "350\n")
+			writeHealthFile(t, filepath.Join(ps, "battery", "current_now"), tc.rawCurrent+"\n")
+			e := newEngine(t.TempDir(), t.TempDir())
+			e.runner = batteryStatusMergeRunner{statusCode: tc.dumpStatus}
+			e.powerSupplyPath = ps
+			e.thermalPath = filepath.Join(t.TempDir(), "empty_th")
+			e.uptimePath = filepath.Join(t.TempDir(), "missing_uptime")
+			snap := e.ReadDeviceHealth(context.Background())
+			if snap.Battery.Status != tc.wantStatus || snap.Battery.CurrentMa != tc.wantMa {
+				t.Fatalf("expected (%s, %d mA), got (%s, %d mA)", tc.wantStatus, tc.wantMa, snap.Battery.Status, snap.Battery.CurrentMa)
+			}
+		})
+	}
+}

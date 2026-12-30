@@ -120,6 +120,7 @@ const S = {
   toolRes: null,
   wgOutConf: '',
   portalDraft: null,
+  portalDraftVersion: 0,
   alertDraft: null,
   ttlDraft: null,
   sheetInitialSig: '',
@@ -2383,6 +2384,7 @@ function capturePortalFormDraft() {
 }
 function onPortalFormEdit() {
   capturePortalFormDraft();
+  S.portalDraftVersion++;
   const dirty = !!S.portalDraft;
   const pill = g('pt_dirty_pill');
   if (pill) pill.hidden = !dirty;
@@ -2391,6 +2393,7 @@ function onPortalFormEdit() {
 }
 function discardPortalDraft() {
   S.portalDraft = null;
+  S.portalDraftVersion++;
   renderPage();
 }
 function exemptViewerInPortal() {
@@ -2429,6 +2432,7 @@ async function savePortal() {
     );
     if (!ok) return;
   }
+  const draftVersion = S.portalDraftVersion;
   const r = await act('/api/network/portal', {
     portal: {
       enabled, mode,
@@ -2437,7 +2441,7 @@ async function savePortal() {
       bypassMacs: cur.bypassMacs || [], vouchers,
     },
   }, L('Captive portal saved', 'Captive portal kaydedildi', '认证门户已保存'));
-  if (r) { S.portalDraft = null; renderPage(); }
+  if (r && S.portalDraftVersion === draftVersion) { S.portalDraft = null; renderPage(); }
 }
 function addPortalBypass() {
   capturePortalFormDraft();

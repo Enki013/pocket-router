@@ -119,6 +119,7 @@ func (e *Engine) ReadDeviceHealth(ctx context.Context) DeviceHealthSnapshot {
 					if bat.Status == "unknown" && dumpBat.Status != "unknown" {
 						bat.Status = dumpBat.Status
 					}
+					bat.CurrentMa = normalizeBatteryCurrentMa(bat.CurrentMa, bat.Status)
 					if !bat.HasTemp && dumpBat.HasTemp {
 						bat.TempC = dumpBat.TempC
 						bat.HasTemp = true
@@ -234,6 +235,17 @@ func normalizeBatteryStatus(raw string) string {
 	}
 }
 
+// normalizeBatteryCurrentMa aligns OEM sign conventions: positive = charging, negative = discharging.
+func normalizeBatteryCurrentMa(currentMa int, status string) int {
+	if status == "charging" && currentMa < 0 {
+		return -currentMa
+	}
+	if status == "discharging" && currentMa > 0 {
+		return -currentMa
+	}
+	return currentMa
+}
+
 func detectPluggedFromSysfs(powerSupplyDir string) string {
 	check := func(name string) bool {
 		v, ok := readTrimmedFile(filepath.Join(powerSupplyDir, name, "online"))
@@ -313,12 +325,7 @@ func readBatteryHealthSysfs(powerSupplyDir string) BatteryHealthInfo {
 			} else {
 				out.CurrentMa = int(raw)
 			}
-			// Normalize OEM sign conventions: positive = charging, negative = discharging.
-			if out.Status == "charging" && out.CurrentMa < 0 {
-				out.CurrentMa = -out.CurrentMa
-			} else if out.Status == "discharging" && out.CurrentMa > 0 {
-				out.CurrentMa = -out.CurrentMa
-			}
+			out.CurrentMa = normalizeBatteryCurrentMa(out.CurrentMa, out.Status)
 		}
 	}
 	if out.Available {

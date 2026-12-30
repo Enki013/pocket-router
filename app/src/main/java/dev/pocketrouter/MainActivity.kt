@@ -1551,10 +1551,10 @@ private fun PocketRouterApp() {
                         isApplyingNetwork = false
                     }
                 },
-                onRestoreFirewallRule = { rule, insertIndex ->
+                onRestoreFirewallRule = { rule, insertIndex, expectedOccurrences ->
                     if (!isApplyingNetwork) scope.launch {
                         isApplyingNetwork = true
-                        val result = NetworkPolicyManager.restoreFirewallRule(rule, insertIndex)
+                        val result = NetworkPolicyManager.restoreFirewallRule(rule, insertIndex, expectedOccurrences)
                         if (result.success) {
                             networkState = NetworkPolicyManager.read()
                             showFeedback(result.message)

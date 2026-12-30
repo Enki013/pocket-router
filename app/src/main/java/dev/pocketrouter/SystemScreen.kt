@@ -1316,7 +1316,17 @@ private fun SystemCategoryScreen(
                     )
                     Spacer(Modifier.height(18.dp))
                     SectionLabel(loc("Active DHCP leases", "Aktif DHCP kiraları", "当前 DHCP 租约"))
-                    var pendingReserveDhcp by remember { mutableStateOf<NetworkPolicyManager.DhcpPolicy?>(null) }
+                    var pendingReserveConfirm by remember { mutableStateOf<Pair<NetworkPolicyManager.DhcpLeaseInfo, NetworkPolicyManager.DhcpPolicy>?>(null) }
+                    fun buildReserveCandidate(
+                        baseDhcp: NetworkPolicyManager.DhcpPolicy,
+                        lease: NetworkPolicyManager.DhcpLeaseInfo,
+                    ): NetworkPolicyManager.DhcpPolicy {
+                        val macKey = lease.mac.lowercase().trim()
+                        val host = deviceNames[macKey]?.takeIf(String::isNotBlank) ?: lease.hostname.trim()
+                        val updatedRes = baseDhcp.reservations.filterNot { it.mac.equals(macKey, ignoreCase = true) || it.ipv4 == lease.ipv4 } +
+                            NetworkPolicyManager.DhcpReservation(mac = macKey, ipv4 = lease.ipv4, hostname = host)
+                        return baseDhcp.copy(enabled = true, reservations = updatedRes)
+                    }
                     DhcpLeasesSection(
                         leases = networkState?.status?.dhcpLeases.orEmpty(),
                         deviceNames = deviceNames,
@@ -1324,45 +1334,67 @@ private fun SystemCategoryScreen(
                         isApplying = isApplyingNetwork,
                         onReserveLease = { lease ->
                             val curDhcp = networkState?.dhcp ?: NetworkPolicyManager.DhcpPolicy()
-                            val macKey = lease.mac.lowercase().trim()
-                            val host = deviceNames[macKey]?.takeIf(String::isNotBlank) ?: lease.hostname.trim()
-                            val updatedRes = curDhcp.reservations.filterNot { it.mac.equals(macKey, ignoreCase = true) || it.ipv4 == lease.ipv4 } +
-                                NetworkPolicyManager.DhcpReservation(mac = macKey, ipv4 = lease.ipv4, hostname = host)
-                            val candidate = curDhcp.copy(enabled = true, reservations = updatedRes)
                             if (!curDhcp.enabled && curDhcp.mode == NetworkPolicyManager.DhcpMode.FULL && curDhcp.customSubnet.isNotBlank()) {
-                                pendingReserveDhcp = candidate
+                                pendingReserveConfirm = lease to curDhcp
                             } else {
-                                onSaveDhcp(candidate)
+                                onSaveDhcp(buildReserveCandidate(curDhcp, lease))
                             }
                         },
                     )
-                    pendingReserveDhcp?.let { pending ->
+                    pendingReserveConfirm?.let { (lease, snapshotDhcp) ->
+                        val activatesCustomSubnet = !snapshotDhcp.enabled &&
+                            snapshotDhcp.mode == NetworkPolicyManager.DhcpMode.FULL &&
+                            snapshotDhcp.customSubnet.isNotBlank()
                         AlertDialog(
-                            onDismissRequest = { pendingReserveDhcp = null },
-                            title = { Text(loc("Enable DHCP & custom subnet?", "DHCP ve özel alt ağ açılsın mı?", "启用 DHCP 和自定义子网？")) },
+                            onDismissRequest = { pendingReserveConfirm = null },
+                            title = {
+                                Text(
+                                    if (activatesCustomSubnet) {
+                                        loc("Enable DHCP & custom subnet?", "DHCP ve özel alt ağ açılsın mı?", "启用 DHCP 和自定义子网？")
+                                    } else {
+                                        loc("Confirm DHCP reservation?", "DHCP rezervasyonu onaylansın mı?", "确认 DHCP 保留地址？")
+                                    },
+                                )
+                            },
                             text = {
                                 Text(
-                                    loc(
-                                        "Saving this reservation will enable DHCP in Full mode and activate the saved custom subnet (${pending.customSubnet}), changing the hotspot gateway address.",
-                                        "Bu rezervasyonu kaydetmek DHCP'yi Tam modda açacak ve kayıtlı özel alt ağı (${pending.customSubnet}) etkinleştirerek hotspot ağ geçidi adresini değiştirecektir.",
-                                        "保存此保留地址将以完整模式启用 DHCP，并激活已保存的自定义子网（${pending.customSubnet}），这将更改热点网关地址。",
-                                    ),
+                                    if (activatesCustomSubnet) {
+                                        loc(
+                                            "Saving this reservation will enable DHCP in Full mode and activate the saved custom subnet (${snapshotDhcp.customSubnet}), changing the hotspot gateway address.",
+                                            "Bu rezervasyonu kaydetmek DHCP'yi Tam modda açacak ve kayıtlı özel alt ağı (${snapshotDhcp.customSubnet}) etkinleştirerek hotspot ağ geçidi adresini değiştirecektir.",
+                                            "保存此保留地址将以完整模式启用 DHCP，并激活已保存的自定义子网（${snapshotDhcp.customSubnet}），这将更改热点网关地址。",
+                                        )
+                                    } else {
+                                        loc(
+                                            "DHCP settings changed while this dialog was open. Confirm saving the reservation for ${lease.mac} (${lease.ipv4}) on the updated policy.",
+                                            "Bu pencere açıkken DHCP ayarları değişti. ${lease.mac} (${lease.ipv4}) rezervasyonunu güncel politika üzerinde kaydetmeyi onaylayın.",
+                                            "此对话框打开期间 DHCP 设置已更改。请确认在最新策略上保存 ${lease.mac}（${lease.ipv4}）的保留地址。",
+                                        )
+                                    },
                                 )
                             },
                             dismissButton = {
-                                TextButton(onClick = { pendingReserveDhcp = null }, shapes = ButtonDefaults.shapes()) {
+                                TextButton(onClick = { pendingReserveConfirm = null }, shapes = ButtonDefaults.shapes()) {
                                     Text(loc("Cancel", "İptal", "取消"))
                                 }
                             },
                             confirmButton = {
                                 TextButton(
                                     onClick = {
-                                        pendingReserveDhcp = null
-                                        onSaveDhcp(pending)
+                                        val latestDhcp = networkState?.dhcp ?: NetworkPolicyManager.DhcpPolicy()
+                                        if (latestDhcp != snapshotDhcp) {
+                                            pendingReserveConfirm = lease to latestDhcp
+                                        } else {
+                                            pendingReserveConfirm = null
+                                            onSaveDhcp(buildReserveCandidate(latestDhcp, lease))
+                                        }
                                     },
                                     shapes = ButtonDefaults.shapes(),
                                 ) {
-                                    Text(loc("Enable & Reserve", "Aç ve Rezerve Et", "启用并保留"))
+                                    Text(
+                                        if (activatesCustomSubnet) loc("Enable & Reserve", "Aç ve Rezerve Et", "启用并保留")
+                                        else loc("Confirm & Reserve", "Onayla ve Rezerve Et", "确认并保留"),
+                                    )
                                 }
                             },
                         )

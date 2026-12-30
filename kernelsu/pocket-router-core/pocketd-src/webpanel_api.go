@@ -3041,6 +3041,8 @@ func freqBandOf(freqMhz int) int {
 }
 
 func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawMessage, source, lang string) (int, map[string]any) {
+	e.hotspotRadioMu.Lock()
+	defer e.hotspotRadioMu.Unlock()
 	msgs := []string{}
 	allOK := true
 	persistFailed := false

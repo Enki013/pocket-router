@@ -677,3 +677,38 @@ func TestDeleteOpenVPNProfileRemoveErrorPreservesNetworkConfig(t *testing.T) {
 		t.Fatalf("expected network.json preserved when remove fails, got %s", string(got))
 	}
 }
+
+func TestApplyHotspotRadioConcurrentNoConflict(t *testing.T) {
+	dir := t.TempDir()
+	eng := newEngine(dir, dir)
+	eng.runner = &radioRecordingRunner{}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+				"band": json.RawMessage("5"),
+			}, "Web", "en")
+			if code != http.StatusOK || resp["ok"] != true {
+				t.Errorf("band=5 failed: %d %+v", code, resp)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+				"freqMhz": json.RawMessage("2437"),
+			}, "Web", "en")
+			if code != http.StatusOK || resp["ok"] != true {
+				t.Errorf("freqMhz=2437 failed: %d %+v", code, resp)
+			}
+		}()
+	}
+	wg.Wait()
+
+	ovr := loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand == 5 && ovr.ForcedFreqMhz == 2437 {
+		t.Fatalf("conflicting band and frequency persisted concurrently: %+v", ovr)
+	}
+}

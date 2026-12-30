@@ -4168,11 +4168,6 @@ internal fun PortForwardSection(
                         }
                         IconButton(
                             onClick = {
-                                val curEdit = editingIndex
-                                when {
-                                    curEdit == idx -> resetForm()
-                                    curEdit != null && idx < curEdit -> editingIndex = curEdit - 1
-                                }
                                 onSave(rules.filterIndexed { i, _ -> i != idx })
                             },
                             enabled = !isApplying,
@@ -4246,7 +4241,19 @@ internal fun PortForwardSection(
             FilledTonalButton(
                 onClick = {
                     val editIdx = editingIndex
-                    val existing = editIdx?.let { rules.getOrNull(it) }
+                    val snapRule = editingRule
+                    val targetIdx = if (editIdx != null) {
+                        when {
+                            snapRule == null -> editIdx.takeIf { it in rules.indices }
+                            rules.getOrNull(editIdx) == snapRule -> editIdx
+                            else -> rules.indexOf(snapRule).takeIf { it >= 0 }
+                        }
+                    } else null
+                    if (editIdx != null && targetIdx == null) {
+                        resetForm()
+                        return@FilledTonalButton
+                    }
+                    val existing = targetIdx?.let { rules.getOrNull(it) }
                     val newRule = if (existing != null) {
                         existing.copy(
                             name = name.trim(),
@@ -4267,8 +4274,8 @@ internal fun PortForwardSection(
                             targetPort = tgtPort!!,
                         )
                     }
-                    val updated = if (editIdx != null && editIdx in rules.indices) {
-                        rules.mapIndexed { i, item -> if (i == editIdx) newRule else item }
+                    val updated = if (targetIdx != null) {
+                        rules.mapIndexed { i, item -> if (i == targetIdx) newRule else item }
                     } else {
                         rules + newRule
                     }

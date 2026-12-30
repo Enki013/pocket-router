@@ -467,16 +467,19 @@ func (e *Engine) controlHotspotTethering(ctx context.Context, action string) err
 	return e.execTetherHelper(ctx, action)
 }
 
-func (e *Engine) controlHotspotStartIfGen(ctx context.Context, gen uint64) (bool, error) {
+func (e *Engine) controlHotspotTetheringIfGen(ctx context.Context, action string, gen uint64) (bool, error) {
+	if action != "start" && action != "stop" {
+		return false, fmt.Errorf("invalid hotspot action %q", action)
+	}
 	e.hotspotCtrlMu.Lock()
 	defer e.hotspotCtrlMu.Unlock()
 	if e.hotspotToggleGen.Load() != gen {
 		return false, nil
 	}
 	if e.runTetherHelperFn != nil {
-		return true, e.runTetherHelperFn(ctx, "start")
+		return true, e.runTetherHelperFn(ctx, action)
 	}
-	return true, e.execTetherHelper(ctx, "start")
+	return true, e.execTetherHelper(ctx, action)
 }
 
 func (e *Engine) bootAutoStartAllowed(bootID string) bool {
@@ -576,13 +579,23 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 		opCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 
-		_ = e.controlHotspotTethering(opCtx, "stop")
+		stopped, _ := e.controlHotspotTetheringIfGen(opCtx, "stop", gen)
+		if !stopped {
+			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
+			invalidatePanelCaches()
+			return http.StatusConflict, map[string]any{
+				"ok":         false,
+				"superseded": true,
+				"action":     action,
+				"error":      trMsg(lang, "Hotspot restart was superseded by a newer action.", "Hotspot yeniden başlatma daha yeni bir işlemle iptal edildi.", "热点重启已被更新的操作取代。"),
+			}
+		}
 		_, _, _ = e.waitHotspotState(opCtx, false, hotspotToggleVerifyPolls)
 		if e.hotspotToggleGen.Load() == gen {
 			waitCtxOrDuration(opCtx, 450*time.Millisecond)
 		}
 
-		started, err := e.controlHotspotStartIfGen(opCtx, gen)
+		started, err := e.controlHotspotTetheringIfGen(opCtx, "start", gen)
 		if !started {
 			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
 			invalidatePanelCaches()

@@ -2722,9 +2722,10 @@ object NetworkPolicyManager {
         firewall: FirewallPolicy,
         rule: FirewallRule,
         insertIndex: Int,
+        expectedOccurrences: Int = 1,
     ): FirewallPolicy {
         val mergedRules = firewall.rules.toMutableList().apply {
-            if (none { it == rule }) {
+            if (count { it == rule } < expectedOccurrences) {
                 add(insertIndex.coerceIn(0, size), rule)
             }
         }
@@ -2737,9 +2738,22 @@ object NetworkPolicyManager {
         if (res.success) RateLimitResult(true, loc("Firewall rules saved.", "Güvenlik duvarı kuralları kaydedildi.", "防火墙规则已保存。")) else res
     }
 
-    suspend fun restoreFirewallRule(rule: FirewallRule, insertIndex: Int): RateLimitResult = withContext(Dispatchers.IO) {
-        val current = read() ?: NetworkState()
-        val updatedFw = mergeRestoredFirewallRule(current.firewall, rule, insertIndex)
+    suspend fun restoreFirewallRule(
+        rule: FirewallRule,
+        insertIndex: Int,
+        expectedOccurrences: Int = 1,
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        val current = read() ?: return@withContext RateLimitResult(
+            false,
+            loc("Could not read network configuration.", "Ağ yapılandırması okunamadı.", "无法读取网络配置。"),
+        )
+        val updatedFw = mergeRestoredFirewallRule(current.firewall, rule, insertIndex, expectedOccurrences)
+        if (updatedFw.rules.size == current.firewall.rules.size) {
+            return@withContext RateLimitResult(
+                false,
+                loc("Firewall rule is already present.", "Güvenlik duvarı kuralı zaten mevcut.", "防火墙规则已存在。"),
+            )
+        }
         val res = save(current.dns, updatedFw, current.qos, current.vpn, current.wan, current.portForwards, current.staticRoutes, current.alerts, current.groups, current.dhcp)
         if (res.success) RateLimitResult(true, loc("Firewall rule restored.", "Güvenlik duvarı kuralı geri alındı.", "防火墙规则已恢复。")) else res
     }
@@ -2915,7 +2929,12 @@ object NetworkPolicyManager {
             }
             if (apiResult != null) return@withContext apiResult
         }
-        val rmOut = runRootOutput("pkill -f 'openvpn.*pocket-router' 2>/dev/null || true; rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; [ ! -e '$OPENVPN_PROFILE_PATH' ] && echo __GONE__ || true")
+        runRootOutput(
+            "if [ -r '$BASE/openvpn.pid' ]; then pid=\$(cat '$BASE/openvpn.pid' 2>/dev/null); " +
+                "case \"\$pid\" in ''|*[!0-9]*) ;; *) [ \"\$pid\" != \"\$\$\" ] && kill \"\$pid\" 2>/dev/null || true ;; esac; fi; " +
+                "pkill -f '[o]penvpn.*pocket-router' 2>/dev/null || true",
+        )
+        val rmOut = runRootOutput("rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; [ ! -e '$OPENVPN_PROFILE_PATH' ] && echo __GONE__ || true")
         if (rmOut?.contains("__GONE__") != true) {
             return@withContext RateLimitResult(false, loc("Could not remove OpenVPN profile file.", "OpenVPN profil dosyası silinemedi.", "无法删除 OpenVPN 配置文件。"))
         }

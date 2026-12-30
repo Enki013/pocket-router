@@ -637,4 +637,48 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 			t.Fatalf("expected superseded restart not to call start, got %d calls", startCalls.Load())
 		}
 	})
+
+	t.Run("restart_superseded_before_stop_aborts_without_stopping", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-prestop")
+		runner.hotspotActive = true
+		var stopCalls atomic.Int32
+		var startCalls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				stopCalls.Add(1)
+			} else if action == "start" {
+				startCalls.Add(1)
+			}
+			return nil
+		}
+
+		// Hold hotspotCtrlMu to simulate an in-flight newer Start when Restart waits to execute its Stop leg.
+		e.hotspotCtrlMu.Lock()
+		resCh := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+			resCh <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+		// Wait until Restart increments hotspotToggleGen past 0.
+		for e.hotspotToggleGen.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		// Simulate a newer toggle superseding Restart while hotspotCtrlMu is still held.
+		e.hotspotToggleGen.Add(1)
+		e.hotspotCtrlMu.Unlock()
+
+		res := <-resCh
+		if res.code != http.StatusConflict || res.resp["ok"] != false || res.resp["superseded"] != true {
+			t.Fatalf("expected 409 superseded before stop, got code=%d resp=%+v", res.code, res.resp)
+		}
+		if stopCalls.Load() != 0 || startCalls.Load() != 0 {
+			t.Fatalf("expected no stop/start calls for superseded restart, got stop=%d start=%d", stopCalls.Load(), startCalls.Load())
+		}
+	})
 }

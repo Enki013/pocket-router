@@ -182,7 +182,7 @@ internal fun DevicesScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
-    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -1010,7 +1010,7 @@ private fun ClientSettingsScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
-    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -3385,7 +3385,7 @@ private fun ClientFirewallSection(
     isApplying: Boolean,
     onToggleAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
-    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int) -> Unit)? = null,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {},
     onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
@@ -3397,13 +3397,16 @@ private fun ClientFirewallSection(
         val prevRules = fw.rules
         if (idx !in prevRules.indices) return
         val deletedRule = prevRules[idx]
+        val prevOccurrences = prevRules.count { it == deletedRule }
         onSaveFirewall(fw.copy(rules = prevRules.toMutableList().also { it.removeAt(idx) }))
         onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
             val restore = latestOnRestoreFirewallRule
             if (restore != null) {
-                restore(deletedRule, idx)
+                restore(deletedRule, idx, prevOccurrences)
             } else {
-                latestOnSaveFirewall(NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, deletedRule, idx))
+                latestOnSaveFirewall(
+                    NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, deletedRule, idx, prevOccurrences),
+                )
             }
         }
     }

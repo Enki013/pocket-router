@@ -353,6 +353,14 @@ class NetworkPolicyManagerTest {
 
         val deduped = NetworkPolicyManager.mergeRestoredFirewallRule(restored, r0, insertIndex = 0)
         assertEquals(listOf(r0, r1), deduped.rules)
+
+        // Duplicate occurrence restoration preserves position even when an equal rule exists elsewhere.
+        val dupAfterDelete = NetworkPolicyManager.FirewallPolicy(rules = listOf(r1, r0))
+        val restoredDup = NetworkPolicyManager.mergeRestoredFirewallRule(dupAfterDelete, r0, insertIndex = 0, expectedOccurrences = 2)
+        assertEquals(listOf(r0, r1, r0), restoredDup.rules)
+        val restoredDupIdempotent = NetworkPolicyManager.mergeRestoredFirewallRule(restoredDup, r0, insertIndex = 0, expectedOccurrences = 2)
+        assertEquals(listOf(r0, r1, r0), restoredDupIdempotent.rules)
+
         assertFalse(NetworkPolicyManager.FirewallPolicy(clientIsolation = true).isDefault)
         assertFalse(NetworkPolicyManager.FirewallPolicy(blockedPorts = listOf(445)).isDefault)
     }
