@@ -3256,7 +3256,12 @@ private fun ClientQosSection(
     onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.QosPriority) -> Unit,
 ) {
-    var priority by rememberSaveable(mac, currentPriority) { mutableStateOf(currentPriority) }
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentPriority) }
+    var priority by rememberSaveable(mac) { mutableStateOf(currentPriority) }
+    if (savedBaseline != currentPriority) {
+        savedBaseline = currentPriority
+        priority = currentPriority
+    }
     val isDirty = priority != currentPriority
     LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3430,7 +3435,10 @@ private fun ClientFirewallSection(
         proto == NetworkPolicyManager.FirewallProtocol.BOTH
     val destValid = dest.isBlank() || NetworkPolicyManager.isValidFirewallDest(dest)
     val portValid = port.isBlank() || (portAllowed && NetworkPolicyManager.isValidFirewallPortSpec(port))
-    val hasDraftRule = showAdd && (dest.isNotBlank() || port.isNotBlank())
+    val hasDraftRule = dest.isNotBlank() ||
+        port.isNotBlank() ||
+        action != NetworkPolicyManager.FirewallAction.DROP ||
+        proto != NetworkPolicyManager.FirewallProtocol.TCP
     LaunchedEffect(hasDraftRule) { onDirtyChange(hasDraftRule) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3556,6 +3564,8 @@ private fun ClientFirewallSection(
                             port = if (portAllowed) port.trim() else "",
                         )
                         onSaveFirewall(fw.copy(rules = fw.rules + rule))
+                        action = NetworkPolicyManager.FirewallAction.DROP
+                        proto = NetworkPolicyManager.FirewallProtocol.TCP
                         dest = ""
                         port = ""
                         showAdd = false

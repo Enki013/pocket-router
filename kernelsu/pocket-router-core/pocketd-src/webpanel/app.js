@@ -4446,8 +4446,8 @@ async function saveDhcp() {
   let parsedSub = null;
   if (customSubnet) {
     parsedSub = parseIpv4Cidr(customSubnet);
-    if (!parsedSub || parsedSub.prefix < 16 || parsedSub.prefix > 29 || parsedSub.ipInt === parsedSub.netInt || parsedSub.ipInt === parsedSub.bcastInt) {
-      toast(L('Custom subnet must be a valid host CIDR (/16–/29), e.g. 192.168.50.1/24.', 'Özel alt ağ geçerli bir yönlendirici IP/CIDR (/16–/29) olmalıdır, örn. 192.168.50.1/24.', '自定义子网必须是有效的网关主机 CIDR（/16–/29），如 192.168.50.1/24。'), true);
+    if (!parsedSub || parsedSub.prefix < 16 || parsedSub.prefix > 30 || parsedSub.ipInt === parsedSub.netInt || parsedSub.ipInt === parsedSub.bcastInt) {
+      toast(L('Custom subnet must be a valid host CIDR (/16–/30), e.g. 192.168.50.1/24.', 'Özel alt ağ geçerli bir yönlendirici IP/CIDR (/16–/30) olmalıdır, örn. 192.168.50.1/24.', '自定义子网必须是有效的网关主机 CIDR（/16–/30），如 192.168.50.1/24。'), true);
       return;
     }
   }
@@ -4473,23 +4473,7 @@ async function saveDhcp() {
   const subChanged = customSubnet !== (cur.customSubnet || '').trim();
   const fullActivating = enabled && mode === 'full' && (subChanged || !cur.enabled || cur.mode !== 'full');
   if (fullActivating && parsedSub) {
-    const wpPort = S.data?.webPanel?.port || 8080;
-    const newUrl = `${window.location.protocol}//${parsedSub.ip}:${wpPort}`;
-    const outsideRes = (cur.reservations || []).filter(r => {
-      const rip = ipv4ToInt(r.ipv4);
-      return rip !== null && (((rip & parsedSub.maskInt) >>> 0) !== parsedSub.netInt);
-    }).length;
-    const ok = await confirmDialog(
-      L('Apply custom DHCP subnet?', 'Özel DHCP alt ağı uygulansın mı?', '应用自定义 DHCP 子网吗？'),
-      L('Apply DHCP Subnet', 'Alt Ağı Uygula', '应用子网'),
-      {
-        body: L(
-          `Connected Wi-Fi devices will need to renew their IP lease (or toggle Wi-Fi) to move to ${customSubnet}.\n\nNew Web Panel address: ${newUrl}${outsideRes > 0 ? `\n\nNote: ${outsideRes} existing reservation(s) are outside ${customSubnet}.` : ''}`,
-          `Bağlı Wi-Fi cihazlarının ${customSubnet} alt ağına geçmek için IP yenilemesi (veya Wi-Fi kapat/aç) yapması gerekecektir.\n\nYeni Web Panel adresi: ${newUrl}${outsideRes > 0 ? `\n\nNot: Mevcut ${outsideRes} sabit IP rezervasyonu bu alt ağın dışında kalıyor.` : ''}`,
-          `已连接的 Wi-Fi 设备需要重新获取租约（或重连 Wi-Fi）以切换到 ${customSubnet}。\n\n新的 Web 面板地址：${newUrl}${outsideRes > 0 ? `\n\n注意：现有 ${outsideRes} 条保留地址不在 ${customSubnet} 范围内。` : ''}`,
-        ),
-      },
-    );
+    const ok = await confirmFullDhcpActivation(customSubnet, parsedSub, cur.reservations || []);
     if (!ok) return;
   }
   act('/api/network/dhcp', {
@@ -4498,6 +4482,25 @@ async function saveDhcp() {
       leaseSeconds, dnsServer, reservations: cur.reservations || [],
     },
   }, L('DHCP saved', 'DHCP kaydedildi', 'DHCP 已保存'));
+}
+async function confirmFullDhcpActivation(customSubnet, parsedSub, reservations) {
+  const wpPort = S.data?.webPanel?.port || 8080;
+  const newUrl = parsedSub ? `${window.location.protocol}//${parsedSub.ip}:${wpPort}` : '';
+  const outsideRes = parsedSub ? (reservations || []).filter(r => {
+    const rip = ipv4ToInt(r.ipv4);
+    return rip !== null && (((rip & parsedSub.maskInt) >>> 0) !== parsedSub.netInt);
+  }).length : 0;
+  return confirmDialog(
+    L('Apply custom DHCP subnet?', 'Özel DHCP alt ağı uygulansın mı?', '应用自定义 DHCP 子网吗？'),
+    L('Apply DHCP Subnet', 'Alt Ağı Uygula', '应用子网'),
+    {
+      body: L(
+        `Connected Wi-Fi devices will need to renew their IP lease (or toggle Wi-Fi) to move to ${customSubnet}.${newUrl ? `\n\nNew Web Panel address: ${newUrl}` : ''}${outsideRes > 0 ? `\n\nNote: ${outsideRes} existing reservation(s) are outside ${customSubnet}.` : ''}`,
+        `Bağlı Wi-Fi cihazlarının ${customSubnet} alt ağına geçmek için IP yenilemesi (veya Wi-Fi kapat/aç) yapması gerekecektir.${newUrl ? `\n\nYeni Web Panel adresi: ${newUrl}` : ''}${outsideRes > 0 ? `\n\nNot: Mevcut ${outsideRes} sabit IP rezervasyonu bu alt ağın dışında kalıyor.` : ''}`,
+        `已连接的 Wi-Fi 设备需要重新获取租约（或重连 Wi-Fi）以切换到 ${customSubnet}。${newUrl ? `\n\n新的 Web 面板地址：${newUrl}` : ''}${outsideRes > 0 ? `\n\n注意：现有 ${outsideRes} 条保留地址不在 ${customSubnet} 范围内。` : ''}`,
+      ),
+    },
+  );
 }
 function editDhcpRes(i) {
   S.editDhcpIdx = i;
@@ -4511,15 +4514,31 @@ function cancelEditDhcpRes() {
   S.editDhcpIdx = null;
   renderPage();
 }
-function reserveDhcpLeaseQuick(elOrMac, rawIpv4, rawHost) {
+async function reserveDhcpLeaseQuick(elOrMac, rawIpv4, rawHost) {
   const fromEl = elOrMac && typeof elOrMac === 'object' && elOrMac.dataset;
   const mac = String((fromEl ? elOrMac.dataset.mac : elOrMac) || '').trim().toLowerCase();
   const ipv4 = String((fromEl ? elOrMac.dataset.ipv4 : rawIpv4) || '').trim();
   const hostname = String((fromEl ? elOrMac.dataset.host : rawHost) || '').trim();
   if (!mac || !ipv4) return;
-  const cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
-  const prevList = cur.reservations || [];
-  const list = [...prevList.filter(r => String(r.mac || '').toLowerCase() !== mac && r.ipv4 !== ipv4), { mac, ipv4, hostname }];
+  const buildList = base => [
+    ...(base.reservations || []).filter(r => String(r.mac || '').toLowerCase() !== mac && r.ipv4 !== ipv4),
+    { mac, ipv4, hostname },
+  ];
+  let cur = S.data?.network?.dhcp || { enabled: false, mode: 'reservations', reservations: [] };
+  let list = buildList(cur);
+  let curSub = String(cur.customSubnet || '').trim();
+  if (!cur.enabled && cur.mode === 'full' && curSub) {
+    const ok = await confirmFullDhcpActivation(curSub, parseIpv4Cidr(curSub), list);
+    if (!ok) return;
+    const latestCur = S.data?.network?.dhcp || cur;
+    const latestSub = String(latestCur.customSubnet || '').trim();
+    list = buildList(latestCur);
+    if (!latestCur.enabled && latestCur.mode === 'full' && latestSub && latestSub !== curSub) {
+      const ok2 = await confirmFullDhcpActivation(latestSub, parseIpv4Cidr(latestSub), list);
+      if (!ok2) return;
+    }
+    cur = latestCur;
+  }
   act('/api/network/dhcp', { dhcp: { ...cur, enabled: true, reservations: list } }, L('Static IP reserved', 'Sabit IP rezerve edildi', '静态 IP 已保留'));
 }
 function addDhcpRes() {

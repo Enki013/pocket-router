@@ -2929,11 +2929,7 @@ object NetworkPolicyManager {
             }
             if (apiResult != null) return@withContext apiResult
         }
-        runRootOutput(
-            "if [ -r '$BASE/openvpn.pid' ]; then pid=\$(cat '$BASE/openvpn.pid' 2>/dev/null); " +
-                "case \"\$pid\" in ''|*[!0-9]*) ;; *) [ \"\$pid\" != \"\$\$\" ] && kill \"\$pid\" 2>/dev/null || true ;; esac; fi; " +
-                "pkill -f '[o]penvpn.*pocket-router' 2>/dev/null || true",
-        )
+        runRootOutput("pkill -f '[o]penvpn.*pocket-router' 2>/dev/null || true")
         val rmOut = runRootOutput("rm -f '$OPENVPN_PROFILE_PATH' '$BASE/openvpn.pid' 2>/dev/null || true; [ ! -e '$OPENVPN_PROFILE_PATH' ] && echo __GONE__ || true")
         if (rmOut?.contains("__GONE__") != true) {
             return@withContext RateLimitResult(false, loc("Could not remove OpenVPN profile file.", "OpenVPN profil dosyası silinemedi.", "无法删除 OpenVPN 配置文件。"))

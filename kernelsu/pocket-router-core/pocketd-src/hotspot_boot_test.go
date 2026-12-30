@@ -681,4 +681,50 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 			t.Fatalf("expected no stop/start calls for superseded restart, got stop=%d start=%d", stopCalls.Load(), startCalls.Load())
 		}
 	})
+
+	t.Run("restart_start_leg_gets_fresh_timeout_after_stalled_stop_verify", func(t *testing.T) {
+		e, _ := newTestHotspotEngine(t, "boot-restart-stalled-stop")
+		e.hotspotRestartStopTimeout = 120 * time.Millisecond
+		e.hotspotRestartStartTimeout = 2 * time.Second
+		var startCalled atomic.Bool
+		var startCtxLive atomic.Bool
+		var phase atomic.Int32 // 0 = before/during stop verify (stall), 1 = after start
+		e.runner = &stallingHotspotRunner{
+			stallWhenZero: &phase,
+		}
+		e.runTetherHelperFn = func(ctx context.Context, action string) error {
+			if action == "start" {
+				startCalled.Store(true)
+				startCtxLive.Store(ctx.Err() == nil)
+				phase.Store(1)
+			}
+			return nil
+		}
+
+		code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+		if code != http.StatusOK || resp["ok"] != true {
+			t.Fatalf("expected restart 200 ok after stalled stop verify, got code=%d resp=%+v", code, resp)
+		}
+		if !startCalled.Load() || !startCtxLive.Load() {
+			t.Fatalf("expected start leg called with live context, called=%v live=%v", startCalled.Load(), startCtxLive.Load())
+		}
+	})
+}
+
+type stallingHotspotRunner struct {
+	stallWhenZero *atomic.Int32
+}
+
+func (s *stallingHotspotRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "dumpsys" && len(args) == 1 && args[0] == "tethering" {
+		if s.stallWhenZero.Load() == 0 {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return "  ap0 - TetheredState - lastError = 0\n", nil
+	}
+	if name == "ip" && len(args) >= 4 && args[0] == "link" && args[1] == "show" && args[2] == "dev" {
+		return "12: ap0: <BROADCAST,MULTICAST,UP>\n", nil
+	}
+	return "", nil
 }

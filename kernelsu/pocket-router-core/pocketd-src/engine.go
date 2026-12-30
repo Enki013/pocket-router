@@ -121,7 +121,9 @@ type Engine struct {
 	runTetherHelperFn         func(ctx context.Context, action string) error
 	hotspotBootBackoffs       []time.Duration
 	hotspotBootPollInterval   time.Duration
-	hotspotVerifyPollInterval time.Duration
+	hotspotVerifyPollInterval  time.Duration
+	hotspotRestartStopTimeout  time.Duration
+	hotspotRestartStartTimeout time.Duration
 	hotspotBootCancelMu       sync.Mutex
 	hotspotBootCancel         context.CancelFunc
 	bgTasks                   sync.WaitGroup

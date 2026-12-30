@@ -574,12 +574,17 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 	}
 
 	if action == "restart" {
-		// Detach from the HTTP request context so a Wi-Fi Web Panel client's
-		// disconnected socket during SoftAP stop never aborts the start leg.
-		opCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
+		// Detach from the HTTP request context and give the start leg its own
+		// fresh timeout budget so stalled status reads after stop cannot prevent
+		// the recovery start from running.
+		stopTimeout := e.hotspotRestartStopTimeout
+		if stopTimeout <= 0 {
+			stopTimeout = 10 * time.Second
+		}
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
+		defer stopCancel()
 
-		stopped, _ := e.controlHotspotTetheringIfGen(opCtx, "stop", gen)
+		stopped, _ := e.controlHotspotTetheringIfGen(stopCtx, "stop", gen)
 		if !stopped {
 			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
 			invalidatePanelCaches()
@@ -590,12 +595,20 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 				"error":      trMsg(lang, "Hotspot restart was superseded by a newer action.", "Hotspot yeniden başlatma daha yeni bir işlemle iptal edildi.", "热点重启已被更新的操作取代。"),
 			}
 		}
-		_, _, _ = e.waitHotspotState(opCtx, false, hotspotToggleVerifyPolls)
+		_, _, _ = e.waitHotspotState(stopCtx, false, hotspotToggleVerifyPolls)
+
+		startTimeout := e.hotspotRestartStartTimeout
+		if startTimeout <= 0 {
+			startTimeout = 15 * time.Second
+		}
+		startCtx, startCancel := context.WithTimeout(context.Background(), startTimeout)
+		defer startCancel()
+
 		if e.hotspotToggleGen.Load() == gen {
-			waitCtxOrDuration(opCtx, 450*time.Millisecond)
+			waitCtxOrDuration(startCtx, 450*time.Millisecond)
 		}
 
-		started, err := e.controlHotspotTetheringIfGen(opCtx, "start", gen)
+		started, err := e.controlHotspotTetheringIfGen(startCtx, "start", gen)
 		if !started {
 			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
 			invalidatePanelCaches()
@@ -616,7 +629,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 				"error":  err.Error(),
 			}
 		}
-		hsIf, reached, _ := e.waitHotspotState(opCtx, true, hotspotToggleVerifyPolls)
+		hsIf, reached, _ := e.waitHotspotState(startCtx, true, hotspotToggleVerifyPolls)
 		active := hsIf != ""
 		invalidatePanelCaches()
 		e.triggerAsyncReconcile(10 * time.Second)
