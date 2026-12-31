@@ -418,17 +418,57 @@ private fun PocketRouterApp() {
                     val deletedRule = prevRules[deletedIdx]
                     val prevOccurrences = prevRules.count { it == deletedRule }
                     showUndoFeedback(loc("Port forward deleted.", "Port yönlendirme silindi.", "端口转发已删除。")) {
-                        if (!isApplyingNetwork) scope.launch {
-                            val latest = NetworkPolicyManager.read()?.portForwards ?: networkState?.portForwards.orEmpty()
-                            val merged = latest.toMutableList().apply {
-                                if (count { it == deletedRule } < prevOccurrences) {
-                                    add(deletedIdx.coerceIn(0, size), deletedRule)
+                        if (isApplyingNetwork) {
+                            showFeedback(
+                                loc(
+                                    "Could not restore port forward while another network operation is running.",
+                                    "Başka bir ağ işlemi sürerken port yönlendirme geri alınamadı.",
+                                    "另一个网络操作正在进行，无法恢复端口转发。",
+                                ),
+                                isError = true,
+                            )
+                            return@showUndoFeedback
+                        }
+                        isApplyingNetwork = true
+                        scope.launch {
+                            try {
+                                val latestState = NetworkPolicyManager.read()
+                                if (latestState == null) {
+                                    showFeedback(
+                                        loc(
+                                            "Could not read latest port forwarding rules; undo not applied.",
+                                            "Güncel port yönlendirme kuralları okunamadı; geri alma uygulanmadı.",
+                                            "无法读取最新端口转发规则；未执行撤销。",
+                                        ),
+                                        isError = true,
+                                    )
+                                    return@launch
                                 }
-                            }
-                            if (merged.size > latest.size) {
-                                savePortForwardsAction(merged, offerUndo = false)
-                            } else {
-                                showFeedback(loc("Port forward is already present.", "Port yönlendirme zaten mevcut.", "端口转发已存在。"), isError = true)
+                                val latest = latestState.portForwards
+                                val merged = latest.toMutableList().apply {
+                                    if (count { it == deletedRule } < prevOccurrences) {
+                                        add(deletedIdx.coerceIn(0, size), deletedRule)
+                                    }
+                                }
+                                if (merged.size == latest.size) {
+                                    showFeedback(loc("Port forward is already present.", "Port yönlendirme zaten mevcut.", "端口转发已存在。"), isError = true)
+                                    return@launch
+                                }
+                                val restoreRes = NetworkPolicyManager.savePortForwards(merged)
+                                if (restoreRes.success) {
+                                    NetworkPolicyManager.read()?.let { networkState = it }
+                                    logAction(
+                                        loc("Port forwarding", "Port yönlendirme", "端口转发"),
+                                        loc("Rule restored", "Kural geri alındı", "规则已恢复"),
+                                        true,
+                                    )
+                                    showFeedback(loc("Port forward restored.", "Port yönlendirme geri yüklendi.", "端口转发已恢复。"))
+                                } else {
+                                    showFeedback(restoreRes.message, isError = true)
+                                    logAction(loc("Port forwarding", "Port yönlendirme", "端口转发"), restoreRes.message, false)
+                                }
+                            } finally {
+                                isApplyingNetwork = false
                             }
                         }
                     }
@@ -467,17 +507,57 @@ private fun PocketRouterApp() {
                     val deletedRule = prevRules[deletedIdx]
                     val prevOccurrences = prevRules.count { it == deletedRule }
                     showUndoFeedback(loc("Static route deleted.", "Statik rota silindi.", "静态路由已删除。")) {
-                        if (!isApplyingNetwork) scope.launch {
-                            val latest = NetworkPolicyManager.read()?.staticRoutes ?: networkState?.staticRoutes.orEmpty()
-                            val merged = latest.toMutableList().apply {
-                                if (count { it == deletedRule } < prevOccurrences) {
-                                    add(deletedIdx.coerceIn(0, size), deletedRule)
+                        if (isApplyingNetwork) {
+                            showFeedback(
+                                loc(
+                                    "Could not restore static route while another network operation is running.",
+                                    "Başka bir ağ işlemi sürerken statik rota geri alınamadı.",
+                                    "另一个网络操作正在进行，无法恢复静态路由。",
+                                ),
+                                isError = true,
+                            )
+                            return@showUndoFeedback
+                        }
+                        isApplyingNetwork = true
+                        scope.launch {
+                            try {
+                                val latestState = NetworkPolicyManager.read()
+                                if (latestState == null) {
+                                    showFeedback(
+                                        loc(
+                                            "Could not read latest static routes; undo not applied.",
+                                            "Güncel statik rotalar okunamadı; geri alma uygulanmadı.",
+                                            "无法读取最新静态路由；未执行撤销。",
+                                        ),
+                                        isError = true,
+                                    )
+                                    return@launch
                                 }
-                            }
-                            if (merged.size > latest.size) {
-                                saveStaticRoutesAction(merged, offerUndo = false)
-                            } else {
-                                showFeedback(loc("Static route is already present.", "Statik rota zaten mevcut.", "静态路由已存在。"), isError = true)
+                                val latest = latestState.staticRoutes
+                                val merged = latest.toMutableList().apply {
+                                    if (count { it == deletedRule } < prevOccurrences) {
+                                        add(deletedIdx.coerceIn(0, size), deletedRule)
+                                    }
+                                }
+                                if (merged.size == latest.size) {
+                                    showFeedback(loc("Static route is already present.", "Statik rota zaten mevcut.", "静态路由已存在。"), isError = true)
+                                    return@launch
+                                }
+                                val restoreRes = NetworkPolicyManager.saveStaticRoutes(merged)
+                                if (restoreRes.success) {
+                                    NetworkPolicyManager.read()?.let { networkState = it }
+                                    logAction(
+                                        loc("Static routes", "Statik rotalar", "静态路由"),
+                                        loc("Route restored", "Rota geri alındı", "路由已恢复"),
+                                        true,
+                                    )
+                                    showFeedback(loc("Static route restored.", "Statik rota geri yüklendi.", "静态路由已恢复。"))
+                                } else {
+                                    showFeedback(restoreRes.message, isError = true)
+                                    logAction(loc("Static routes", "Statik rotalar", "静态路由"), restoreRes.message, false)
+                                }
+                            } finally {
+                                isApplyingNetwork = false
                             }
                         }
                     }
@@ -1357,11 +1437,45 @@ private fun PocketRouterApp() {
                                 telemetry.policyStates = QuotaManager.readAll()
                                 logAction(loc("Device quota removed", "Cihaz kotası kaldırıldı", "设备配额已移除"), mac, true)
                                 showUndoFeedback(loc("Quota removed.", "Kota kaldırıldı.", "配额已移除。")) {
-                                    if (!isApplyingRateLimit) scope.launch {
-                                        isApplyingRateLimit = true
+                                    if (isApplyingRateLimit) {
+                                        showFeedback(
+                                            loc(
+                                                "Could not restore quota while another policy update is running.",
+                                                "Başka bir politika güncellemesi sürerken kota geri alınamadı.",
+                                                "另一项策略更新正在进行，无法恢复配额。",
+                                            ),
+                                            isError = true,
+                                        )
+                                        return@showUndoFeedback
+                                    }
+                                    isApplyingRateLimit = true
+                                    scope.launch {
                                         try {
-                                            val latestState = QuotaManager.readAllOrNull()?.get(mac)
-                                            val currentSpeed = rateLimits[mac] ?: latestState?.rateLimit ?: retainSpeed
+                                            val latestAll = QuotaManager.readAllOrNull()
+                                            if (latestAll == null) {
+                                                showFeedback(
+                                                    loc(
+                                                        "Could not read current device policies; quota undo not applied.",
+                                                        "Güncel cihaz politikaları okunamadı; kota geri alma uygulanmadı.",
+                                                        "无法读取当前设备策略；未执行配额撤销。",
+                                                    ),
+                                                    isError = true,
+                                                )
+                                                return@launch
+                                            }
+                                            val latestState = latestAll[mac]
+                                            if (latestState != null && latestState.quotaBytes > 0L) {
+                                                showFeedback(
+                                                    loc(
+                                                        "A quota is already configured for this device; undo not applied.",
+                                                        "Bu cihaz için zaten bir kota tanımlı; geri alma uygulanmadı.",
+                                                        "此设备已配置配额；未执行撤销。",
+                                                    ),
+                                                    isError = true,
+                                                )
+                                                return@launch
+                                            }
+                                            val currentSpeed = rateLimits[mac] ?: latestState?.rateLimit
                                             val restored = QuotaManager.setQuota(
                                                 quota.interfaceName,
                                                 address,
@@ -1375,16 +1489,6 @@ private fun PocketRouterApp() {
                                                 quota.customPeriodEndDate,
                                             )
                                             if (restored.success) {
-                                                val latestRules = latestState?.rules ?: ClientRules()
-                                                if (latestRules.throttleMbps != quota.rules.throttleMbps) {
-                                                    QuotaManager.saveClientRules(
-                                                        quota.interfaceName,
-                                                        address,
-                                                        mac,
-                                                        tcPreference,
-                                                        latestRules.copy(throttleMbps = quota.rules.throttleMbps),
-                                                    )
-                                                }
                                                 telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                                                 showFeedback(loc("Quota restored.", "Kota geri yüklendi.", "配额已恢复。"))
                                             } else {
