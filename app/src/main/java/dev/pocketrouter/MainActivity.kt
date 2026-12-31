@@ -256,6 +256,7 @@ private fun PocketRouterApp() {
     var isBackupBusy by remember { mutableStateOf(false) }
     var networkState by remember { mutableStateOf<NetworkPolicyManager.NetworkState?>(null) }
     var isApplyingNetwork by remember { mutableStateOf(false) }
+    var accessPolicyGen by remember { mutableLongStateOf(0L) }
     var pendingFirewallRestore by remember {
         mutableStateOf<Triple<NetworkPolicyManager.FirewallRule, Int, Int>?>(null)
     }
@@ -616,37 +617,51 @@ private fun PocketRouterApp() {
     fun createAndCopyQuickVoucher(enablePortalIfNeeded: Boolean) {
         if (!isApplyingNetwork) scope.launch {
             isApplyingNetwork = true
-            val currentPortal = (networkState ?: NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()).portal
-            val nextMode = if (currentPortal.mode == NetworkPolicyManager.PortalMode.CLICKTHROUGH) {
-                NetworkPolicyManager.PortalMode.BOTH
-            } else {
-                currentPortal.mode
+            try {
+                val currentPortal = (networkState ?: NetworkPolicyManager.read() ?: NetworkPolicyManager.NetworkState()).portal
+                if (currentPortal.vouchers.size >= NetworkPolicyManager.MAX_PORTAL_VOUCHERS) {
+                    showFeedback(
+                        loc(
+                            "Maximum ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} vouchers allowed.",
+                            "En fazla ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} erişim kodu eklenebilir.",
+                            "最多允许添加 ${NetworkPolicyManager.MAX_PORTAL_VOUCHERS} 个访问码。",
+                        ),
+                        isError = true,
+                    )
+                    return@launch
+                }
+                val nextMode = if (currentPortal.mode == NetworkPolicyManager.PortalMode.CLICKTHROUGH) {
+                    NetworkPolicyManager.PortalMode.BOTH
+                } else {
+                    currentPortal.mode
+                }
+                val code = NetworkPolicyManager.generateVoucherCode()
+                val voucher = NetworkPolicyManager.PortalVoucher(
+                    code = code,
+                    label = loc("Quick guest", "Hızlı misafir", "快速访客"),
+                    durationMinutes = 60,
+                    maxUses = 1,
+                    enabled = true,
+                )
+                val updatedPortal = currentPortal.copy(
+                    enabled = if (enablePortalIfNeeded) true else currentPortal.enabled,
+                    mode = if (enablePortalIfNeeded) nextMode else currentPortal.mode,
+                    vouchers = currentPortal.vouchers + voucher,
+                )
+                val res = NetworkPolicyManager.savePortal(updatedPortal)
+                if (res.success) {
+                    NetworkPolicyManager.read()?.let { networkState = it }
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router Guest Code", "Pocket Router Misafir Kodu", "Pocket Router 访客码"), code))
+                    logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), loc("1 use · 60 min", "1 kullanım · 60 dk", "1 次 · 60 分钟"), true)
+                    showFeedback(loc("Guest code active & copied: $code (60 min)", "Misafir kodu etkin ve kopyalandı: $code (60 dk)", "访客码已生效并复制：$code（60 分钟）"))
+                } else {
+                    showFeedback(res.message, isError = true)
+                    logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), res.message, false)
+                }
+            } finally {
+                isApplyingNetwork = false
             }
-            val code = NetworkPolicyManager.generateVoucherCode()
-            val voucher = NetworkPolicyManager.PortalVoucher(
-                code = code,
-                label = loc("Quick guest", "Hızlı misafir", "快速访客"),
-                durationMinutes = 60,
-                maxUses = 1,
-                enabled = true,
-            )
-            val updatedPortal = currentPortal.copy(
-                enabled = if (enablePortalIfNeeded) true else currentPortal.enabled,
-                mode = if (enablePortalIfNeeded) nextMode else currentPortal.mode,
-                vouchers = currentPortal.vouchers + voucher,
-            )
-            val res = NetworkPolicyManager.savePortal(updatedPortal)
-            if (res.success) {
-                networkState = NetworkPolicyManager.read()
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText(loc("Pocket Router Guest Code", "Pocket Router Misafir Kodu", "Pocket Router 访客码"), code))
-                logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), loc("1 use · 60 min", "1 kullanım · 60 dk", "1 次 · 60 分钟"), true)
-                showFeedback(loc("Guest code active & copied: $code (60 min)", "Misafir kodu etkin ve kopyalandı: $code (60 dk)", "访客码已生效并复制：$code（60 分钟）"))
-            } else {
-                showFeedback(res.message, isError = true)
-                logAction(loc("Quick guest code", "Hızlı misafir kodu", "快速访客码"), res.message, false)
-            }
-            isApplyingNetwork = false
         }
     }
 
@@ -1065,8 +1080,11 @@ private fun PocketRouterApp() {
     val onlineClientCount = remember(scanResult?.hotspotClients) {
         scanResult?.hotspotClients?.count { it.isPresenceKnown && it.isOnline } ?: 0
     }
-    val attentionDeviceCount = remember(autoBlockedMacs, hotspotClientsWithNames) {
-        hotspotClientsWithNames.count { it.mac.lowercase() in autoBlockedMacs }
+    val attentionDeviceCount = remember(autoBlockedMacs, hotspotClientsWithNames, telemetry.policyStates) {
+        hotspotClientsWithNames.count {
+            val mac = it.mac.lowercase()
+            mac in autoBlockedMacs && telemetry.policyStates[mac]?.blocked == true
+        }
     }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isExpandedWindow = screenWidthDp >= 840
@@ -1513,7 +1531,8 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = true
                         val result = QuotaManager.setBlocked(interfaceName, client.address, client.mac, blocked, tcPreference)
                         if (result.success) {
-                            telemetry.policyStates = QuotaManager.readAll()
+                            val undoGen = ++accessPolicyGen
+                            telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                             val displayName = client.displayName ?: client.address
                             logAction(
                                 if (blocked) loc("Device blocked", "Cihaz engellendi", "设备已阻止") else loc("Device unblocked", "Cihaz engeli kaldırıldı", "设备已解除阻止"),
@@ -1528,9 +1547,55 @@ private fun PocketRouterApp() {
                                         "$displayName 的网络访问已切断。",
                                     ),
                                 ) {
-                                    if (!isApplyingRateLimit) {
-                                        scope.launch {
-                                            isApplyingRateLimit = true
+                                    if (isApplyingRateLimit) {
+                                        showFeedback(
+                                            loc(
+                                                "Could not undo block while another policy update is running.",
+                                                "Başka bir politika güncellemesi sürerken engel geri alınamadı.",
+                                                "另一项策略更新正在进行，无法撤销阻止。",
+                                            ),
+                                            isError = true,
+                                        )
+                                        return@showUndoFeedback
+                                    }
+                                    if (accessPolicyGen != undoGen) {
+                                        showFeedback(
+                                            loc(
+                                                "Access policy changed since this block; undo not applied.",
+                                                "Bu engelden sonra erişim politikası değişti; geri alma uygulanmadı.",
+                                                "此阻止后访问策略已更改；未执行撤销。",
+                                            ),
+                                            isError = true,
+                                        )
+                                        return@showUndoFeedback
+                                    }
+                                    isApplyingRateLimit = true
+                                    scope.launch {
+                                        try {
+                                            val latestAll = QuotaManager.readAllOrNull()
+                                            if (latestAll == null) {
+                                                showFeedback(
+                                                    loc(
+                                                        "Could not read current device policies; block undo not applied.",
+                                                        "Güncel cihaz politikaları okunamadı; engel geri alma uygulanmadı.",
+                                                        "无法读取当前设备策略；未执行阻止撤销。",
+                                                    ),
+                                                    isError = true,
+                                                )
+                                                return@launch
+                                            }
+                                            val latest = latestAll[client.mac.lowercase()]
+                                            if (latest == null || !latest.blocked || latest.isTimedBlocked) {
+                                                showFeedback(
+                                                    loc(
+                                                        "Original manual block is no longer active; undo not applied.",
+                                                        "İlk manuel engel artık aktif değil; geri alma uygulanmadı.",
+                                                        "原始手动阻止已不再有效；未执行撤销。",
+                                                    ),
+                                                    isError = true,
+                                                )
+                                                return@launch
+                                            }
                                             val undoResult = QuotaManager.setBlocked(
                                                 interfaceName,
                                                 client.address,
@@ -1539,7 +1604,8 @@ private fun PocketRouterApp() {
                                                 tcPreference,
                                             )
                                             if (undoResult.success) {
-                                                telemetry.policyStates = QuotaManager.readAll()
+                                                accessPolicyGen++
+                                                telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                                                 showFeedback(
                                                     loc(
                                                         "$displayName internet access restored.",
@@ -1551,6 +1617,7 @@ private fun PocketRouterApp() {
                                             } else {
                                                 showFeedback(undoResult.message, isError = true)
                                             }
+                                        } finally {
                                             isApplyingRateLimit = false
                                         }
                                     }
@@ -1603,7 +1670,8 @@ private fun PocketRouterApp() {
                         isApplyingRateLimit = true
                         val result = QuotaManager.setTimedBlock(interfaceName, client.address, client.mac, tcPreference, blockUntilEpoch)
                         if (result.success) {
-                            telemetry.policyStates = QuotaManager.readAll()
+                            accessPolicyGen++
+                            telemetry.updatePolicyStates(QuotaManager.readAllOrNull())
                             val label = if (blockUntilEpoch > 0L) {
                                 val untilText = java.text.SimpleDateFormat("HH:mm", AppLocale.locale()).format(java.util.Date(blockUntilEpoch * 1000L))
                                 loc(
