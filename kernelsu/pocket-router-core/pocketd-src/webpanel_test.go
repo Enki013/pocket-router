@@ -47,9 +47,16 @@ func TestIsAllowedLanPeer(t *testing.T) {
 	}
 }
 
+func newTestWebPanelEngine(t *testing.T, dir string) *Engine {
+	t.Helper()
+	eng := newEngine(dir, dir)
+	t.Cleanup(eng.waitBackgroundTasks)
+	return eng
+}
+
 func TestWebPanelSetupLoginLockoutCSRFAndState(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	wm := eng.webPanel
 	handler := wm.handler()
 
@@ -230,7 +237,7 @@ func TestWebPanelTLSGeneration(t *testing.T) {
 
 func TestControlAPIWebPanelConfigAndLogs(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	token := readOrCreateAPIToken(dir)
 	handler := newAPIHandler(eng, token)
 
@@ -319,7 +326,7 @@ func TestReqLangPrecedenceAndLocalization(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	h := eng.webPanel.handler()
 
 	reqEN := httptest.NewRequest(http.MethodGet, "/api/state", nil)
@@ -343,7 +350,7 @@ func TestReqLangPrecedenceAndLocalization(t *testing.T) {
 
 func TestAttachViewerInfoAndOpenVPNLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	wm := eng.webPanel
 
 	// 1. attachViewerInfo resolves online client MAC, ignores offline stale IP, and falls back to DHCP leases
@@ -479,7 +486,7 @@ func TestWebPanelGlobalQuotaResetAndPortalVoucherUses(t *testing.T) {
 		Source:        "netdev:ap0",
 	})
 
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	handler := eng.webPanel.handler()
 
 	reqSetup := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewBufferString(`{"password":"secretpassword"}`))
@@ -553,7 +560,7 @@ func TestDeleteOpenVPNProfilePreservesConfigOnLoadError(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
 		t.Fatal("expected deleteOpenVPNProfile to fail when network.json fails validation")
 	}
@@ -571,7 +578,7 @@ func TestDeleteOpenVPNProfilePreservesConfigOnLoadError(t *testing.T) {
 
 func TestDeleteOpenVPNProfileConcurrentRace(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
@@ -602,7 +609,7 @@ func (r *radioRecordingRunner) Run(_ context.Context, name string, args ...strin
 
 func TestApplyHotspotRadioConsistencyAndPersistError(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	rr := &radioRecordingRunner{}
 	eng.runner = rr
 
@@ -643,7 +650,7 @@ func TestApplyHotspotRadioConsistencyAndPersistError(t *testing.T) {
 	if err := os.WriteFile(roDir, []byte("not-a-dir"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engFail := newEngine(roDir, roDir)
+	engFail := newTestWebPanelEngine(t, roDir)
 	engFail.runner = rr
 	code, resp = engFail.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
 		"band": json.RawMessage("2"),
@@ -665,7 +672,7 @@ func TestDeleteOpenVPNProfileRemoveErrorPreservesNetworkConfig(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
 		t.Fatal("expected deleteOpenVPNProfile to fail when removing openvpn.ovpn fails")
 	}
@@ -680,7 +687,7 @@ func TestDeleteOpenVPNProfileRemoveErrorPreservesNetworkConfig(t *testing.T) {
 
 func TestApplyHotspotRadioConcurrentNoConflict(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	eng.runner = &radioRecordingRunner{}
 
 	var wg sync.WaitGroup
