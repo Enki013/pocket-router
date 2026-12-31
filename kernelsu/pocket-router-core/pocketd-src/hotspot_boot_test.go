@@ -702,11 +702,35 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 		}
 
 		code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
-		if code != http.StatusOK || resp["ok"] != true {
-			t.Fatalf("expected restart 200 ok after stalled stop verify, got code=%d resp=%+v", code, resp)
+		if code != http.StatusOK || resp["ok"] != true || resp["verified"] != false {
+			t.Fatalf("expected restart 200 ok with verified=false after stalled stop verify, got code=%d resp=%+v", code, resp)
 		}
 		if !startCalled.Load() || !startCtxLive.Load() {
 			t.Fatalf("expected start leg called with live context, called=%v live=%v", startCalled.Load(), startCtxLive.Load())
+		}
+	})
+
+	t.Run("restart_stop_error_while_active_returns_error", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-stop-err")
+		runner.hotspotActive = true
+		var startCalled atomic.Bool
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				return errors.New("stop timed out")
+			}
+			if action == "start" {
+				startCalled.Store(true)
+			}
+			return nil
+		}
+
+		code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+		if !startCalled.Load() {
+			t.Fatal("expected start leg attempted for recovery after stop error")
+		}
+		errStr, _ := resp["error"].(string)
+		if code != http.StatusInternalServerError || resp["ok"] != false || resp["verified"] != false || !strings.Contains(errStr, "stop timed out") {
+			t.Fatalf("expected 500 unverified error containing stop error, got code=%d resp=%+v", code, resp)
 		}
 	})
 }

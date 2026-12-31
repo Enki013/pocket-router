@@ -584,7 +584,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
 		defer stopCancel()
 
-		stopped, _ := e.controlHotspotTetheringIfGen(stopCtx, "stop", gen)
+		stopped, stopErr := e.controlHotspotTetheringIfGen(stopCtx, "stop", gen)
 		if !stopped {
 			e.recordAudit(source, "Hotspot restart", "Restart aborted: superseded by newer request.", false)
 			invalidatePanelCaches()
@@ -595,7 +595,7 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 				"error":      trMsg(lang, "Hotspot restart was superseded by a newer action.", "Hotspot yeniden başlatma daha yeni bir işlemle iptal edildi.", "热点重启已被更新的操作取代。"),
 			}
 		}
-		_, _, _ = e.waitHotspotState(stopCtx, false, hotspotToggleVerifyPolls)
+		_, wentDown, _ := e.waitHotspotState(stopCtx, false, hotspotToggleVerifyPolls)
 
 		startTimeout := e.hotspotRestartStartTimeout
 		if startTimeout <= 0 {
@@ -633,12 +633,27 @@ func (e *Engine) executeHotspotToggle(ctx context.Context, rawAction, source, la
 		active := hsIf != ""
 		invalidatePanelCaches()
 		e.triggerAsyncReconcile(10 * time.Second)
+		if stopErr != nil && !wentDown {
+			errMsg := fmt.Sprintf("stop failed before restart: %v", stopErr)
+			e.recordAudit(source, "Hotspot restart", errMsg, false)
+			return http.StatusInternalServerError, map[string]any{
+				"ok":        false,
+				"verified":  false,
+				"action":    action,
+				"active":    active,
+				"interface": hsIf,
+				"error":     errMsg,
+			}
+		}
 		if reached && active {
 			msg := trMsg(lang, "Hotspot restarted.", "Hotspot yeniden başlatıldı.", "热点已重启。")
+			if !wentDown {
+				msg = trMsg(lang, "Restart requested; hotspot is active (stop could not be verified).", "Yeniden başlatma istendi; hotspot etkin (durdurma doğrulanamadı).", "已请求重启；热点处于活动状态（无法验证停止阶段）。")
+			}
 			e.recordAudit(source, "Hotspot restart", msg, true)
 			return http.StatusOK, map[string]any{
 				"ok":        true,
-				"verified":  true,
+				"verified":  wentDown,
 				"action":    action,
 				"active":    true,
 				"interface": hsIf,
