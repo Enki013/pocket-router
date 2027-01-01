@@ -373,8 +373,10 @@ function applyTheme(t) {
   const btn = g('theme-btn');
   if (btn) {
     const nextIcon = t === 'light' ? 'sun' : (t === 'dark' ? 'moon' : 'autoTheme');
+    const lbl = L(`Theme: ${t === 'light' ? 'Light' : (t === 'dark' ? 'Dark' : 'System')}`, `Tema: ${t === 'light' ? 'Açık' : (t === 'dark' ? 'Koyu' : 'Sistem')}`, `主题：${t === 'light' ? '浅色' : (t === 'dark' ? '深色' : '跟随系统')}`);
     btn.innerHTML = ico(nextIcon);
-    btn.title = L(`Theme: ${t === 'light' ? 'Light' : (t === 'dark' ? 'Dark' : 'System')}`, `Tema: ${t === 'light' ? 'Açık' : (t === 'dark' ? 'Koyu' : 'Sistem')}`, `主题：${t === 'light' ? '浅色' : (t === 'dark' ? '深色' : '跟随系统')}`);
+    btn.title = lbl;
+    btn.setAttribute('aria-label', lbl);
   }
 }
 function cycleTheme() {
@@ -5793,7 +5795,7 @@ function renderConntrackRows() {
   return list.map(e => `<tr>
     <td class="mono">${esc(e.dstIp)}:${e.dstPort}${e.service ? ` <span class="m3-pill pri">${esc(e.service)}</span>` : ''}</td>
     <td class="sm">${esc(e.clientName || e.srcIp)}<div class="mut tnum">${esc(e.srcIp)}:${e.srcPort}</div></td>
-    <td class="sm">${esc(e.protocol.toUpperCase())} ${esc(e.state)}</td>
+    <td class="sm">${esc(String(e.protocol || '').toUpperCase())} ${esc(e.state || '')}</td>
     <td class="tnum sm">${(e.txBytes + e.rxBytes) > 0 ? `↓ ${fmtB(e.rxBytes)} ↑ ${fmtB(e.txBytes)}` : `TTL ${e.ttlSeconds}s`}</td>
     <td style="text-align:right"><button class="m3-btn danger sm" type="button" onclick="killConntrack('${esc(e.protocol)}','${esc(e.srcIp)}',${e.srcPort},'${esc(e.dstIp)}',${e.dstPort},'')">${L('Kill', 'Kes', '终止')}</button></td>
   </tr>`).join('');
@@ -6174,7 +6176,7 @@ function renderSystemPage(d) {
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('Core Module & Startup Service', 'Core Modül &amp; Başlangıç Servisi', 'Core 模块与启动服务')}</h2><div class="mut sm">${esc(cm.rootManager)}${cm.installed ? ` · Core v${esc(cm.version || '?')}` : ` · ${L('Not installed', 'Kurulu değil', '未安装')}`}</div></div>
       <div class="row">
-        <span class="m3-pill ${cm.pocketdRunning ? 'ok' : 'err'} tnum">pocketd: ${cm.pocketdRunning ? `PID ${cm.pocketdPid}` : L('Stopped', 'Kapalı', '已停止')}</span>
+        <span class="m3-pill ${cm.pocketdRunning ? 'ok' : 'err'} tnum">pocketd: ${cm.pocketdRunning ? (cm.pocketdPid ? `PID ${cm.pocketdPid}` : L('Running', 'Çalışıyor', '运行中')) : L('Stopped', 'Kapalı', '已停止')}</span>
         <span class="m3-pill ${cm.pocketTtlRunning ? 'ok' : ''}">pocket_ttl: ${cm.pocketTtlRunning ? L('Active', 'Aktif', '已启用') : L('Inactive', 'Pasif', '未启用')}</span>
       </div>
     </div>

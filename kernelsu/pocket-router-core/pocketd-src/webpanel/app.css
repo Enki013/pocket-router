@@ -1700,6 +1700,13 @@ code.inline {
   .kv-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* Stack horizontal topology track before collapsed rail squeezes nodes (<800px) */
+@media (max-width: 799px) {
+  .topo-track { flex-direction: column; align-items: stretch; }
+  .topo-link { width: 2px; height: 18px; flex: 0 0 18px; align-self: center; }
+  .topo-link.active::after { animation: none; left: -3px; top: 5px; }
+}
+
 /* Compact (<600px): Modal Expanded Navigation Rail (all 8 destinations), single-column cards */
 @media (max-width: 599px) {
   .hide-xs { display: none !important; }

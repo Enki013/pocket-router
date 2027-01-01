@@ -2297,7 +2297,7 @@ private fun ClientSettingsScreen(
                         ClientAdBlockSection(
                             mac = mac,
                             networkState = networkState,
-                            isPolicyAvailable = networkState != null,
+                            isPolicyAvailable = true,
                             isApplying = isApplyingNetwork,
                             onDirtyChange = { adBlockDirty = it },
                             onSave = onSaveClientDnsFilter,
