@@ -63,6 +63,8 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -74,7 +76,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -406,7 +407,7 @@ internal fun <T> ConnectedChoiceButtonGroup(
     }
 }
 
-/** M3 SuggestionChip FlowRow for stateless quick-fill input presets (never use a connected toggle group for non-toggles). */
+/** M3 single-select FilterChip FlowRow for quick-fill form presets. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> ExpressivePresetChipRow(
@@ -424,15 +425,16 @@ internal fun <T> ExpressivePresetChipRow(
     ) {
         options.forEach { option ->
             val isCurrent = selected != null && selected == option
-            SuggestionChip(
+            FilterChip(
+                selected = isCurrent,
                 onClick = { onSelect(option) },
                 enabled = enabled(option),
-                icon = if (isCurrent) {
+                leadingIcon = if (isCurrent) {
                     {
                         Icon(
                             Icons.Outlined.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
                         )
                     }
                 } else null,

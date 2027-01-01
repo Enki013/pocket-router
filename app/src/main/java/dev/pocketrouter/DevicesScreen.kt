@@ -1744,19 +1744,6 @@ private fun ClientSettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    val clientSpeedPresets = listOf(2 to 1, 5 to 2, 10 to 5, 25 to 10, 50 to 20)
-                    ExpressivePresetChipRow(
-                        options = clientSpeedPresets,
-                        selected = clientSpeedPresets.firstOrNull { (d, u) -> parsedDownloadMbps == d && parsedUploadMbps == u },
-                        label = { (d, u) ->
-                            if (speedUnit == SpeedUnit.MBPS) "↓$d/↑$u"
-                            else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
-                        },
-                        onSelect = { (d, u) ->
-                            downloadLimit = formatSpeedLimitInput(d, speedUnit)
-                            uploadLimit = formatSpeedLimitInput(u, speedUnit)
-                        },
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = downloadLimit,
@@ -1781,6 +1768,26 @@ private fun ClientSettingsScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                    val clientSpeedPresets = listOf(2 to 1, 5 to 2, 10 to 5, 25 to 10, 50 to 20)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            loc("Quick presets", "Hızlı seçim", "快捷预设"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ExpressivePresetChipRow(
+                            options = clientSpeedPresets,
+                            selected = clientSpeedPresets.firstOrNull { (d, u) -> parsedDownloadMbps == d && parsedUploadMbps == u },
+                            label = { (d, u) ->
+                                if (speedUnit == SpeedUnit.MBPS) "↓$d/↑$u"
+                                else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
+                            },
+                            onSelect = { (d, u) ->
+                                downloadLimit = formatSpeedLimitInput(d, speedUnit)
+                                uploadLimit = formatSpeedLimitInput(u, speedUnit)
+                            },
                         )
                     }
                     if ((parsedDownloadMbps ?: 0) > 0 || (parsedUploadMbps ?: 0) > 0) {
@@ -2088,15 +2095,22 @@ private fun ClientSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val clientQuotaPresets = listOf("500" to "MB", "1" to "GB", "2" to "GB", "5" to "GB", "10" to "GB", "20" to "GB")
-                    ExpressivePresetChipRow(
-                        options = clientQuotaPresets,
-                        selected = clientQuotaPresets.firstOrNull { (amt, unit) -> quotaAmount == amt && quotaUnit == unit },
-                        label = { (amt, unit) -> "$amt $unit" },
-                        onSelect = { (amt, unit) ->
-                            quotaAmount = amt
-                            quotaUnit = unit
-                        },
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            loc("Quick presets", "Hızlı seçim", "快捷预设"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ExpressivePresetChipRow(
+                            options = clientQuotaPresets,
+                            selected = clientQuotaPresets.firstOrNull { (amt, unit) -> quotaAmount == amt && quotaUnit == unit },
+                            label = { (amt, unit) -> "$amt $unit" },
+                            onSelect = { (amt, unit) ->
+                                quotaAmount = amt
+                                quotaUnit = unit
+                            },
+                        )
+                    }
                     Text(
                         loc("Quota tracks both IPv4 and IPv6 traffic. Daily, weekly, and monthly quotas reset automatically.", "Kota hem IPv4 hem IPv6 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.", "配额同时统计 IPv4 和 IPv6 流量。每日、每周和每月的配额会自动重置。"),
                         style = MaterialTheme.typography.bodySmall,
