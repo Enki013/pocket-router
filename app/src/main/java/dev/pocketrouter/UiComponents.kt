@@ -36,7 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Info
@@ -817,38 +817,6 @@ internal fun <T> ExpressiveRadioGroup(
     }
 }
 
-/** M3 Expressive wrapping FlowRow of tonal toggle buttons for multi-select options (no hidden horizontal scroll). */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun <T> ExpressiveFlowMultiToggleGroup(
-    options: List<T>,
-    selected: Set<T>,
-    label: (T) -> String,
-    onToggle: (T) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: (T) -> Boolean = { true },
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { option ->
-            FilledTonalToggleButton(
-                checked = option in selected,
-                onCheckedChange = { onToggle(option) },
-                enabled = enabled(option),
-                shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
-                contentPadding = contentPadding,
-                modifier = Modifier.semantics { role = Role.Checkbox },
-            ) {
-                Text(label(option), maxLines = 1, softWrap = false)
-            }
-        }
-    }
-}
-
 @Immutable
 internal data class DevicePickerOption(
     val id: String,
@@ -996,7 +964,7 @@ internal fun ExpressiveDeviceMultiPicker(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
             }
         },
         modifier = modifier.fillMaxWidth(),
@@ -1237,7 +1205,7 @@ internal fun ExpressiveDeviceSinglePicker(
             Text(selectedSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailingContent = {
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
         },
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -1454,7 +1422,7 @@ internal fun ExpressiveCategoryOverridesPicker(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
             }
         },
         modifier = modifier.fillMaxWidth(),

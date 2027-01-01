@@ -23,6 +23,7 @@ const ICONS = {
   search: '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
   refresh: '<path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
   menu: '<path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>',
+  menuOpen: '<path d="M3 18h13v-2H3v2zm0-5h10v-2H3v2zm0-7v2h13V6H3zm18 9.59L17.42 12 21 8.41 19.59 7l-5 5 5 5L21 15.59z"/>',
   close: '<path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
   chevronRight: '<path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
   expandMore: '<path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
@@ -345,7 +346,7 @@ function toast(msg, isErr = false, opts = null) {
   t.textContent = msg;
   t.className = 'm3-snackbar' + (isErr ? ' err' : '');
   t.style.display = 'inline-flex';
-  t._id = setTimeout(dismissToast, (opts && opts.durationMs) || 3800);
+  t._id = setTimeout(dismissToast, (opts && opts.durationMs) || 4500);
 }
 function copyText(text, label) {
   const lbl = label || L('Copied', 'Kopyalandı', '已复制');
@@ -700,6 +701,14 @@ function toggleDrawer(open) {
   g('drawer-scrim')?.classList.toggle('open', open);
   if (open && rail) focusFirstInModal(rail);
   else if (!open && wasOpen) restoreModalTriggerFocus();
+  syncNavToggleButton();
+}
+function syncNavToggleButton() {
+  const navToggle = g('nav-toggle-btn');
+  if (!navToggle) return;
+  const isExpanded = window.innerWidth < 840 ? !!S.drawerOpen : !S.railCollapsed;
+  navToggle.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+  navToggle.innerHTML = ico(isExpanded ? 'menuOpen' : 'menu');
 }
 function toggleNav() {
   if (window.innerWidth < 840) {
@@ -708,6 +717,7 @@ function toggleNav() {
     S.railCollapsed = !S.railCollapsed;
     try { localStorage.setItem('pr_rail_collapsed', S.railCollapsed ? '1' : '0'); } catch (_) {}
     g('nav-rail')?.classList.toggle('collapsed', S.railCollapsed);
+    syncNavToggleButton();
   }
 }
 
@@ -728,7 +738,7 @@ function renderLogin() {
       </div>
       ${!pwdConfigured ? `
         <form onsubmit="setupPassword(event)" class="col">
-          <div class="m3-pill pri" style="white-space:normal;border-radius:16px;padding:10px 12px;line-height:1.4">
+          <div class="m3-inline-banner">
             <div>${L('First-time setup: create an admin password for the web panel (at least 6 characters).', 'İlk kurulum: Web paneli için yönetici parolası belirleyin (en az 6 karakter).', '首次设置：请为 Web 面板创建管理员密码（至少 6 个字符）。')}</div>
           </div>
           <div class="field">
@@ -775,7 +785,7 @@ function mountShell() {
           <div class="rail-brand-title">Pocket Router</div>
           <div class="rail-brand-sub" id="rail-sub">${L('Hotspot LAN', 'Hotspot LAN', '热点局域网')}</div>
         </div>
-        <button id="rail-close-btn" class="m3-icon-btn drawer-close-btn" type="button" onclick="toggleDrawer(false)" aria-label="${esc(L('Close menu', 'Menüyü kapat', '关闭菜单'))}">${ico('close')}</button>
+        <button id="rail-close-btn" class="m3-icon-btn drawer-close-btn" type="button" onclick="toggleDrawer(false)" title="${esc(L('Close menu', 'Menüyü kapat', '关闭菜单'))}" aria-label="${esc(L('Close menu', 'Menüyü kapat', '关闭菜单'))}">${ico('close')}</button>
       </div>
       <nav class="rail-nav" id="rail-nav"></nav>
       <div class="rail-footer" id="rail-footer">
@@ -832,12 +842,17 @@ function updateChrome() {
   const rail = g('nav-rail');
   if (rail) rail.setAttribute('aria-label', L('Main menu', 'Ana menü', '主菜单'));
   const railClose = g('rail-close-btn');
-  if (railClose) railClose.setAttribute('aria-label', L('Close menu', 'Menüyü kapat', '关闭菜单'));
+  if (railClose) {
+    const ct = L('Close menu', 'Menüyü kapat', '关闭菜单');
+    railClose.setAttribute('aria-label', ct);
+    railClose.title = ct;
+  }
   const navToggle = g('nav-toggle-btn');
   if (navToggle) {
     const t = L('Toggle navigation', 'Yan menüyü aç/kapat', '切换导航');
     navToggle.setAttribute('aria-label', t);
     navToggle.title = t;
+    syncNavToggleButton();
   }
   const langBtn = g('lang-btn');
   if (langBtn) {
@@ -882,7 +897,7 @@ function updateChrome() {
         <span class="rail-ind">${ico(active ? n.icon : (n.iconOut || n.icon))}${badgeVal > 0 ? `<span class="rail-ind-badge${badgeAlert ? ' alert' : ''} tnum">${badgeVal > 99 ? '99+' : badgeVal}</span>` : ''}</span>
         <span class="rail-item-label">${esc(n.label)}</span>
         <span class="rail-item-short-label">${esc(n.shortLabel || n.label)}</span>
-        ${badgeVal > 0 ? `<span class="rail-badge${badgeAlert ? ' alert' : ''} tnum">${badgeVal}</span>` : ''}
+        ${badgeVal > 0 ? `<span class="rail-badge${badgeAlert ? ' alert' : ''} tnum">${badgeVal > 999 ? '999+' : badgeVal}</span>` : ''}
       </button>`;
     }).join('');
   }
@@ -1187,7 +1202,7 @@ function renderOverviewPage(d) {
       <div><h2 class="m3-title-md">${L('Shared Quota', 'Ortak Kota', '共享配额')} (${esc(gp.periodKey || gp.period)})</h2><div class="mut sm">${L('Combined usage across all hotspot devices', 'Tüm hotspot cihazlarının toplam kullanımı', '所有热点设备的合计用量')}</div></div>
       <div class="row"><span class="m3-pill ${gp.exhausted ? 'err' : 'pri'} tnum">${fmtB(gp.usedBytes)} / ${fmtB(gp.quotaBytes)} (${getLang() === 'tr' ? '%' + gpPct : gpPct + '%'})</span><button class="m3-btn text sm" type="button" onclick="setPage('qos')">${L('Manage', 'Yönet', '管理')}</button></div>
     </div>
-    <div class="m3-bar ${gp.exhausted ? 'over' : ''}"><i style="width:${gpPct}%"></i></div>
+    <div class="m3-bar ${gp.exhausted ? 'over' : ''}${gpPct >= 99 ? ' complete' : ''}" role="progressbar" aria-valuenow="${Math.round(gpPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(L('Shared quota usage', 'Ortak kota kullanımı', '共享配额用量'))}"><i style="width:${gpPct}%"></i></div>
   </section>` : ''}
 
   <section class="grid-2">
@@ -1198,8 +1213,8 @@ function renderOverviewPage(d) {
           <div class="mut sm tnum">${L('Peak', 'Zirve', '峰值')} ↓ ${fmtS(peakDl)} · ↑ ${fmtS(peakUl)}</div>
         </div>
         <div class="m3-connected-group">
-          <button class="m3-cg-btn ${S.liveMode === 'hotspot' ? 'active' : ''}" type="button" onclick="S.liveMode='hotspot';renderPage()">${L('Hotspot', 'Hotspot', '热点')}</button>
-          <button class="m3-cg-btn ${S.liveMode === 'wan' ? 'active' : ''}" type="button" onclick="S.liveMode='wan';renderPage()">WAN</button>
+          <button class="m3-cg-btn ${S.liveMode === 'hotspot' ? 'active' : ''}" aria-pressed="${S.liveMode === 'hotspot' ? 'true' : 'false'}" type="button" onclick="S.liveMode='hotspot';renderPage()">${L('Hotspot', 'Hotspot', '热点')}</button>
+          <button class="m3-cg-btn ${S.liveMode === 'wan' ? 'active' : ''}" aria-pressed="${S.liveMode === 'wan' ? 'true' : 'false'}" type="button" onclick="S.liveMode='wan';renderPage()">WAN</button>
         </div>
       </div>
       ${buildLiveSvg(S.liveMode)}
@@ -1223,7 +1238,7 @@ function renderOverviewPage(d) {
           const isSelf = isViewerDevice(c.mac, c.isOnline ? c.address : '');
           return `<button class="top-client-row" type="button" data-focus-key="top-${esc(c.mac)}" onclick="openSheet('${esc(c.mac)}')">
             <span class="row between sm" style="width:100%"><span class="row" style="gap:6px;min-width:0"><strong>${esc(c.displayName)}</strong>${isSelf ? `<span class="m3-pill pri">${L('This device', 'Bu cihaz', '本设备')}</span>` : ''}</span><span class="row" style="gap:4px"><span class="mut tnum">↓ ${fmtB(c.downloadBytes)} · ↑ ${fmtB(c.uploadBytes)}</span>${ico('chevronRight', 'ico-sm')}</span></span>
-            <span class="m3-bar" style="width:100%"><i style="width:${pct}%"></i></span>
+            <span class="m3-bar${pct >= 99 ? ' complete' : ''}" style="width:100%" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(L(`Data usage for ${c.displayName}`, `${c.displayName} veri kullanımı`, `${c.displayName} 数据用量`))}"><i style="width:${pct}%"></i></span>
           </button>`;
         }).join('') || `<div class="mut sm">${L('No device traffic data yet.', 'Henüz cihaz trafiği verisi yok.', '尚无设备流量数据。')}</div>`}
       </div>
@@ -1238,8 +1253,8 @@ function renderOverviewPage(d) {
       </div>
       <div class="row">
         <div class="m3-connected-group">
-          <button class="m3-cg-btn ${S.chartMode === 'hourly' ? 'active' : ''}" type="button" onclick="S.chartMode='hourly';S.chartIdx=null;renderPage()">${L('Hourly (24h)', 'Saatlik (24 sa)', '每小时（24 小时）')}</button>
-          <button class="m3-cg-btn ${S.chartMode === 'daily' ? 'active' : ''}" type="button" onclick="S.chartMode='daily';S.chartIdx=null;renderPage()">${L('Daily (30d)', 'Günlük (30 gün)', '每天（30 天）')}</button>
+          <button class="m3-cg-btn ${S.chartMode === 'hourly' ? 'active' : ''}" aria-pressed="${S.chartMode === 'hourly' ? 'true' : 'false'}" type="button" onclick="S.chartMode='hourly';S.chartIdx=null;renderPage()">${L('Hourly (24h)', 'Saatlik (24 sa)', '每小时（24 小时）')}</button>
+          <button class="m3-cg-btn ${S.chartMode === 'daily' ? 'active' : ''}" aria-pressed="${S.chartMode === 'daily' ? 'true' : 'false'}" type="button" onclick="S.chartMode='daily';S.chartIdx=null;renderPage()">${L('Daily (30d)', 'Günlük (30 gün)', '每天（30 天）')}</button>
         </div>
         <a class="m3-btn tonal sm" href="/api/usage.csv">${ico('download', 'ico-sm')} CSV</a>
       </div>
@@ -1535,8 +1550,8 @@ function renderSheet() {
       <div class="row between">
         <div class="m3-title-md">${L('Speed Limit', 'Hız Sınırı', '限速')} (${speedLabel()})</div>
         <div class="m3-connected-group">
-          <button class="m3-cg-btn ${S.speedUnit === 'mbps' ? 'active' : ''}" type="button" onclick="setSpeedUnit('mbps')">Mbit/s</button>
-          <button class="m3-cg-btn ${S.speedUnit === 'mbs' ? 'active' : ''}" type="button" onclick="setSpeedUnit('mbs')">MB/s</button>
+          <button class="m3-cg-btn ${S.speedUnit === 'mbps' ? 'active' : ''}" aria-pressed="${S.speedUnit === 'mbps' ? 'true' : 'false'}" type="button" onclick="setSpeedUnit('mbps')">Mbit/s</button>
+          <button class="m3-cg-btn ${S.speedUnit === 'mbs' ? 'active' : ''}" aria-pressed="${S.speedUnit === 'mbs' ? 'true' : 'false'}" type="button" onclick="setSpeedUnit('mbs')">MB/s</button>
         </div>
       </div>
       ${(!mrl && memberGrp && (memberGrp.downMbps || memberGrp.upMbps)) ? `<div class="mut sm tnum">${esc(L(`Group inherited (${memberGrp.name}): ↓ ${fromMbps(memberGrp.downMbps)} / ↑ ${fromMbps(memberGrp.upMbps)} ${speedLabel()}`, `Grup mirası (${memberGrp.name}): ↓ ${fromMbps(memberGrp.downMbps)} / ↑ ${fromMbps(memberGrp.upMbps)} ${speedLabel()}`, `继承自分组（${memberGrp.name}）：↓ ${fromMbps(memberGrp.downMbps)} / ↑ ${fromMbps(memberGrp.upMbps)} ${speedLabel()}`))}</div>` : ''}
@@ -1562,7 +1577,7 @@ function renderSheet() {
         ${mq ? `<span class="m3-pill ${mq.exhausted ? 'err' : 'pri'} tnum">${fmtB(mqUsed)} / ${fmtB(mqLim)} (${getLang() === 'tr' ? '%' + mqPct : mqPct + '%'})</span>` : `<span class="m3-pill">${L('Off', 'Kapalı', '未启用')}</span>`}
       </div>
       ${mq ? `
-        <div class="m3-bar ${mq.exhausted ? 'over' : ''}"><i style="width:${mqPct}%"></i></div>
+        <div class="m3-bar ${mq.exhausted ? 'over' : ''}${mqPct >= 99 ? ' complete' : ''}" role="progressbar" aria-valuenow="${Math.round(mqPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(L('Client quota usage', 'Cihaz kota kullanımı', '设备配额用量'))}"><i style="width:${mqPct}%"></i></div>
         <div class="row between sm mut tnum">
           <span>${esc(mq.periodLabel || mq.period)}${mq.periodKey ? ` (${esc(mq.periodKey)})` : ''}</span>
           <span>${mq.exhausted ? L('Quota reached', 'Kota doldu', '配额已用尽') : `${L('Remaining', 'Kalan', '剩余')}: ${fmtB(Math.max(0, mqLim - mqUsed))}`}</span>
@@ -1654,11 +1669,11 @@ function renderSheet() {
       </div>
       ${sheetEffDns !== 'inherit' ? `
         <div class="sheet-notice">${L('Local AdBlock and SafeSearch apply only in Global DNS mode.', 'Yerel AdBlock ve SafeSearch yalnızca Genel DNS modunda geçerlidir.', '本地 AdBlock 和安全搜索仅在全局 DNS 模式下生效。')}</div>
-        ${sheetExistingPol ? `<div class="row" style="justify-content:flex-end"><button class="m3-btn text sm" style="color:var(--md-error)" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button></div>` : ''}
+        ${sheetExistingPol ? `<div class="row" style="justify-content:flex-end"><button class="m3-btn text danger sm" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button></div>` : ''}
       ` : `
         ${renderDcpControlsHtml('sheet_dcp', sd, 'sheet')}
         <div class="row" style="justify-content:${sheetExistingPol ? 'space-between' : 'flex-end'};gap:8px">
-          ${sheetExistingPol ? `<button class="m3-btn text sm" style="color:var(--md-error)" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button>` : ''}
+          ${sheetExistingPol ? `<button class="m3-btn text danger sm" type="button" onclick="removeSheetDcpPolicy()">${L('Reset', 'Sıfırla', '重置')}</button>` : ''}
           <button class="m3-btn tonal sm" type="button" onclick="saveSheetDcpPolicy()">${L('Save', 'Kaydet', '保存')}</button>
         </div>
       `}
@@ -1810,7 +1825,7 @@ function renderSheet() {
             <h2 id="sheet-title" class="m3-title-lg" style="word-break:break-word">${esc(mc.displayName)}${titleBadgeHtml}</h2>
             <div id="sheet-meta">${metaHtml}</div>
           </div>
-          <button class="m3-icon-btn" type="button" onclick="requestCloseSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
+          <button class="m3-icon-btn" type="button" onclick="requestCloseSheet()" title="${esc(L('Close', 'Kapat', '关闭'))}" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
         </div>
         <div id="sheet-tabs" class="sheet-tabs">${tabsHtml}</div>
         <div id="sheet-body" class="sheet-body">${bodyHtml}</div>
@@ -1884,11 +1899,11 @@ function renderCustomDialog() {
   const isL2 = dlg.kind === 'l2';
   const maxH = isL2 ? 24 : 168;
   root.innerHTML = `<div class="dialog-scrim" onclick="if(event.target===this)closeCustomDialog()">
-    <div class="m3-dialog" role="dialog" aria-modal="true">
-      <h2 class="m3-title-lg">${isL2 ? L('Custom Wi-Fi kick (L2)', 'Özel Wi-Fi uzaklaştırma (L2)', '自定义 Wi-Fi 断开（L2）') : L('Custom timed block', 'Özel süreli engel', '自定义定时拦截')}</h2>
+    <div class="m3-dialog" role="dialog" aria-modal="true" aria-labelledby="custom_dlg_title">
+      <h2 id="custom_dlg_title" class="dialog-title">${isL2 ? L('Custom Wi-Fi kick (L2)', 'Özel Wi-Fi uzaklaştırma (L2)', '自定义 Wi-Fi 断开（L2）') : L('Custom timed block', 'Özel süreli engel', '自定义定时拦截')}</h2>
       <div class="m3-connected-group full">
-        <button class="m3-cg-btn ${dlg.mode === 'duration' ? 'active' : ''}" type="button" onclick="S.customDialog.mode='duration';renderCustomDialog()">${L('Duration', 'Süre', '时长')}</button>
-        <button class="m3-cg-btn ${dlg.mode === 'clock' ? 'active' : ''}" type="button" onclick="S.customDialog.mode='clock';renderCustomDialog()">${L('Pick time', 'Saat seç', '选择时间')}</button>
+        <button class="m3-cg-btn ${dlg.mode === 'duration' ? 'active' : ''}" aria-pressed="${dlg.mode === 'duration' ? 'true' : 'false'}" type="button" onclick="S.customDialog.mode='duration';renderCustomDialog()">${L('Duration', 'Süre', '时长')}</button>
+        <button class="m3-cg-btn ${dlg.mode === 'clock' ? 'active' : ''}" aria-pressed="${dlg.mode === 'clock' ? 'true' : 'false'}" type="button" onclick="S.customDialog.mode='clock';renderCustomDialog()">${L('Pick time', 'Saat seç', '选择时间')}</button>
       </div>
       ${dlg.mode === 'duration' ? `
         <div class="grid-2">
@@ -2156,11 +2171,14 @@ function renderWifiPage(d) {
       </div>`;
   })();
 
+  const bandDirty = S.radioBandDraft !== null && S.radioBandDraft !== (hs.forcedBand || 'auto');
+  const bwDirty = hs.forcedFreqMhz > 0 && S.radioBwDraft !== null && S.radioBwDraft !== (hs.forcedBandwidthMhz || 0);
   return `
   <section class="m3-card">
     <div class="m3-card-header">
       <div><h2 class="m3-title-lg">${L('SoftAP Radio & Channel Scanner', 'SoftAP Radyo &amp; Kanal Tarayıcı', 'SoftAP 无线电与信道扫描')}</h2><div class="mut sm">${L('Band/channel overrides take effect when hotspot restarts; the password is kept unchanged.', 'Bant/kanal zorlaması hotspot yeniden açıldığında uygulanır; parola değiştirilmez.', '频段/信道覆盖在热点重启后生效；密码保持不变。')}</div></div>
       <div class="row" style="gap:6px">
+        ${(bandDirty || bwDirty) ? `<span class="m3-pill warn">${L('Unsaved', 'Kaydedilmemiş', '未保存')}</span>` : ''}
         ${forcedBandLabel ? `<span class="m3-pill ok">${L('Band:', 'Bant:', '频段：')} ${esc(forcedBandLabel)}</span>` : ''}
         ${forcedChanLabel ? `<span class="m3-pill ok tnum">${esc(forcedChanLabel)}</span>` : ''}
         <span class="m3-pill pri">${esc(hs.securityLabel || 'SoftAP')}${hs.countryCode ? ` · ${esc(hs.countryCode)}` : ''}</span>
@@ -2177,10 +2195,10 @@ function renderWifiPage(d) {
     </div>
     <div class="row" style="gap:8px;align-items:center">
       <div class="m3-connected-group">
-        <button class="m3-cg-btn ${effBand === 'auto' ? 'active' : ''}" type="button" onclick="S.radioBandDraft='auto';renderPage()">${L('Band: Auto', 'Bant: Oto', '频段：自动')}</button>
-        <button class="m3-cg-btn ${effBand === 2 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=2;renderPage()">2.4 GHz</button>
-        <button class="m3-cg-btn ${effBand === 5 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=5;renderPage()">5 GHz</button>
-        ${supports6G ? `<button class="m3-cg-btn ${effBand === 6 ? 'active' : ''}" type="button" onclick="S.radioBandDraft=6;renderPage()">6 GHz</button>` : ''}
+        <button class="m3-cg-btn ${effBand === 'auto' ? 'active' : ''}" aria-pressed="${effBand === 'auto' ? 'true' : 'false'}" type="button" onclick="S.radioBandDraft='auto';renderPage()">${L('Band: Auto', 'Bant: Oto', '频段：自动')}</button>
+        <button class="m3-cg-btn ${effBand === 2 ? 'active' : ''}" aria-pressed="${effBand === 2 ? 'true' : 'false'}" type="button" onclick="S.radioBandDraft=2;renderPage()">2.4 GHz</button>
+        <button class="m3-cg-btn ${effBand === 5 ? 'active' : ''}" aria-pressed="${effBand === 5 ? 'true' : 'false'}" type="button" onclick="S.radioBandDraft=5;renderPage()">5 GHz</button>
+        ${supports6G ? `<button class="m3-cg-btn ${effBand === 6 ? 'active' : ''}" aria-pressed="${effBand === 6 ? 'true' : 'false'}" type="button" onclick="S.radioBandDraft=6;renderPage()">6 GHz</button>` : ''}
       </div>
       <button class="m3-btn sm" type="button" onclick="applyHotspotBand()">${L('Apply Band', 'Bandı Uygula', '应用频段')}</button>
     </div>
@@ -2195,6 +2213,7 @@ function renderWifiPage(d) {
           <option value="80" ${effBw === 80 ? 'selected' : ''}>80 MHz</option>
         </select>
       </div>
+      ${hs.forcedFreqMhz > 0 ? `<button class="m3-btn sm" type="button" onclick="forceHotspotChannel(${hs.forcedFreqMhz}, S.radioBwDraft ?? (${hs.forcedBandwidthMhz || 0}))" ${bwDirty ? '' : 'disabled'}>${L('Apply Width', 'Genişliği Uygula', '应用带宽')}</button>` : ''}
       <button class="m3-btn tonal sm" type="button" onclick="scanHotspotChannels()" ${S.hsScanBusy ? 'disabled' : ''}>${ico('search', 'ico-sm')} ${L('Scan Channels', 'Kanalları Tara', '扫描信道')}</button>
       <button class="m3-btn outlined sm" type="button" onclick="forceHotspotChannel(null,0)" ${hs.forcedFreqMhz > 0 ? '' : 'disabled'}>${L('Set Channel Auto', 'Kanalı Otomatik Yap', '将信道设为自动')}</button>
     </div>
@@ -2858,17 +2877,17 @@ function renderDcpControlsHtml(prefix, dr, scope) {
     <div class="col-sm">
       <span class="m3-label">AdBlock</span>
       <div id="${prefix}_ab_group" class="m3-connected-group full">
-        <button class="m3-cg-btn ${dr.abMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpMode('${scope}','ab','default')">${L('Default', 'Varsayılan', '默认')}</button>
-        <button class="m3-cg-btn ${dr.abMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setDcpMode('${scope}','ab','force')">${L('Force', 'Zorla', '强制')}</button>
-        <button class="m3-cg-btn ${dr.abMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ab','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+        <button class="m3-cg-btn ${dr.abMode === 'default' ? 'active' : ''}" aria-pressed="${dr.abMode === 'default' ? 'true' : 'false'}" data-val="default" type="button" onclick="setDcpMode('${scope}','ab','default')">${L('Default', 'Varsayılan', '默认')}</button>
+        <button class="m3-cg-btn ${dr.abMode === 'force' ? 'active' : ''}" aria-pressed="${dr.abMode === 'force' ? 'true' : 'false'}" data-val="force" type="button" onclick="setDcpMode('${scope}','ab','force')">${L('Force', 'Zorla', '强制')}</button>
+        <button class="m3-cg-btn ${dr.abMode === 'bypass' ? 'active' : ''}" aria-pressed="${dr.abMode === 'bypass' ? 'true' : 'false'}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ab','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
       </div>
     </div>
     <div class="col-sm">
       <span class="m3-label">SafeSearch</span>
       <div id="${prefix}_ss_group" class="m3-connected-group full">
-        <button class="m3-cg-btn ${dr.ssMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpMode('${scope}','ss','default')">${L('Default', 'Varsayılan', '默认')}</button>
-        <button class="m3-cg-btn ${dr.ssMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setDcpMode('${scope}','ss','force')">${L('Force', 'Zorla', '强制')}</button>
-        <button class="m3-cg-btn ${dr.ssMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ss','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+        <button class="m3-cg-btn ${dr.ssMode === 'default' ? 'active' : ''}" aria-pressed="${dr.ssMode === 'default' ? 'true' : 'false'}" data-val="default" type="button" onclick="setDcpMode('${scope}','ss','default')">${L('Default', 'Varsayılan', '默认')}</button>
+        <button class="m3-cg-btn ${dr.ssMode === 'force' ? 'active' : ''}" aria-pressed="${dr.ssMode === 'force' ? 'true' : 'false'}" data-val="force" type="button" onclick="setDcpMode('${scope}','ss','force')">${L('Force', 'Zorla', '强制')}</button>
+        <button class="m3-cg-btn ${dr.ssMode === 'bypass' ? 'active' : ''}" aria-pressed="${dr.ssMode === 'bypass' ? 'true' : 'false'}" data-val="bypass" type="button" onclick="setDcpMode('${scope}','ss','bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
       </div>
     </div>
     <div class="col-sm">
@@ -2882,9 +2901,9 @@ function renderDcpControlsHtml(prefix, dr, scope) {
           return `<div class="cat-override-row" data-scope="${scope}" data-cat="${cat}">
             <span class="cat-override-title">${esc(dnsCategoryLabel(cat))}</span>
             <div class="m3-connected-group">
-              <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setDcpCat('${scope}','${cat}','default')">${L('Default', 'Genel', '默认')}</button>
-              <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" data-val="extra" type="button" onclick="setDcpCat('${scope}','${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
-              <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" data-val="disabled" type="button" onclick="setDcpCat('${scope}','${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
+              <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" aria-pressed="${mode === 'default' ? 'true' : 'false'}" data-val="default" type="button" onclick="setDcpCat('${scope}','${cat}','default')">${L('Default', 'Genel', '默认')}</button>
+              <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" aria-pressed="${mode === 'extra' ? 'true' : 'false'}" data-val="extra" type="button" onclick="setDcpCat('${scope}','${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
+              <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" aria-pressed="${mode === 'disabled' ? 'true' : 'false'}" data-val="disabled" type="button" onclick="setDcpCat('${scope}','${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
             </div>
           </div>`;
         }).join('')}
@@ -2914,7 +2933,9 @@ function setDcpMode(scope, field, val) {
   const grp = g(`${prefix}_${field}_group`);
   if (grp) {
     grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.val === val);
+      const on = btn.dataset.val === val;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 }
@@ -2934,7 +2955,9 @@ function updateDcpCatsDom(scope, cat) {
   const row = document.querySelector(`.cat-override-row[data-scope="${scope}"][data-cat="${cat}"]`);
   if (row) {
     row.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.val === mode);
+      const on = btn.dataset.val === mode;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
   const hasStd = DNS_POLICY_CATEGORIES.some(c => dr.extraCategories.includes(c) || dr.disabledCategories.includes(c));
@@ -3047,7 +3070,7 @@ function renderDcpSheet(preserveScroll = false) {
     </div>`;
 
   const footerHtml = `
-    ${existing ? `<button class="m3-btn text" style="color:var(--md-error);margin-right:auto" type="button" onclick="removeDcpFromSheet()" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+    ${existing ? `<button class="m3-btn text danger" style="margin-right:auto" type="button" onclick="removeDcpFromSheet()" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>` : ''}
     <button class="m3-btn text" type="button" onclick="requestCloseDcpSheet()">${L('Cancel', 'İptal', '取消')}</button>
     <button class="m3-btn" type="button" onclick="saveDcpSheet()" ${blMutDisabled}>${existing ? L('Update', 'Güncelle', '更新') : L('Save', 'Kaydet', '保存')}</button>`;
 
@@ -3060,7 +3083,7 @@ function renderDcpSheet(preserveScroll = false) {
             <h2 id="dcp-sheet-title" class="m3-title-lg">${titleText}</h2>
             <div class="mut sm">${subtitleText}</div>
           </div>
-          <button class="m3-icon-btn" type="button" onclick="requestCloseDcpSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
+          <button class="m3-icon-btn" type="button" onclick="requestCloseDcpSheet()" title="${esc(L('Close', 'Kapat', '关闭'))}" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
         </div>
         <div id="dcp-sheet-body" class="sheet-body">${bodyHtml}</div>
         <div id="dcp-sheet-footer" class="sheet-footer">${footerHtml}</div>
@@ -3343,9 +3366,9 @@ function renderSecurityPage(d) {
       </div>
     </div>
     <div class="m3-connected-group full">
-      <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" type="button" onclick="setHotspotDnsMode('default')">${L('Default', 'Varsayılan', '默认')}</button>
-      <button class="m3-cg-btn ${mode === 'custom' ? 'active' : ''}" type="button" onclick="setHotspotDnsMode('custom')">${L('Custom DNS', 'Özel DNS', '自定义 DNS')}</button>
-      <button class="m3-cg-btn ${mode === 'adblock' ? 'active' : ''}" type="button" onclick="setHotspotDnsMode('adblock')">AdBlock (:5354)</button>
+      <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" aria-pressed="${mode === 'default' ? 'true' : 'false'}" type="button" onclick="setHotspotDnsMode('default')">${L('Default', 'Varsayılan', '默认')}</button>
+      <button class="m3-cg-btn ${mode === 'custom' ? 'active' : ''}" aria-pressed="${mode === 'custom' ? 'true' : 'false'}" type="button" onclick="setHotspotDnsMode('custom')">${L('Custom DNS', 'Özel DNS', '自定义 DNS')}</button>
+      <button class="m3-cg-btn ${mode === 'adblock' ? 'active' : ''}" aria-pressed="${mode === 'adblock' ? 'true' : 'false'}" type="button" onclick="setHotspotDnsMode('adblock')">AdBlock (:5354)</button>
     </div>
     ${mode === 'custom' ? `
       <div class="row" style="align-items:flex-end">
@@ -3355,11 +3378,11 @@ function renderSecurityPage(d) {
         </div>
         <button class="m3-btn tonal sm" type="button" onclick="testDns()">${L('Test', 'Test Et', '测试')}</button>
       </div>
-      <div class="row" style="gap:6px">
-        <button class="m3-btn outlined sm" type="button" onclick="g('dns_srv').value='1.1.1.1';onDnsFormEdit()">Cloudflare</button>
-        <button class="m3-btn outlined sm" type="button" onclick="g('dns_srv').value='8.8.8.8';onDnsFormEdit()">Google</button>
-        <button class="m3-btn outlined sm" type="button" onclick="g('dns_srv').value='9.9.9.9';onDnsFormEdit()">Quad9</button>
-        <button class="m3-btn outlined sm" type="button" onclick="g('dns_srv').value='94.140.14.14';onDnsFormEdit()">AdGuard</button>
+      <div class="m3-preset-chips">
+        ${[['1.1.1.1', 'Cloudflare'], ['8.8.8.8', 'Google'], ['9.9.9.9', 'Quad9'], ['94.140.14.14', 'AdGuard']].map(([ip, name]) => {
+          const active = String(effServer || '').trim() === ip;
+          return `<button class="m3-filter-chip${active ? ' active' : ''}" aria-pressed="${active ? 'true' : 'false'}" type="button" onclick="g('dns_srv').value='${ip}';onDnsFormEdit()">${name}</button>`;
+        }).join('')}
       </div>
       <div id="dns_test_out" class="mut sm"></div>
     ` : ''}
@@ -3403,7 +3426,7 @@ function renderSecurityPage(d) {
         <div class="field"><label for="df_alw">${L('Allowlist', 'İzin listesi (allowlist)', '白名单')}</label><textarea id="df_alw" rows="3" placeholder="${esc(L('allowed.example.com', 'izinli.ornek.com', 'allowed.example.com'))}" oninput="onDnsFormEdit()">${esc(effAlwTxt)}</textarea></div>
       </div>
       ${m3CheckRow('df_lan', effAutoRouterLan, `<span>${L('Auto-resolve router.lan → hotspot gateway', 'router.lan → hotspot geçidine otomatik çöz', '自动解析 router.lan → 热点网关')}</span>`, `onchange="onDnsFormEdit()"`)}
-      ${m3CheckRow('df_dhcplan', effAutoDhcpLan, `<span>${L('Auto-resolve DHCP device hostnames (*.lan)', 'DHCP cihaz adlarını otomatik çöz (*.lan)', '自动解析 DHCP 设备主机名（*.lan）')}${ns.dnsFilterDhcpLanCount ? ` <span class="m3-pill pri">${ns.dnsFilterDhcpLanCount}</span>` : ''}</span>`, `onchange="onDnsFormEdit()"`)}
+      ${m3CheckRow('df_dhcplan', effAutoDhcpLan, `<span>${L('Auto-resolve DHCP device hostnames (*.lan)', 'DHCP cihaz adlarını otomatik çöz (*.lan)', '自动解析 DHCP 设备主机名（*.lan）')}${ns.dnsFilterDhcpLanCount ? ` <span class="m3-pill pri tnum">${ns.dnsFilterDhcpLanCount}</span>` : ''}</span>`, `onchange="onDnsFormEdit()"`)}
       <div class="field"><label for="df_loc">${L('Custom local records (domain IPv4)', 'Özel yerel kayıtlar (domain IPv4)', '自定义本地记录（域名 IPv4）')}</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50" oninput="onDnsFormEdit()">${esc(locTxt)}</textarea></div>
     ` : ''}
     ${mode !== 'default' ? m3CheckRow('dns_enf', effEnforce, `<span>${L('Block DoT (853) and IPv6 DNS (53) bypass', 'DoT (853) ve IPv6 DNS (53) atlamalarını engelle', '阻止 DoT（853）和 IPv6 DNS（53）绕过')}</span>`, `onchange="onDnsFormEdit()"`) : ''}
@@ -3427,8 +3450,11 @@ function renderSecurityPage(d) {
         <h3 class="m3-title-md">${L('External Blocklists', 'Harici Blok Listeleri', '外部拦截列表')} (${blSources.length}/8)</h3>
         <div class="mut sm tnum">${ns.dnsFilterExternalRulesCount ? L(`${ns.dnsFilterExternalRulesCount} external domains active`, `${ns.dnsFilterExternalRulesCount} harici alan adı aktif`, `${ns.dnsFilterExternalRulesCount} 个外部域名已生效`) : L('Subscribe to HTTPS lists (OISD, HaGeZi, hosts, AdGuard)', 'HTTPS listelere abone olun (OISD, HaGeZi, hosts, AdGuard)', '订阅 HTTPS 拦截列表（OISD、HaGeZi、hosts、AdGuard）')}</div>
       </div>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        ${DNS_BLOCKLIST_PRESETS.map(p => `<button class="m3-btn outlined sm" type="button" onclick="addBlocklistPreset('${esc(p.id)}')" ${blMutDisabled}>+ ${esc(p.name)}</button>`).join('')}
+      <div class="m3-preset-chips">
+        ${DNS_BLOCKLIST_PRESETS.map(p => {
+          const added = blSources.some(b => b.id === p.id || b.url === p.url);
+          return `<button class="m3-filter-chip${added ? ' active' : ''}" aria-pressed="${added ? 'true' : 'false'}" type="button" onclick="addBlocklistPreset('${esc(p.id)}')" ${blMutDisabled}>${added ? '' : '+ '}${esc(p.name)}</button>`;
+        }).join('')}
       </div>
       <div class="m3-segmented-list">
         ${blSources.map((b, i) => {
@@ -3494,13 +3520,13 @@ function renderSecurityPage(d) {
         ${ico('search')}
         <input id="dns_log_search" type="text" aria-label="${esc(L('Search domain or device', 'Alan adı veya cihaz ara', '搜索域名或设备'))}" value="${esc(S.dnsLogQuery)}" placeholder="${esc(L('Search domain or device…', 'Alan adı veya cihaz ara…', '搜索域名或设备…'))}" oninput="onDnsLogSearch(this.value)">
       </div>
-      <div class="m3-connected-group">
-        <button class="m3-cg-btn ${S.dnsLogAction === 'all' ? 'active' : ''}" type="button" onclick="setDnsLogAction('all')">${L('All', 'Tümü', '全部')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'allowed' ? 'active' : ''}" type="button" onclick="setDnsLogAction('allowed')">${L('Allowed', 'İzin Verilen', '已放行')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'blocked' ? 'active' : ''}" type="button" onclick="setDnsLogAction('blocked')">${L('Blocked', 'Engellenen', '已拦截')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'rewritten' ? 'active' : ''}" type="button" onclick="setDnsLogAction('rewritten')">SafeSearch</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'local' ? 'active' : ''}" type="button" onclick="setDnsLogAction('local')">${L('Local', 'Yerel', '本地')}</button>
-        <button class="m3-cg-btn ${S.dnsLogAction === 'cached' ? 'active' : ''}" type="button" onclick="setDnsLogAction('cached')">${L('Cached', 'Önbellek', '已缓存')}</button>
+      <div class="m3-filter-chips">
+        <button class="m3-filter-chip ${S.dnsLogAction === 'all' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'all' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('all')">${L('All', 'Tümü', '全部')}</button>
+        <button class="m3-filter-chip ${S.dnsLogAction === 'allowed' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'allowed' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('allowed')">${L('Allowed', 'İzin Verilen', '已放行')}</button>
+        <button class="m3-filter-chip ${S.dnsLogAction === 'blocked' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'blocked' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('blocked')">${L('Blocked', 'Engellenen', '已拦截')}</button>
+        <button class="m3-filter-chip ${S.dnsLogAction === 'rewritten' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'rewritten' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('rewritten')">SafeSearch</button>
+        <button class="m3-filter-chip ${S.dnsLogAction === 'local' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'local' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('local')">${L('Local', 'Yerel', '本地')}</button>
+        <button class="m3-filter-chip ${S.dnsLogAction === 'cached' ? 'active' : ''}" aria-pressed="${S.dnsLogAction === 'cached' ? 'true' : 'false'}" type="button" onclick="setDnsLogAction('cached')">${L('Cached', 'Önbellek', '已缓存')}</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -3608,6 +3634,11 @@ async function loadDnsLog() {
 }
 async function clearDnsLog() {
   if (S.page === 'security') captureDnsFormDraft();
+  const ok = await confirmDialog(
+    L('Clear all DNS query logs?', 'Tüm DNS sorgu günlükleri temizlensin mi?', '清空所有 DNS 查询日志吗？'),
+    L('Clear', 'Temizle', '清空'),
+  );
+  if (!ok) return;
   await act('/api/dns/queries/clear', {}, L('DNS log cleared', 'DNS günlüğü temizlendi', 'DNS 日志已清空'));
   await loadDnsLog();
 }
@@ -4757,8 +4788,8 @@ function renderQosPage(d) {
       <div><h2 class="m3-title-lg">${L('Shared Speed Limit & Quota', 'Ortak Hız Sınırı &amp; Kota', '共享限速与配额')}</h2><div class="mut sm">${L('Combined cap shared by all hotspot devices', 'Tüm hotspot cihazlarının paylaştığı toplam tavan', '所有热点设备共享的合计上限')}</div></div>
       <div class="row">
         <div class="m3-connected-group">
-          <button class="m3-cg-btn ${S.speedUnit === 'mbps' ? 'active' : ''}" type="button" onclick="setSpeedUnit('mbps')">Mbit/s</button>
-          <button class="m3-cg-btn ${S.speedUnit === 'mbs' ? 'active' : ''}" type="button" onclick="setSpeedUnit('mbs')">MB/s</button>
+          <button class="m3-cg-btn ${S.speedUnit === 'mbps' ? 'active' : ''}" aria-pressed="${S.speedUnit === 'mbps' ? 'true' : 'false'}" type="button" onclick="setSpeedUnit('mbps')">Mbit/s</button>
+          <button class="m3-cg-btn ${S.speedUnit === 'mbs' ? 'active' : ''}" aria-pressed="${S.speedUnit === 'mbs' ? 'true' : 'false'}" type="button" onclick="setSpeedUnit('mbs')">MB/s</button>
         </div>
         <button class="m3-btn" type="button" onclick="saveGlobal()">${L('Save', 'Kaydet', '保存')}</button>
       </div>
@@ -4777,7 +4808,7 @@ function renderQosPage(d) {
             <button class="m3-btn text sm" type="button" onclick="resetGlobalQuota()">${L('Reset Counter', 'Sayacı Sıfırla', '重置计数')}</button>
           </div>
         </div>
-        ${gpLim > 0 ? `<div class="m3-bar ${gp.exhausted ? 'over' : (gpPct >= 80 ? 'warn' : '')}"><i style="width:${gpPct}%"></i></div>` : ''}
+        ${gpLim > 0 ? `<div class="m3-bar ${gp.exhausted ? 'over' : (gpPct >= 80 ? 'warn' : '')}${gpPct >= 99 ? ' complete' : ''}" role="progressbar" aria-valuenow="${Math.round(gpPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(L('Shared quota usage', 'Ortak kota kullanımı', '共享配额用量'))}"><i style="width:${gpPct}%"></i></div>` : ''}
       </div>
     ` : ''}
     <div id="gp_quota_body" class="col-sm" style="display:${gp.enabled ? 'flex' : 'none'}">
@@ -4917,7 +4948,7 @@ function renderQosPage(d) {
             </span>
             ${ico('chevronRight', 'ico-sm')}
           </button>
-          <button class="m3-icon-btn danger" type="button" aria-label="${esc(L(`Delete group ${gr.name}`, `${gr.name} grubunu sil`, `删除分组 ${gr.name}`))}" onclick="removeGroup('${esc(gr.id)}')">${ico('trash', 'ico-sm')}</button>
+          <button class="m3-icon-btn danger" type="button" title="${esc(L(`Delete group ${gr.name}`, `${gr.name} grubunu sil`, `删除分组 ${gr.name}`))}" aria-label="${esc(L(`Delete group ${gr.name}`, `${gr.name} grubunu sil`, `删除分组 ${gr.name}`))}" onclick="removeGroup('${esc(gr.id)}')">${ico('trash', 'ico-sm')}</button>
         </div>`;
       }).join('')}
     </div>` : `<div class="mut sm">${L('No device groups yet. Create a group or pick a quick template from the menu.', 'Henüz cihaz grubu yok. Yeni grup oluşturabilir veya menüden hazır şablon seçebilirsin.', '暂无设备分组。可新建分组或从菜单选择快捷模板。')}</div>`}
@@ -5375,7 +5406,9 @@ function setGroupQosPriority(val) {
   const grp = g('grp_qos_group');
   if (grp) {
     grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.val === val);
+      const on = btn.dataset.val === val;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 }
@@ -5410,7 +5443,9 @@ function setGroupSafeSearchMode(mode) {
   const grp = g('grp_ss_group');
   if (grp) {
     grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.val === mode);
+      const on = btn.dataset.val === mode;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 }
@@ -5422,7 +5457,9 @@ function updateGroupCategoryRowDom(cat) {
   const row = document.querySelector(`.cat-override-row[data-cat="${cat}"]`);
   if (row) {
     row.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.val === mode);
+      const on = btn.dataset.val === mode;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
   const resetBtn = g('grp_cat_reset_btn');
@@ -5485,9 +5522,9 @@ function renderGroupSheet(preserveScroll = false) {
           <div class="col-sm">
             <span class="m3-label">${L('QoS priority', 'QoS önceliği', 'QoS 优先级')}</span>
             <div id="grp_qos_group" class="m3-connected-group full">
-              <button class="m3-cg-btn ${dr.qosPriority === 'low' ? 'active' : ''}" data-val="low" type="button" onclick="setGroupQosPriority('low')">${L('Low', 'Düşük', '低')}</button>
-              <button class="m3-cg-btn ${dr.qosPriority === 'normal' ? 'active' : ''}" data-val="normal" type="button" onclick="setGroupQosPriority('normal')">${L('Normal', 'Normal', '普通')}</button>
-              <button class="m3-cg-btn ${dr.qosPriority === 'high' ? 'active' : ''}" data-val="high" type="button" onclick="setGroupQosPriority('high')">${L('High', 'Yüksek', '高')}</button>
+              <button class="m3-cg-btn ${dr.qosPriority === 'low' ? 'active' : ''}" aria-pressed="${dr.qosPriority === 'low' ? 'true' : 'false'}" data-val="low" type="button" onclick="setGroupQosPriority('low')">${L('Low', 'Düşük', '低')}</button>
+              <button class="m3-cg-btn ${dr.qosPriority === 'normal' ? 'active' : ''}" aria-pressed="${dr.qosPriority === 'normal' ? 'true' : 'false'}" data-val="normal" type="button" onclick="setGroupQosPriority('normal')">${L('Normal', 'Normal', '普通')}</button>
+              <button class="m3-cg-btn ${dr.qosPriority === 'high' ? 'active' : ''}" aria-pressed="${dr.qosPriority === 'high' ? 'true' : 'false'}" data-val="high" type="button" onclick="setGroupQosPriority('high')">${L('High', 'Yüksek', '高')}</button>
             </div>
           </div>
         </div>
@@ -5521,8 +5558,8 @@ function renderGroupSheet(preserveScroll = false) {
           ${m3CheckRow('grp_sc_en', sc.enabled, `<span>${L('Enable schedule', 'Zaman planını etkinleştir', '启用日程')}</span>`, `onchange="setGroupScheduleField('enabled', this.checked, true)"`)}
           ${sc.enabled ? `
             <div class="m3-connected-group full">
-              <button class="m3-cg-btn ${sc.mode === 'block' ? 'active' : ''}" type="button" onclick="setGroupScheduleField('mode','block',true)">${L('Block', 'Engelle', '阻断')}</button>
-              <button class="m3-cg-btn ${sc.mode === 'throttle' ? 'active' : ''}" type="button" onclick="setGroupScheduleField('mode','throttle',true)">${L('Throttle', 'Hızı düşür', '限速')}</button>
+              <button class="m3-cg-btn ${sc.mode === 'block' ? 'active' : ''}" aria-pressed="${sc.mode === 'block' ? 'true' : 'false'}" type="button" onclick="setGroupScheduleField('mode','block',true)">${L('Block', 'Engelle', '阻断')}</button>
+              <button class="m3-cg-btn ${sc.mode === 'throttle' ? 'active' : ''}" aria-pressed="${sc.mode === 'throttle' ? 'true' : 'false'}" type="button" onclick="setGroupScheduleField('mode','throttle',true)">${L('Throttle', 'Hızı düşür', '限速')}</button>
             </div>
             <div class="grid-2">
               <div class="field">
@@ -5547,9 +5584,9 @@ function renderGroupSheet(preserveScroll = false) {
         <div class="sheet-section">
           <div class="m3-title-md">${L('DNS & Filtering', 'DNS ve Filtreleme', 'DNS 与过滤')}</div>
           <div class="m3-connected-group full">
-            <button class="m3-cg-btn ${dr.dnsMode === 'inherit' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('inherit')">${L('Global', 'Genel', '全局')}</button>
-            <button class="m3-cg-btn ${dr.dnsMode === 'custom' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('custom')">${L('Custom', 'Özel', '自定义')}</button>
-            <button class="m3-cg-btn ${dr.dnsMode === 'bypass' ? 'active' : ''}" type="button" onclick="setGroupDnsMode('bypass')">${L('Bypass', 'Muaf', '直连')}</button>
+            <button class="m3-cg-btn ${dr.dnsMode === 'inherit' ? 'active' : ''}" aria-pressed="${dr.dnsMode === 'inherit' ? 'true' : 'false'}" type="button" onclick="setGroupDnsMode('inherit')">${L('Global', 'Genel', '全局')}</button>
+            <button class="m3-cg-btn ${dr.dnsMode === 'custom' ? 'active' : ''}" aria-pressed="${dr.dnsMode === 'custom' ? 'true' : 'false'}" type="button" onclick="setGroupDnsMode('custom')">${L('Custom', 'Özel', '自定义')}</button>
+            <button class="m3-cg-btn ${dr.dnsMode === 'bypass' ? 'active' : ''}" aria-pressed="${dr.dnsMode === 'bypass' ? 'true' : 'false'}" type="button" onclick="setGroupDnsMode('bypass')">${L('Bypass', 'Muaf', '直连')}</button>
           </div>
           ${dr.dnsMode === 'custom' ? `
             <div class="field">
@@ -5564,9 +5601,9 @@ function renderGroupSheet(preserveScroll = false) {
             <div class="col-sm">
               <span class="m3-label">SafeSearch</span>
               <div id="grp_ss_group" class="m3-connected-group full">
-                <button class="m3-cg-btn ${ssMode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setGroupSafeSearchMode('default')">${L('Default', 'Varsayılan', '默认')}</button>
-                <button class="m3-cg-btn ${ssMode === 'force' ? 'active' : ''}" data-val="force" type="button" onclick="setGroupSafeSearchMode('force')">${L('Force', 'Zorla', '强制')}</button>
-                <button class="m3-cg-btn ${ssMode === 'bypass' ? 'active' : ''}" data-val="bypass" type="button" onclick="setGroupSafeSearchMode('bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
+                <button class="m3-cg-btn ${ssMode === 'default' ? 'active' : ''}" aria-pressed="${ssMode === 'default' ? 'true' : 'false'}" data-val="default" type="button" onclick="setGroupSafeSearchMode('default')">${L('Default', 'Varsayılan', '默认')}</button>
+                <button class="m3-cg-btn ${ssMode === 'force' ? 'active' : ''}" aria-pressed="${ssMode === 'force' ? 'true' : 'false'}" data-val="force" type="button" onclick="setGroupSafeSearchMode('force')">${L('Force', 'Zorla', '强制')}</button>
+                <button class="m3-cg-btn ${ssMode === 'bypass' ? 'active' : ''}" aria-pressed="${ssMode === 'bypass' ? 'true' : 'false'}" data-val="bypass" type="button" onclick="setGroupSafeSearchMode('bypass')">${L('Bypass', 'Muaf', '跳过')}</button>
               </div>
             </div>
             <div class="row between" style="align-items:center">
@@ -5579,9 +5616,9 @@ function renderGroupSheet(preserveScroll = false) {
                 return `<div class="cat-override-row" data-cat="${cat}">
                   <span class="cat-override-title">${esc(dnsCategoryLabel(cat))}</span>
                   <div class="m3-connected-group">
-                    <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" data-val="default" type="button" onclick="setGroupCatOverride('${cat}','default')">${L('Default', 'Genel', '默认')}</button>
-                    <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" data-val="extra" type="button" onclick="setGroupCatOverride('${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
-                    <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" data-val="disabled" type="button" onclick="setGroupCatOverride('${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
+                    <button class="m3-cg-btn ${mode === 'default' ? 'active' : ''}" aria-pressed="${mode === 'default' ? 'true' : 'false'}" data-val="default" type="button" onclick="setGroupCatOverride('${cat}','default')">${L('Default', 'Genel', '默认')}</button>
+                    <button class="m3-cg-btn ${mode === 'extra' ? 'active' : ''}" aria-pressed="${mode === 'extra' ? 'true' : 'false'}" data-val="extra" type="button" onclick="setGroupCatOverride('${cat}','extra')">${L('Block', 'Engelle', '拦截')}</button>
+                    <button class="m3-cg-btn ${mode === 'disabled' ? 'active' : ''}" aria-pressed="${mode === 'disabled' ? 'true' : 'false'}" data-val="disabled" type="button" onclick="setGroupCatOverride('${cat}','disabled')">${L('Allow', 'İzin ver', '放行')}</button>
                   </div>
                 </div>`;
               }).join('')}
@@ -5598,7 +5635,7 @@ function renderGroupSheet(preserveScroll = false) {
             <h2 id="grp-sheet-title" class="m3-title-lg">${titleText}</h2>
             <div class="mut sm">${L('Per-device rules always take precedence over group settings.', 'Bireysel cihaz kuralları her zaman grup ayarlarından önceliklidir.', '单个设备规则始终优先于分组设置。')}</div>
           </div>
-          <button class="m3-icon-btn" type="button" onclick="requestCloseGroupSheet()" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
+          <button class="m3-icon-btn" type="button" onclick="requestCloseGroupSheet()" title="${esc(L('Close', 'Kapat', '关闭'))}" aria-label="${esc(L('Close', 'Kapat', '关闭'))}">${ico('close')}</button>
         </div>
         <div id="grp-sheet-body" class="sheet-body">${bodyHtml}</div>
         <div class="sheet-footer">
@@ -5769,8 +5806,10 @@ function setConntrackProto(proto) {
   S.ctProto = proto;
   const grp = g('ct_proto_group');
   if (grp) {
-    grp.querySelectorAll('.m3-cg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.proto === proto);
+    grp.querySelectorAll('.m3-filter-chip').forEach(btn => {
+      const on = btn.dataset.proto === proto;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
   syncConntrackDom();
@@ -5851,10 +5890,10 @@ function renderToolsPage(d) {
         ${ico('search')}
         <input id="ct_search" type="text" aria-label="${esc(L('Search connections', 'Bağlantı ara', '搜索连接'))}" value="${esc(S.ctQuery)}" placeholder="${esc(L('Search IP, port, service, or device…', 'IP, port, servis veya cihaz ara…', '搜索 IP、端口、服务或设备…'))}" oninput="onConntrackSearch(this.value)">
       </div>
-      <div id="ct_proto_group" class="m3-connected-group">
-        <button class="m3-cg-btn ${S.ctProto === 'all' ? 'active' : ''}" data-proto="all" type="button" onclick="setConntrackProto('all')">${L('All', 'Tümü', '全部')}</button>
-        <button class="m3-cg-btn ${S.ctProto === 'tcp' ? 'active' : ''}" data-proto="tcp" type="button" onclick="setConntrackProto('tcp')">TCP</button>
-        <button class="m3-cg-btn ${S.ctProto === 'udp' ? 'active' : ''}" data-proto="udp" type="button" onclick="setConntrackProto('udp')">UDP</button>
+      <div id="ct_proto_group" class="m3-filter-chips">
+        <button class="m3-filter-chip ${S.ctProto === 'all' ? 'active' : ''}" aria-pressed="${S.ctProto === 'all' ? 'true' : 'false'}" data-proto="all" type="button" onclick="setConntrackProto('all')">${L('All', 'Tümü', '全部')}</button>
+        <button class="m3-filter-chip ${S.ctProto === 'tcp' ? 'active' : ''}" aria-pressed="${S.ctProto === 'tcp' ? 'true' : 'false'}" data-proto="tcp" type="button" onclick="setConntrackProto('tcp')">TCP</button>
+        <button class="m3-filter-chip ${S.ctProto === 'udp' ? 'active' : ''}" aria-pressed="${S.ctProto === 'udp' ? 'true' : 'false'}" data-proto="udp" type="button" onclick="setConntrackProto('udp')">UDP</button>
       </div>
       <select id="ct_dev_sel" aria-label="${esc(L('Filter by device', 'Cihaza göre filtrele', '按设备筛选'))}" style="min-width:220px;width:auto;max-width:100%" onchange="loadConntrack(this.value)">
         <option value="" ${!S.ctMac ? 'selected' : ''}>${L('All devices', 'Tüm cihazlar', '所有设备')}</option>
@@ -6277,6 +6316,11 @@ async function loadAlerts() {
 }
 async function clearAlerts() {
   captureAlertFormDraft();
+  const ok = await confirmDialog(
+    L('Clear all alert history?', 'Tüm uyarı geçmişi temizlensin mi?', '清空所有提醒记录吗？'),
+    L('Clear', 'Temizle', '清空'),
+  );
+  if (!ok) return;
   await act('/api/alerts/clear', {}, L('Alerts cleared', 'Uyarılar temizlendi', '提醒已清空'));
   await loadAlerts();
 }
@@ -6599,6 +6643,7 @@ document.addEventListener('focusout', e => { if (selMenu?.select === e.target) c
 window.addEventListener('resize', () => {
   closeSelectMenu();
   if (window.innerWidth >= 840 && S.drawerOpen) toggleDrawer(false);
+  else syncNavToggleButton();
 });
 window.addEventListener('scroll', e => {
   if (selMenu && !selMenu.el.contains(e.target)) closeSelectMenu();

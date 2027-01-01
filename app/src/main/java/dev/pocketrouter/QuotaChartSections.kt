@@ -23,7 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -763,7 +763,7 @@ internal fun UsageHistoryChart(usageHistory: UsageHistory.Snapshot) {
                             shapes = IconButtonDefaults.shapes(),
                         ) {
                             Icon(
-                                Icons.Outlined.ChevronRight,
+                                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                 contentDescription = loc("Next time bucket", "Sonraki zaman dilimi", "下一时间段"),
                             )
                         }

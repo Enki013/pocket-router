@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryStd
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -623,7 +623,7 @@ private fun CompactRouterStatusCard(
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                     Icon(
-                        Icons.Outlined.ChevronRight,
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
@@ -790,7 +790,7 @@ private fun HotspotStandbyCard(
                     )
                 }
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1381,7 +1381,7 @@ private fun GlobalQuotaCard(
                     color = contentColor,
                 )
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = contentColor.copy(alpha = 0.72f),
@@ -1511,7 +1511,7 @@ private fun ProtectionSummarySection(
                 },
                 trailingContent = {
                     Icon(
-                        Icons.Outlined.ChevronRight,
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -956,14 +956,34 @@ internal fun HotspotDnsSection(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(loc("Block categories", "Engelleme kategorileri", "拦截类别"), style = MaterialTheme.typography.labelLarge)
-                            ExpressiveFlowMultiToggleGroup(
-                                options = categoryOptions,
-                                selected = categoryOptions.filter { it.first in categories }.toSet(),
-                                label = { it.second },
-                                onToggle = { (key, _) ->
-                                    categories = if (key in categories) categories - key else categories + key
-                                },
-                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                categoryOptions.forEach { (key, label) ->
+                                    val isSelected = key in categories
+                                    FilterChip(
+                                        selected = isSelected,
+                                        enabled = !isApplying,
+                                        onClick = {
+                                            categories = if (isSelected) categories - key else categories + key
+                                        },
+                                        label = { Text(label, maxLines = 1, softWrap = false) },
+                                        leadingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             ExpressiveCheckboxRow(
                                 title = loc("Enforce SafeSearch", "SafeSearch zorla", "强制安全搜索"),
@@ -983,23 +1003,42 @@ internal fun HotspotDnsSection(
                                     "youtube" to "YouTube",
                                     "bing" to "Bing",
                                 )
-                                val ssSelected = buildSet {
-                                    if (safeSearchGoogle) add(ssProviders[0])
-                                    if (safeSearchYouTube) add(ssProviders[1])
-                                    if (safeSearchBing) add(ssProviders[2])
-                                }
-                                ExpressiveFlowMultiToggleGroup(
-                                    options = ssProviders,
-                                    selected = ssSelected,
-                                    label = { it.second },
-                                    onToggle = { (key, _) ->
-                                        when (key) {
-                                            "google" -> safeSearchGoogle = !safeSearchGoogle
-                                            "youtube" -> safeSearchYouTube = !safeSearchYouTube
-                                            "bing" -> safeSearchBing = !safeSearchBing
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    ssProviders.forEach { (key, label) ->
+                                        val isSelected = when (key) {
+                                            "google" -> safeSearchGoogle
+                                            "youtube" -> safeSearchYouTube
+                                            else -> safeSearchBing
                                         }
-                                    },
-                                )
+                                        FilterChip(
+                                            selected = isSelected,
+                                            enabled = !isApplying,
+                                            onClick = {
+                                                when (key) {
+                                                    "google" -> safeSearchGoogle = !safeSearchGoogle
+                                                    "youtube" -> safeSearchYouTube = !safeSearchYouTube
+                                                    "bing" -> safeSearchBing = !safeSearchBing
+                                                }
+                                            },
+                                            label = { Text(label, maxLines = 1, softWrap = false) },
+                                            leadingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        Icons.Outlined.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
                                 if (safeSearchYouTube) {
                                     val ytModes = listOf(
                                         "strict" to loc("YouTube: Strict", "YouTube: Katı", "YouTube：严格"),
