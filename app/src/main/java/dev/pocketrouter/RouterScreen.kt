@@ -98,6 +98,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -171,15 +173,21 @@ internal fun RouterScreen(
         MediumFlexibleTopAppBar(
             title = { Text("Pocket Router") },
             actions = {
+                val scanActionLabel = if (isScanning && (isRouterReady || isStandbyHotspot)) {
+                    loc("Scanning", "Taranıyor", "扫描中")
+                } else {
+                    loc("Rescan", "Yeniden tara", "重新扫描")
+                }
                 IconButton(
                     onClick = onScan,
                     enabled = !isScanning,
                     shapes = IconButtonDefaults.shapes(),
+                    modifier = Modifier.semantics { contentDescription = scanActionLabel },
                 ) {
                     if (isScanning && (isRouterReady || isStandbyHotspot)) {
                         LoadingIndicator(modifier = Modifier.size(24.dp))
                     } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara", "重新扫描"))
+                        Icon(Icons.Outlined.Refresh, contentDescription = null)
                     }
                 }
             },

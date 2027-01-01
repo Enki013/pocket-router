@@ -570,7 +570,10 @@ private fun SystemHubScreen(
     }.joinToString(" · ")
 
     val dnsSecSummary = buildList {
-        if (netStatus?.dnsFilterActive == true) add("AdBlock (${netStatus.dnsFilterRulesCount})")
+        if (netStatus?.dnsFilterActive == true) {
+            val formattedCount = java.text.NumberFormat.getIntegerInstance().format(netStatus.dnsFilterRulesCount)
+            add("AdBlock · $formattedCount")
+        }
         else if (netDns?.enabled == true) add("DNS: ${netDns.server}")
         else add(loc("DNS: Default", "DNS: Varsayılan", "DNS：默认"))
         if (netFw?.clientIsolation == true) add(loc("Isolation", "İzolasyon", "隔离"))
