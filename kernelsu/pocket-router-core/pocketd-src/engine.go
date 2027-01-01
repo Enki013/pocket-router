@@ -84,6 +84,7 @@ type Engine struct {
 	wgKernelSupported bool
 	wgConfigSig       string
 	appliedWGIface    string
+	ovpnMu            sync.Mutex
 	ovpnCmd           *exec.Cmd
 	ovpnProfileSig    string
 	wanWatchdog       wanWatchdogState
@@ -115,21 +116,36 @@ type Engine struct {
 	ttlHelperStop             *atomic.Bool
 	bootIDPath                string
 	hotspotCtrlMu             sync.Mutex
+	hotspotRadioMu            sync.Mutex
+	hotspotToggleGen          atomic.Uint64
 	runTetherHelperFn         func(ctx context.Context, action string) error
 	hotspotBootBackoffs       []time.Duration
 	hotspotBootPollInterval   time.Duration
-	hotspotVerifyPollInterval time.Duration
+	hotspotVerifyPollInterval  time.Duration
+	hotspotRestartStopTimeout  time.Duration
+	hotspotRestartStartTimeout time.Duration
 	hotspotBootCancelMu       sync.Mutex
 	hotspotBootCancel         context.CancelFunc
 	bgTasks                   sync.WaitGroup
+	healthMu                  sync.Mutex
+	healthCellMu              sync.Mutex
+	healthCache               DeviceHealthSnapshot
+	healthFastAt              time.Time
+	healthCellAt              time.Time
+	powerSupplyPath           string
+	thermalPath               string
+	uptimePath                string
 }
 
 func newEngine(base, module string) *Engine {
 	e := &Engine{
-		base:           base,
-		module:         module,
-		netDevPath:     "/proc/net/dev",
-		runner:         systemRunner{},
+		base:            base,
+		module:          module,
+		netDevPath:      "/proc/net/dev",
+		powerSupplyPath: "/sys/class/power_supply",
+		thermalPath:     "/sys/class/thermal",
+		uptimePath:      "/proc/uptime",
+		runner:          systemRunner{},
 		dnsProxy:       newDNSProxy(base),
 		dhcpServer:     newDHCPServer(base),
 		portalServer:   newPortalServer(base),

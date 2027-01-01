@@ -1,5 +1,6 @@
 package dev.pocketrouter
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,15 +16,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,17 +39,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +62,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -64,12 +76,19 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -85,14 +104,24 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -164,6 +193,7 @@ internal fun DevicesScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -171,6 +201,8 @@ internal fun DevicesScreen(
     onWakeClient: (HotspotClient) -> Unit,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
+    autoBlockedMacs: Set<String> = emptySet(),
     onSaveDeviceName: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -223,6 +255,7 @@ internal fun DevicesScreen(
                 onSaveClientGroup = onSaveClientGroup,
                 onSaveClientAllowlist = onSaveClientAllowlist,
                 onSaveFirewall = onSaveFirewall,
+                onRestoreFirewallRule = onRestoreFirewallRule,
                 onSaveClientTtl = onSaveClientTtl,
                 isApplyingTtl = isApplyingTtl,
                 speedUnit = speedUnit,
@@ -230,15 +263,17 @@ internal fun DevicesScreen(
                 onWakeClient = onWakeClient,
                 onLogAction = onLogAction,
                 onFeedback = onFeedback,
+                onUndoFeedback = onUndoFeedback,
+                autoBlockedMacs = autoBlockedMacs,
                 onSaveDeviceName = onSaveDeviceName,
                 onBack = onCloseClient,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             )
         } else {
-            var searchQuery by remember { mutableStateOf("") }
-            var searchVisible by remember { mutableStateOf(false) }
-            var showOffline by remember { mutableStateOf(false) }
-            var activeFilter by remember { mutableStateOf(DeviceFilter.ALL) }
+            var searchQuery by rememberSaveable { mutableStateOf("") }
+            var searchVisible by rememberSaveable { mutableStateOf(false) }
+            var showOffline by rememberSaveable { mutableStateOf(false) }
+            var activeFilter by rememberSaveable { mutableStateOf(DeviceFilter.ALL) }
             val filterCounts = remember(hotspotClients, telemetry.policyStates, rateLimits) {
                 var online = 0
                 var blocked = 0
@@ -313,6 +348,10 @@ internal fun DevicesScreen(
             }
             val refreshState = rememberPullToRefreshState()
             val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+            val listScope = rememberCoroutineScope()
+            val searchFocusRequester = remember { FocusRequester() }
+            var requestSearchFocus by remember { mutableStateOf(false) }
+            val horizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
             val pullToRefreshEnabled by remember(scrollBehavior) {
                 derivedStateOf { scrollBehavior.state.collapsedFraction == 0f }
             }
@@ -334,18 +373,20 @@ internal fun DevicesScreen(
                         if (scanDone && hotspotClients.isNotEmpty()) {
                             IconButton(
                                 onClick = {
-                                    if (searchVisible) {
+                                    if (searchVisible || searchQuery.isNotBlank()) {
                                         searchQuery = ""
                                         searchVisible = false
                                     } else {
                                         searchVisible = true
+                                        requestSearchFocus = true
+                                        listScope.launch { listState.animateScrollToItem(0) }
                                     }
                                 },
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
                                 Icon(
-                                    if (searchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
-                                    contentDescription = if (searchVisible) loc("Close search", "Aramayı kapat", "关闭搜索") else loc("Search devices", "Cihaz ara", "搜索设备"),
+                                    if (searchVisible || searchQuery.isNotBlank()) Icons.Outlined.Close else Icons.Outlined.Search,
+                                    contentDescription = if (searchVisible || searchQuery.isNotBlank()) loc("Close search", "Aramayı kapat", "关闭搜索") else loc("Search devices", "Cihaz ara", "搜索设备"),
                                 )
                             }
                         }
@@ -375,7 +416,7 @@ internal fun DevicesScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(start = horizontalMargin, end = horizontalMargin, top = 8.dp, bottom = 24.dp),
                     ) {
                         if (!scanDone || hotspotClients.isEmpty()) {
                             item(key = "devices_empty_state", contentType = "empty_state") {
@@ -396,19 +437,26 @@ internal fun DevicesScreen(
                                             visible = searchVisible || searchQuery.isNotBlank(),
                                             verticalSpacing = 0.dp,
                                         ) {
+                                            LaunchedEffect(requestSearchFocus, searchVisible) {
+                                                if (requestSearchFocus && searchVisible) {
+                                                    kotlinx.coroutines.delay(80L)
+                                                    runCatching { searchFocusRequester.requestFocus() }
+                                                    requestSearchFocus = false
+                                                }
+                                            }
                                             ExpressiveSearchField(
                                                 value = searchQuery,
                                                 onValueChange = { searchQuery = it },
                                                 placeholder = loc("Search device, IP, or MAC…", "Cihaz, IP veya MAC ara…", "搜索设备、IP 或 MAC…"),
+                                                modifier = Modifier.focusRequester(searchFocusRequester),
                                             )
                                         }
                                         if (visibleFilters.size > 1) {
-                                            ConnectedChoiceButtonGroup(
+                                            ExpressivePresetChipRow(
                                                 options = visibleFilters,
                                                 selected = activeFilter,
                                                 label = { filter -> "${filter.label} (${filterCounts[filter] ?: 0})" },
                                                 onSelect = { activeFilter = it },
-                                                scrollable = visibleFilters.size > 3,
                                             )
                                         }
                                     }
@@ -452,6 +500,8 @@ internal fun DevicesScreen(
                                         rateLimits = rateLimits,
                                         telemetry = telemetry,
                                         networkState = networkState,
+                                        autoBlockedMacs = autoBlockedMacs,
+                                        speedUnit = speedUnit,
                                         isApplyingRateLimit = isApplyingRateLimit,
                                         onOpenClient = onOpenClient,
                                         modifier = Modifier.animateItem(),
@@ -460,16 +510,16 @@ internal fun DevicesScreen(
                             }
 
                             if (offlineClients.isNotEmpty()) {
-                                val offlineExpanded = showOffline ||
-                                    onlineClients.isEmpty() ||
+                                val forceOfflineOpen = onlineClients.isEmpty() ||
                                     searchQuery.isNotBlank() ||
                                     activeFilter != DeviceFilter.ALL
+                                val offlineExpanded = showOffline || forceOfflineOpen
                                 item(key = "offline_devices_header", contentType = "section_header") {
                                     DeviceSectionHeader(
                                         title = loc("Recently seen devices", "Son görülen cihazlar", "最近出现过的设备"),
                                         count = "${offlineClients.size}",
-                                        expanded = offlineExpanded,
-                                        onClick = { showOffline = !showOffline },
+                                        expanded = if (forceOfflineOpen) null else offlineExpanded,
+                                        onClick = if (forceOfflineOpen) null else ({ showOffline = !showOffline }),
                                     )
                                 }
                                 if (offlineExpanded) {
@@ -485,6 +535,8 @@ internal fun DevicesScreen(
                                             rateLimits = rateLimits,
                                             telemetry = telemetry,
                                             networkState = networkState,
+                                            autoBlockedMacs = autoBlockedMacs,
+                                            speedUnit = speedUnit,
                                             isApplyingRateLimit = isApplyingRateLimit,
                                             onOpenClient = onOpenClient,
                                             modifier = Modifier.animateItem(),
@@ -509,6 +561,8 @@ private fun DeviceListItem(
     rateLimits: Map<String, RateLimitConfig>,
     telemetry: LiveTelemetryState,
     networkState: NetworkPolicyManager.NetworkState?,
+    autoBlockedMacs: Set<String> = emptySet(),
+    speedUnit: SpeedUnit = SpeedUnit.MBS,
     isApplyingRateLimit: Boolean,
     onOpenClient: (HotspotClient) -> Unit,
     modifier: Modifier = Modifier,
@@ -555,10 +609,16 @@ private fun DeviceListItem(
     val timedUntilText = if (isTimedBlocked) {
         timeFormatter.format(java.util.Date(clientPolicy.rules.blockUntilEpoch * 1000L))
     } else null
+    val isAutoBlocked = isManuallyBlocked && mac in autoBlockedMacs
     val accessSummary = when {
         !client.isPresenceKnown -> loc("Connection status could not be refreshed", "Bağlantı durumu yenilenemedi", "无法刷新连接状态")
-        !client.isOnline -> loc("Offline · policy applies on reconnect", "Çevrimdışı · politika yeniden bağlanınca uygulanır", "离线 · 重新连接后应用策略")
-        isManuallyBlocked -> loc("Blocked · IPv4 traffic dropped", "Engellendi · IPv4 trafiği kesildi", "已阻止 · IPv4 流量已丢弃")
+        !client.isOnline -> if (isAutoBlocked) {
+            loc("Auto-blocked (new MAC) · offline", "Otomatik engellendi (yeni MAC) · çevrimdışı", "自动阻止（新 MAC）· 离线")
+        } else {
+            loc("Offline · policy applies on reconnect", "Çevrimdışı · politika yeniden bağlanınca uygulanır", "离线 · 重新连接后应用策略")
+        }
+        isAutoBlocked -> loc("Auto-blocked · new MAC detected", "Otomatik engellendi · yeni MAC algılandı", "已自动阻止 · 检测到新 MAC")
+        isManuallyBlocked -> loc("Blocked · internet traffic dropped", "Engellendi · internet trafiği kesildi", "已阻止 · 互联网流量已丢弃")
         isTimedBlocked -> loc("Timed block · until $timedUntilText", "Süreli engelli · $timedUntilText saatine kadar", "限时阻止 · 至 $timedUntilText")
         isScheduleBlocked -> loc("Blocked by schedule", "Zaman planı nedeniyle engelli", "已按计划阻止")
         isQuotaThrottled -> loc("Quota exhausted · throttled to ${clientPolicy.effectiveDownMbps} Mbit/s", "Kota doldu · ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü", "配额已用尽 · 已限速至 ${clientPolicy.effectiveDownMbps} Mbit/s")
@@ -569,9 +629,11 @@ private fun DeviceListItem(
         else -> loc("Internet access allowed", "İnternet erişimi açık", "已允许访问互联网")
     }
     val badge: Pair<String, Boolean>? = when {
+        isAutoBlocked -> loc("Auto-blocked", "Oto-engel", "自动阻止") to true
         isBlocked -> loc("Blocked", "Engelli", "已阻止") to true
+        clientQuota?.exhausted == true -> loc("Quota hit", "Kota doldu", "配额已用尽") to true
         clientLimit != null -> "${clientLimit.downloadMbps}/${clientLimit.uploadMbps}M" to false
-        clientQuota != null -> (if (clientQuota.exhausted) loc("Quota hit", "Kota doldu", "配额已用尽") else loc("Quota", "Kota", "配额")) to clientQuota.exhausted
+        clientQuota != null -> loc("Quota", "Kota", "配额") to false
         clientGroup != null -> clientGroup.name.take(10) to false
         inAllowlist -> loc("Allowlist", "Allowlist", "白名单") to false
         else -> null
@@ -631,7 +693,7 @@ private fun DeviceListItem(
                         val upBps = clientRate?.uploadBytesPerSec ?: 0L
                         val signalPart = wifiStation?.signalDbm?.let { " · $it dBm" }.orEmpty()
                         Text(
-                            "↓ ${formatSpeed(downBps)} · ↑ ${formatSpeed(upBps)}$signalPart",
+                            "↓ ${formatSpeed(downBps, speedUnit)} · ↑ ${formatSpeed(upBps, speedUnit)}$signalPart",
                             style = MaterialTheme.typography.labelMediumEmphasized.copy(fontFeatureSettings = "tnum"),
                             color = if (isActiveFlow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -676,7 +738,7 @@ private fun DeviceListItem(
                     }
                 }
                 Icon(
-                    Icons.Outlined.ChevronRight,
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = loc("Open device details", "Cihaz ayrıntılarını aç", "打开设备详情"),
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -704,6 +766,7 @@ private fun ClientLiveConnectionsCard(
     val scope = rememberCoroutineScope()
     var snapshot by remember(clientMac) { mutableStateOf<ConntrackManager.ConntrackSnapshot?>(null) }
     var isLoading by remember(clientMac) { mutableStateOf(false) }
+    var pendingKillEntry by remember(clientMac) { mutableStateOf<ConntrackManager.LiveConnection?>(null) }
 
     suspend fun loadFlows() {
         isLoading = true
@@ -713,97 +776,122 @@ private fun ClientLiveConnectionsCard(
 
     LaunchedEffect(clientMac) { loadFlows() }
 
-    Surface(
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("Active connections", "Aktif bağlantılar", "活动连接"), style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = { scope.launch { loadFlows() } },
-                    enabled = !isLoading,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    if (isLoading) {
-                        LoadingIndicator(Modifier.size(20.dp))
-                    } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh connections", "Bağlantıları yenile", "刷新连接"))
-                    }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(loc("Active connections", "Aktif bağlantılar", "活动连接"), style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
+            IconButton(
+                onClick = { scope.launch { loadFlows() } },
+                enabled = !isLoading,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                if (isLoading) {
+                    LoadingIndicator(Modifier.size(24.dp))
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh connections", "Bağlantıları yenile", "刷新连接"))
                 }
             }
-            val snap = snapshot
-            when {
-                snap == null -> Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LoadingIndicator()
-                }
-                !snap.ok -> Text(snap.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                snap.entries.isEmpty() -> Text(loc("No active IPv4 flows for this device.", "Bu cihaza ait aktif IPv4 akışı yok.", "此设备没有活动的 IPv4 连接。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> {
-                    val visibleEntries = snap.entries.take(12)
-                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                        visibleEntries.forEachIndexed { idx, entry ->
-                            SegmentedListItem(
-                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
-                                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                supportingContent = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        }
+        val snap = snapshot
+        when {
+            snap == null -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                LoadingIndicator()
+            }
+            !snap.ok -> Text(snap.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            snap.entries.isEmpty() -> Text(loc("No active IPv4 flows for this device.", "Bu cihaza ait aktif IPv4 akışı yok.", "此设备没有活动的 IPv4 连接。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> {
+                val visibleEntries = snap.entries.take(12)
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    visibleEntries.forEachIndexed { idx, entry ->
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
+                            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                            supportingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "${entry.protocol.uppercase()} · ${entry.state}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (entry.totalBytes > 0L) {
                                         Text(
-                                            "${entry.protocol.uppercase()} · ${entry.state}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (entry.totalBytes > 0L) {
-                                            Text(
-                                                "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
                                     }
-                                },
-                                trailingContent = {
-                                    TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                val res = ConntrackManager.kill(entry)
-                                                onFeedback(res.message, !res.success)
-                                                onLogAction(
-                                                    loc("Kill connection", "Bağlantı kesme", "断开连接"),
-                                                    "${entry.protocol.uppercase()} $clientLabel → ${entry.dstIp}:${entry.dstPort} · ${res.message}",
-                                                    res.success,
-                                                )
-                                                loadFlows()
-                                            }
-                                        },
-                                        shapes = ButtonDefaults.shapes(),
-                                    ) {
-                                        Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                }
+                            },
+                            trailingContent = {
+                                TextButton(
+                                    onClick = { pendingKillEntry = entry },
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
+                                }
+                            },
+                        ) {
+                            Text(
+                                "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
             }
         }
+    }
+    pendingKillEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingKillEntry = null },
+            title = { Text(loc("Terminate active connection?", "Aktif bağlantı kesilsin mi?", "终止活动连接？")) },
+            text = {
+                Text(
+                    loc(
+                        "Close ${entry.protocol.uppercase()} flow to ${entry.dstIp}:${entry.dstPort} on $clientLabel?",
+                        "$clientLabel üzerindeki ${entry.protocol.uppercase()} → ${entry.dstIp}:${entry.dstPort} akışı sonlandırılsın mı?",
+                        "确定关闭 $clientLabel 上通往 ${entry.dstIp}:${entry.dstPort} 的 ${entry.protocol.uppercase()} 连接吗？",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingKillEntry = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = entry
+                        pendingKillEntry = null
+                        scope.launch {
+                            val res = ConntrackManager.kill(target)
+                            onFeedback(res.message, !res.success)
+                            onLogAction(
+                                loc("Kill connection", "Bağlantı kesme", "断开连接"),
+                                "${target.protocol.uppercase()} $clientLabel → ${target.dstIp}:${target.dstPort} · ${res.message}",
+                                res.success,
+                            )
+                            loadFlows()
+                        }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }
 
@@ -826,7 +914,7 @@ private fun ClientSectionCard(
     }
 }
 
-private fun formatRelativeLastSeen(millis: Long?): String {
+internal fun formatRelativeLastSeen(millis: Long?): String {
     if (millis == null || millis <= 0L) return loc("unknown", "bilinmiyor", "未知")
     val nowMillis = System.currentTimeMillis()
     val diffMs = nowMillis - millis
@@ -862,10 +950,16 @@ private fun DeviceSectionHeader(
 ) {
     val rowModifier = Modifier
         .fillMaxWidth()
-        .padding(top = 12.dp, bottom = 6.dp)
+        .padding(top = 8.dp, bottom = 4.dp)
         .clip(MaterialTheme.shapes.medium)
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-        .padding(horizontal = 4.dp, vertical = 4.dp)
+        .let {
+            if (onClick != null) {
+                it.heightIn(min = 48.dp).clickable(onClick = onClick)
+            } else {
+                it
+            }
+        }
+        .padding(horizontal = 4.dp, vertical = 6.dp)
     Row(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -921,6 +1015,7 @@ private fun ClientSettingsScreen(
     onSaveClientGroup: (String, String?) -> Unit,
     onSaveClientAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
     onSaveClientTtl: (ClientTtlOverride) -> Unit,
     isApplyingTtl: Boolean,
     speedUnit: SpeedUnit,
@@ -928,18 +1023,24 @@ private fun ClientSettingsScreen(
     onWakeClient: (HotspotClient) -> Unit,
     onLogAction: (String, String, Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
+    onUndoFeedback: (String, () -> Unit) -> Unit = { msg, _ -> onFeedback(msg, false) },
+    autoBlockedMacs: Set<String> = emptySet(),
     onSaveDeviceName: (String, String?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isEditingDeviceName by remember(client.mac) { mutableStateOf(false) }
     var isConfirmingPeriodReset by remember(client.mac) { mutableStateOf(false) }
+    var isConfirmingQuotaRemove by remember(client.mac) { mutableStateOf(false) }
+    var pendingKickDurationSec by remember(client.mac) { mutableStateOf<Pair<String, Int>?>(null) }
+    var pendingTimedBlockEpoch by remember(client.mac) { mutableStateOf<Pair<String, Long>?>(null) }
     var showCustomTimedBlockDialog by remember(client.mac) { mutableStateOf(false) }
     var showCustomL2KickDialog by remember(client.mac) { mutableStateOf(false) }
     var deviceNameDraft by remember(client.mac, client.customName, client.name) {
         mutableStateOf(client.customName ?: client.name.orEmpty())
     }
     val mac = client.mac.lowercase()
+    val memberGroup = networkState?.groupForMac(mac)
     val policyStates = telemetry.policyStates
     val clientPolicy = policyStates[mac]
     val clientLimit = rateLimits[mac] ?: clientPolicy?.rateLimit
@@ -954,11 +1055,12 @@ private fun ClientSettingsScreen(
     ?: TcRateLimiter.allocateTcPreference(mac, usedTcPreferences - listOfNotNull(clientLimit?.tcPreference, clientPolicy?.tcPreference).toSet())
     val currentLanguage = AppLocale.currentLanguage
     val timeFormatter = remember(currentLanguage) { java.text.SimpleDateFormat("HH:mm", AppLocale.locale()) }
-    var downloadLimit by remember(client.mac, clientLimit?.downloadMbps) {
-        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, speedUnit) } ?: "")
+    var lastClientSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
+    var downloadLimit by rememberSaveable(client.mac, clientLimit?.downloadMbps) {
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, lastClientSpeedUnit) } ?: "")
     }
-    var uploadLimit by remember(client.mac, clientLimit?.uploadMbps) {
-        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, speedUnit) } ?: "")
+    var uploadLimit by rememberSaveable(client.mac, clientLimit?.uploadMbps) {
+        mutableStateOf(clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, lastClientSpeedUnit) } ?: "")
     }
     val parsedDownloadMbps = parseSpeedLimitToMbps(downloadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
     val parsedUploadMbps = parseSpeedLimitToMbps(uploadLimit, speedUnit, minMbps = 0, maxMbps = 1000)
@@ -967,35 +1069,51 @@ private fun ClientSettingsScreen(
     } else {
         androidx.compose.ui.text.input.KeyboardType.Number
     }
-    var quotaAmount by remember(client.mac, clientQuota?.quotaBytes) {
-        mutableStateOf(
-            when {
-                clientQuota == null -> "10"
-                clientQuota.quotaBytes % 1_073_741_824L == 0L -> (clientQuota.quotaBytes / 1_073_741_824L).toString()
-                else -> (clientQuota.quotaBytes / 1_048_576L).toString()
-            },
-        )
+    val savedQuotaAmount = when {
+        clientQuota == null -> ""
+        clientQuota.quotaBytes % 1_073_741_824L == 0L -> (clientQuota.quotaBytes / 1_073_741_824L).toString()
+        else -> (clientQuota.quotaBytes / 1_048_576L).toString()
     }
-    var quotaUnit by remember(client.mac, clientQuota?.quotaBytes) {
-        mutableStateOf(
-            if (clientQuota == null || clientQuota.quotaBytes % 1_073_741_824L == 0L) "GB" else "MB",
-        )
+    val savedQuotaUnit = if (clientQuota == null || clientQuota.quotaBytes % 1_073_741_824L == 0L) "GB" else "MB"
+    val savedPeriod = clientQuota?.quotaPeriod ?: QuotaPeriod.DAILY
+    val savedAction = clientQuota?.quotaAction ?: QuotaAction.BLOCK
+    val savedQuotaThrottleMbps = clientPolicy?.rules?.throttleMbps ?: 1
+    var quotaAmount by rememberSaveable(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(savedQuotaAmount)
     }
-    var selectedPeriod by remember(client.mac, clientQuota?.quotaPeriod) {
-        mutableStateOf(clientQuota?.quotaPeriod ?: QuotaPeriod.DAILY)
+    var quotaUnit by rememberSaveable(client.mac, clientQuota?.quotaBytes) {
+        mutableStateOf(savedQuotaUnit)
     }
-    var selectedAction by remember(client.mac, clientQuota?.quotaAction) {
-        mutableStateOf(clientQuota?.quotaAction ?: QuotaAction.BLOCK)
+    var selectedPeriod by rememberSaveable(client.mac, clientQuota?.quotaPeriod) {
+        mutableStateOf(savedPeriod)
     }
-    var quotaThrottleText by remember(client.mac, clientPolicy?.rules?.throttleMbps) {
-        mutableStateOf((clientPolicy?.rules?.throttleMbps ?: 1).toString())
+    var selectedAction by rememberSaveable(client.mac, clientQuota?.quotaAction) {
+        mutableStateOf(savedAction)
     }
-    val parsedQuotaThrottleMbps = quotaThrottleText.toIntOrNull()?.takeIf { it in 1..1000 }
-    var customStartDate by remember(client.mac, clientQuota?.customPeriodStartDate) {
-        mutableStateOf(clientQuota?.customPeriodStartDate ?: LocalDate.now().toString())
+    var quotaThrottleText by rememberSaveable(client.mac, savedQuotaThrottleMbps) {
+        mutableStateOf(formatSpeedLimitInput(savedQuotaThrottleMbps, lastClientSpeedUnit))
     }
-    var customEndDate by remember(client.mac, clientQuota?.customPeriodEndDate) {
-        mutableStateOf(clientQuota?.customPeriodEndDate ?: LocalDate.now().toString())
+    LaunchedEffect(speedUnit) {
+        if (lastClientSpeedUnit != speedUnit) {
+            val prev = lastClientSpeedUnit
+            lastClientSpeedUnit = speedUnit
+            if (downloadLimit.isNotBlank()) {
+                parseSpeedLimitToMbps(downloadLimit, prev, 0, 1000)?.let { downloadLimit = formatSpeedLimitInput(it, speedUnit) }
+            }
+            if (uploadLimit.isNotBlank()) {
+                parseSpeedLimitToMbps(uploadLimit, prev, 0, 1000)?.let { uploadLimit = formatSpeedLimitInput(it, speedUnit) }
+            }
+            parseSpeedLimitToMbps(quotaThrottleText, prev, 1, 1000)?.let { quotaThrottleText = formatSpeedLimitInput(it, speedUnit) }
+        }
+    }
+    val parsedQuotaThrottleMbps = parseSpeedLimitToMbps(quotaThrottleText, speedUnit, minMbps = 1, maxMbps = 1000)
+    val savedCustomStartDate = clientQuota?.customPeriodStartDate ?: LocalDate.now().toString()
+    val savedCustomEndDate = clientQuota?.customPeriodEndDate ?: LocalDate.now().toString()
+    var customStartDate by rememberSaveable(client.mac, clientQuota?.customPeriodStartDate) {
+        mutableStateOf(savedCustomStartDate)
+    }
+    var customEndDate by rememberSaveable(client.mac, clientQuota?.customPeriodEndDate) {
+        mutableStateOf(savedCustomEndDate)
     }
     var selectingCustomStartDate by remember { mutableStateOf(false) }
     var selectingCustomEndDate by remember { mutableStateOf(false) }
@@ -1007,13 +1125,68 @@ private fun ClientSettingsScreen(
     val requestedQuotaBytes = quotaBytes(quotaAmount, quotaUnit)
     val currentTtlOverride = ttlState?.clientOverrides?.get(mac) ?: ClientTtlOverride(mac)
     val ttlCaps = ttlState?.capabilities
-    var v4TtlMode by remember(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
-    var v4TtlText by remember(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
-    var v6HlMode by remember(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
-    var v6HlText by remember(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
+    var v4TtlMode by rememberSaveable(mac, currentTtlOverride.ipv4Mode) { mutableStateOf(currentTtlOverride.ipv4Mode) }
+    var v4TtlText by rememberSaveable(mac, currentTtlOverride.ipv4Ttl) { mutableStateOf(currentTtlOverride.ipv4Ttl.toString()) }
+    var v6HlMode by rememberSaveable(mac, currentTtlOverride.ipv6Mode) { mutableStateOf(currentTtlOverride.ipv6Mode) }
+    var v6HlText by rememberSaveable(mac, currentTtlOverride.ipv6HopLimit) { mutableStateOf(currentTtlOverride.ipv6HopLimit.toString()) }
     val parsedClientV4Ttl = v4TtlText.toIntOrNull()?.takeIf { it in 1..255 }
     val parsedClientV6Hl = v6HlText.toIntOrNull()?.takeIf { it in 1..255 }
-    var selectedTab by remember(client.mac) { mutableStateOf(ClientDetailTab.CONTROL) }
+    var selectedTab by rememberSaveable(client.mac) { mutableStateOf(ClientDetailTab.CONTROL) }
+    val tabStateHolder = rememberSaveableStateHolder()
+
+    val speedDirty = if (clientLimit == null) {
+        downloadLimit.isNotBlank() || uploadLimit.isNotBlank()
+    } else {
+        parsedDownloadMbps != clientLimit.downloadMbps || parsedUploadMbps != clientLimit.uploadMbps
+    }
+    val quotaDirty = if (clientQuota == null) {
+        quotaAmount != savedQuotaAmount ||
+            quotaUnit != savedQuotaUnit ||
+            selectedPeriod != savedPeriod ||
+            selectedAction != savedAction ||
+            (selectedAction == QuotaAction.THROTTLE && parsedQuotaThrottleMbps != savedQuotaThrottleMbps) ||
+            (selectedPeriod == QuotaPeriod.CUSTOM && (customStartDate != savedCustomStartDate || customEndDate != savedCustomEndDate))
+    } else {
+        requestedQuotaBytes != clientQuota.quotaBytes ||
+            selectedPeriod != clientQuota.quotaPeriod ||
+            selectedAction != clientQuota.quotaAction ||
+            (selectedAction == QuotaAction.THROTTLE && parsedQuotaThrottleMbps != savedQuotaThrottleMbps) ||
+            (selectedPeriod == QuotaPeriod.CUSTOM && (
+                customStartDate != (clientQuota.customPeriodStartDate ?: savedCustomStartDate) ||
+                    customEndDate != (clientQuota.customPeriodEndDate ?: savedCustomEndDate)
+                ))
+    }
+    val ttlDirty = v4TtlMode != currentTtlOverride.ipv4Mode ||
+        (v4TtlMode == ClientTtlMode.CUSTOM && v4TtlText.trim() != currentTtlOverride.ipv4Ttl.toString()) ||
+        v6HlMode != currentTtlOverride.ipv6Mode ||
+        (v6HlMode == ClientTtlMode.CUSTOM && v6HlText.trim() != currentTtlOverride.ipv6HopLimit.toString())
+
+    var scheduleDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var firewallDraftDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var dnsDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var adBlockDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var qosDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var vpnDirty by rememberSaveable(mac) { mutableStateOf(false) }
+    var showDiscardConfirmDialog by rememberSaveable(mac) { mutableStateOf(false) }
+
+    val hasAnyUnsavedChanges = speedDirty ||
+        quotaDirty ||
+        ttlDirty ||
+        scheduleDirty ||
+        firewallDraftDirty ||
+        dnsDirty ||
+        (networkState?.dns?.filter?.enabled == true && adBlockDirty) ||
+        qosDirty ||
+        vpnDirty
+
+    val handleBackNavigation: () -> Unit = {
+        if (hasAnyUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(enabled = true) { handleBackNavigation() }
     val l2KickUntilEpoch = telemetry.activeL2Kicks[mac] ?: 0L
     var l2KickNowSec by remember(mac, l2KickUntilEpoch) { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
     val l2KickRemainingSec = (l2KickUntilEpoch - l2KickNowSec).coerceAtLeast(0L)
@@ -1057,8 +1230,21 @@ private fun ClientSettingsScreen(
         else -> "$statusText · ${client.mac}"
     }
 
+    val isHeaderScrolled by remember(scrollBehavior) {
+        derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
+    }
+    val headerContainerColor by animateColorAsState(
+        targetValue = if (isHeaderScrolled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "clientDetailHeaderColor",
+    )
+
     Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = headerContainerColor,
+                scrolledContainerColor = headerContainerColor,
+            ),
             title = {
                 Text(
                     client.displayName ?: client.address,
@@ -1085,7 +1271,7 @@ private fun ClientSettingsScreen(
                 }
             },
             navigationIcon = {
-                IconButton(onClick = onBack, enabled = !isApplyingRateLimit, shapes = IconButtonDefaults.shapes()) {
+                IconButton(onClick = handleBackNavigation, enabled = !isApplyingRateLimit, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = loc("Back to devices list", "Cihaz listesine dön", "返回设备列表"))
                 }
             },
@@ -1108,6 +1294,26 @@ private fun ClientSettingsScreen(
             },
             scrollBehavior = scrollBehavior,
         )
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab.ordinal,
+            containerColor = headerContainerColor,
+        ) {
+            ClientDetailTab.entries.forEach { tabItem ->
+                val isTabSelected = selectedTab == tabItem
+                Tab(
+                    selected = isTabSelected,
+                    onClick = { selectedTab = tabItem },
+                    text = {
+                        Text(
+                            tabItem.label,
+                            style = if (isTabSelected) MaterialTheme.typography.titleSmallEmphasized else MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
         PullToRefreshBox(
             isRefreshing = isReadingUsage,
             onRefresh = { onRefreshUsage(clientLimit) },
@@ -1124,21 +1330,20 @@ private fun ClientSettingsScreen(
                 )
             },
         ) {
+            val detailHorizontalMargin = if (LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
             Column(
                 Modifier
+                    .widthIn(max = 840.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .imePadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                    .padding(start = detailHorizontalMargin, end = detailHorizontalMargin, top = 12.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ConnectedChoiceButtonGroup(
-                    options = ClientDetailTab.entries,
-                    selected = selectedTab,
-                    label = { it.label },
-                    onSelect = { selectedTab = it },
-                )
-
                 val tabMotionScheme = MaterialTheme.motionScheme
                 AnimatedContent(
                     targetState = selectedTab,
@@ -1157,6 +1362,7 @@ private fun ClientSettingsScreen(
                     },
                     label = "client_detail_tab_transition",
                 ) { tab ->
+                    tabStateHolder.SaveableStateProvider(tab) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1201,11 +1407,17 @@ private fun ClientSettingsScreen(
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = accessTitleColor,
                                 )
+                                val isAutoBlocked = isManuallyBlocked && mac in autoBlockedMacs
                                 Text(
                                     when {
                                         !client.isPresenceKnown -> loc("Connection status unavailable", "Bağlantı durumu alınamadı", "无法获取连接状态")
-                                        !client.isOnline -> loc("Offline — rule applies on reconnect", "Çevrimdışı — kural yeniden bağlanınca uygulanır", "离线 — 重新连接后应用规则")
-                                        isManuallyBlocked -> loc("Blocked — IPv4 traffic dropped immediately", "Engellendi — IPv4 trafiği anında kesildi", "已阻止 — IPv4 流量已立即丢弃")
+                                        !client.isOnline -> if (isAutoBlocked) {
+                                            loc("Auto-blocked (new MAC) — offline", "Otomatik engellendi (yeni MAC) — çevrimdışı", "自动阻止（新 MAC）— 离线")
+                                        } else {
+                                            loc("Offline — rule applies on reconnect", "Çevrimdışı — kural yeniden bağlanınca uygulanır", "离线 — 重新连接后应用规则")
+                                        }
+                                        isAutoBlocked -> loc("Auto-blocked (new MAC) — internet traffic dropped", "Otomatik engellendi (yeni MAC) — internet trafiği kesildi", "已自动阻止（新 MAC）— 互联网流量已丢弃")
+                                        isManuallyBlocked -> loc("Blocked — all internet traffic (IPv4/IPv6) dropped", "Engellendi — tüm internet trafiği (IPv4/IPv6) kesildi", "已阻止 — 所有互联网流量（IPv4/IPv6）已丢弃")
                                         isTimedBlocked -> loc("Timed block — until $timedBlockUntilText", "Süreli engelli — $timedBlockUntilText saatine kadar", "限时阻止 — 至 $timedBlockUntilText")
                                         clientPolicy?.activeReason == "schedule_block" -> loc("Blocked by schedule", "Zaman planı nedeniyle engelli", "已按计划阻止")
                                         clientPolicy?.activeReason == "quota_throttle" -> loc("Quota exhausted — throttled to ${clientPolicy.effectiveDownMbps} Mbit/s", "Kota doldu — ${clientPolicy.effectiveDownMbps} Mbit/s düşürüldü", "配额已用尽 — 已限速至 ${clientPolicy.effectiveDownMbps} Mbit/s")
@@ -1213,7 +1425,7 @@ private fun ClientSettingsScreen(
                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.BLOCK -> loc("Access stopped due to quota limit", "Kota dolduğu için erişim durduruldu", "因配额上限已停止访问")
                                         clientQuota?.exhausted == true && clientQuota.quotaAction == QuotaAction.THROTTLE -> loc("Quota exhausted — speed throttled", "Kota doldu — hız düşürüldü", "配额已用尽 — 速率已限制")
                                         clientQuota?.exhausted == true -> loc("Allowed — quota exceeded (warning mode)", "Açık — kota aşıldı (uyarı modu)", "已允许 — 配额已超出（警告模式）")
-                                        else -> loc("Allowed — IPv4 traffic permitted", "Açık — IPv4 trafiğine izin veriliyor", "已允许 — IPv4 流量已放行")
+                                        else -> loc("Allowed — internet traffic permitted", "Açık — internet trafiğine izin veriliyor", "已允许 — 互联网流量已放行")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accessSubtitleColor,
@@ -1254,27 +1466,99 @@ private fun ClientSettingsScreen(
                                     )
                                 }
                             }
-                            val l2KickOptions = buildList<Pair<String, Int?>> {
-                                add(loc("1 min", "1 dk", "1 分钟") to 60)
-                                add(loc("5 min", "5 dk", "5 分钟") to 300)
-                                add(loc("15 min", "15 dk", "15 分钟") to 900)
-                                add(loc("30 min", "30 dk", "30 分钟") to 1800)
-                                add(loc("1 hr", "1 saat", "1 小时") to 3600)
-                                add(loc("Custom…", "Özel…", "自定义…") to null)
-                                if (l2KickRemainingSec > 0L) add(loc("Cancel", "İptal et", "取消") to 0)
+                            if (l2KickRemainingSec > 0L) {
+                                FilledTonalButton(
+                                    onClick = { onCancelKickClient(client) },
+                                    enabled = !isApplyingRateLimit,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Cancel Wi-Fi Kick", "Wi-Fi Uzaklaştırmayı Kaldır", "取消 Wi-Fi 踢出"))
+                                }
                             }
-                            ScrollableConnectedActionButtonGroup(
-                                options = l2KickOptions,
-                                label = { it.first },
-                                enabled = !isApplyingRateLimit && (hotspotInterfaceName != null || l2KickRemainingSec > 0L),
-                                onClick = { (_, duration) ->
-                                    when (duration) {
-                                        null -> showCustomL2KickDialog = true
-                                        0 -> onCancelKickClient(client)
-                                        else -> onKickClient(client, duration)
-                                    }
-                                },
+                            val kickEnabled = !isApplyingRateLimit && hotspotInterfaceName != null
+                            var kickMenuExpanded by remember(client.mac) { mutableStateOf(false) }
+                            LaunchedEffect(kickEnabled) {
+                                if (!kickEnabled) kickMenuExpanded = false
+                            }
+                            val kickArrowRotation by animateFloatAsState(
+                                targetValue = if (kickMenuExpanded) 180f else 0f,
+                                animationSpec = MotionScheme.standard().fastSpatialSpec(),
+                                label = "kick_split_arrow",
                             )
+                            val l2KickOptions = listOf<Pair<String, Int?>>(
+                                loc("1 min", "1 dk", "1 分钟") to 60,
+                                loc("5 min", "5 dk", "5 分钟") to 300,
+                                loc("15 min", "15 dk", "15 分钟") to 900,
+                                loc("30 min", "30 dk", "30 分钟") to 1800,
+                                loc("1 hr", "1 saat", "1 小时") to 3600,
+                                loc("Custom…", "Özel…", "自定义…") to null,
+                            )
+                            Box {
+                                SplitButtonLayout(
+                                    leadingButton = {
+                                        SplitButtonDefaults.TonalLeadingButton(
+                                            onClick = { onKickClient(client, 300) },
+                                            enabled = kickEnabled,
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.WifiOff,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(SplitButtonDefaults.leadingButtonIconSizeFor(SplitButtonDefaults.SmallContainerHeight)),
+                                            )
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(loc("Kick 5 min", "5 dk at", "踢出 5 分钟"), maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    trailingButton = {
+                                        SplitButtonDefaults.TonalTrailingButton(
+                                            checked = kickMenuExpanded,
+                                            onCheckedChange = { kickMenuExpanded = it },
+                                            enabled = kickEnabled,
+                                            modifier = Modifier.semantics {
+                                                stateDescription = if (kickMenuExpanded) {
+                                                    loc("Expanded", "Açık", "已展开")
+                                                } else {
+                                                    loc("Collapsed", "Kapalı", "已收起")
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.KeyboardArrowDown,
+                                                contentDescription = loc("More kick durations", "Diğer uzaklaştırma süreleri", "更多踢出时长"),
+                                                modifier = Modifier
+                                                    .size(SplitButtonDefaults.SmallTrailingButtonIconSize)
+                                                    .rotate(kickArrowRotation),
+                                            )
+                                        }
+                                    },
+                                )
+                                DropdownMenuPopup(
+                                    expanded = kickMenuExpanded,
+                                    onDismissRequest = { kickMenuExpanded = false },
+                                ) {
+                                    DropdownMenuGroup(
+                                        shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                                    ) {
+                                        l2KickOptions.forEachIndexed { idx, (lbl, duration) ->
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    kickMenuExpanded = false
+                                                    if (duration == null) {
+                                                        showCustomL2KickDialog = true
+                                                    } else if (duration >= 900) {
+                                                        pendingKickDurationSec = lbl to duration
+                                                    } else {
+                                                        onKickClient(client, duration)
+                                                    }
+                                                },
+                                                text = { Text(lbl, maxLines = 1, softWrap = false) },
+                                                shape = MenuDefaults.itemShape(index = idx, count = l2KickOptions.size).shape,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         ExpressiveExpandable(visible = !isManuallyBlocked, verticalSpacing = 8.dp) {
                             Text(
@@ -1282,35 +1566,115 @@ private fun ClientSettingsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isTimedBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val nowSec = System.currentTimeMillis() / 1000L
-                            val tomorrowStartSec = java.util.Calendar.getInstance().apply {
-                                add(java.util.Calendar.DAY_OF_YEAR, 1)
-                                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                set(java.util.Calendar.MINUTE, 0)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                            }.timeInMillis / 1000L
-                            val timedBlockOptions = buildList<Pair<String, Long?>> {
-                                add(loc("15 min", "15 dk", "15 分钟") to (nowSec + 15 * 60L))
-                                add(loc("30 min", "30 dk", "30 分钟") to (nowSec + 30 * 60L))
-                                add(loc("1 hr", "1 saat", "1 小时") to (nowSec + 60 * 60L))
-                                add(loc("2 hr", "2 saat", "2 小时") to (nowSec + 2 * 60 * 60L))
-                                add(loc("Until tomorrow", "Yarına kadar", "至明天") to tomorrowStartSec)
-                                add(loc("Custom…", "Özel…", "自定义…") to null)
-                                if (isTimedBlocked) add(loc("Remove", "Kaldır", "移除") to 0L)
+                            if (isTimedBlocked) {
+                                FilledTonalButton(
+                                    onClick = { onSetTimedBlock(client, 0L, clientPreference) },
+                                    enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Remove Timed Block", "Süreli Engeli Kaldır", "移除限时阻止"))
+                                }
                             }
-                            ScrollableConnectedActionButtonGroup(
-                                options = timedBlockOptions,
-                                label = { it.first },
-                                enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                onClick = { (_, targetEpoch) ->
-                                    if (targetEpoch == null) {
-                                        showCustomTimedBlockDialog = true
-                                    } else {
-                                        onSetTimedBlock(client, targetEpoch, clientPreference)
-                                    }
-                                },
+                            val timedBlockEnabled = !isApplyingRateLimit && hotspotInterfaceName != null
+                            var timedBlockMenuExpanded by remember(client.mac) { mutableStateOf(false) }
+                            LaunchedEffect(timedBlockEnabled, isManuallyBlocked) {
+                                if (!timedBlockEnabled || isManuallyBlocked) timedBlockMenuExpanded = false
+                            }
+                            val timedBlockArrowRotation by animateFloatAsState(
+                                targetValue = if (timedBlockMenuExpanded) 180f else 0f,
+                                animationSpec = MotionScheme.standard().fastSpatialSpec(),
+                                label = "timed_block_split_arrow",
                             )
+                            val computeTomorrowStartSec = {
+                                java.util.Calendar.getInstance().apply {
+                                    add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                    set(java.util.Calendar.MINUTE, 0)
+                                    set(java.util.Calendar.SECOND, 0)
+                                    set(java.util.Calendar.MILLISECOND, 0)
+                                }.timeInMillis / 1000L
+                            }
+                            val timedBlockOptions = listOf<Pair<String, Long?>>(
+                                loc("15 min", "15 dk", "15 分钟") to 15 * 60L,
+                                loc("30 min", "30 dk", "30 分钟") to 30 * 60L,
+                                loc("1 hr", "1 saat", "1 小时") to 60 * 60L,
+                                loc("2 hr", "2 saat", "2 小时") to 2 * 60 * 60L,
+                                loc("Until tomorrow", "Yarına kadar", "至明天") to -1L,
+                                loc("Custom…", "Özel…", "自定义…") to null,
+                            )
+                            Box {
+                                SplitButtonLayout(
+                                    leadingButton = {
+                                        SplitButtonDefaults.TonalLeadingButton(
+                                            onClick = {
+                                                val now = System.currentTimeMillis() / 1000L
+                                                onSetTimedBlock(client, now + 15 * 60L, clientPreference)
+                                            },
+                                            enabled = timedBlockEnabled,
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.Schedule,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(SplitButtonDefaults.leadingButtonIconSizeFor(SplitButtonDefaults.SmallContainerHeight)),
+                                            )
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(loc("Block 15 min", "15 dk engelle", "阻止 15 分钟"), maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    trailingButton = {
+                                        SplitButtonDefaults.TonalTrailingButton(
+                                            checked = timedBlockMenuExpanded,
+                                            onCheckedChange = { timedBlockMenuExpanded = it },
+                                            enabled = timedBlockEnabled,
+                                            modifier = Modifier.semantics {
+                                                stateDescription = if (timedBlockMenuExpanded) {
+                                                    loc("Expanded", "Açık", "已展开")
+                                                } else {
+                                                    loc("Collapsed", "Kapalı", "已收起")
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.KeyboardArrowDown,
+                                                contentDescription = loc("More block durations", "Diğer engelleme süreleri", "更多阻止时长"),
+                                                modifier = Modifier
+                                                    .size(SplitButtonDefaults.SmallTrailingButtonIconSize)
+                                                    .rotate(timedBlockArrowRotation),
+                                            )
+                                        }
+                                    },
+                                )
+                                DropdownMenuPopup(
+                                    expanded = timedBlockMenuExpanded,
+                                    onDismissRequest = { timedBlockMenuExpanded = false },
+                                ) {
+                                    DropdownMenuGroup(
+                                        shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                                    ) {
+                                        timedBlockOptions.forEachIndexed { idx, (lbl, durationSec) ->
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    timedBlockMenuExpanded = false
+                                                    if (durationSec == null) {
+                                                        showCustomTimedBlockDialog = true
+                                                    } else {
+                                                        val now = System.currentTimeMillis() / 1000L
+                                                        val targetEpoch = if (durationSec < 0L) computeTomorrowStartSec() else now + durationSec
+                                                        if (targetEpoch - now >= 3600L) {
+                                                            pendingTimedBlockEpoch = lbl to targetEpoch
+                                                        } else {
+                                                            onSetTimedBlock(client, targetEpoch, clientPreference)
+                                                        }
+                                                    }
+                                                },
+                                                text = { Text(lbl, maxLines = 1, softWrap = false) },
+                                                shape = MenuDefaults.itemShape(index = idx, count = timedBlockOptions.size).shape,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1324,23 +1688,32 @@ private fun ClientSettingsScreen(
                         "disabled" -> loc("Policy disabled", "Politika kapalı", "策略已停用")
                         else -> loc("Apply status not reported yet", "Uygulama durumu henüz raporlanmadı", "尚未报告应用状态")
                     }
+                    val isFailed = policy.applyStatus == "failed"
                     Surface(
                         shape = MaterialTheme.shapes.largeIncreased,
-                        color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (isFailed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(loc("Rule status: $applicationLabel", "Kural durumu: $applicationLabel", "规则状态：$applicationLabel"), style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                loc("Rule status: $applicationLabel", "Kural durumu: $applicationLabel", "规则状态：$applicationLabel"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            )
                             policy.applyLastError?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.error,
+                                )
                             }
                             policy.applyLastSyncAtMillis?.let { syncedAt ->
                                 Text(
                                     loc("Last check: ", "Son kontrol: ", "上次检查：") + java.text.DateFormat.getTimeInstance(java.text.DateFormat.DEFAULT, AppLocale.locale()).format(java.util.Date(syncedAt)),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -1353,7 +1726,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(loc("Speed limit", "Hız sınırı", "速率限制"), style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text(loc("Speed limit", "Hız sınırı", "速率限制"), style = MaterialTheme.typography.titleMediumEmphasized)
                             Text(loc("Configure download and upload limits", "İndirme ve yüklemeyi ayarla", "配置下载与上传限制"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Surface(
@@ -1376,30 +1749,23 @@ private fun ClientSettingsScreen(
                             label = { it.label },
                             onSelect = { unit ->
                                 if (speedUnit != unit) {
-                                    val curDown = parseSpeedLimitToMbps(downloadLimit, speedUnit, 0, 1000)
-                                    val curUp = parseSpeedLimitToMbps(uploadLimit, speedUnit, 0, 1000)
-                                    if (curDown != null) downloadLimit = formatSpeedLimitInput(curDown, unit)
-                                    if (curUp != null) uploadLimit = formatSpeedLimitInput(curUp, unit)
                                     onChangeSpeedUnit(unit)
                                 }
                             },
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    val clientSpeedPresets = listOf(2 to 1, 5 to 2, 10 to 5, 25 to 10, 50 to 20)
-                    ConnectedChoiceButtonGroup(
-                        options = clientSpeedPresets,
-                        selected = clientSpeedPresets.firstOrNull { (d, u) -> parsedDownloadMbps == d && parsedUploadMbps == u },
-                        label = { (d, u) ->
-                            if (speedUnit == SpeedUnit.MBPS) "↓$d/↑$u"
-                            else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
-                        },
-                        onSelect = { (d, u) ->
-                            downloadLimit = formatSpeedLimitInput(d, speedUnit)
-                            uploadLimit = formatSpeedLimitInput(u, speedUnit)
-                        },
-                        scrollable = true,
-                    )
+                    if (clientLimit == null && memberGroup != null && (memberGroup.downMbps > 0L || memberGroup.upMbps > 0L)) {
+                        Text(
+                            loc(
+                                "Group inherited (${memberGroup.name}): ↓ ${formatSpeedLimitInput(memberGroup.downMbps.toInt(), speedUnit)} / ↑ ${formatSpeedLimitInput(memberGroup.upMbps.toInt(), speedUnit)} ${speedUnit.label}",
+                                "Grup mirası (${memberGroup.name}): ↓ ${formatSpeedLimitInput(memberGroup.downMbps.toInt(), speedUnit)} / ↑ ${formatSpeedLimitInput(memberGroup.upMbps.toInt(), speedUnit)} ${speedUnit.label}",
+                                "继承自分组（${memberGroup.name}）：↓ ${formatSpeedLimitInput(memberGroup.downMbps.toInt(), speedUnit)} / ↑ ${formatSpeedLimitInput(memberGroup.upMbps.toInt(), speedUnit)} ${speedUnit.label}",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = downloadLimit,
@@ -1426,6 +1792,26 @@ private fun ClientSettingsScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    val clientSpeedPresets = listOf(2 to 1, 5 to 2, 10 to 5, 25 to 10, 50 to 20)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            loc("Quick presets", "Hızlı seçim", "快捷预设"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ExpressivePresetChipRow(
+                            options = clientSpeedPresets,
+                            selected = clientSpeedPresets.firstOrNull { (d, u) -> parsedDownloadMbps == d && parsedUploadMbps == u },
+                            label = { (d, u) ->
+                                if (speedUnit == SpeedUnit.MBPS) "↓$d/↑$u"
+                                else "↓${formatSpeedLimitInput(d, speedUnit)}/↑${formatSpeedLimitInput(u, speedUnit)}"
+                            },
+                            onSelect = { (d, u) ->
+                                downloadLimit = formatSpeedLimitInput(d, speedUnit)
+                                uploadLimit = formatSpeedLimitInput(u, speedUnit)
+                            },
+                        )
+                    }
                     if ((parsedDownloadMbps ?: 0) > 0 || (parsedUploadMbps ?: 0) > 0) {
                         Text(
                             loc("Equivalent: ", "Eşdeğeri: ", "等效值：") + "↓ ${formatSpeedEquivalent(parsedDownloadMbps ?: 0, speedUnit)} · ↑ ${formatSpeedEquivalent(parsedUploadMbps ?: 0, speedUnit)}",
@@ -1434,6 +1820,13 @@ private fun ClientSettingsScreen(
                         )
                     }
                     Text(loc("Enter 0 in one direction to limit only the other.", "Bir yönde 0 girerek yalnızca diğer yönü sınırla.", "一个方向填 0 则仅限制另一个方向。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    UnsavedChangesBanner(
+                        visible = speedDirty,
+                        onDiscard = {
+                            downloadLimit = clientLimit?.let { formatSpeedLimitInput(it.downloadMbps, speedUnit) } ?: ""
+                            uploadLimit = clientLimit?.let { formatSpeedLimitInput(it.uploadMbps, speedUnit) } ?: ""
+                        },
+                    )
                     ExpressiveButtonGroup {
                         customItem(
                             buttonGroupContent = {
@@ -1495,9 +1888,10 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { onRemoveRateLimit(clientLimit) },
                                         enabled = !isApplyingRateLimit,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         interactionSource = interactionSource,
                                         modifier = Modifier.animateWidth(interactionSource),
                                         shapes = ButtonDefaults.shapes(),
@@ -1531,7 +1925,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(loc("Traffic quota", "Trafik kotası", "流量配额"), style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text(loc("Traffic quota", "Trafik kotası", "流量配额"), style = MaterialTheme.typography.titleMediumEmphasized)
                             Text(loc("Total download + upload", "Toplam indirme + yükleme", "下载 + 上传总量"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Surface(
@@ -1550,7 +1944,7 @@ private fun ClientSettingsScreen(
                         val lifetimeUsed = clientPolicy.lifetimeUsedBytes
                         val periodUsed = clientPolicy.periodUsedBytes
                         Surface(
-                            shape = MaterialTheme.shapes.medium,
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1574,12 +1968,12 @@ private fun ClientSettingsScreen(
                                                 }
                                             } else ""
                                         }",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                                         color = if (clientQuota.exhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     )
                                     val animatedClientQuotaProgress by animateFloatAsState(
                                         targetValue = (periodUsed.toDouble() / clientQuota.quotaBytes).toFloat().coerceIn(0f, 1f),
-                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
                                         label = "client_quota_progress",
                                     )
                                     LinearWavyProgressIndicator(
@@ -1589,19 +1983,19 @@ private fun ClientSettingsScreen(
                                     )
                                     Text(
                                         loc("Remaining: ${formatBytes((clientQuota.quotaBytes - periodUsed).coerceAtLeast(0L))} · Action: ${clientQuota.quotaAction.label}", "Kalan: ${formatBytes((clientQuota.quotaBytes - periodUsed).coerceAtLeast(0L))} · Eylem: ${clientQuota.quotaAction.label}", "剩余：${formatBytes((clientQuota.quotaBytes - periodUsed).coerceAtLeast(0L))} · 操作：${clientQuota.quotaAction.label}"),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Text(
                                     loc("Total device usage: ", "Toplam cihaz kullanımı: ", "设备总用量：") + "${formatBytes(lifetimeUsed)}  (↓ ${formatBytes(clientPolicy.downloadedBytes)} · ↑ ${formatBytes(clientPolicy.uploadedBytes)})",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 if (clientRate != null) {
                                     Text(
-                                        loc("Live speed  ", "Anlık hız  ", "实时速率  ") + "↓ ${formatSpeed(clientRate.downloadBytesPerSec)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec)}",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        loc("Live speed  ", "Anlık hız  ", "实时速率  ") + "↓ ${formatSpeed(clientRate.downloadBytesPerSec, speedUnit)} · ↑ ${formatSpeed(clientRate.uploadBytesPerSec, speedUnit)}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                         color = if (clientRate.downloadBytesPerSec > 0L || clientRate.uploadBytesPerSec > 0L) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -1673,20 +2067,35 @@ private fun ClientSettingsScreen(
                         ExpressiveExpandable(visible = selectedAction == QuotaAction.THROTTLE, verticalSpacing = 8.dp) {
                             OutlinedTextField(
                                 value = quotaThrottleText,
-                                onValueChange = { quotaThrottleText = it.filter(Char::isDigit).take(4) },
+                                onValueChange = { value ->
+                                    quotaThrottleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                                    else value.filter(Char::isDigit).take(4)
+                                },
                                 label = { Text(loc("Post-quota speed", "Kota sonrası hız", "配额用尽后速率")) },
-                                suffix = { Text("Mbit/s") },
+                                suffix = { Text(speedUnit.label) },
                                 singleLine = true,
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                isError = quotaThrottleText.isNotBlank() && parsedQuotaThrottleMbps == null,
+                                keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             val quotaThrottlePresets = listOf(1, 2, 5)
-                            ConnectedChoiceButtonGroup(
+                            ExpressivePresetChipRow(
                                 options = quotaThrottlePresets,
                                 selected = quotaThrottlePresets.firstOrNull { parsedQuotaThrottleMbps == it },
-                                label = { "$it Mbit/s" },
-                                onSelect = { quotaThrottleText = it.toString() },
+                                label = { "${formatSpeedLimitInput(it, speedUnit)} ${speedUnit.label}" },
+                                onSelect = { quotaThrottleText = formatSpeedLimitInput(it, speedUnit) },
                             )
+                            parsedQuotaThrottleMbps?.let { th ->
+                                Text(
+                                    loc(
+                                        "Equivalent: ${formatSpeedEquivalent(th, speedUnit)}",
+                                        "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
+                                        "等效：${formatSpeedEquivalent(th, speedUnit)}",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1709,20 +2118,38 @@ private fun ClientSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val clientQuotaPresets = listOf("500" to "MB", "1" to "GB", "2" to "GB", "5" to "GB", "10" to "GB", "20" to "GB")
-                    ConnectedChoiceButtonGroup(
-                        options = clientQuotaPresets,
-                        selected = clientQuotaPresets.firstOrNull { (amt, unit) -> quotaAmount == amt && quotaUnit == unit },
-                        label = { (amt, unit) -> "$amt $unit" },
-                        onSelect = { (amt, unit) ->
-                            quotaAmount = amt
-                            quotaUnit = unit
-                        },
-                        scrollable = true,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            loc("Quick presets", "Hızlı seçim", "快捷预设"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ExpressivePresetChipRow(
+                            options = clientQuotaPresets,
+                            selected = clientQuotaPresets.firstOrNull { (amt, unit) -> quotaAmount == amt && quotaUnit == unit },
+                            label = { (amt, unit) -> "$amt $unit" },
+                            onSelect = { (amt, unit) ->
+                                quotaAmount = amt
+                                quotaUnit = unit
+                            },
+                        )
+                    }
                     Text(
-                        loc("Quota tracks IPv4 traffic only. Daily, weekly, and monthly quotas reset automatically.", "Kota yalnızca IPv4 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.", "配额仅统计 IPv4 流量。每日、每周和每月的配额会自动重置。"),
+                        loc("Quota tracks both IPv4 and IPv6 traffic. Daily, weekly, and monthly quotas reset automatically.", "Kota hem IPv4 hem IPv6 trafiğini sayar. Günlük, haftalık ve aylık kotalar kendiliğinden yenilenir.", "配额同时统计 IPv4 和 IPv6 流量。每日、每周和每月的配额会自动重置。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    UnsavedChangesBanner(
+                        visible = quotaDirty,
+                        onDiscard = {
+                            quotaAmount = savedQuotaAmount
+                            quotaUnit = savedQuotaUnit
+                            selectedPeriod = savedPeriod
+                            selectedAction = savedAction
+                            quotaThrottleText = formatSpeedLimitInput(savedQuotaThrottleMbps, speedUnit)
+                            customStartDate = savedCustomStartDate
+                            customEndDate = savedCustomEndDate
+                        },
                     )
                     ExpressiveButtonGroup {
                         customItem(
@@ -1787,7 +2214,7 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { isConfirmingPeriodReset = true },
                                         enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
                                         interactionSource = interactionSource,
@@ -1806,9 +2233,10 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
-                                        onClick = { onRemoveQuota(client.mac, client.address, clientPreference) },
+                                    OutlinedButton(
+                                        onClick = { isConfirmingQuotaRemove = true },
                                         enabled = !isApplyingRateLimit,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         interactionSource = interactionSource,
                                         modifier = Modifier.animateWidth(interactionSource),
                                         shapes = ButtonDefaults.shapes(),
@@ -1818,7 +2246,7 @@ private fun ClientSettingsScreen(
                                     DropdownMenuItem(
                                         text = { Text(loc("Remove", "Kaldır", "移除")) },
                                         enabled = !isApplyingRateLimit,
-                                        onClick = { state.dismiss(); onRemoveQuota(client.mac, client.address, clientPreference) },
+                                        onClick = { state.dismiss(); isConfirmingQuotaRemove = true },
                                     )
                                 },
                             )
@@ -1832,8 +2260,12 @@ private fun ClientSettingsScreen(
                     ClientScheduleSection(
                         client = client,
                         currentRules = clientPolicy?.rules ?: ClientRules(),
+                        isPolicyAvailable = telemetry.policyStatesLoaded,
+                        speedUnit = speedUnit,
+                        inheritedGroup = memberGroup,
                         isApplying = isApplyingRateLimit,
                         enabled = hotspotInterfaceName != null,
+                        onDirtyChange = { scheduleDirty = it },
                         onSave = { updatedRules -> onSaveClientRules(client, updatedRules, clientPreference) },
                     )
                 }
@@ -1854,6 +2286,9 @@ private fun ClientSettingsScreen(
                         isApplying = isApplyingNetwork,
                         onToggleAllowlist = onSaveClientAllowlist,
                         onSaveFirewall = onSaveFirewall,
+                        onRestoreFirewallRule = onRestoreFirewallRule,
+                        onDirtyChange = { firewallDraftDirty = it },
+                        onUndoFeedback = onUndoFeedback,
                     )
                 }
 
@@ -1861,9 +2296,12 @@ private fun ClientSettingsScreen(
                     ClientDnsSection(
                         client = client,
                         currentOverride = networkState?.dns?.clientOverride(mac) ?: NetworkPolicyManager.DnsClientOverride(mac),
+                        isPolicyAvailable = networkState != null,
+                        inheritedGroup = memberGroup,
                         defaultDnsEnabled = networkState?.dns?.enabled == true,
                         defaultDnsServer = networkState?.dns?.server.orEmpty(),
                         isApplying = isApplyingNetwork,
+                        onDirtyChange = { dnsDirty = it },
                         onSave = onSaveClientDns,
                     )
                 }
@@ -1873,7 +2311,9 @@ private fun ClientSettingsScreen(
                         ClientAdBlockSection(
                             mac = mac,
                             networkState = networkState,
+                            isPolicyAvailable = true,
                             isApplying = isApplyingNetwork,
+                            onDirtyChange = { adBlockDirty = it },
                             onSave = onSaveClientDnsFilter,
                             onFeedback = onFeedback,
                         )
@@ -1884,7 +2324,10 @@ private fun ClientSettingsScreen(
                     ClientQosSection(
                         mac = mac,
                         currentPriority = networkState?.qos?.clientPriority(mac) ?: NetworkPolicyManager.QosPriority.NORMAL,
+                        isPolicyAvailable = networkState != null,
+                        inheritedGroup = memberGroup,
                         isApplying = isApplyingNetwork,
+                        onDirtyChange = { qosDirty = it },
                         onSave = onSaveClientQos,
                     )
                 }
@@ -1893,7 +2336,9 @@ private fun ClientSettingsScreen(
                     ClientVpnSection(
                         mac = mac,
                         currentAction = networkState?.vpn?.clientAction(mac) ?: NetworkPolicyManager.VpnClientAction.INHERIT,
+                        isPolicyAvailable = networkState != null,
                         isApplying = isApplyingNetwork,
+                        onDirtyChange = { vpnDirty = it },
                         onSave = onSaveClientVpn,
                     )
                 }
@@ -1904,7 +2349,7 @@ private fun ClientSettingsScreen(
                             Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(loc("Device TTL & Hop-Limit", "Cihaz TTL & Hop-Limit", "设备 TTL 与跳数限制"), style = MaterialTheme.typography.titleLargeEmphasized)
+                            Text(loc("Device TTL & Hop-Limit", "Cihaz TTL & Hop-Limit", "设备 TTL 与跳数限制"), style = MaterialTheme.typography.titleMediumEmphasized)
                             Text(
                                 if (!currentTtlOverride.isDefault) loc("Custom rule active for this device", "Bu cihaza özel kural etkin", "此设备已启用自定义规则")
                                 else if (ttlState?.ipv4Active == true || ttlState?.ipv6Active == true) loc("Using global hotspot TTL rule", "Genel hotspot TTL kuralı uygulanıyor", "正在使用全局热点 TTL 规则")
@@ -1936,7 +2381,7 @@ private fun ClientSettingsScreen(
                     )
                     ExpressiveExpandable(visible = v4TtlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
                         val v4Presets = listOf(64 to "64", 65 to "65 (+1)", 128 to "128")
-                        ConnectedChoiceButtonGroup(
+                        ExpressivePresetChipRow(
                             options = v4Presets,
                             selected = v4Presets.firstOrNull { (preset, _) -> parsedClientV4Ttl == preset },
                             label = { it.second },
@@ -1947,6 +2392,10 @@ private fun ClientSettingsScreen(
                             onValueChange = { v4TtlText = it.filter(Char::isDigit).take(3) },
                             label = { Text(loc("Custom IPv4 TTL (1–255)", "Özel IPv4 TTL (1–255)", "自定义 IPv4 TTL（1–255）")) },
                             singleLine = true,
+                            isError = parsedClientV4Ttl == null,
+                            supportingText = if (parsedClientV4Ttl == null) {
+                                { Text(loc("Enter a value between 1 and 255", "1 ile 255 arasında bir değer girin", "请输入 1 到 255 之间的值")) }
+                            } else null,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1962,7 +2411,7 @@ private fun ClientSettingsScreen(
                     )
                     ExpressiveExpandable(visible = v6HlMode == ClientTtlMode.CUSTOM, verticalSpacing = 8.dp) {
                         val v6Presets = listOf(64 to "64", 65 to "65 (+1)", 128 to "128")
-                        ConnectedChoiceButtonGroup(
+                        ExpressivePresetChipRow(
                             options = v6Presets,
                             selected = v6Presets.firstOrNull { (preset, _) -> parsedClientV6Hl == preset },
                             label = { it.second },
@@ -1973,11 +2422,24 @@ private fun ClientSettingsScreen(
                             onValueChange = { v6HlText = it.filter(Char::isDigit).take(3) },
                             label = { Text(loc("Custom IPv6 Hop-Limit (1–255)", "Özel IPv6 Hop-Limit (1–255)", "自定义 IPv6 跳数限制（1–255）")) },
                             singleLine = true,
+                            isError = parsedClientV6Hl == null,
+                            supportingText = if (parsedClientV6Hl == null) {
+                                { Text(loc("Enter a value between 1 and 255", "1 ile 255 arasında bir değer girin", "请输入 1 到 255 之间的值")) }
+                            } else null,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
 
+                    UnsavedChangesBanner(
+                        visible = ttlDirty,
+                        onDiscard = {
+                            v4TtlMode = currentTtlOverride.ipv4Mode
+                            v4TtlText = currentTtlOverride.ipv4Ttl.toString()
+                            v6HlMode = currentTtlOverride.ipv6Mode
+                            v6HlText = currentTtlOverride.ipv6HopLimit.toString()
+                        },
+                    )
                     ExpressiveButtonGroup {
                         customItem(
                             buttonGroupContent = {
@@ -2027,7 +2489,7 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = {
                                             v4TtlMode = ClientTtlMode.INHERIT
                                             v6HlMode = ClientTtlMode.INHERIT
@@ -2115,10 +2577,43 @@ private fun ClientSettingsScreen(
                     }
                         }
                     }
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
             }
+            }
         }
+    }
+    if (showDiscardConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirmDialog = false },
+            title = { Text(loc("Discard unsaved changes?", "Kaydedilmemiş değişikliklerden vazgeçilsin mi?", "放弃未保存的更改？")) },
+            text = {
+                Text(
+                    loc(
+                        "You have unsaved edits for ${client.displayName ?: client.address}. Leave without saving?",
+                        "${client.displayName ?: client.address} için kaydedilmemiş düzenlemeleriniz var. Kaydetmeden çıkılsın mı?",
+                        "${client.displayName ?: client.address} 有未保存的修改。确定不保存直接离开吗？",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirmDialog = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Keep editing", "Düzenlemeye devam et", "继续编辑"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirmDialog = false
+                        onBack()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Discard", "Vazgeç", "放弃"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
     if (showCustomTimedBlockDialog) {
         CustomTimedBlockDialog(
@@ -2168,6 +2663,99 @@ private fun ClientSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { isConfirmingPeriodReset = false }, shapes = ButtonDefaults.shapes()) { Text(loc("Cancel", "İptal", "取消")) }
+            },
+        )
+    }
+    if (isConfirmingQuotaRemove) {
+        AlertDialog(
+            onDismissRequest = { isConfirmingQuotaRemove = false },
+            title = { Text(loc("Remove quota rule?", "Kota kuralı kaldırılsın mı?", "移除配额规则？")) },
+            text = {
+                Text(
+                    loc(
+                        "Deletes the traffic quota rule for ${client.displayName ?: client.address}. Speed limits and total usage counters are kept.",
+                        "${client.displayName ?: client.address} cihazının trafik kotası kuralı silinecek. Hız sınırı ve toplam kullanım sayacı korunur.",
+                        "将删除 ${client.displayName ?: client.address} 的流量配额规则。限速设置和总用量计数将保留。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { isConfirmingQuotaRemove = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        isConfirmingQuotaRemove = false
+                        onRemoveQuota(client.mac, client.address, clientPreference)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Remove", "Kaldır", "移除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingKickDurationSec?.let { (durLabel, durSec) ->
+        AlertDialog(
+            onDismissRequest = { pendingKickDurationSec = null },
+            title = { Text(loc("Kick from Wi-Fi for $durLabel?", "Wi-Fi'dan $durLabel uzaklaştırılsın mı?", "从 Wi-Fi 踢出 $durLabel？")) },
+            text = {
+                Text(
+                    loc(
+                        "${client.displayName ?: client.address} will be disconnected from the hotspot and blocked from reconnecting until the timer expires or you cancel it.",
+                        "${client.displayName ?: client.address} hotspot ağından düşürülecek ve süre dolana ya da siz kaldırana kadar yeniden bağlanamayacak.",
+                        "${client.displayName ?: client.address} 将从热点断开，在计时结束或手动取消之前无法重连。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingKickDurationSec = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingKickDurationSec = null
+                        onKickClient(client, durSec)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Kick", "Wi-Fi'dan at", "踢出"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingTimedBlockEpoch?.let { (durLabel, targetEpoch) ->
+        AlertDialog(
+            onDismissRequest = { pendingTimedBlockEpoch = null },
+            title = { Text(loc("Block internet ($durLabel)?", "İnternet engellensin mi ($durLabel)?", "拦截互联网（$durLabel）？")) },
+            text = {
+                Text(
+                    loc(
+                        "Internet access for ${client.displayName ?: client.address} will be blocked until ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))}.",
+                        "${client.displayName ?: client.address} internet erişimi ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))} saatine kadar kapatılacak.",
+                        "${client.displayName ?: client.address} 的互联网访问将被拦截至 ${timeFormatter.format(java.util.Date(targetEpoch * 1000L))}。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTimedBlockEpoch = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingTimedBlockEpoch = null
+                        onSetTimedBlock(client, targetEpoch, clientPreference)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Block", "Engelle", "阻止"), color = MaterialTheme.colorScheme.error)
+                }
             },
         )
     }
@@ -2245,37 +2833,94 @@ private fun ClientSettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientScheduleSection(
     client: HotspotClient,
     currentRules: ClientRules,
+    isPolicyAvailable: Boolean = true,
+    speedUnit: SpeedUnit,
+    inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     isApplying: Boolean,
     enabled: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
     onSave: (ClientRules) -> Unit,
 ) {
     val schedule = currentRules.schedule
-    var schedEnabled by remember(client.mac, schedule.enabled) { mutableStateOf(schedule.enabled) }
-    var mode by remember(client.mac, schedule.mode) { mutableStateOf(schedule.mode) }
-    var startText by remember(client.mac, schedule.startTime) { mutableStateOf(schedule.startTime) }
-    var endText by remember(client.mac, schedule.endTime) { mutableStateOf(schedule.endTime) }
-    var days by remember(client.mac, schedule.days) { mutableStateOf(schedule.days.ifEmpty { "1234567" }) }
-    var throttleText by remember(client.mac, schedule.throttleMbps) { mutableStateOf(schedule.throttleMbps.toString()) }
+    val savedDays = schedule.days.ifEmpty { "1234567" }
+    val baselineSig = "${schedule.enabled}|${schedule.mode}|${schedule.startTime}|${schedule.endTime}|$savedDays|${schedule.throttleMbps}"
+    var savedBaseline by rememberSaveable(client.mac) { mutableStateOf(baselineSig) }
+    var schedEnabled by rememberSaveable(client.mac) { mutableStateOf(schedule.enabled) }
+    var mode by rememberSaveable(client.mac) { mutableStateOf(schedule.mode) }
+    var startText by rememberSaveable(client.mac) { mutableStateOf(schedule.startTime) }
+    var endText by rememberSaveable(client.mac) { mutableStateOf(schedule.endTime) }
+    var days by rememberSaveable(client.mac) { mutableStateOf(savedDays) }
+    var lastSchedSpeedUnit by rememberSaveable(client.mac) { mutableStateOf(speedUnit) }
+    var throttleText by rememberSaveable(client.mac) {
+        mutableStateOf(formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit))
+    }
+    var hasSyncedBaseline by rememberSaveable(client.mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
+        val unchangedFromPlaceholder = schedEnabled == (savedBaseline.substringBefore('|').toBooleanStrictOrNull() ?: false)
+        savedBaseline = baselineSig
+        if (hasSyncedBaseline || unchangedFromPlaceholder) {
+            schedEnabled = schedule.enabled
+            mode = schedule.mode
+            startText = schedule.startTime
+            endText = schedule.endTime
+            days = savedDays
+            throttleText = formatSpeedLimitInput(schedule.throttleMbps, lastSchedSpeedUnit)
+        }
+        hasSyncedBaseline = true
+    }
+    LaunchedEffect(speedUnit) {
+        if (lastSchedSpeedUnit != speedUnit) {
+            val prev = lastSchedSpeedUnit
+            lastSchedSpeedUnit = speedUnit
+            parseSpeedLimitToMbps(throttleText, prev, 1, 1000)?.let {
+                throttleText = formatSpeedLimitInput(it, speedUnit)
+            }
+        }
+    }
 
-    val parsedThrottle = throttleText.toIntOrNull()?.takeIf { it in 1..1000 }
+    val parsedThrottle = parseSpeedLimitToMbps(throttleText, speedUnit, minMbps = 1, maxMbps = 1000)
+    val speedKeyboardType = if (speedUnit == SpeedUnit.MBS) {
+        androidx.compose.ui.text.input.KeyboardType.Decimal
+    } else {
+        androidx.compose.ui.text.input.KeyboardType.Number
+    }
+    var pickingStartClock by remember { mutableStateOf(false) }
+    var pickingEndClock by remember { mutableStateOf(false) }
     val timeValid = ClientSchedule.isValidClock(startText) && ClientSchedule.isValidClock(endText) && startText.trim() != endText.trim()
+    val isDirty = schedEnabled != schedule.enabled ||
+        (schedEnabled && (
+            mode != schedule.mode ||
+                startText.trim() != schedule.startTime ||
+                endText.trim() != schedule.endTime ||
+                days != savedDays ||
+                (mode == "throttle" && parsedThrottle != schedule.throttleMbps)
+            ))
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(loc("Schedule", "Zaman planı", "计划"), style = MaterialTheme.typography.titleLargeEmphasized)
-                Text(
-                    loc("Automatically block or throttle on specific hours and days. Overnight ranges are supported.", "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.", "在指定时间和日期自动阻止或限速。支持跨夜时段。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            ExpressiveSwitch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
+        ExpressiveCheckboxRow(
+            title = loc("Schedule", "Zaman planı", "计划"),
+            subtitle = loc("Automatically block or throttle on specific hours and days. Overnight ranges are supported.", "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.", "在指定时间和日期自动阻止或限速。支持跨夜时段。"),
+            checked = schedEnabled,
+            onCheckedChange = { schedEnabled = it },
+            enabled = enabled && !isApplying,
+        )
+        if (!schedEnabled && !schedule.enabled && inheritedGroup?.schedule?.enabled == true) {
+            val gs = inheritedGroup.schedule
+            Text(
+                loc(
+                    "Group inherited (${inheritedGroup.name}): ${gs.startTime}–${gs.endTime} (${if (gs.mode == "throttle") "${formatSpeedLimitInput(gs.throttleMbps, speedUnit)} ${speedUnit.label}" else "block"})",
+                    "Grup mirası (${inheritedGroup.name}): ${gs.startTime}–${gs.endTime} (${if (gs.mode == "throttle") "${formatSpeedLimitInput(gs.throttleMbps, speedUnit)} ${speedUnit.label}" else "engel"})",
+                    "继承自分组（${inheritedGroup.name}）：${gs.startTime}–${gs.endTime}（${if (gs.mode == "throttle") "${formatSpeedLimitInput(gs.throttleMbps, speedUnit)} ${speedUnit.label}" else "阻断"}）",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         ExpressiveExpandable(visible = schedEnabled) {
             ConnectedChoiceButtonGroup(
@@ -2288,26 +2933,53 @@ private fun ClientScheduleSection(
             ExpressiveExpandable(visible = mode == "throttle", verticalSpacing = 8.dp) {
                 OutlinedTextField(
                     value = throttleText,
-                    onValueChange = { throttleText = it.filter(Char::isDigit).take(4) },
+                    onValueChange = { value ->
+                        throttleText = if (speedUnit == SpeedUnit.MBS) value.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                        else value.filter(Char::isDigit).take(4)
+                    },
                     label = { Text(loc("Scheduled speed", "Planlı hız", "计划速率")) },
-                    suffix = { Text("Mbit/s") },
+                    suffix = { Text(speedUnit.label) },
                     singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    isError = throttleText.isNotBlank() && parsedThrottle == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = speedKeyboardType),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 val schedThrottlePresets = listOf(1, 2, 5)
-                ConnectedChoiceButtonGroup(
+                ExpressivePresetChipRow(
                     options = schedThrottlePresets,
                     selected = schedThrottlePresets.firstOrNull { parsedThrottle == it },
-                    label = { "$it Mbit/s" },
-                    onSelect = { throttleText = it.toString() },
+                    label = { "${formatSpeedLimitInput(it, speedUnit)} ${speedUnit.label}" },
+                    onSelect = { throttleText = formatSpeedLimitInput(it, speedUnit) },
                 )
+                parsedThrottle?.let { th ->
+                    Text(
+                        loc(
+                            "Equivalent: ${formatSpeedEquivalent(th, speedUnit)}",
+                            "Eşdeğeri: ${formatSpeedEquivalent(th, speedUnit)}",
+                            "等效：${formatSpeedEquivalent(th, speedUnit)}",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = startText,
                     onValueChange = { startText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
                     label = { Text(loc("Start (HH:MM)", "Başlangıç (SS:DD)", "开始（HH:MM）")) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { pickingStartClock = true },
+                            enabled = enabled && !isApplying,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Schedule,
+                                contentDescription = loc("Pick start time", "Başlangıç saati seç", "选择开始时间"),
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -2315,6 +2987,18 @@ private fun ClientScheduleSection(
                     value = endText,
                     onValueChange = { endText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5) },
                     label = { Text(loc("End (HH:MM)", "Bitiş (SS:DD)", "结束（HH:MM）")) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { pickingEndClock = true },
+                            enabled = enabled && !isApplying,
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Schedule,
+                                contentDescription = loc("Pick end time", "Bitiş saati seç", "选择结束时间"),
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -2323,7 +3007,7 @@ private fun ClientScheduleSection(
                 Triple("23:00", "07:00", loc("Night 23:00–07:00", "Gece 23:00–07:00", "夜间 23:00–07:00")),
                 Triple("09:00", "17:00", loc("Day 09:00–17:00", "Gündüz 09:00–17:00", "白天 09:00–17:00")),
             )
-            ConnectedChoiceButtonGroup(
+            ExpressivePresetChipRow(
                 options = timePresets,
                 selected = timePresets.firstOrNull { (s, e, _) -> startText == s && endText == e },
                 label = { it.third },
@@ -2331,7 +3015,7 @@ private fun ClientScheduleSection(
                     startText = s
                     endText = e
                 },
-                scrollable = true,
+                enabled = { enabled && !isApplying },
             )
             val dayEntries = listOf(
                 '1' to loc("Mon", "Pzt", "周一"),
@@ -2342,17 +3026,25 @@ private fun ClientScheduleSection(
                 '6' to loc("Sat", "Cmt", "周六"),
                 '7' to loc("Sun", "Paz", "周日"),
             )
-            ExpressiveFlowMultiToggleGroup(
-                options = dayEntries,
-                selected = dayEntries.filter { (code, _) -> code in days }.toSet(),
-                label = { it.second },
-                enabled = { enabled && !isApplying },
-                onToggle = { (code, _) ->
-                    days = if (code in days) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
-                },
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                dayEntries.forEach { (code, dayLabel) ->
+                    val selected = code in days
+                    ExpressiveFilterChip(
+                        selected = selected,
+                        onClick = {
+                            days = if (selected) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
+                        },
+                        enabled = enabled && !isApplying,
+                        label = dayLabel,
+                    )
+                }
+            }
             val dayPresets = listOf("1234567" to loc("Every day", "Her gün", "每天"), "12345" to loc("Weekdays", "Hafta içi", "工作日"), "67" to loc("Weekends", "Hafta sonu", "周末"))
-            ConnectedChoiceButtonGroup(
+            ExpressivePresetChipRow(
                 options = dayPresets,
                 selected = dayPresets.firstOrNull { (code, _) -> days == code },
                 label = { it.second },
@@ -2365,6 +3057,17 @@ private fun ClientScheduleSection(
                 Text(loc("Select at least one day.", "En az bir gün seç.", "请至少选择一天。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
+        UnsavedChangesBanner(
+            visible = isDirty,
+            onDiscard = {
+                schedEnabled = schedule.enabled
+                mode = schedule.mode
+                startText = schedule.startTime
+                endText = schedule.endTime
+                days = savedDays
+                throttleText = formatSpeedLimitInput(schedule.throttleMbps, speedUnit)
+            },
+        )
         FilledTonalButton(
             onClick = {
                 onSave(
@@ -2387,6 +3090,28 @@ private fun ClientScheduleSection(
             Text(if (isApplying) loc("Saving…", "Kaydediliyor…", "正在保存…") else loc("Save schedule", "Zaman planını kaydet", "保存计划"))
         }
     }
+    if (pickingStartClock) {
+        ExpressiveTimePickerDialog(
+            title = loc("Schedule start time", "Plan başlangıç saati", "计划开始时间"),
+            initialTime = startText.ifBlank { "23:00" },
+            onConfirm = { picked ->
+                startText = picked
+                pickingStartClock = false
+            },
+            onDismiss = { pickingStartClock = false },
+        )
+    }
+    if (pickingEndClock) {
+        ExpressiveTimePickerDialog(
+            title = loc("Schedule end time", "Plan bitiş saati", "计划结束时间"),
+            initialTime = endText.ifBlank { "07:00" },
+            onConfirm = { picked ->
+                endText = picked
+                pickingEndClock = false
+            },
+            onDismiss = { pickingEndClock = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -2394,23 +3119,56 @@ private fun ClientScheduleSection(
 private fun ClientAdBlockSection(
     mac: String,
     networkState: NetworkPolicyManager.NetworkState?,
+    isPolicyAvailable: Boolean = true,
     isApplying: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.DnsClientFilterPolicy?) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
 ) {
     val dns = networkState?.dns ?: NetworkPolicyManager.DnsPolicy()
     val currentPolicy = dns.filter.clientPolicies.firstOrNull { it.mac.equals(mac, ignoreCase = true) }
+    val policySig = currentPolicy?.let {
+        "${it.bypassAdBlock}|${it.forceAdBlock}|${it.forceSafeSearch}|${it.bypassSafeSearch}|${it.extraCategories.sorted().joinToString(",")}|${it.disabledCategories.sorted().joinToString(",")}"
+    } ?: "default"
     val effDnsMode = dns.clients.firstOrNull { it.mac.equals(mac, ignoreCase = true) && it.mode != NetworkPolicyManager.DnsClientMode.INHERIT }?.mode
         ?: networkState?.groups.orEmpty().firstOrNull { it.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT && it.members.any { m -> m.equals(mac, ignoreCase = true) } }?.dnsMode
         ?: NetworkPolicyManager.DnsClientMode.INHERIT
     val forcedGroup = networkState?.groups.orEmpty().firstOrNull { it.forceSafeSearch && it.members.any { m -> m.equals(mac, ignoreCase = true) } }
 
-    var bypassAdBlock by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.bypassAdBlock == true) }
-    var forceAdBlock by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.forceAdBlock == true) }
-    var forceSafeSearch by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.forceSafeSearch == true) }
-    var bypassSafeSearch by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
-    var extraCats by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.extraCategories?.toSet().orEmpty()) }
-    var disabledCats by remember(mac, currentPolicy) { mutableStateOf(currentPolicy?.disabledCategories?.toSet().orEmpty()) }
+    val savedExtraCsv = currentPolicy?.extraCategories?.map { it.lowercase().trim() }?.filter(String::isNotEmpty)?.sorted()?.joinToString(",").orEmpty()
+    val savedDisabledCsv = currentPolicy?.disabledCategories?.map { it.lowercase().trim() }?.filter(String::isNotEmpty)?.sorted()?.joinToString(",").orEmpty()
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(policySig) }
+    var bypassAdBlock by rememberSaveable(mac) { mutableStateOf(currentPolicy?.bypassAdBlock == true) }
+    var forceAdBlock by rememberSaveable(mac) { mutableStateOf(currentPolicy?.forceAdBlock == true) }
+    var forceSafeSearch by rememberSaveable(mac) { mutableStateOf(currentPolicy?.forceSafeSearch == true) }
+    var bypassSafeSearch by rememberSaveable(mac) { mutableStateOf(currentPolicy?.bypassSafeSearch == true) }
+    var extraCatsCsv by rememberSaveable(mac) { mutableStateOf(savedExtraCsv) }
+    var disabledCatsCsv by rememberSaveable(mac) { mutableStateOf(savedDisabledCsv) }
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != policySig)) {
+        savedBaseline = policySig
+        if (hasSyncedBaseline || (!bypassAdBlock && !forceAdBlock && !forceSafeSearch && !bypassSafeSearch && extraCatsCsv.isEmpty() && disabledCatsCsv.isEmpty())) {
+            bypassAdBlock = currentPolicy?.bypassAdBlock == true
+            forceAdBlock = currentPolicy?.forceAdBlock == true
+            forceSafeSearch = currentPolicy?.forceSafeSearch == true
+            bypassSafeSearch = currentPolicy?.bypassSafeSearch == true
+            extraCatsCsv = savedExtraCsv
+            disabledCatsCsv = savedDisabledCsv
+        }
+        hasSyncedBaseline = true
+    }
+    val extraCats = remember(extraCatsCsv) { extraCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
+    val disabledCats = remember(disabledCatsCsv) { disabledCatsCsv.split(',').map(String::trim).filter(String::isNotEmpty).toSet() }
+
+    val isDirty = effDnsMode == NetworkPolicyManager.DnsClientMode.INHERIT && (
+        bypassAdBlock != (currentPolicy?.bypassAdBlock == true) ||
+            forceAdBlock != (currentPolicy?.forceAdBlock == true) ||
+            forceSafeSearch != (currentPolicy?.forceSafeSearch == true) ||
+            bypassSafeSearch != (currentPolicy?.bypassSafeSearch == true) ||
+            extraCatsCsv != savedExtraCsv ||
+            disabledCatsCsv != savedDisabledCsv
+        )
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
 
     val statusText = remember(currentPolicy, effDnsMode) {
         if (effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
@@ -2434,12 +3192,12 @@ private fun ClientAdBlockSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
-            Text(loc("AdBlock & SafeSearch", "AdBlock & SafeSearch", "AdBlock 与安全搜索"), style = MaterialTheme.typography.titleLargeEmphasized)
+            Text(loc("AdBlock & SafeSearch", "AdBlock & SafeSearch", "AdBlock 与安全搜索"), style = MaterialTheme.typography.titleMediumEmphasized)
             Text(statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (effDnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
             Surface(
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -2518,10 +3276,21 @@ private fun ClientAdBlockSection(
                 extraCategories = extraCats,
                 disabledCategories = disabledCats,
                 onChange = { ex, dis ->
-                    extraCats = ex
-                    disabledCats = dis
+                    extraCatsCsv = ex.map { it.lowercase().trim() }.filter(String::isNotEmpty).sorted().joinToString(",")
+                    disabledCatsCsv = dis.map { it.lowercase().trim() }.filter(String::isNotEmpty).sorted().joinToString(",")
                 },
                 enabled = !isApplying,
+            )
+            UnsavedChangesBanner(
+                visible = isDirty,
+                onDiscard = {
+                    bypassAdBlock = currentPolicy?.bypassAdBlock == true
+                    forceAdBlock = currentPolicy?.forceAdBlock == true
+                    forceSafeSearch = currentPolicy?.forceSafeSearch == true
+                    bypassSafeSearch = currentPolicy?.bypassSafeSearch == true
+                    extraCatsCsv = savedExtraCsv
+                    disabledCatsCsv = savedDisabledCsv
+                },
             )
             val standardCats = remember { setOf("ads", "malware", "adult", "social", "gambling") }
             val hasHiddenCats = currentPolicy != null &&
@@ -2588,29 +3357,56 @@ private fun ClientAdBlockSection(
 private fun ClientDnsSection(
     client: HotspotClient,
     currentOverride: NetworkPolicyManager.DnsClientOverride,
+    isPolicyAvailable: Boolean = true,
+    inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     defaultDnsEnabled: Boolean,
     defaultDnsServer: String,
     isApplying: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
     onSave: (NetworkPolicyManager.DnsClientOverride) -> Unit,
 ) {
     val mac = client.mac.lowercase()
-    var mode by remember(mac, currentOverride.mode) { mutableStateOf(currentOverride.mode) }
-    var serverText by remember(mac, currentOverride.server) { mutableStateOf(currentOverride.server.ifBlank { "1.1.1.3" }) }
+    val savedServer = currentOverride.server.trim()
+    val baselineSig = "${currentOverride.mode.name}|$savedServer"
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(baselineSig) }
+    var mode by rememberSaveable(mac) { mutableStateOf(currentOverride.mode) }
+    var serverText by rememberSaveable(mac) { mutableStateOf(savedServer) }
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
+        savedBaseline = baselineSig
+        if (hasSyncedBaseline || (mode == NetworkPolicyManager.DnsClientMode.INHERIT && serverText.isBlank())) {
+            mode = currentOverride.mode
+            serverText = savedServer
+        }
+        hasSyncedBaseline = true
+    }
     val validServer = NetworkPolicyManager.isValidDnsIpv4(serverText)
+    val isDirty = mode != currentOverride.mode ||
+        (mode == NetworkPolicyManager.DnsClientMode.CUSTOM && serverText.trim() != currentOverride.server.trim())
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(loc("Device DNS policy", "Cihaz DNS politikası", "设备 DNS 策略"), style = MaterialTheme.typography.titleLargeEmphasized)
+                Text(loc("Device DNS policy", "Cihaz DNS politikası", "设备 DNS 策略"), style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(
                     when {
                         mode == NetworkPolicyManager.DnsClientMode.CUSTOM -> loc("Using custom IPv4 DNS for this device", "Bu cihaz için özel IPv4 DNS kullanılıyor", "此设备正在使用自定义 IPv4 DNS")
                         mode == NetworkPolicyManager.DnsClientMode.BYPASS -> loc("Bypassing global DNS redirect and guard", "Genel DNS yönlendirmesinden ve korumasından muaf", "此设备直接使用自己的 DNS，不受全局 DNS 重定向与保护规则限制")
+                        inheritedGroup != null && inheritedGroup.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT -> loc(
+                            "Group inherited (${inheritedGroup.name}): ${if (inheritedGroup.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) "DNS ${inheritedGroup.dnsServer}" else "DNS Bypass"}",
+                            "Grup mirası (${inheritedGroup.name}): ${if (inheritedGroup.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) "DNS ${inheritedGroup.dnsServer}" else "DNS Muaf"}",
+                            "继承自分组（${inheritedGroup.name}）：${if (inheritedGroup.dnsMode == NetworkPolicyManager.DnsClientMode.CUSTOM) "DNS ${inheritedGroup.dnsServer}" else "DNS 直连"}",
+                        )
                         defaultDnsEnabled && defaultDnsServer.isNotBlank() -> loc("Using global DNS ($defaultDnsServer)", "Genel DNS ($defaultDnsServer) uygulanıyor", "正在使用全局 DNS（$defaultDnsServer）")
                         else -> loc("Using default hotspot DNS", "Varsayılan hotspot DNS'i kullanılıyor", "正在使用默认热点 DNS")
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (mode == NetworkPolicyManager.DnsClientMode.INHERIT && inheritedGroup != null && inheritedGroup.dnsMode != NetworkPolicyManager.DnsClientMode.INHERIT) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }
@@ -2626,8 +3422,9 @@ private fun ClientDnsSection(
                 value = serverText,
                 onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
                 label = { Text(loc("Custom IPv4 DNS server", "Özel IPv4 DNS sunucusu", "自定义 IPv4 DNS 服务器")) },
+                placeholder = { Text("1.1.1.1") },
                 singleLine = true,
-                isError = !validServer,
+                isError = serverText.isNotBlank() && !validServer,
                 modifier = Modifier.fillMaxWidth(),
             )
             val dnsPresets = listOf(
@@ -2635,14 +3432,21 @@ private fun ClientDnsSection(
                 "94.140.14.14" to "AdGuard",
                 "1.1.1.1" to "Cloudflare",
             )
-            ConnectedChoiceButtonGroup(
+            ExpressivePresetChipRow(
                 options = dnsPresets,
                 selected = dnsPresets.firstOrNull { (ip, _) -> serverText.trim() == ip },
                 label = { (ip, label) -> "$label ($ip)" },
                 onSelect = { (ip, _) -> serverText = ip },
-                scrollable = true,
+                enabled = { !isApplying },
             )
         }
+        UnsavedChangesBanner(
+            visible = isDirty,
+            onDiscard = {
+                mode = currentOverride.mode
+                serverText = savedServer
+            },
+        )
         FilledTonalButton(
             onClick = {
                 onSave(
@@ -2665,23 +3469,52 @@ private fun ClientDnsSection(
 private fun ClientQosSection(
     mac: String,
     currentPriority: NetworkPolicyManager.QosPriority,
+    isPolicyAvailable: Boolean = true,
+    inheritedGroup: NetworkPolicyManager.DeviceGroup? = null,
     isApplying: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.QosPriority) -> Unit,
 ) {
-    var priority by remember(mac, currentPriority) { mutableStateOf(currentPriority) }
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentPriority) }
+    var priority by rememberSaveable(mac) { mutableStateOf(currentPriority) }
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentPriority)) {
+        savedBaseline = currentPriority
+        if (hasSyncedBaseline || priority == NetworkPolicyManager.QosPriority.NORMAL) {
+            priority = currentPriority
+        }
+        hasSyncedBaseline = true
+    }
+    val isDirty = priority != currentPriority
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(loc("Device priority (QoS)", "Cihaz önceliği (QoS)", "设备优先级（QoS）"), style = MaterialTheme.typography.titleSmallEmphasized)
+        Text(loc("Device priority (QoS)", "Cihaz önceliği (QoS)", "设备优先级（QoS）"), style = MaterialTheme.typography.titleMediumEmphasized)
         Text(
             loc("Assigns traffic priority for this device; takes precedence over the global profile.", "Bu cihaza özel trafik önceliği atar; genel profil kurallarından önce uygulanır.", "为此设备分配流量优先级；优先于全局配置。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (currentPriority == NetworkPolicyManager.QosPriority.NORMAL && priority == NetworkPolicyManager.QosPriority.NORMAL && inheritedGroup != null && inheritedGroup.qosPriority != NetworkPolicyManager.QosPriority.NORMAL) {
+            Text(
+                loc(
+                    "Group inherited (${inheritedGroup.name}): QoS ${inheritedGroup.qosPriority.label}",
+                    "Grup mirası (${inheritedGroup.name}): QoS ${inheritedGroup.qosPriority.label}",
+                    "继承自分组（${inheritedGroup.name}）：QoS ${inheritedGroup.qosPriority.label}",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         ConnectedChoiceButtonGroup(
             options = NetworkPolicyManager.QosPriority.entries,
             selected = priority,
             label = { it.label },
             enabled = { !isApplying },
             onSelect = { priority = it },
+        )
+        UnsavedChangesBanner(
+            visible = isDirty,
+            onDiscard = { priority = currentPriority },
         )
         FilledTonalButton(
             onClick = { onSave(mac, priority) },
@@ -2697,12 +3530,25 @@ private fun ClientQosSection(
 private fun ClientVpnSection(
     mac: String,
     currentAction: NetworkPolicyManager.VpnClientAction,
+    isPolicyAvailable: Boolean = true,
     isApplying: Boolean,
+    onDirtyChange: (Boolean) -> Unit = {},
     onSave: (String, NetworkPolicyManager.VpnClientAction) -> Unit,
 ) {
-    var action by remember(mac, currentAction) { mutableStateOf(currentAction) }
+    var savedBaseline by rememberSaveable(mac) { mutableStateOf(currentAction) }
+    var action by rememberSaveable(mac) { mutableStateOf(currentAction) }
+    var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
+    if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != currentAction)) {
+        savedBaseline = currentAction
+        if (hasSyncedBaseline || action == NetworkPolicyManager.VpnClientAction.INHERIT) {
+            action = currentAction
+        }
+        hasSyncedBaseline = true
+    }
+    val isDirty = action != currentAction
+    LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(loc("Device VPN policy", "Cihaz VPN politikası", "设备 VPN 策略"), style = MaterialTheme.typography.titleSmallEmphasized)
+        Text(loc("Device VPN policy", "Cihaz VPN politikası", "设备 VPN 策略"), style = MaterialTheme.typography.titleMediumEmphasized)
         Text(
             loc("Sets a split-tunnel rule for this device (bypass or force VPN regardless of global mode).", "Bu cihaz için split-tunnel kuralı belirler (genel moda göre muafiyet veya zorunlu VPN).", "为此设备设置拆分隧道规则（无论全局模式如何，可绕过或强制使用 VPN）。"),
             style = MaterialTheme.typography.bodySmall,
@@ -2714,6 +3560,10 @@ private fun ClientVpnSection(
             label = { it.shortLabel },
             enabled = { !isApplying },
             onSelect = { action = it },
+        )
+        UnsavedChangesBanner(
+            visible = isDirty,
+            onDiscard = { action = currentAction },
         )
         FilledTonalButton(
             onClick = { onSave(mac, action) },
@@ -2735,7 +3585,16 @@ private fun ClientGroupSection(
     val groups = networkState?.groups.orEmpty()
     val currentGroupId = networkState?.groupForMac(mac)?.id
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(loc("Device group", "Cihaz grubu", "设备分组"), style = MaterialTheme.typography.titleSmallEmphasized)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(loc("Device group", "Cihaz grubu", "设备分组"), style = MaterialTheme.typography.titleMediumEmphasized)
+            if (groups.isNotEmpty()) {
+                Text(
+                    loc("Selection applies immediately. Per-device overrides take precedence.", "Seçim anında uygulanır. Bireysel cihaz ayarları grup ayarlarından önceliklidir.", "选择后立即生效。单设备规则优先于分组设置。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (groups.isEmpty()) {
             Text(
                 loc("No groups defined yet. Create groups like Kids, Guests, or Work under System → Device groups.", "Henüz grup tanımlanmadı. Sistem → Cihaz grupları bölümünden Çocuklar, Misafirler veya İş gibi gruplar oluşturabilirsin.", "尚未定义分组。可在“系统 → 设备分组”中创建“儿童”、“访客”或“工作”等分组。"),
@@ -2744,13 +3603,13 @@ private fun ClientGroupSection(
             )
         } else {
             val groupOptions: List<NetworkPolicyManager.DeviceGroup?> = listOf(null) + groups
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = groupOptions,
                 selected = groups.firstOrNull { it.id == currentGroupId },
                 label = { it?.name ?: loc("No group", "Grup yok", "无分组") },
-                enabled = { !isApplying },
+                labelText = loc("Assigned group", "Atanan grup", "所属分组"),
+                enabled = !isApplying,
                 onSelect = { onSave(mac, it?.id) },
-                scrollable = true,
             )
         }
     }
@@ -2764,25 +3623,61 @@ private fun ClientFirewallSection(
     isApplying: Boolean,
     onToggleAllowlist: (String, Boolean) -> Unit,
     onSaveFirewall: (NetworkPolicyManager.FirewallPolicy) -> Unit,
+    onRestoreFirewallRule: ((NetworkPolicyManager.FirewallRule, Int, Int) -> Unit)? = null,
+    onDirtyChange: (Boolean) -> Unit = {},
+    onUndoFeedback: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val fw = networkState?.firewall ?: NetworkPolicyManager.FirewallPolicy()
+    val latestFw by rememberUpdatedState(fw)
+    val latestOnSaveFirewall by rememberUpdatedState(onSaveFirewall)
+    val latestOnRestoreFirewallRule by rememberUpdatedState(onRestoreFirewallRule)
+    fun deleteRuleAt(idx: Int) {
+        val prevRules = fw.rules
+        if (idx !in prevRules.indices) return
+        val deletedRule = prevRules[idx]
+        val prevOccurrences = prevRules.count { it == deletedRule }
+        onSaveFirewall(fw.copy(rules = prevRules.toMutableList().also { it.removeAt(idx) }))
+        onUndoFeedback(loc("Firewall rule removed.", "Güvenlik duvarı kuralı silindi.", "防火墙规则已删除。")) {
+            val restore = latestOnRestoreFirewallRule
+            if (restore != null) {
+                restore(deletedRule, idx, prevOccurrences)
+            } else {
+                latestOnSaveFirewall(
+                    NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, deletedRule, idx, prevOccurrences),
+                )
+            }
+        }
+    }
     val inAllowlist = fw.allowlistClients.any { it.equals(mac, ignoreCase = true) }
     val clientRules = fw.rules.withIndex().filter { it.value.mac.equals(mac, ignoreCase = true) }
-    var showAdd by remember { mutableStateOf(false) }
-    var action by remember { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
-    var proto by remember { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
-    var dest by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("") }
+    val matchingAcceptRulesCount = fw.rules.count {
+        it.enabled && it.action == NetworkPolicyManager.FirewallAction.ACCEPT &&
+            (it.mac.isBlank() || it.mac.equals(mac, ignoreCase = true))
+    }
+    var confirmEmptyAllowlist by remember { mutableStateOf(false) }
+    var pendingDeleteLastAccept by remember {
+        mutableStateOf<Triple<Int, NetworkPolicyManager.FirewallRule, List<NetworkPolicyManager.FirewallRule>>?>(null)
+    }
+    var showAdd by rememberSaveable(mac) { mutableStateOf(false) }
+    var action by rememberSaveable(mac) { mutableStateOf(NetworkPolicyManager.FirewallAction.DROP) }
+    var proto by rememberSaveable(mac) { mutableStateOf(NetworkPolicyManager.FirewallProtocol.TCP) }
+    var dest by rememberSaveable(mac) { mutableStateOf("") }
+    var port by rememberSaveable(mac) { mutableStateOf("") }
     val portAllowed = proto == NetworkPolicyManager.FirewallProtocol.TCP ||
         proto == NetworkPolicyManager.FirewallProtocol.UDP ||
         proto == NetworkPolicyManager.FirewallProtocol.BOTH
     val destValid = dest.isBlank() || NetworkPolicyManager.isValidFirewallDest(dest)
     val portValid = port.isBlank() || (portAllowed && NetworkPolicyManager.isValidFirewallPortSpec(port))
+    val hasDraftRule = dest.isNotBlank() ||
+        port.isNotBlank() ||
+        action != NetworkPolicyManager.FirewallAction.DROP ||
+        proto != NetworkPolicyManager.FirewallProtocol.TCP
+    LaunchedEffect(hasDraftRule) { onDirtyChange(hasDraftRule) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(loc("Device firewall", "Cihaz güvenlik duvarı", "设备防火墙"), style = MaterialTheme.typography.titleSmallEmphasized)
+                Text(loc("Device firewall", "Cihaz güvenlik duvarı", "设备防火墙"), style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(
                     loc("When allowlist mode is enabled, this device can only reach DNS (53) and the Allow rules below.", "Allowlist modu açılırsa bu cihaz yalnızca DNS (53) ve aşağıdaki \"İzin ver\" kurallarına çıkabilir.", "启用白名单模式后，此设备只能访问 DNS（53）以及下方的“允许”规则。"),
                     style = MaterialTheme.typography.bodySmall,
@@ -2791,7 +3686,13 @@ private fun ClientFirewallSection(
             }
             ExpressiveSwitch(
                 checked = inAllowlist,
-                onCheckedChange = { onToggleAllowlist(mac, it) },
+                onCheckedChange = { want ->
+                    if (want && matchingAcceptRulesCount == 0) {
+                        confirmEmptyAllowlist = true
+                    } else {
+                        onToggleAllowlist(mac, want)
+                    }
+                },
                 enabled = !isApplying,
             )
         }
@@ -2803,7 +3704,17 @@ private fun ClientFirewallSection(
                         colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                         trailingContent = {
                             IconButton(
-                                onClick = { onSaveFirewall(fw.copy(rules = fw.rules.toMutableList().also { it.removeAt(idx) })) },
+                                onClick = {
+                                    val isLastAccept = inAllowlist &&
+                                        r.enabled &&
+                                        r.action == NetworkPolicyManager.FirewallAction.ACCEPT &&
+                                        matchingAcceptRulesCount <= 1
+                                    if (isLastAccept) {
+                                        pendingDeleteLastAccept = Triple(idx, r, fw.rules)
+                                    } else {
+                                        deleteRuleAt(idx)
+                                    }
+                                },
                                 enabled = !isApplying,
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
@@ -2854,7 +3765,7 @@ private fun ClientFirewallSection(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dest,
-                        onValueChange = { dest = it.trim().take(24) },
+                        onValueChange = { dest = it.trim().take(45) },
                         label = { Text(loc("Target IP / CIDR", "Hedef IP / CIDR", "目标 IP / CIDR")) },
                         singleLine = true,
                         isError = !destValid,
@@ -2862,8 +3773,12 @@ private fun ClientFirewallSection(
                     )
                     OutlinedTextField(
                         value = port,
-                        onValueChange = { port = it.filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
-                        label = { Text(loc("Port", "Port", "端口")) },
+                        onValueChange = { port = it.replace('-', ':').filter { ch -> ch.isDigit() || ch == ':' }.take(11) },
+                        label = { Text(loc("Port / Range", "Port / Aralık", "端口 / 范围")) },
+                        placeholder = { Text("443 / 8000:8080") },
+                        supportingText = if (!portValid) {
+                            { Text(loc("e.g. 443 or 8000:8080", "Ör. 443 veya 8000:8080", "例如 443 或 8000:8080")) }
+                        } else null,
                         singleLine = true,
                         enabled = portAllowed,
                         isError = !portValid,
@@ -2882,6 +3797,8 @@ private fun ClientFirewallSection(
                             port = if (portAllowed) port.trim() else "",
                         )
                         onSaveFirewall(fw.copy(rules = fw.rules + rule))
+                        action = NetworkPolicyManager.FirewallAction.DROP
+                        proto = NetworkPolicyManager.FirewallProtocol.TCP
                         dest = ""
                         port = ""
                         showAdd = false
@@ -2892,6 +3809,70 @@ private fun ClientFirewallSection(
                 ) { Text(loc("Save rule", "Kuralı kaydet", "保存规则")) }
             }
         }
+    }
+    if (confirmEmptyAllowlist) {
+        AlertDialog(
+            onDismissRequest = { confirmEmptyAllowlist = false },
+            title = { Text(loc("Enable Allowlist with 0 Allow rules?", "İzin kuralı olmadan Allowlist açılsın mı?", "没有允许规则，确定启用白名单吗？")) },
+            text = {
+                Text(
+                    loc(
+                        "There are currently 0 active Allow rules for this device. Enabling Allowlist mode will drop all internet traffic (except DNS) until you add an Allow rule.",
+                        "Bu cihaz için aktif hiçbir \"İzin ver\" kuralı yok. Allowlist açıldığında izin kuralı ekleyene kadar DNS dışındaki tüm internet trafiği kesilecektir.",
+                        "当前没有适用于此设备的活动“允许”规则。启用白名单后，除 DNS 外的所有互联网流量都将被阻断。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmEmptyAllowlist = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmEmptyAllowlist = false
+                        onToggleAllowlist(mac, true)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Enable Allowlist", "Allowlist Aç", "启用白名单"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    pendingDeleteLastAccept?.let { (idx, targetRule, rulesSnapshot) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLastAccept = null },
+            title = { Text(loc("Delete last Allow rule?", "Son izin kuralı silinsin mi?", "删除最后一条允许规则？")) },
+            text = {
+                Text(
+                    loc(
+                        "This device is in Allowlist mode. Deleting its last active Allow rule will block all non-DNS internet traffic for this device.",
+                        "Bu cihaz Allowlist modunda. Son aktif \"İzin ver\" kuralını silmek cihazın DNS dışındaki tüm internet çıkışını kesecektir.",
+                        "此设备处于白名单模式。删除最后一条允许规则将阻断该设备除 DNS 外的所有互联网访问。",
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLastAccept = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(loc("Cancel", "Vazgeç", "取消"))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteLastAccept = null
+                        if (fw.rules == rulesSnapshot && fw.rules.getOrNull(idx) == targetRule) {
+                            deleteRuleAt(idx)
+                        }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 }
 
@@ -2916,7 +3897,11 @@ private fun CustomTimedBlockDialog(
     onConfirm: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val is24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
     var mode by remember { mutableStateOf(CustomTimedBlockMode.DURATION) }
+    var clockInputMode by remember { mutableStateOf(screenHeightDp < 580) }
     var hoursText by remember { mutableStateOf("0") }
     var minutesText by remember { mutableStateOf(defaultMinutes.coerceIn(1, 59).toString()) }
     val defaultClock = remember {
@@ -2927,7 +3912,7 @@ private fun CustomTimedBlockDialog(
     val timePickerState = rememberTimePickerState(
         initialHour = defaultClock.get(java.util.Calendar.HOUR_OF_DAY),
         initialMinute = defaultClock.get(java.util.Calendar.MINUTE),
-        is24Hour = true,
+        is24Hour = is24Hour,
     )
 
     val hours = hoursText.toIntOrNull()?.coerceIn(0, maxHours) ?: 0
@@ -2975,12 +3960,33 @@ private fun CustomTimedBlockDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(title, modifier = Modifier.weight(1f))
+                if (mode == CustomTimedBlockMode.CLOCK) {
+                    IconButton(
+                        onClick = { clockInputMode = !clockInputMode },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = if (clockInputMode) Icons.Outlined.Schedule else Icons.Outlined.Keyboard,
+                            contentDescription = if (clockInputMode) {
+                                loc("Switch to clock dial", "Saat kadranına geç", "切换到时钟表盘")
+                            } else {
+                                loc("Switch to keyboard input", "Klavye girişine geç", "切换到键盘输入")
+                            },
+                        )
+                    }
+                }
+            }
+        },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ConnectedChoiceButtonGroup(
@@ -3029,14 +4035,18 @@ private fun CustomTimedBlockDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            TimePicker(state = timePickerState)
+                            if (clockInputMode) {
+                                TimeInput(state = timePickerState)
+                            } else {
+                                TimePicker(state = timePickerState)
+                            }
                         }
                     }
                 }
                 if (previewText != null) {
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(

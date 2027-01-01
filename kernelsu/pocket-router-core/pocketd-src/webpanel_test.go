@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -43,9 +47,16 @@ func TestIsAllowedLanPeer(t *testing.T) {
 	}
 }
 
+func newTestWebPanelEngine(t *testing.T, dir string) *Engine {
+	t.Helper()
+	eng := newEngine(dir, dir)
+	t.Cleanup(eng.waitBackgroundTasks)
+	return eng
+}
+
 func TestWebPanelSetupLoginLockoutCSRFAndState(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	wm := eng.webPanel
 	handler := wm.handler()
 
@@ -226,7 +237,7 @@ func TestWebPanelTLSGeneration(t *testing.T) {
 
 func TestControlAPIWebPanelConfigAndLogs(t *testing.T) {
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	token := readOrCreateAPIToken(dir)
 	handler := newAPIHandler(eng, token)
 
@@ -315,7 +326,7 @@ func TestReqLangPrecedenceAndLocalization(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	eng := newEngine(dir, dir)
+	eng := newTestWebPanelEngine(t, dir)
 	h := eng.webPanel.handler()
 
 	reqEN := httptest.NewRequest(http.MethodGet, "/api/state", nil)
@@ -334,5 +345,377 @@ func TestReqLangPrecedenceAndLocalization(t *testing.T) {
 	h.ServeHTTP(rrTR, reqTR)
 	if rrTR.Code != http.StatusUnauthorized || !strings.Contains(rrTR.Body.String(), "Oturum gerekli.") {
 		t.Fatalf("expected Turkish 401 message, got %d %s", rrTR.Code, rrTR.Body.String())
+	}
+}
+
+func TestAttachViewerInfoAndOpenVPNLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	eng := newTestWebPanelEngine(t, dir)
+	wm := eng.webPanel
+
+	// 1. attachViewerInfo resolves online client MAC, ignores offline stale IP, and falls back to DHCP leases
+	sampleState := func() map[string]any {
+		return map[string]any{
+			"clients": []map[string]any{
+				{"mac": "AA:BB:CC:DD:EE:01", "address": "192.168.43.10", "isOnline": true},
+				{"mac": "AA:BB:CC:DD:EE:02", "address": "192.168.43.20", "isOnline": false},
+			},
+			"network": map[string]any{
+				"status": map[string]any{
+					"dhcpLeases": []any{
+						map[string]any{"mac": "AA:BB:CC:DD:EE:03", "ipv4": "192.168.43.30"},
+					},
+				},
+			},
+		}
+	}
+
+	rOnline := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rOnline.RemoteAddr = "192.168.43.10:51234"
+	stOnline := wm.attachViewerInfo(rOnline, sampleState())
+	if stOnline["viewerIp"] != "192.168.43.10" || stOnline["viewerMac"] != "aa:bb:cc:dd:ee:01" {
+		t.Fatalf("expected online viewer resolution, got ip=%v mac=%v", stOnline["viewerIp"], stOnline["viewerMac"])
+	}
+
+	rOffline := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rOffline.RemoteAddr = "192.168.43.20:51234"
+	stOffline := wm.attachViewerInfo(rOffline, sampleState())
+	if stOffline["viewerIp"] != "192.168.43.20" || stOffline["viewerMac"] != nil {
+		t.Fatalf("expected stale offline client NOT to match viewerMac, got ip=%v mac=%v", stOffline["viewerIp"], stOffline["viewerMac"])
+	}
+
+	rLease := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rLease.RemoteAddr = "192.168.43.30:51234"
+	stLease := wm.attachViewerInfo(rLease, sampleState())
+	if stLease["viewerIp"] != "192.168.43.30" || stLease["viewerMac"] != "aa:bb:cc:dd:ee:03" {
+		t.Fatalf("expected DHCP lease viewerMac fallback, got ip=%v mac=%v", stLease["viewerIp"], stLease["viewerMac"])
+	}
+
+	// 2. OpenVPN enable without stored profile is rejected; save -> disable -> delete lifecycle works
+	handler := wm.handler()
+	reqSetup := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewBufferString(`{"password":"secretpassword"}`))
+	reqSetup.RemoteAddr = "127.0.0.1:12345"
+	rrSetup := httptest.NewRecorder()
+	handler.ServeHTTP(rrSetup, reqSetup)
+	var setupResp map[string]any
+	_ = json.Unmarshal(rrSetup.Body.Bytes(), &setupResp)
+	csrf, _ := setupResp["csrfToken"].(string)
+	cookie := rrSetup.Result().Cookies()[0]
+
+	postWeb := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/network/openvpn", bytes.NewBufferString(body))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", csrf)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, r)
+		return rr
+	}
+
+	if rr := postWeb(`{"openvpn":{"enabled":true,"profileName":"missing.ovpn"}}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when enabling OpenVPN without stored profile, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	if rr := postWeb(`{"openvpn":{"enabled":false,"profileName":"office.ovpn","autoRouteHotspot":true},"content":"client\nremote vpn.example.com 1194 udp\ndev tun\n"}`); rr.Code != http.StatusOK {
+		t.Fatalf("save OpenVPN profile failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if !hasStoredOpenVPNProfile(dir) {
+		t.Fatalf("expected stored OpenVPN profile on disk")
+	}
+
+	if rr := postWeb(`{"delete":true}`); rr.Code != http.StatusOK {
+		t.Fatalf("delete OpenVPN profile failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if hasStoredOpenVPNProfile(dir) {
+		t.Fatalf("expected OpenVPN profile removed after delete")
+	}
+	netCfg, _ := loadNetworkConfig(dir)
+	if netCfg.OpenVPN.Enabled || netCfg.OpenVPN.ProfileName != "" || netCfg.OpenVPN.Remote != "" {
+		t.Fatalf("expected default OpenVPN config after delete, got %+v", netCfg.OpenVPN)
+	}
+}
+
+func TestHotspotRadioOverridePersistenceAndRestartPending(t *testing.T) {
+	dir := t.TempDir()
+	ovr := HotspotRadioOverride{
+		ForcedBand:         5,
+		ForcedFreqMhz:      5745,
+		ForcedBandwidthMhz: 80,
+	}
+	if err := saveHotspotRadioOverride(dir, ovr); err != nil {
+		t.Fatalf("saveHotspotRadioOverride failed: %v", err)
+	}
+	got := loadHotspotRadioOverride(dir)
+	if got.ForcedBand != 5 || got.ForcedFreqMhz != 5745 || got.ForcedChannel != 149 || got.ForcedBandwidthMhz != 80 {
+		t.Fatalf("unexpected loaded override: %+v", got)
+	}
+
+	// Matching live radio => no restart pending
+	if computeSoftAPRestartPending(5745, "80 MHz", got) {
+		t.Fatalf("expected restartPending=false when live radio matches override")
+	}
+	// Different live band/frequency => restart pending
+	if !computeSoftAPRestartPending(2412, "20 MHz", got) {
+		t.Fatalf("expected restartPending=true when live radio is still on 2412 MHz")
+	}
+	// Different bandwidth => restart pending
+	if !computeSoftAPRestartPending(5745, "40 MHz", got) {
+		t.Fatalf("expected restartPending=true when live bandwidth is 40 MHz vs forced 80 MHz")
+	}
+}
+
+func TestWebPanelGlobalQuotaResetAndPortalVoucherUses(t *testing.T) {
+	dir := t.TempDir()
+	// Pre-populate portal_state.json before newEngine loads it
+	_ = atomicWrite(filepath.Join(dir, portalStateFile), `{"sessions":[],"voucherUses":{"TEST-CODE":2}}`+"\n", 0600)
+	_ = writeGlobalPolicy(dir, GlobalPolicy{
+		Enabled:      true,
+		Quota:        10 * 1073741824,
+		Period:       "monthly",
+		Action:       "block",
+		ThrottleMbps: 1,
+	})
+	_ = writeGlobalState(dir, globalState{
+		Down:          8 * 1073741824,
+		Up:            4 * 1073741824,
+		PeriodKey:     "2026-12",
+		Exhausted:     true,
+		PeriodBase:    0,
+		PrevIfaceDown: 12345,
+		PrevIfaceUp:   67890,
+		Source:        "netdev:ap0",
+	})
+
+	eng := newTestWebPanelEngine(t, dir)
+	handler := eng.webPanel.handler()
+
+	reqSetup := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewBufferString(`{"password":"secretpassword"}`))
+	reqSetup.RemoteAddr = "127.0.0.1:12345"
+	rrSetup := httptest.NewRecorder()
+	handler.ServeHTTP(rrSetup, reqSetup)
+	var setupResp map[string]any
+	_ = json.Unmarshal(rrSetup.Body.Bytes(), &setupResp)
+	csrf, _ := setupResp["csrfToken"].(string)
+	cookie := rrSetup.Result().Cookies()[0]
+
+	reqReset := httptest.NewRequest(http.MethodPost, "/api/global", bytes.NewBufferString(`{"op":"reset"}`))
+	reqReset.RemoteAddr = "127.0.0.1:12345"
+	reqReset.AddCookie(cookie)
+	reqReset.Header.Set("X-CSRF-Token", csrf)
+	rrReset := httptest.NewRecorder()
+	handler.ServeHTTP(rrReset, reqReset)
+	if rrReset.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/global reset, got %d %s", rrReset.Code, rrReset.Body.String())
+	}
+
+	stAfter, ok := loadGlobalState(dir)
+	if !ok || stAfter.Exhausted || stAfter.PeriodBase != (12*1073741824) || stAfter.PrevIfaceDown != 12345 || stAfter.PrevIfaceUp != 67890 {
+		t.Fatalf("unexpected globalState after reset: %+v", stAfter)
+	}
+
+	reqState := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	reqState.RemoteAddr = "127.0.0.1:12345"
+	reqState.AddCookie(cookie)
+	rrState := httptest.NewRecorder()
+	handler.ServeHTTP(rrState, reqState)
+	if rrState.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/state, got %d %s", rrState.Code, rrState.Body.String())
+	}
+	var stateDoc map[string]any
+	if err := json.Unmarshal(rrState.Body.Bytes(), &stateDoc); err != nil {
+		t.Fatalf("unmarshal /api/state: %v", err)
+	}
+	gpMap, ok := stateDoc["globalPolicy"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected globalPolicy object in /api/state, got %T (%v)", stateDoc["globalPolicy"], stateDoc["globalPolicy"])
+	}
+	if used, ok := gpMap["usedBytes"].(float64); !ok || used != 0 {
+		t.Fatalf("expected usedBytes=0 after reset, got %v (ok=%v)", gpMap["usedBytes"], ok)
+	}
+	netMap, ok := stateDoc["network"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected network object in /api/state, got %T", stateDoc["network"])
+	}
+	nsMap, ok := netMap["status"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected network.status object in /api/state, got %T", netMap["status"])
+	}
+	usesMap, ok := nsMap["portalVoucherUses"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected portalVoucherUses object in /api/state, got %T", nsMap["portalVoucherUses"])
+	}
+	if gotUses, ok := usesMap["TEST-CODE"].(float64); !ok || gotUses != 2 {
+		t.Fatalf("expected portalVoucherUses[TEST-CODE]=2, got %v (ok=%v)", nsMap["portalVoucherUses"], ok)
+	}
+}
+
+func TestDeleteOpenVPNProfilePreservesConfigOnLoadError(t *testing.T) {
+	dir := t.TempDir()
+	profilePath := filepath.Join(dir, openvpnProfileFile)
+	if err := os.WriteFile(profilePath, []byte("client\nremote vpn.example 1194\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "network.json")
+	raw := `{"firewall":{"blockRouterAccess":true},"openvpn":{"enabled":true,"proto":"invalid-proto"}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	eng := newTestWebPanelEngine(t, dir)
+	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
+		t.Fatal("expected deleteOpenVPNProfile to fail when network.json fails validation")
+	}
+	if _, err := os.Stat(profilePath); err != nil {
+		t.Fatalf("expected %s to remain intact after load error: %v", openvpnProfileFile, err)
+	}
+	got, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"blockRouterAccess":true`) {
+		t.Fatalf("expected blockRouterAccess:true preserved in network.json, got %s", string(got))
+	}
+}
+
+func TestDeleteOpenVPNProfileConcurrentRace(t *testing.T) {
+	dir := t.TempDir()
+	eng := newTestWebPanelEngine(t, dir)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = eng.deleteOpenVPNProfile(context.Background())
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		eng.stopOpenVPN()
+	}()
+	wg.Wait()
+}
+
+type radioRecordingRunner struct {
+	mu   sync.Mutex
+	cmds []string
+}
+
+func (r *radioRecordingRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	r.mu.Lock()
+	r.cmds = append(r.cmds, name+" "+strings.Join(args, " "))
+	r.mu.Unlock()
+	return "", nil
+}
+
+func TestApplyHotspotRadioConsistencyAndPersistError(t *testing.T) {
+	dir := t.TempDir()
+	eng := newTestWebPanelEngine(t, dir)
+	rr := &radioRecordingRunner{}
+	eng.runner = rr
+
+	// Seed a forced 2.4 GHz channel override.
+	if err := saveHotspotRadioOverride(dir, HotspotRadioOverride{
+		ForcedFreqMhz: 2437,
+		ForcedChannel: 6,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Setting band=5 without freqMhz must clear the conflicting 2.4 GHz channel override.
+	code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"band": json.RawMessage("5"),
+	}, "Web", "en")
+	if code != http.StatusOK || resp["ok"] != true {
+		t.Fatalf("expected 200 ok for band=5, got %d %+v", code, resp)
+	}
+	ovr := loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand != 5 || ovr.ForcedFreqMhz != 0 || ovr.ForcedChannel != 0 {
+		t.Fatalf("expected conflicting channel cleared, got %+v", ovr)
+	}
+
+	// Setting freqMhz=2437 without band must clear the conflicting 5 GHz band override.
+	code, resp = eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"freqMhz": json.RawMessage("2437"),
+	}, "Web", "en")
+	if code != http.StatusOK || resp["ok"] != true {
+		t.Fatalf("expected 200 ok for freqMhz=2437, got %d %+v", code, resp)
+	}
+	ovr = loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand != 0 || ovr.ForcedFreqMhz != 2437 || ovr.ForcedChannel != 6 {
+		t.Fatalf("expected conflicting band cleared, got %+v", ovr)
+	}
+
+	// Persistence failure must return 500 with ok=false.
+	roDir := filepath.Join(t.TempDir(), "blocked-base")
+	if err := os.WriteFile(roDir, []byte("not-a-dir"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engFail := newTestWebPanelEngine(t, roDir)
+	engFail.runner = rr
+	code, resp = engFail.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+		"band": json.RawMessage("2"),
+	}, "Web", "en")
+	if code != http.StatusInternalServerError || resp["ok"] != false {
+		t.Fatalf("expected 500 ok=false on persist error, got %d %+v", code, resp)
+	}
+}
+
+func TestDeleteOpenVPNProfileRemoveErrorPreservesNetworkConfig(t *testing.T) {
+	dir := t.TempDir()
+	// Make openvpn.ovpn a non-empty directory so os.Remove fails reliably even as root.
+	profileDir := filepath.Join(dir, openvpnProfileFile)
+	if err := os.MkdirAll(filepath.Join(profileDir, "keep"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "network.json")
+	raw := `{"openvpn":{"enabled":true,"proto":"udp","port":1194}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	eng := newTestWebPanelEngine(t, dir)
+	if err := eng.deleteOpenVPNProfile(context.Background()); err == nil {
+		t.Fatal("expected deleteOpenVPNProfile to fail when removing openvpn.ovpn fails")
+	}
+	got, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"enabled":true`) {
+		t.Fatalf("expected network.json preserved when remove fails, got %s", string(got))
+	}
+}
+
+func TestApplyHotspotRadioConcurrentNoConflict(t *testing.T) {
+	dir := t.TempDir()
+	eng := newTestWebPanelEngine(t, dir)
+	eng.runner = &radioRecordingRunner{}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+				"band": json.RawMessage("5"),
+			}, "Web", "en")
+			if code != http.StatusOK || resp["ok"] != true {
+				t.Errorf("band=5 failed: %d %+v", code, resp)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			code, resp := eng.applyHotspotRadio(context.Background(), map[string]json.RawMessage{
+				"freqMhz": json.RawMessage("2437"),
+			}, "Web", "en")
+			if code != http.StatusOK || resp["ok"] != true {
+				t.Errorf("freqMhz=2437 failed: %d %+v", code, resp)
+			}
+		}()
+	}
+	wg.Wait()
+
+	ovr := loadHotspotRadioOverride(dir)
+	if ovr.ForcedBand == 5 && ovr.ForcedFreqMhz == 2437 {
+		t.Fatalf("conflicting band and frequency persisted concurrently: %+v", ovr)
 	}
 }

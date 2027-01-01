@@ -130,6 +130,7 @@ type networkRuntimeStatus struct {
 	WGListenPort           int                   `json:"wgListenPort,omitempty"`
 	WGPeers                []WGPeerRuntimeStatus `json:"wgPeers,omitempty"`
 	OpenVPNBinaryAvailable bool                  `json:"openvpnBinaryAvailable"`
+	OpenVPNProfileStored   bool                  `json:"openvpnProfileStored"`
 	OpenVPNActive          bool                  `json:"openvpnActive"`
 	PortalActive           bool                  `json:"portalActive"`
 	PortalPort             int                   `json:"portalPort,omitempty"`
@@ -137,6 +138,7 @@ type networkRuntimeStatus struct {
 	PortalSessionsCount    int                   `json:"portalSessionsCount"`
 	PortalVouchersCount    int                   `json:"portalVouchersCount"`
 	PortalSessions         []PortalSession       `json:"portalSessions,omitempty"`
+	PortalVoucherUses      map[string]int        `json:"portalVoucherUses,omitempty"`
 	LastError              string                `json:"lastError,omitempty"`
 	LastSyncAtMillis       int64              `json:"lastSyncAtMillis"`
 }
@@ -744,6 +746,7 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 	}
 	ovpnActive, ovpnBin, ovpnErr := e.syncOpenVPN(ctx, cfg.OpenVPN)
 	status.OpenVPNBinaryAvailable = ovpnBin
+	status.OpenVPNProfileStored = hasStoredOpenVPNProfile(e.base)
 	status.OpenVPNActive = ovpnActive
 	if ovpnErr != nil {
 		earlyErrs = append(earlyErrs, "OpenVPN: "+ovpnErr.Error())
@@ -966,14 +969,20 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 	nowEpoch := time.Now().Unix()
 	var portalAuthMACs []string
 	var portalSessions []PortalSession
-	if e.portalServer != nil && cfg.Portal.Enabled {
-		portalAuthMACs = e.portalServer.AuthorizedMACs(nowEpoch)
-		portalSessions, _ = e.portalServer.SnapshotSessions(nowEpoch)
+	var portalVoucherUses map[string]int
+	if e.portalServer != nil {
+		if cfg.Portal.Enabled {
+			portalAuthMACs = e.portalServer.AuthorizedMACs(nowEpoch)
+			portalSessions, portalVoucherUses = e.portalServer.SnapshotSessions(nowEpoch)
+		} else {
+			_, portalVoucherUses = e.portalServer.SnapshotSessions(nowEpoch)
+		}
 	}
 	status.PortalMode = cfg.Portal.Mode
 	status.PortalVouchersCount = len(cfg.Portal.Vouchers)
 	status.PortalSessionsCount = len(portalSessions)
 	status.PortalSessions = portalSessions
+	status.PortalVoucherUses = portalVoucherUses
 	wantPortalNAT := cfg.Portal.Enabled && effectiveIP != ""
 	wantPortalFwd := cfg.Portal.Enabled
 
@@ -986,10 +995,17 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 	sort.Strings(shaperSigParts)
 	hotspotIfIndex := lookupInterfaceIndex(hotspotInterface)
 	rawJSON, _ := json.Marshal(cfg)
-	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
+	desiredHash := fmt.Sprintf("%s#%d|%s|%s|%s|%s|%s|%t|%t|%t|%t|%d|%d|%s|%s|%s|%s|%s|%s|%s", hotspotInterface, hotspotIfIndex, primaryIP, effectiveIP, strings.Join(allCIDRs, ","), defaultUpstream, wanTarget, wanFailover, wanPrimaryHealthy, wantDHCPNAT, status.OpenVPNProfileStored, wanLatencyMs, wanFailCount, strings.Join(wanSig, ","), strings.Join(availableVPNs, ","), strings.Join(clientIPSig, ","), strings.Join(leaseSig, ","), strings.Join(shaperSigParts, ","), strings.Join(portalAuthMACs, ","), string(rawJSON))
 	if desiredHash == e.networkHash && (customSubGW == nil || customSubPresent) && (e.dnsProxy == nil || e.dnsProxy.MatchesActiveBlocklists(cfg.DNS.Filter.Blocklists)) && e.networkChainsPresent(ctx, hotspotInterface, wantDNS, wantGuard, wantFwdV4, wantFwdV6, wantInput, wantQoS, wantVPNFwd, wantWANFwd, wantPF, wantPortalNAT, wantPortalFwd, wantDHCPNAT, wantDHCPIn) {
 		var dnsRulesChanged bool
+		var ovpnStoredChanged bool
 		var snapStats DNSQueriesResponse
+		if prev, readErr := os.ReadFile(filepath.Join(e.base, "network.status.json")); readErr == nil {
+			var prevStatus networkRuntimeStatus
+			if json.Unmarshal(prev, &prevStatus) == nil && prevStatus.OpenVPNProfileStored != status.OpenVPNProfileStored {
+				ovpnStoredChanged = true
+			}
+		}
 		if e.dnsProxy != nil {
 			if !skipAutoBlocklistRefresh {
 				e.dnsProxy.MaybeRefreshBlocklists(cfg.DNS.Filter)
@@ -1008,7 +1024,7 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 				}
 			}
 		}
-		if wgActive || ovpnActive || len(earlyErrs) > 0 || dnsRulesChanged {
+		if wgActive || ovpnActive || ovpnStoredChanged || len(earlyErrs) > 0 || dnsRulesChanged {
 			if len(earlyErrs) > 0 {
 				status.LastError = strings.Join(earlyErrs, "; ")
 			}
@@ -1024,6 +1040,7 @@ func (e *Engine) syncNetworkPolicyWithOptions(ctx context.Context, hotspotInterf
 					prevStatus.WGListenPort = status.WGListenPort
 					prevStatus.WGPeers = status.WGPeers
 					prevStatus.OpenVPNBinaryAvailable = status.OpenVPNBinaryAvailable
+					prevStatus.OpenVPNProfileStored = status.OpenVPNProfileStored
 					prevStatus.OpenVPNActive = status.OpenVPNActive
 					if dnsRulesChanged {
 						prevStatus.DNSFilterRulesCount = snapStats.RulesCount

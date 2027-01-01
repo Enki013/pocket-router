@@ -202,11 +202,23 @@ internal fun formatBytes(bytes: Long): String = when {
     else -> "%.2f GB".format(java.util.Locale.ROOT, bytes / 1_073_741_824.0)
 }
 
-internal fun formatSpeed(bytesPerSec: Long): String = when {
-    bytesPerSec <= 0L -> "0 B/s"
-    bytesPerSec < 1024L -> "$bytesPerSec B/s"
-    bytesPerSec < 1_048_576L -> "%.1f KB/s".format(java.util.Locale.ROOT, bytesPerSec / 1024.0)
-    else -> "%.2f MB/s".format(java.util.Locale.ROOT, bytesPerSec / 1_048_576.0)
+internal fun formatSpeed(bytesPerSec: Long, unit: SpeedUnit = SpeedUnit.MBS): String = when (unit) {
+    SpeedUnit.MBS -> when {
+        bytesPerSec <= 0L -> "0 B/s"
+        bytesPerSec < 1024L -> "$bytesPerSec B/s"
+        bytesPerSec < 1_048_576L -> "%.1f KB/s".format(java.util.Locale.ROOT, bytesPerSec / 1024.0)
+        else -> "%.2f MB/s".format(java.util.Locale.ROOT, bytesPerSec / 1_048_576.0)
+    }
+    SpeedUnit.MBPS -> {
+        val bitsPerSec = bytesPerSec * 8.0
+        when {
+            bytesPerSec <= 0L -> "0 bit/s"
+            bitsPerSec < 1_000.0 -> "${bitsPerSec.toLong()} bit/s"
+            bitsPerSec < 1_000_000.0 -> "%.1f Kbit/s".format(java.util.Locale.ROOT, bitsPerSec / 1_000.0)
+            bitsPerSec < 1_000_000_000.0 -> "%.2f Mbit/s".format(java.util.Locale.ROOT, bitsPerSec / 1_000_000.0)
+            else -> "%.2f Gbit/s".format(java.util.Locale.ROOT, bitsPerSec / 1_000_000_000.0)
+        }
+    }
 }
 
 internal fun computeRate(current: Long, previous: Long?, elapsedMs: Long): Long {

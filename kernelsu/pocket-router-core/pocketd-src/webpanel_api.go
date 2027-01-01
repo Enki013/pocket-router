@@ -25,11 +25,97 @@ import (
 const (
 	deviceNamesFile  = "device_names.json"
 	knownDevicesFile = "known_devices.json"
+	hotspotRadioFile = "hotspot_radio.json"
 	auditLogFile     = "audit_log.json"
 	maxKnownDevices  = 500
 	maxAuditEntries  = 120
 	backupVersion    = 1
 )
+
+// HotspotRadioOverride persists operator band/channel overrides across reloads.
+type HotspotRadioOverride struct {
+	ForcedBand         int   `json:"forcedBand"`
+	ForcedFreqMhz      int   `json:"forcedFreqMhz"`
+	ForcedChannel      int   `json:"forcedChannel"`
+	ForcedBandwidthMhz int   `json:"forcedBandwidthMhz"`
+	UpdatedAtMillis    int64 `json:"updatedAtMillis,omitempty"`
+}
+
+func loadHotspotRadioOverride(base string) HotspotRadioOverride {
+	if strings.TrimSpace(base) == "" {
+		return HotspotRadioOverride{}
+	}
+	data, err := os.ReadFile(filepath.Join(base, hotspotRadioFile))
+	if err != nil {
+		return HotspotRadioOverride{}
+	}
+	var cfg HotspotRadioOverride
+	if json.Unmarshal(data, &cfg) != nil {
+		return HotspotRadioOverride{}
+	}
+	if cfg.ForcedBand != 2 && cfg.ForcedBand != 5 && cfg.ForcedBand != 6 {
+		cfg.ForcedBand = 0
+	}
+	if cfg.ForcedFreqMhz < 2412 || cfg.ForcedFreqMhz > 7115 {
+		cfg.ForcedFreqMhz = 0
+		cfg.ForcedChannel = 0
+		cfg.ForcedBandwidthMhz = 0
+	} else {
+		ch, _ := freqToChannel(cfg.ForcedFreqMhz)
+		cfg.ForcedChannel = ch
+		switch cfg.ForcedBandwidthMhz {
+		case 20, 40, 80, 160, 320:
+		default:
+			cfg.ForcedBandwidthMhz = 0
+		}
+	}
+	return cfg
+}
+
+func saveHotspotRadioOverride(base string, cfg HotspotRadioOverride) error {
+	if strings.TrimSpace(base) == "" {
+		return nil
+	}
+	cfg.UpdatedAtMillis = time.Now().UnixMilli()
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWrite(filepath.Join(base, hotspotRadioFile), string(data)+"\n", 0600)
+}
+
+func bandForFreqMhz(freq int) int {
+	switch {
+	case freq >= 2400 && freq <= 2500:
+		return 2
+	case freq >= 5150 && freq <= 5900:
+		return 5
+	case freq >= 5925 && freq <= 7125:
+		return 6
+	default:
+		return 0
+	}
+}
+
+func computeSoftAPRestartPending(activeFreq int, activeBwLabel string, ovr HotspotRadioOverride) bool {
+	if activeFreq <= 0 {
+		return false
+	}
+	if ovr.ForcedFreqMhz > 0 {
+		if activeFreq != ovr.ForcedFreqMhz {
+			return true
+		}
+		if ovr.ForcedBandwidthMhz > 0 && activeBwLabel != "" && activeBwLabel != fmt.Sprintf("%d MHz", ovr.ForcedBandwidthMhz) {
+			return true
+		}
+	}
+	if ovr.ForcedBand > 0 {
+		if activeBand := bandForFreqMhz(activeFreq); activeBand > 0 && activeBand != ovr.ForcedBand {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	validHostPattern      = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
@@ -811,7 +897,8 @@ func readSoftAPInfo(ctx context.Context, e *Engine, iface string) map[string]any
 		break
 	}
 
-	if ssid == "" && xmlOut == "" && len(features) == 0 && activeFreq == 0 {
+	ovr := loadHotspotRadioOverride(e.base)
+	if ssid == "" && xmlOut == "" && len(features) == 0 && activeFreq == 0 && ovr.ForcedBand == 0 && ovr.ForcedFreqMhz == 0 {
 		return nil
 	}
 	return map[string]any{
@@ -830,6 +917,11 @@ func readSoftAPInfo(ctx context.Context, e *Engine, iface string) map[string]any
 		"wifiStandardLabel":    stdLabel,
 		"countryCode":          countryCode,
 		"allowedSapFreqs":      allowedFreqs,
+		"forcedBand":           ovr.ForcedBand,
+		"forcedFreqMhz":        ovr.ForcedFreqMhz,
+		"forcedChannel":        ovr.ForcedChannel,
+		"forcedBandwidthMhz":   ovr.ForcedBandwidthMhz,
+		"restartPending":       computeSoftAPRestartPending(activeFreq, bwLabel, ovr),
 	}
 }
 
@@ -1096,11 +1188,22 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 	if nsData, err := os.ReadFile(filepath.Join(wm.engine.base, "network.status.json")); err == nil {
 		_ = json.Unmarshal(nsData, &netStatus)
 	}
+	if netStatus == nil {
+		netStatus = map[string]any{}
+	}
 	hsInfo := wm.readCachedHotspotInfo(ctx, hsIf)
 	unkPol, _, _ := loadUnknownPolicy(wm.engine.base)
 	unkEv := loadUnknownEvents(wm.engine.base)
 
 	nowSec := time.Now().Unix()
+	if wm.engine.portalServer != nil {
+		liveSessions, liveUses := wm.engine.portalServer.SnapshotSessions(nowSec)
+		netStatus["portalVoucherUses"] = liveUses
+		if netCfg.Portal.Enabled {
+			netStatus["portalSessions"] = liveSessions
+			netStatus["portalSessionsCount"] = len(liveSessions)
+		}
+	}
 	activeKicks := map[string]int64{}
 	if wm.engine.l2Guard != nil {
 		for _, k := range wm.engine.l2Guard.Snapshot(nowSec) {
@@ -1435,6 +1538,7 @@ func (wm *WebPanelManager) buildState(ctx context.Context, forceScan bool, lang 
 		"network":            netOut,
 		"hotspot":            localizeHotspotInfo(hsInfo, l),
 		"hotspotBoot":        wm.engine.hotspotBootSnapshot(),
+		"deviceHealth":       wm.engine.ReadDeviceHealth(ctx),
 		"unknownClientBlock": unkPol.BlockUnknown,
 		"unknownEvents":      nonNilSlice(unkEv.Recent),
 		"coreModule":         wm.readCoreModuleMap(),
@@ -1559,6 +1663,48 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst 
 	return true
 }
 
+func (wm *WebPanelManager) attachViewerInfo(r *http.Request, state map[string]any) map[string]any {
+	if state == nil {
+		return nil
+	}
+	viewerIP := normalizeViewerIP(r.RemoteAddr)
+	state["viewerIp"] = nullableString(viewerIP)
+	var viewerMAC string
+	if viewerIP != "" && viewerIP != "127.0.0.1" && viewerIP != "::1" {
+		if clients, ok := state["clients"].([]map[string]any); ok {
+			for _, c := range clients {
+				online, _ := c["isOnline"].(bool)
+				addr, _ := c["address"].(string)
+				mac, _ := c["mac"].(string)
+				if online && addr == viewerIP && mac != "" {
+					viewerMAC = strings.ToLower(mac)
+					break
+				}
+			}
+		}
+		if viewerMAC == "" {
+			if netMap, ok := state["network"].(map[string]any); ok {
+				if stMap, ok := netMap["status"].(map[string]any); ok {
+					if leases, ok := stMap["dhcpLeases"].([]any); ok {
+						for _, item := range leases {
+							if lm, ok := item.(map[string]any); ok {
+								lip, _ := lm["ipv4"].(string)
+								lmac, _ := lm["mac"].(string)
+								if lip == viewerIP && lmac != "" {
+									viewerMAC = strings.ToLower(lmac)
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	state["viewerMac"] = nullableString(viewerMAC)
+	return state
+}
+
 func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _ *webPanelSession) {
 	ctx := r.Context()
 	lang := reqLang(r)
@@ -1568,10 +1714,10 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 
 	switch {
 	case method == http.MethodGet && path == "/api/state":
-		writeAPIJSON(w, http.StatusOK, wm.buildState(ctx, false, lang))
+		writeAPIJSON(w, http.StatusOK, wm.attachViewerInfo(r, wm.buildState(ctx, false, lang)))
 
 	case method == http.MethodPost && path == "/api/scan":
-		writeAPIJSON(w, http.StatusOK, wm.buildState(ctx, true, lang))
+		writeAPIJSON(w, http.StatusOK, wm.attachViewerInfo(r, wm.buildState(ctx, true, lang)))
 
 	case method == http.MethodPost && path == "/api/webpanel/password":
 		var body struct {
@@ -1986,6 +2132,7 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 
 	case method == http.MethodPost && path == "/api/global":
 		var body struct {
+			Op           string   `json:"op"`
 			Enabled      bool     `json:"enabled"`
 			QuotaBytes   *int64   `json:"quotaBytes"`
 			QuotaGB      *float64 `json:"quotaGb"`
@@ -2000,6 +2147,31 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			ThrottleMbps int64    `json:"throttleMbps"`
 		}
 		if !decodeJSONBody(w, r, 4096, &body) {
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(body.Op), "reset") {
+			if wm.engine.runSlot != nil {
+				select {
+				case wm.engine.runSlot <- struct{}{}:
+				case <-ctx.Done():
+					writeAPIJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": trMsg(lang, "Timed out waiting for policy engine.", "Politika motoru beklenirken zaman aşımı oluştu.", "等待策略引擎超时。")})
+					return
+				}
+			}
+			resetErr := resetGlobalQuotaPeriod(base, wm.engine.now(ctx))
+			if resetErr == nil {
+				wm.engine.removeGlobalBlock(ctx)
+			}
+			if wm.engine.runSlot != nil {
+				<-wm.engine.runSlot
+			}
+			if resetErr != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": resetErr.Error()})
+				return
+			}
+			wm.engine.recordAudit("Web", trMsg(lang, "Shared quota reset", "Ortak kota sıfırlama", "共享配额重置"), trMsg(lang, "Counter reset", "Sayaç sıfırlandı", "计数已重置"), true)
+			wm.triggerApply()
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Shared quota counter reset.", "Ortak kota sayacı sıfırlandı.", "共享配额计数已重置。")})
 			return
 		}
 		qBytes := int64(0)
@@ -2330,8 +2502,19 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 		var body struct {
 			Content string          `json:"content"`
 			OpenVPN json.RawMessage `json:"openvpn"`
+			Delete  bool            `json:"delete"`
 		}
 		if !decodeJSONBody(w, r, maxOpenVPNBytes+8192, &body) {
+			return
+		}
+		if body.Delete {
+			if err := wm.engine.deleteOpenVPNProfile(r.Context()); err != nil {
+				writeAPIJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			wm.engine.recordAudit("Web", trMsg(lang, "OpenVPN profile", "OpenVPN profili", "OpenVPN 配置"), trMsg(lang, "Deleted", "Silindi", "已删除"), true)
+			wm.triggerApply()
+			writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "OpenVPN profile deleted.", "OpenVPN profili silindi.", "OpenVPN 配置已删除。")})
 			return
 		}
 		netCfg, _ := loadNetworkConfig(base)
@@ -2355,6 +2538,9 @@ func (wm *WebPanelManager) dispatchAPI(w http.ResponseWriter, r *http.Request, _
 			ov.Remote = remote
 			ov.Proto = proto
 			ov.Port = port
+		} else if ov.Enabled && !hasStoredOpenVPNProfile(base) {
+			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Import or paste an .ovpn profile first.", "Önce bir .ovpn profili kaydedin.", "请先导入或粘贴 .ovpn 配置文件。")})
+			return
 		}
 		netCfg.OpenVPN = ov
 		if err := writeNetworkConfig(base, netCfg); err != nil {
@@ -2841,74 +3027,147 @@ func (wm *WebPanelManager) handleNetworkUpdate(w http.ResponseWriter, r *http.Re
 	writeAPIJSON(w, http.StatusOK, map[string]any{"ok": true, "message": trMsg(lang, "Network settings saved.", "Ağ ayarları kaydedildi.", "网络设置已保存。")})
 }
 
-func (wm *WebPanelManager) handleHotspotRadio(w http.ResponseWriter, r *http.Request) {
-	lang := reqLang(r)
-	var raw map[string]json.RawMessage
-	if !decodeJSONBody(w, r, 4096, &raw) {
-		return
+func freqBandOf(freqMhz int) int {
+	switch {
+	case freqMhz >= 2412 && freqMhz <= 2484:
+		return 2
+	case freqMhz >= 5170 && freqMhz <= 5885:
+		return 5
+	case freqMhz >= 5925 && freqMhz <= 7115:
+		return 6
+	default:
+		return 0
 	}
-	ctx := r.Context()
+}
+
+func (e *Engine) applyHotspotRadio(ctx context.Context, raw map[string]json.RawMessage, source, lang string) (int, map[string]any) {
+	e.hotspotRadioMu.Lock()
+	defer e.hotspotRadioMu.Unlock()
 	msgs := []string{}
 	allOK := true
-	if v, has := raw["band"]; has {
+	persistFailed := false
+	changed := false
+	ovr := loadHotspotRadioOverride(e.base)
+	_, hasBand := raw["band"]
+	_, hasFreq := raw["freqMhz"]
+	if hasBand {
+		v := raw["band"]
 		var band *int
 		_ = json.Unmarshal(v, &band)
 		var args []string
-		if band == nil {
+		nextBand := 0
+		if band == nil || *band == 0 {
 			args = []string{"wifi", "force-softap-band", "disabled"}
 		} else if *band == 2 || *band == 5 || *band == 6 {
 			args = []string{"wifi", "force-softap-band", "enabled", strconv.Itoa(*band)}
+			nextBand = *band
 		} else {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid band (2, 5, or 6).", "Geçersiz bant (2, 5 veya 6).", "无效的频段（2、5 或 6）。")})
-			return
+			return http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid band (2, 5, or 6).", "Geçersiz bant (2, 5 veya 6).", "无效的频段（2、5 或 6）。")}
 		}
-		if out, err := wm.engine.run(ctx, "/system/bin/cmd", args...); err != nil {
+		if out, err := e.run(ctx, "/system/bin/cmd", args...); err != nil {
 			allOK = false
 			msgs = append(msgs, strings.TrimSpace(out))
 		} else {
+			ovr.ForcedBand = nextBand
+			changed = true
+			if nextBand > 0 && !hasFreq && ovr.ForcedFreqMhz > 0 && freqBandOf(ovr.ForcedFreqMhz) != nextBand {
+				if chOut, chErr := e.run(ctx, "/system/bin/cmd", "wifi", "force-softap-channel", "disabled"); chErr != nil {
+					allOK = false
+					msgs = append(msgs, strings.TrimSpace(chOut))
+				} else {
+					ovr.ForcedFreqMhz = 0
+					ovr.ForcedChannel = 0
+					ovr.ForcedBandwidthMhz = 0
+				}
+			}
 			msgs = append(msgs, trMsg(lang, "Band setting applied. Takes effect when hotspot restarts.", "Bant ayarı uygulandı. Hotspot yeniden açıldığında devreye girer.", "频段设置已应用，热点重启后生效。"))
 		}
 	}
-	if v, has := raw["freqMhz"]; has {
+	if hasFreq {
+		v := raw["freqMhz"]
 		var freq *int
 		_ = json.Unmarshal(v, &freq)
 		bw := 0
 		if bwRaw, ok := raw["bandwidthMhz"]; ok {
 			_ = json.Unmarshal(bwRaw, &bw)
 		}
+		validBw := 0
+		if bw == 20 || bw == 40 || bw == 80 || bw == 160 || bw == 320 {
+			validBw = bw
+		}
 		var args []string
-		if freq == nil {
+		nextFreq := 0
+		if freq == nil || *freq == 0 {
 			args = []string{"wifi", "force-softap-channel", "disabled"}
+			validBw = 0
 		} else if *freq >= 2412 && *freq <= 7115 {
 			args = []string{"wifi", "force-softap-channel", "enabled", strconv.Itoa(*freq)}
-			if bw == 20 || bw == 40 || bw == 80 || bw == 160 || bw == 320 {
-				args = append(args, "-w", strconv.Itoa(bw))
+			nextFreq = *freq
+			if validBw > 0 {
+				args = append(args, "-w", strconv.Itoa(validBw))
 			}
 		} else {
-			writeAPIJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid frequency.", "Geçersiz frekans.", "无效的频率。")})
-			return
+			return http.StatusBadRequest, map[string]any{"ok": false, "error": trMsg(lang, "Invalid frequency.", "Geçersiz frekans.", "无效的频率。")}
 		}
-		if out, err := wm.engine.run(ctx, "/system/bin/cmd", args...); err != nil {
+		if out, err := e.run(ctx, "/system/bin/cmd", args...); err != nil {
 			allOK = false
 			msgs = append(msgs, strings.TrimSpace(out))
 		} else {
+			ovr.ForcedFreqMhz = nextFreq
+			if nextFreq > 0 {
+				ch, _ := freqToChannel(nextFreq)
+				ovr.ForcedChannel = ch
+				ovr.ForcedBandwidthMhz = validBw
+				if !hasBand && ovr.ForcedBand > 0 && freqBandOf(nextFreq) != ovr.ForcedBand {
+					if bOut, bErr := e.run(ctx, "/system/bin/cmd", "wifi", "force-softap-band", "disabled"); bErr != nil {
+						allOK = false
+						msgs = append(msgs, strings.TrimSpace(bOut))
+					} else {
+						ovr.ForcedBand = 0
+					}
+				}
+			} else {
+				ovr.ForcedChannel = 0
+				ovr.ForcedBandwidthMhz = 0
+			}
+			changed = true
 			msgs = append(msgs, trMsg(lang, "Channel setting applied. Takes effect when hotspot restarts.", "Kanal ayarı uygulandı. Hotspot yeniden açıldığında devreye girer.", "信道设置已应用，热点重启后生效。"))
+		}
+	}
+	if changed {
+		if err := saveHotspotRadioOverride(e.base, ovr); err != nil {
+			allOK = false
+			persistFailed = true
+			msgs = append(msgs, "failed to persist hotspot_radio.json: "+err.Error())
 		}
 	}
 	summary := strings.TrimSpace(strings.Join(msgs, " "))
 	if summary == "" {
 		summary = trMsg(lang, "No changes specified.", "Değişiklik belirtilmedi.", "未指定任何更改。")
 	}
-	wm.rateMu.Lock()
-	wm.lastHSInfoAt = time.Time{}
-	wm.rateMu.Unlock()
-	wm.engine.recordAudit("Web", trMsg(lang, "Hotspot radio", "Hotspot radyo", "热点射频"), summary, allOK)
-	wm.BumpMutation()
+	if e.webPanel != nil {
+		e.webPanel.rateMu.Lock()
+		e.webPanel.lastHSInfoAt = time.Time{}
+		e.webPanel.rateMu.Unlock()
+		e.webPanel.BumpMutation()
+	}
+	e.recordAudit(source, trMsg(lang, "Hotspot radio", "Hotspot radyo", "热点射频"), summary, allOK)
 	code := http.StatusOK
-	if !allOK {
+	if persistFailed {
+		code = http.StatusInternalServerError
+	} else if !allOK {
 		code = http.StatusBadRequest
 	}
-	writeAPIJSON(w, code, map[string]any{"ok": allOK, "message": summary})
+	return code, map[string]any{"ok": allOK, "message": summary, "override": ovr}
+}
+
+func (wm *WebPanelManager) handleHotspotRadio(w http.ResponseWriter, r *http.Request) {
+	var raw map[string]json.RawMessage
+	if !decodeJSONBody(w, r, 4096, &raw) {
+		return
+	}
+	code, resp := wm.engine.applyHotspotRadio(r.Context(), raw, "Web", reqLang(r))
+	writeAPIJSON(w, code, resp)
 }
 
 func (wm *WebPanelManager) handleUsageCSV(w http.ResponseWriter, r *http.Request) {

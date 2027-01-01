@@ -1,6 +1,7 @@
 package dev.pocketrouter
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +25,64 @@ object BackupManager {
     private val safeLine = Regex("[A-Za-z0-9_.:| -]*")
 
     data class Result(val success: Boolean, val message: String, val document: JSONObject? = null)
+
+    @Immutable
+    data class BackupPreview(
+        val fileName: String,
+        val exportedAtMillis: Long,
+        val clientCount: Int,
+        val nameCount: Int,
+        val includeCounters: Boolean,
+        val customDhcpSubnet: String?,
+        val strictFirewallWarning: Boolean,
+        val document: JSONObject,
+    )
+
+    fun preview(fileName: String, rawText: String?): Pair<BackupPreview?, String?> {
+        val doc = rawText?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return null to loc("Selected file is not a valid JSON backup.", "Seçilen dosya geçerli bir JSON yedeği değil.", "所选文件不是有效的 JSON 备份。")
+        if (doc.optInt("version", 0) != VERSION) {
+            return null to loc("Unsupported backup version.", "Desteklenmeyen yedek sürümü.", "不支持的备份版本。")
+        }
+        val clients = doc.optJSONArray("clients") ?: JSONArray()
+        var hasCounterState = doc.optString("globalState").trim().isNotEmpty()
+        for (i in 0 until clients.length()) {
+            val entry = clients.optJSONObject(i) ?: continue
+            val mac = entry.optString("mac").lowercase()
+            val cfg = entry.optString("config").trim()
+            if (!macPattern.matches(mac) || cfg.split('|').size !in 7..12 || !safeLine.matches(cfg)) {
+                return null to loc("Backup contains an invalid device profile ($mac).", "Yedek geçersiz bir cihaz profili içeriyor ($mac).", "备份包含无效的设备配置（$mac）。")
+            }
+            if (entry.optString("state").trim().isNotEmpty()) {
+                hasCounterState = true
+            }
+        }
+        val namesObj = doc.optJSONObject("deviceNames")
+        var nameCount = 0
+        namesObj?.keys()?.forEach { k ->
+            if (!macPattern.matches(k.lowercase())) {
+                return null to loc("Invalid device name key: $k", "Geçersiz cihaz adı anahtarı: $k", "无效的设备名称键：$k")
+            }
+            nameCount++
+        }
+        val np = doc.optJSONObject("networkPolicy")
+        val dhcpObj = np?.optJSONObject("dhcp")
+        val customSub = if (dhcpObj?.optBoolean("enabled") == true && dhcpObj.optString("mode") == "full") {
+            dhcpObj.optString("customSubnet").trim().takeIf { it.isNotEmpty() }
+        } else null
+        val fwObj = np?.optJSONObject("firewall")
+        val strictFw = fwObj != null && (fwObj.optBoolean("allowlistMode", false) || !fwObj.optBoolean("allowWebPanel", true))
+        return BackupPreview(
+            fileName = fileName.ifBlank { "backup.json" },
+            exportedAtMillis = doc.optLong("exportedAtMillis", 0L),
+            clientCount = clients.length(),
+            nameCount = nameCount,
+            includeCounters = doc.optBoolean("includeCounters", false) || hasCounterState,
+            customDhcpSubnet = customSub,
+            strictFirewallWarning = strictFw,
+            document = doc,
+        ) to null
+    }
 
     /**
      * Generates a backup document. When `includeCounters` is false, counters

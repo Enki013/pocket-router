@@ -539,4 +539,216 @@ func TestHotspotBootReviewHardening(t *testing.T) {
 			t.Fatalf("expected manual_stop boot state, got %+v", st)
 		}
 	})
+
+	t.Run("restart_stops_and_starts_without_manual_stop_state", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart")
+		runner.hotspotActive = true
+		var seq []string
+		var seqMu sync.Mutex
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			seqMu.Lock()
+			seq = append(seq, action)
+			seqMu.Unlock()
+			runner.mu.Lock()
+			runner.hotspotActive = action == "start"
+			runner.mu.Unlock()
+			return nil
+		}
+		// Cancel caller context immediately to simulate Wi-Fi client socket drop during restart.
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		code, resp := e.executeHotspotToggle(canceledCtx, "restart", "Web", "en")
+		if code != http.StatusOK || resp["ok"] != true || resp["verified"] != true || resp["active"] != true {
+			t.Fatalf("restart failed: code=%d resp=%+v", code, resp)
+		}
+		seqMu.Lock()
+		gotSeq := append([]string(nil), seq...)
+		seqMu.Unlock()
+		if len(gotSeq) != 2 || gotSeq[0] != "stop" || gotSeq[1] != "start" {
+			t.Fatalf("expected [stop start], got %v", gotSeq)
+		}
+		if st := loadHotspotBootState(e.base); st != nil && st.Result == "manual_stop" {
+			t.Fatalf("restart must not record manual_stop: %+v", st)
+		}
+	})
+
+	t.Run("restart_superseded_by_stop_aborts_start", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-superseded")
+		runner.hotspotActive = true
+		stopEntered := make(chan struct{})
+		releaseStop := make(chan struct{})
+		var startCalls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				select {
+				case <-stopEntered:
+				default:
+					close(stopEntered)
+					<-releaseStop
+				}
+				runner.mu.Lock()
+				runner.hotspotActive = false
+				runner.mu.Unlock()
+				return nil
+			}
+			if action == "start" {
+				startCalls.Add(1)
+			}
+			return nil
+		}
+
+		resCh := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+			resCh <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+
+		<-stopEntered
+		stopDone := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "stop", "Web", "en")
+			stopDone <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+		// Give the stop request a moment to bump hotspotToggleGen before releasing restart's stop leg.
+		time.Sleep(50 * time.Millisecond)
+		close(releaseStop)
+
+		restartRes := <-resCh
+		stopRes := <-stopDone
+		if stopRes.code != http.StatusOK || stopRes.resp["ok"] != true {
+			t.Fatalf("stop failed: code=%d resp=%+v", stopRes.code, stopRes.resp)
+		}
+		if restartRes.code != http.StatusConflict || restartRes.resp["ok"] != false || restartRes.resp["superseded"] != true {
+			t.Fatalf("expected superseded 409 conflict, got code=%d resp=%+v", restartRes.code, restartRes.resp)
+		}
+		if startCalls.Load() != 0 {
+			t.Fatalf("expected superseded restart not to call start, got %d calls", startCalls.Load())
+		}
+	})
+
+	t.Run("restart_superseded_before_stop_aborts_without_stopping", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-prestop")
+		runner.hotspotActive = true
+		var stopCalls atomic.Int32
+		var startCalls atomic.Int32
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				stopCalls.Add(1)
+			} else if action == "start" {
+				startCalls.Add(1)
+			}
+			return nil
+		}
+
+		// Hold hotspotCtrlMu to simulate an in-flight newer Start when Restart waits to execute its Stop leg.
+		e.hotspotCtrlMu.Lock()
+		resCh := make(chan struct {
+			code int
+			resp map[string]any
+		}, 1)
+		go func() {
+			code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+			resCh <- struct {
+				code int
+				resp map[string]any
+			}{code, resp}
+		}()
+		// Wait until Restart increments hotspotToggleGen past 0.
+		for e.hotspotToggleGen.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		// Simulate a newer toggle superseding Restart while hotspotCtrlMu is still held.
+		e.hotspotToggleGen.Add(1)
+		e.hotspotCtrlMu.Unlock()
+
+		res := <-resCh
+		if res.code != http.StatusConflict || res.resp["ok"] != false || res.resp["superseded"] != true {
+			t.Fatalf("expected 409 superseded before stop, got code=%d resp=%+v", res.code, res.resp)
+		}
+		if stopCalls.Load() != 0 || startCalls.Load() != 0 {
+			t.Fatalf("expected no stop/start calls for superseded restart, got stop=%d start=%d", stopCalls.Load(), startCalls.Load())
+		}
+	})
+
+	t.Run("restart_start_leg_gets_fresh_timeout_after_stalled_stop_verify", func(t *testing.T) {
+		e, _ := newTestHotspotEngine(t, "boot-restart-stalled-stop")
+		e.hotspotRestartStopTimeout = 120 * time.Millisecond
+		e.hotspotRestartStartTimeout = 2 * time.Second
+		var startCalled atomic.Bool
+		var startCtxLive atomic.Bool
+		var phase atomic.Int32 // 0 = before/during stop verify (stall), 1 = after start
+		e.runner = &stallingHotspotRunner{
+			stallWhenZero: &phase,
+		}
+		e.runTetherHelperFn = func(ctx context.Context, action string) error {
+			if action == "start" {
+				startCalled.Store(true)
+				startCtxLive.Store(ctx.Err() == nil)
+				phase.Store(1)
+			}
+			return nil
+		}
+
+		code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+		if code != http.StatusOK || resp["ok"] != true || resp["verified"] != false {
+			t.Fatalf("expected restart 200 ok with verified=false after stalled stop verify, got code=%d resp=%+v", code, resp)
+		}
+		if !startCalled.Load() || !startCtxLive.Load() {
+			t.Fatalf("expected start leg called with live context, called=%v live=%v", startCalled.Load(), startCtxLive.Load())
+		}
+	})
+
+	t.Run("restart_stop_error_while_active_returns_error", func(t *testing.T) {
+		e, runner := newTestHotspotEngine(t, "boot-restart-stop-err")
+		runner.hotspotActive = true
+		var startCalled atomic.Bool
+		e.runTetherHelperFn = func(_ context.Context, action string) error {
+			if action == "stop" {
+				return errors.New("stop timed out")
+			}
+			if action == "start" {
+				startCalled.Store(true)
+			}
+			return nil
+		}
+
+		code, resp := e.executeHotspotToggle(context.Background(), "restart", "Web", "en")
+		if !startCalled.Load() {
+			t.Fatal("expected start leg attempted for recovery after stop error")
+		}
+		errStr, _ := resp["error"].(string)
+		if code != http.StatusInternalServerError || resp["ok"] != false || resp["verified"] != false || !strings.Contains(errStr, "stop timed out") {
+			t.Fatalf("expected 500 unverified error containing stop error, got code=%d resp=%+v", code, resp)
+		}
+	})
+}
+
+type stallingHotspotRunner struct {
+	stallWhenZero *atomic.Int32
+}
+
+func (s *stallingHotspotRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "dumpsys" && len(args) == 1 && args[0] == "tethering" {
+		if s.stallWhenZero.Load() == 0 {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return "  ap0 - TetheredState - lastError = 0\n", nil
+	}
+	if name == "ip" && len(args) >= 4 && args[0] == "link" && args[1] == "show" && args[2] == "dev" {
+		return "12: ap0: <BROADCAST,MULTICAST,UP>\n", nil
+	}
+	return "", nil
 }

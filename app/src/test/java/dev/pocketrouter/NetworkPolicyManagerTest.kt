@@ -2,6 +2,7 @@ package dev.pocketrouter
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -240,5 +241,169 @@ class NetworkPolicyManagerTest {
         assertEquals(1, parsed.vouchers.size)
         assertEquals("TEST-2026", parsed.vouchers[0].code)
         assertEquals(3, parsed.vouchers[0].maxUses)
+    }
+
+    @Test
+    fun testDhcpPoolDnsUpstreamAndBackupPreviewValidators() {
+        assertNull(NetworkPolicyManager.validateDhcpPool("", "", ""))
+        assertNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.50.10", "192.168.50.200"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("", "192.168.50.10", ""))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("", "192.168.50.200", "192.168.50.10"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.50.1", "192.168.50.50"))
+        assertNotNull(NetworkPolicyManager.validateDhcpPool("192.168.50.1/24", "192.168.51.10", "192.168.51.50"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, ""))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "   "))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "https://cloudflare-dns.com/dns-query"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "http://cloudflare-dns.com/dns-query"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOH, "not a url"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, ""))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:853"))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "dns.quad9.net"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.DOT, "1.1.1.1:99999"))
+
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, ""))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "1.1.1.1"))
+        assertTrue(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "9.9.9.9:5353"))
+        assertFalse(NetworkPolicyManager.isValidDnsUpstreamUrl(NetworkPolicyManager.DnsUpstreamMode.UDP, "https://1.1.1.1"))
+
+        assertTrue(NetworkPolicyManager.portSpecMatchesPort(listOf(22, 8080, 8443), 8080))
+        assertFalse(NetworkPolicyManager.portSpecMatchesPort(listOf(22, 445), 8080))
+
+        val validBackupJson = """
+            {
+              "version": 1,
+              "exportedAtMillis": 1735000000000,
+              "includeCounters": true,
+              "clients": [
+                {"mac": "aa:bb:cc:dd:ee:01", "config": "ap0|192.168.43.10|aa:bb:cc:dd:ee:01|120|1073741824|0|0"}
+              ],
+              "deviceNames": {"aa:bb:cc:dd:ee:01": "Macbook"},
+              "networkPolicy": {
+                "dhcp": {"enabled": true, "mode": "full", "customSubnet": "192.168.77.1/24"},
+                "firewall": {"allowlistMode": true, "allowWebPanel": false}
+              }
+            }
+        """.trimIndent()
+        val (preview, err) = BackupManager.preview("router-backup.json", validBackupJson)
+        assertNull(err)
+        assertNotNull(preview)
+        assertEquals(1, preview!!.clientCount)
+        assertEquals(1, preview.nameCount)
+        assertTrue(preview.includeCounters)
+        assertEquals("192.168.77.1/24", preview.customDhcpSubnet)
+        assertTrue(preview.strictFirewallWarning)
+
+        val (badPreview, badErr) = BackupManager.preview("bad.json", """{"version": 99}""")
+        assertNull(badPreview)
+        assertNotNull(badErr)
+    }
+
+    @Test
+    fun testSpeedUnitConversionsAndFirewallDefault() {
+        assertEquals("0", formatSpeedLimitInput(0, SpeedUnit.MBPS))
+        assertEquals("0", formatSpeedLimitInput(0, SpeedUnit.MBS))
+        assertEquals("10", formatSpeedLimitInput(10, SpeedUnit.MBPS))
+        assertEquals("1.25", formatSpeedLimitInput(10, SpeedUnit.MBS))
+        assertEquals("0.13", formatSpeedLimitInput(1, SpeedUnit.MBS))
+
+        assertEquals(0, parseSpeedLimitToMbps("0", SpeedUnit.MBPS, minMbps = 0, maxMbps = 1000))
+        assertEquals(0, parseSpeedLimitToMbps("0", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertNull(parseSpeedLimitToMbps("0", SpeedUnit.MBS, minMbps = 1, maxMbps = 1000))
+        assertEquals(10, parseSpeedLimitToMbps("1.25", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertEquals(10, parseSpeedLimitToMbps("1,25", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertEquals(1, parseSpeedLimitToMbps("0.13", SpeedUnit.MBS, minMbps = 1, maxMbps = 1000))
+        assertEquals(1000, parseSpeedLimitToMbps("125", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+        assertNull(parseSpeedLimitToMbps("126", SpeedUnit.MBS, minMbps = 0, maxMbps = 1000))
+
+        assertTrue(NetworkPolicyManager.FirewallPolicy().isDefault)
+    }
+
+    @Test
+    fun testMergeRestoredFirewallRulePreservesNewerSettings() {
+        val r0 = NetworkPolicyManager.FirewallRule(
+            enabled = true,
+            name = "Block 445",
+            mac = "aa:bb:cc:dd:ee:01",
+            action = NetworkPolicyManager.FirewallAction.DROP,
+            protocol = NetworkPolicyManager.FirewallProtocol.TCP,
+            port = "445",
+        )
+        val r1 = NetworkPolicyManager.FirewallRule(
+            enabled = true,
+            name = "Allow DNS",
+            mac = "aa:bb:cc:dd:ee:01",
+            action = NetworkPolicyManager.FirewallAction.ACCEPT,
+            protocol = NetworkPolicyManager.FirewallProtocol.UDP,
+            port = "53",
+        )
+        val latestFw = NetworkPolicyManager.FirewallPolicy(
+            allowlistMode = true,
+            allowlistClients = listOf("aa:bb:cc:dd:ee:01"),
+            rules = listOf(r1),
+        )
+        val restored = NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, r0, insertIndex = 0)
+        assertTrue(restored.allowlistMode)
+        assertEquals(listOf("aa:bb:cc:dd:ee:01"), restored.allowlistClients)
+        assertEquals(listOf(r0, r1), restored.rules)
+
+        val clamped = NetworkPolicyManager.mergeRestoredFirewallRule(latestFw, r0, insertIndex = 99)
+        assertEquals(listOf(r1, r0), clamped.rules)
+
+        val deduped = NetworkPolicyManager.mergeRestoredFirewallRule(restored, r0, insertIndex = 0)
+        assertEquals(listOf(r0, r1), deduped.rules)
+
+        // Duplicate occurrence restoration preserves position even when an equal rule exists elsewhere.
+        val dupAfterDelete = NetworkPolicyManager.FirewallPolicy(rules = listOf(r1, r0))
+        val restoredDup = NetworkPolicyManager.mergeRestoredFirewallRule(dupAfterDelete, r0, insertIndex = 0, expectedOccurrences = 2)
+        assertEquals(listOf(r0, r1, r0), restoredDup.rules)
+        val restoredDupIdempotent = NetworkPolicyManager.mergeRestoredFirewallRule(restoredDup, r0, insertIndex = 0, expectedOccurrences = 2)
+        assertEquals(listOf(r0, r1, r0), restoredDupIdempotent.rules)
+
+        assertFalse(NetworkPolicyManager.FirewallPolicy(clientIsolation = true).isDefault)
+        assertFalse(NetworkPolicyManager.FirewallPolicy(blockedPorts = listOf(445)).isDefault)
+    }
+
+    @Test
+    fun testCidrsOverlap() {
+        assertTrue(NetworkPolicyManager.cidrsOverlap("192.168.50.128/25", "192.168.50.0/24"))
+        assertTrue(NetworkPolicyManager.cidrsOverlap("192.168.50.0/23", "192.168.50.0/24"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.51.0/24", "192.168.50.0/24"))
+        assertTrue(NetworkPolicyManager.cidrsOverlap("2001:db8:0:0::/64", "2001:db8::/48"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("2001:db8:1::/64", "2001:db8:0::/64"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.50.0/24", "2001:db8::/48"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("example.com/24", "192.168.50.0/24"))
+        assertFalse(NetworkPolicyManager.cidrsOverlap("192.168.50.0/33", "192.168.50.0/24"))
+    }
+
+    @Test
+    fun testBackupPreviewDetectsActualCounterState() {
+        val clientStateJson = """
+            {
+              "version": 1,
+              "includeCounters": false,
+              "clients": [
+                {"mac": "aa:bb:cc:dd:ee:01", "config": "ap0|192.168.43.10|aa:bb:cc:dd:ee:01|120|0|0|0", "state": "100 200 0 0 active 0 total"}
+              ]
+            }
+        """.trimIndent()
+        val (p1, e1) = BackupManager.preview("c.json", clientStateJson)
+        assertNull(e1)
+        assertNotNull(p1)
+        assertTrue(p1!!.includeCounters)
+
+        val globalStateJson = """
+            {
+              "version": 1,
+              "includeCounters": false,
+              "globalState": "100 200 0",
+              "clients": []
+            }
+        """.trimIndent()
+        val (p2, e2) = BackupManager.preview("g.json", globalStateJson)
+        assertNull(e2)
+        assertNotNull(p2)
+        assertTrue(p2!!.includeCounters)
     }
 }
