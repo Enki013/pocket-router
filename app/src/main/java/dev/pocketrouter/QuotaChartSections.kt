@@ -86,7 +86,7 @@ internal fun GlobalQuotaSection(
     } ?: "none"
     var enabled by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.enabled == true) }
     var quotaText by rememberSaveable(policySig) {
-        mutableStateOf(if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20")
+        mutableStateOf(if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "")
     }
     var period by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.period ?: QuotaPeriod.MONTHLY) }
     var action by rememberSaveable(policySig) { mutableStateOf(globalPolicy?.action ?: QuotaAction.BLOCK) }
@@ -144,7 +144,7 @@ internal fun GlobalQuotaSection(
 
     fun discardGlobalDraft() {
         enabled = globalPolicy?.enabled == true
-        quotaText = if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else "20"
+        quotaText = if ((globalPolicy?.quotaBytes ?: 0L) > 0L) formatGigabytes(globalPolicy!!.quotaBytes) else ""
         period = globalPolicy?.period ?: QuotaPeriod.MONTHLY
         action = globalPolicy?.action ?: QuotaAction.BLOCK
         startText = globalPolicy?.startDate.orEmpty()
@@ -295,6 +295,8 @@ internal fun GlobalQuotaSection(
                     value = quotaText,
                     onValueChange = { quotaText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(7) },
                     label = { Text(loc("Total quota (GB)", "Toplam kota (GB)", "总配额（GB）")) },
+                    placeholder = { Text("20") },
+                    isError = enabled && quotaText.isNotBlank() && quotaBytes == null,
                     singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
@@ -798,7 +800,7 @@ private fun ClientUsageBreakdown(
             )
             Text(
                 "${formatBytes(state.downloadedBytes)} ↓ · ${formatBytes(state.uploadedBytes)} ↑",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

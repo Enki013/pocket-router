@@ -1075,36 +1075,29 @@ private fun SystemCategoryScreen(
                             )
 
                             val v4Supported = caps?.ipv4Supported == true
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("IPv4 TTL override", "IPv4 TTL değiştirme", "IPv4 TTL 覆盖"), style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(
-                                        when {
-                                            caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
-                                            !v4Supported -> caps.ipv4Reason
-                                            ttlState.ipv4Active -> if (!ipv4EnabledDraft) {
-                                                loc("Active (TTL = ${ttlState.ipv4Ttl}) · Draft: turning off", "Etkin (TTL = ${ttlState.ipv4Ttl}) · Taslak: kapatılıyor", "生效中（TTL = ${ttlState.ipv4Ttl}）· 草稿：关闭")
-                                            } else {
-                                                loc("Active via ${caps.ipv4Backend.label} (TTL = ${ttlState.ipv4Ttl})", "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})", "通过 ${caps.ipv4Backend.label} 生效（TTL = ${ttlState.ipv4Ttl}）")
-                                            }
-                                            ipv4EnabledDraft -> loc("Draft on (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（TTL = ${ipv4TtlText.ifBlank { "?" }}）· 请点击下方应用")
-                                            else -> loc("${caps.ipv4Reason} · Off", "${caps.ipv4Reason} · Kapalı", "${caps.ipv4Reason} · 已关闭")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = when {
-                                            !v4Supported -> MaterialTheme.colorScheme.error
-                                            ipv4EnabledDraft != ttlState.ipv4Active -> MaterialTheme.colorScheme.tertiary
-                                            ttlState.ipv4Active -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                                ExpressiveSwitch(
-                                    checked = ipv4EnabledDraft,
-                                    onCheckedChange = { ipv4EnabledDraft = it },
-                                    enabled = v4Supported && !isApplyingTtl,
-                                )
-                            }
+                            ExpressiveCheckboxRow(
+                                title = loc("IPv4 TTL override", "IPv4 TTL değiştirme", "IPv4 TTL 覆盖"),
+                                subtitle = when {
+                                    caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
+                                    !v4Supported -> caps.ipv4Reason
+                                    ttlState.ipv4Active -> if (!ipv4EnabledDraft) {
+                                        loc("Active (TTL = ${ttlState.ipv4Ttl}) · Draft: turning off", "Etkin (TTL = ${ttlState.ipv4Ttl}) · Taslak: kapatılıyor", "生效中（TTL = ${ttlState.ipv4Ttl}）· 草稿：关闭")
+                                    } else {
+                                        loc("Active via ${caps.ipv4Backend.label} (TTL = ${ttlState.ipv4Ttl})", "${caps.ipv4Backend.label} ile etkin (TTL = ${ttlState.ipv4Ttl})", "通过 ${caps.ipv4Backend.label} 生效（TTL = ${ttlState.ipv4Ttl}）")
+                                    }
+                                    ipv4EnabledDraft -> loc("Draft on (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (TTL = ${ipv4TtlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（TTL = ${ipv4TtlText.ifBlank { "?" }}）· 请点击下方应用")
+                                    else -> loc("${caps.ipv4Reason} · Off", "${caps.ipv4Reason} · Kapalı", "${caps.ipv4Reason} · 已关闭")
+                                },
+                                subtitleColor = when {
+                                    !v4Supported -> MaterialTheme.colorScheme.error
+                                    ipv4EnabledDraft != ttlState.ipv4Active -> MaterialTheme.colorScheme.tertiary
+                                    ttlState.ipv4Active -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                checked = ipv4EnabledDraft,
+                                onCheckedChange = { ipv4EnabledDraft = it },
+                                enabled = v4Supported && !isApplyingTtl,
+                            )
                             ExpressiveExpandable(visible = v4Supported && ipv4EnabledDraft, verticalSpacing = 8.dp) {
                                 val ttlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)", "64（默认）"), 65 to "65 (+1 Hop)", 128 to "128")
                                 ExpressivePresetChipRow(
@@ -1131,36 +1124,29 @@ private fun SystemCategoryScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             val v6Supported = caps?.ipv6Supported == true
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("IPv6 Hop-Limit override", "IPv6 Hop-Limit değiştirme", "IPv6 Hop-Limit 覆盖"), style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(
-                                        when {
-                                            caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
-                                            !v6Supported -> caps.ipv6Reason
-                                            ttlState.ipv6Active -> if (!ipv6EnabledDraft) {
-                                                loc("Active (Hop-Limit = ${ttlState.ipv6HopLimit}) · Draft: turning off", "Etkin (Hop-Limit = ${ttlState.ipv6HopLimit}) · Taslak: kapatılıyor", "生效中（Hop-Limit = ${ttlState.ipv6HopLimit}）· 草稿：关闭")
-                                            } else {
-                                                loc("Active via ${caps.ipv6Backend.label} (Hop-Limit = ${ttlState.ipv6HopLimit})", "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})", "通过 ${caps.ipv6Backend.label} 生效（Hop-Limit = ${ttlState.ipv6HopLimit}）")
-                                            }
-                                            ipv6EnabledDraft -> loc("Draft on (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（Hop-Limit = ${ipv6HlText.ifBlank { "?" }}）· 请点击下方应用")
-                                            else -> loc("${caps.ipv6Reason} · Off", "${caps.ipv6Reason} · Kapalı", "${caps.ipv6Reason} · 已关闭")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = when {
-                                            !v6Supported -> MaterialTheme.colorScheme.error
-                                            ipv6EnabledDraft != ttlState.ipv6Active -> MaterialTheme.colorScheme.tertiary
-                                            ttlState.ipv6Active -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                                ExpressiveSwitch(
-                                    checked = ipv6EnabledDraft,
-                                    onCheckedChange = { ipv6EnabledDraft = it },
-                                    enabled = v6Supported && !isApplyingTtl,
-                                )
-                            }
+                            ExpressiveCheckboxRow(
+                                title = loc("IPv6 Hop-Limit override", "IPv6 Hop-Limit değiştirme", "IPv6 Hop-Limit 覆盖"),
+                                subtitle = when {
+                                    caps == null -> loc("Waiting for root scan", "Root taraması bekleniyor", "等待 root 扫描")
+                                    !v6Supported -> caps.ipv6Reason
+                                    ttlState.ipv6Active -> if (!ipv6EnabledDraft) {
+                                        loc("Active (Hop-Limit = ${ttlState.ipv6HopLimit}) · Draft: turning off", "Etkin (Hop-Limit = ${ttlState.ipv6HopLimit}) · Taslak: kapatılıyor", "生效中（Hop-Limit = ${ttlState.ipv6HopLimit}）· 草稿：关闭")
+                                    } else {
+                                        loc("Active via ${caps.ipv6Backend.label} (Hop-Limit = ${ttlState.ipv6HopLimit})", "${caps.ipv6Backend.label} ile etkin (Hop-Limit = ${ttlState.ipv6HopLimit})", "通过 ${caps.ipv6Backend.label} 生效（Hop-Limit = ${ttlState.ipv6HopLimit}）")
+                                    }
+                                    ipv6EnabledDraft -> loc("Draft on (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Tap Apply below", "Taslak açık (Hop-Limit = ${ipv6HlText.ifBlank { "?" }}) · Aşağıdan uygula", "草稿已开启（Hop-Limit = ${ipv6HlText.ifBlank { "?" }}）· 请点击下方应用")
+                                    else -> loc("${caps.ipv6Reason} · Off", "${caps.ipv6Reason} · Kapalı", "${caps.ipv6Reason} · 已关闭")
+                                },
+                                subtitleColor = when {
+                                    !v6Supported -> MaterialTheme.colorScheme.error
+                                    ipv6EnabledDraft != ttlState.ipv6Active -> MaterialTheme.colorScheme.tertiary
+                                    ttlState.ipv6Active -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                checked = ipv6EnabledDraft,
+                                onCheckedChange = { ipv6EnabledDraft = it },
+                                enabled = v6Supported && !isApplyingTtl,
+                            )
                             ExpressiveExpandable(visible = v6Supported && ipv6EnabledDraft, verticalSpacing = 8.dp) {
                                 val hlPresets = listOf(64 to loc("64 (Default)", "64 (Varsayılan)", "64（默认）"), 65 to "65 (+1 Hop)", 128 to "128")
                                 ExpressivePresetChipRow(
@@ -1255,7 +1241,7 @@ private fun SystemCategoryScreen(
                                         customItem(
                                             buttonGroupContent = {
                                                 val interactionSource = remember { MutableInteractionSource() }
-                                                TextButton(
+                                                OutlinedButton(
                                                     onClick = {
                                                         ipv4EnabledDraft = false
                                                         ipv6EnabledDraft = false
@@ -1600,7 +1586,7 @@ private fun SystemCategoryScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            ConnectedChoiceButtonGroup(
+                            ExpressiveDropdownSelector(
                                 options = AppLanguage.entries,
                                 selected = AppLocale.currentLanguage,
                                 label = { lang ->
@@ -1611,8 +1597,8 @@ private fun SystemCategoryScreen(
                                         AppLanguage.CHINESE -> "简体中文"
                                     }
                                 },
+                                labelText = loc("Language", "Dil", "语言"),
                                 onSelect = { lang -> AppLocale.setLanguage(context, lang) },
-                                scrollable = true,
                             )
                         }
                     }
@@ -1834,7 +1820,7 @@ private fun SystemCategoryScreen(
                                         customItem(
                                             buttonGroupContent = {
                                                 val interactionSource = remember { MutableInteractionSource() }
-                                                TextButton(
+                                                OutlinedButton(
                                                     onClick = { showRegenCertConfirm = true },
                                                     shapes = ButtonDefaults.shapes(),
                                                     interactionSource = interactionSource,
@@ -2045,17 +2031,13 @@ private fun SystemCategoryScreen(
                 )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showClearAllDialog = false
                         onClearAllPolicies()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Yes, clear", "Evet, temizle", "确认清除")) }
+                ) { Text(loc("Yes, clear", "Evet, temizle", "确认清除"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearAllDialog = false }, shapes = ButtonDefaults.shapes()) { Text(loc("Cancel", "Vazgeç", "取消")) }
@@ -2088,7 +2070,7 @@ private fun WebPasswordSection(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -2160,17 +2142,16 @@ private fun WebPasswordSection(
                         onKeyboardAction = { save() },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Button(
+                    FilledTonalButton(
                         onClick = { save() },
                         enabled = valid,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         shapes = ButtonDefaults.shapes(),
                     ) {
-                        Icon(Icons.Outlined.Check, contentDescription = null)
+                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (configured) loc("Update password", "Parolayı güncelle", "更新密码") else loc("Save password", "Parolayı kaydet", "保存密码"),
-                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }
@@ -2773,17 +2754,13 @@ private fun HotspotBootControlSection(
                 )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showStopConfirm = false
                         onToggle("stop")
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Stop", "Kapat", "关闭")) }
+                ) { Text(loc("Stop", "Kapat", "关闭"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showStopConfirm = false }, shapes = ButtonDefaults.shapes()) {
@@ -2936,21 +2913,17 @@ private fun BackupSection(isBusy: Boolean, onExport: (Boolean) -> Unit, onRestor
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Include usage counters", "Sayaçları da yedekle", "包含用量计数器"), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        loc(
-                            "If disabled, existing counters on this phone are preserved on restore.",
-                            "Kapalıysa geri yüklemede bu telefondaki mevcut sayaçlar korunur.",
-                            "如果停用，恢复时将保留此手机上现有的计数器。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = includeCounters, onCheckedChange = { includeCounters = it })
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Include usage counters", "Sayaçları da yedekle", "包含用量计数器"),
+                subtitle = loc(
+                    "If disabled, existing counters on this phone are preserved on restore.",
+                    "Kapalıysa geri yüklemede bu telefondaki mevcut sayaçlar korunur.",
+                    "如果停用，恢复时将保留此手机上现有的计数器。",
+                ),
+                titleStyle = MaterialTheme.typography.bodyMedium,
+                checked = includeCounters,
+                onCheckedChange = { includeCounters = it },
+            )
             ExpressiveButtonGroup {
                 customItem(
                     buttonGroupContent = {

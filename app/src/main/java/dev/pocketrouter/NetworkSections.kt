@@ -42,6 +42,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -582,7 +584,7 @@ internal fun HotspotDnsSection(
     }
 
     var mode by rememberSaveable(savedMode) { mutableStateOf(savedMode) }
-    var serverText by rememberSaveable(dns.server) { mutableStateOf(dns.server.ifBlank { "1.1.1.1" }) }
+    var serverText by rememberSaveable(dns.server) { mutableStateOf(dns.server.trim()) }
     var enforce by rememberSaveable(dns.enforce) { mutableStateOf(dns.enforce) }
 
     var upstreamMode by rememberSaveable(filter.upstreamMode) { mutableStateOf(filter.upstreamMode) }
@@ -687,7 +689,7 @@ internal fun HotspotDnsSection(
 
     fun discardDnsDraft() {
         mode = savedMode
-        serverText = dns.server.ifBlank { "1.1.1.1" }
+        serverText = dns.server.trim()
         enforce = dns.enforce
         upstreamMode = filter.upstreamMode
         upstreamUrl = filter.upstreamUrl
@@ -802,8 +804,9 @@ internal fun HotspotDnsSection(
                                 value = serverText,
                                 onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
                                 label = { Text(loc("IPv4 DNS server", "IPv4 DNS sunucusu", "IPv4 DNS 服务器")) },
+                                placeholder = { Text("1.1.1.1") },
                                 singleLine = true,
-                                isError = !validServer,
+                                isError = serverText.isNotBlank() && !validServer,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             ExpressivePresetChipRow(
@@ -813,21 +816,18 @@ internal fun HotspotDnsSection(
                                 enabled = { !isApplying },
                                 onSelect = { (ip, _) -> serverText = ip },
                             )
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("Block DoT (853) and IPv6 DNS", "DoT (853) ve IPv6 DNS'i engelle", "拦截 DoT (853) 和 IPv6 DNS"), style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        loc(
-                                            "Prevents devices from bypassing redirection with Private DNS. Exempt devices are unaffected.",
-                                            "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
-                                            "防止设备通过 Private DNS 绕过重定向。设为“直连 DNS”的设备不受影响。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                ExpressiveSwitch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
-                            }
+                            ExpressiveCheckboxRow(
+                                title = loc("Block DoT (853) and IPv6 DNS", "DoT (853) ve IPv6 DNS'i engelle", "拦截 DoT (853) 和 IPv6 DNS"),
+                                subtitle = loc(
+                                    "Prevents devices from bypassing redirection with Private DNS. Exempt devices are unaffected.",
+                                    "Cihazların özel DNS ile yönlendirmeyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                                    "防止设备通过 Private DNS 绕过重定向。设为“直连 DNS”的设备不受影响。",
+                                ),
+                                titleStyle = MaterialTheme.typography.bodyMedium,
+                                checked = enforce,
+                                onCheckedChange = { enforce = it },
+                                enabled = !isApplying,
+                            )
                             UnsavedChangesBanner(visible = isDirty, onDiscard = ::discardDnsDraft)
                             ExpressiveButtonGroup {
                                 customItem(
@@ -942,21 +942,18 @@ internal fun HotspotDnsSection(
                                     onSelect = { (_, url) -> upstreamUrl = url },
                                 )
                             }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("Block DoT (853) and IPv6 DNS", "DoT (853) ve IPv6 DNS'i engelle", "拦截 DoT (853) 和 IPv6 DNS"), style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        loc(
-                                            "Prevents devices from bypassing the filter with Private DNS. Exempt devices are unaffected.",
-                                            "Cihazların özel DNS ile filtreyi atlamasını önler. Muaf cihazlar etkilenmez.",
-                                            "防止设备通过 Private DNS 绕过过滤。设为“直连 DNS”的设备不受影响。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                ExpressiveSwitch(checked = enforce, onCheckedChange = { enforce = it }, enabled = !isApplying)
-                            }
+                            ExpressiveCheckboxRow(
+                                title = loc("Block DoT (853) and IPv6 DNS", "DoT (853) ve IPv6 DNS'i engelle", "拦截 DoT (853) 和 IPv6 DNS"),
+                                subtitle = loc(
+                                    "Prevents devices from bypassing the filter with Private DNS. Exempt devices are unaffected.",
+                                    "Cihazların özel DNS ile filtreyi atlamasını önler. Muaf cihazlar etkilenmez.",
+                                    "防止设备通过 Private DNS 绕过过滤。设为“直连 DNS”的设备不受影响。",
+                                ),
+                                titleStyle = MaterialTheme.typography.bodyMedium,
+                                checked = enforce,
+                                onCheckedChange = { enforce = it },
+                                enabled = !isApplying,
+                            )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(loc("Block categories", "Engelleme kategorileri", "拦截类别"), style = MaterialTheme.typography.labelLarge)
                             ExpressiveFlowMultiToggleGroup(
@@ -968,21 +965,18 @@ internal fun HotspotDnsSection(
                                 },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(loc("Enforce SafeSearch", "SafeSearch zorla", "强制安全搜索"), style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        loc(
-                                            "Rewrites Google, YouTube, and Bing to official SafeSearch VIPs.",
-                                            "Google, YouTube ve Bing'i resmi SafeSearch IP'lerine yönlendirir.",
-                                            "将 Google、YouTube 和 Bing 解析到官方安全搜索 VIP。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                ExpressiveSwitch(checked = safeSearchEnabled, onCheckedChange = { safeSearchEnabled = it }, enabled = !isApplying)
-                            }
+                            ExpressiveCheckboxRow(
+                                title = loc("Enforce SafeSearch", "SafeSearch zorla", "强制安全搜索"),
+                                subtitle = loc(
+                                    "Rewrites Google, YouTube, and Bing to official SafeSearch VIPs.",
+                                    "Google, YouTube ve Bing'i resmi SafeSearch IP'lerine yönlendirir.",
+                                    "将 Google、YouTube 和 Bing 解析到官方安全搜索 VIP。",
+                                ),
+                                titleStyle = MaterialTheme.typography.bodyMedium,
+                                checked = safeSearchEnabled,
+                                onCheckedChange = { safeSearchEnabled = it },
+                                enabled = !isApplying,
+                            )
                             if (safeSearchEnabled) {
                                 val ssProviders = listOf(
                                     "google" to "Google",
@@ -1064,12 +1058,18 @@ internal fun HotspotDnsSection(
                                         Text(if (isSyncingBlocklists) loc("Syncing…", "Eşitleniyor…", "同步中…") else loc("Sync now", "Şimdi eşitle", "立即同步"))
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     presets.forEach { (id, name, url) ->
-                                        TextButton(
+                                        val isAdded = blocklists.any { it.id == id || it.url == url }
+                                        FilterChip(
+                                            selected = isAdded,
                                             onClick = {
-                                                if (blocklists.any { it.id == id || it.url == url }) {
-                                                    onFeedback(loc("Blocklist already added.", "Liste zaten ekli.", "拦截列表已存在。"), true)
+                                                if (isAdded) {
+                                                    blocklists = blocklists.filterNot { it.id == id || it.url == url }
                                                 } else if (blocklists.size >= 8) {
                                                     onFeedback(loc("Maximum 8 blocklists allowed.", "En fazla 8 liste eklenebilir.", "最多允许添加 8 个列表。"), true)
                                                 } else {
@@ -1077,8 +1077,15 @@ internal fun HotspotDnsSection(
                                                 }
                                             },
                                             enabled = !isApplying,
-                                            shapes = ButtonDefaults.shapes(),
-                                        ) { Text("+ $name") }
+                                            leadingIcon = {
+                                                Icon(
+                                                    if (isAdded) Icons.Outlined.Check else Icons.Outlined.Add,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                                )
+                                            },
+                                            label = { Text(name, maxLines = 1, softWrap = false) },
+                                        )
                                     }
                                 }
                                 if (blocklists.isNotEmpty()) {
@@ -1096,7 +1103,7 @@ internal fun HotspotDnsSection(
                                                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                                 trailingContent = {
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        ExpressiveSwitch(
+                                                        Checkbox(
                                                             checked = bl.enabled,
                                                             onCheckedChange = { checked ->
                                                                 blocklists = blocklists.mapIndexed { i, item -> if (i == idx) item.copy(enabled = checked) else item }
@@ -1448,41 +1455,32 @@ internal fun HotspotDnsSection(
                                     maxLines = 3,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(loc("Auto-resolve router.lan", "router.lan otomatik çözümle", "自动解析 router.lan"), style = MaterialTheme.typography.bodyMedium)
-                                        Text(
-                                            loc(
-                                                "Resolves the hotspot gateway as router.lan for local devices.",
-                                                "Hotspot geçidini router.lan olarak yerel cihazlara çözer.",
-                                                "为本地设备将热点网关解析为 router.lan。",
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    ExpressiveSwitch(checked = autoRouterLan, onCheckedChange = { autoRouterLan = it }, enabled = !isApplying)
-                                }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        val dhcpLanCount = status?.dnsFilterDhcpLanCount ?: 0
-                                        Text(
-                                            if (dhcpLanCount > 0) loc("Auto-resolve DHCP hostnames (*.lan) · $dhcpLanCount", "DHCP cihaz adlarını otomatik çöz (*.lan) · $dhcpLanCount", "自动解析 DHCP 主机名（*.lan）· $dhcpLanCount")
-                                            else loc("Auto-resolve DHCP hostnames (*.lan)", "DHCP cihaz adlarını otomatik çöz (*.lan)", "自动解析 DHCP 主机名（*.lan）"),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        Text(
-                                            loc(
-                                                "Maps each DHCP lease hostname to <name>.lan automatically.",
-                                                "Her DHCP kirasının cihaz adını otomatik <ad>.lan olarak çözer.",
-                                                "自动将每个 DHCP 租约主机名映射为 <名称>.lan。",
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    ExpressiveSwitch(checked = autoDhcpLan, onCheckedChange = { autoDhcpLan = it }, enabled = !isApplying)
-                                }
+                                ExpressiveCheckboxRow(
+                                    title = loc("Auto-resolve router.lan", "router.lan otomatik çözümle", "自动解析 router.lan"),
+                                    subtitle = loc(
+                                        "Resolves the hotspot gateway as router.lan for local devices.",
+                                        "Hotspot geçidini router.lan olarak yerel cihazlara çözer.",
+                                        "为本地设备将热点网关解析为 router.lan。",
+                                    ),
+                                    titleStyle = MaterialTheme.typography.bodyMedium,
+                                    checked = autoRouterLan,
+                                    onCheckedChange = { autoRouterLan = it },
+                                    enabled = !isApplying,
+                                )
+                                val dhcpLanCount = status?.dnsFilterDhcpLanCount ?: 0
+                                ExpressiveCheckboxRow(
+                                    title = if (dhcpLanCount > 0) loc("Auto-resolve DHCP hostnames (*.lan) · $dhcpLanCount", "DHCP cihaz adlarını otomatik çöz (*.lan) · $dhcpLanCount", "自动解析 DHCP 主机名（*.lan）· $dhcpLanCount")
+                                    else loc("Auto-resolve DHCP hostnames (*.lan)", "DHCP cihaz adlarını otomatik çöz (*.lan)", "自动解析 DHCP 主机名（*.lan）"),
+                                    subtitle = loc(
+                                        "Maps each DHCP lease hostname to <name>.lan automatically.",
+                                        "Her DHCP kirasının cihaz adını otomatik <ad>.lan olarak çözer.",
+                                        "自动将每个 DHCP 租约主机名映射为 <名称>.lan。",
+                                    ),
+                                    titleStyle = MaterialTheme.typography.bodyMedium,
+                                    checked = autoDhcpLan,
+                                    onCheckedChange = { autoDhcpLan = it },
+                                    enabled = !isApplying,
+                                )
                                 if (localRecords.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                                         localRecords.forEachIndexed { idx, rec ->
@@ -1581,7 +1579,7 @@ internal fun HotspotDnsSection(
                                             shapes = IconButtonDefaults.shapes(),
                                         ) {
                                             if (isLoadingLog) {
-                                                LoadingIndicator(Modifier.size(20.dp))
+                                                LoadingIndicator(Modifier.size(24.dp))
                                             } else {
                                                 Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh DNS log", "DNS günlüğünü yenile", "刷新 DNS 日志"))
                                             }
@@ -1812,75 +1810,62 @@ internal fun FirewallPolicySection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Client isolation (L3)", "İstemci izolasyonu (L3)", "客户端隔离 (L3)"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "Blocks connected devices from reaching each other at the routing layer. Enable the Android hotspot setting too for full L2 isolation.",
-                            "Bağlı cihazların birbirine erişmesini yönlendirme katmanında engeller. Tam L2 izolasyonu için Android hotspot ayarını da aç.",
-                            "在路由层阻止已连接的设备互相访问。如需完整的 L2 隔离，还需启用 Android 热点设置。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = isolation, onCheckedChange = { isolation = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Client isolation (L3)", "İstemci izolasyonu (L3)", "客户端隔离 (L3)"),
+                subtitle = loc(
+                    "Blocks connected devices from reaching each other at the routing layer. Enable the Android hotspot setting too for full L2 isolation.",
+                    "Bağlı cihazların birbirine erişmesini yönlendirme katmanında engeller. Tam L2 izolasyonu için Android hotspot ayarını da aç.",
+                    "在路由层阻止已连接的设备互相访问。如需完整的 L2 隔离，还需启用 Android 热点设置。",
+                ),
+                checked = isolation,
+                onCheckedChange = { isolation = it },
+                enabled = !isApplying,
+            )
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Restrict local access to phone", "Telefona yerel erişimi kısıtla", "限制对手机的本地访问"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "Closes connections to the phone except DHCP, DNS, and ICMP.",
-                            "DHCP, DNS ve ICMP dışında telefona açılan bağlantıları kapatır.",
-                            "关闭除 DHCP、DNS 和 ICMP 之外发往手机的连接。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = blockRouter, onCheckedChange = { blockRouter = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Restrict local access to phone", "Telefona yerel erişimi kısıtla", "限制对手机的本地访问"),
+                subtitle = loc(
+                    "Closes connections to the phone except DHCP, DNS, and ICMP.",
+                    "DHCP, DNS ve ICMP dışında telefona açılan bağlantıları kapatır.",
+                    "关闭除 DHCP、DNS 和 ICMP 之外发往手机的连接。",
+                ),
+                checked = blockRouter,
+                onCheckedChange = { blockRouter = it },
+                enabled = !isApplying,
+            )
             ExpressiveExpandable(visible = blockRouter, verticalSpacing = 0.dp) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(loc("Allow Web Admin Panel", "Web yönetim paneline izin ver", "允许访问 Web 管理面板"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    ExpressiveSwitch(checked = allowWeb, onCheckedChange = { allowWeb = it }, enabled = !isApplying)
-                }
+                ExpressiveCheckboxRow(
+                    title = loc("Allow Web Admin Panel", "Web yönetim paneline izin ver", "允许访问 Web 管理面板"),
+                    titleStyle = MaterialTheme.typography.bodyMedium,
+                    checked = allowWeb,
+                    onCheckedChange = { allowWeb = it },
+                    enabled = !isApplying,
+                )
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Block hotspot IPv6 traffic", "Hotspot IPv6 trafiğini engelle", "拦截热点 IPv6 流量"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "Prevents clients from bypassing quotas, speed limits, or blocks over IPv6.",
-                            "İstemcilerin IPv6 üzerinden kota, hız sınırı veya erişim engelini aşmasını önler.",
-                            "防止客户端通过 IPv6 绕过配额、限速或拦截。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Block hotspot IPv6 traffic", "Hotspot IPv6 trafiğini engelle", "拦截热点 IPv6 流量"),
+                subtitle = loc(
+                    "Prevents clients from bypassing quotas, speed limits, or blocks over IPv6.",
+                    "İstemcilerin IPv6 üzerinden kota, hız sınırı veya erişim engelini aşmasını önler.",
+                    "防止客户端通过 IPv6 绕过配额、限速或拦截。",
+                ),
+                checked = blockIpv6,
+                onCheckedChange = { blockIpv6 = it },
+                enabled = !isApplying,
+            )
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("SYN flood / rate-limit protection", "SYN flood / rate-limit koruması", "SYN flood / 限速保护"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "Limits excessive new TCP connection requests in the PR_SYN_FLOOD chain.",
-                            "Aşırı yeni TCP bağlantı isteklerini PR_SYN_FLOOD zincirinde sınırlar.",
-                            "在 PR_SYN_FLOOD 链中限制过多的新 TCP 连接请求。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = synFlood, onCheckedChange = { synFlood = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("SYN flood / rate-limit protection", "SYN flood / rate-limit koruması", "SYN flood / 限速保护"),
+                subtitle = loc(
+                    "Limits excessive new TCP connection requests in the PR_SYN_FLOOD chain.",
+                    "Aşırı yeni TCP bağlantı isteklerini PR_SYN_FLOOD zincirinde sınırlar.",
+                    "在 PR_SYN_FLOOD 链中限制过多的新 TCP 连接请求。",
+                ),
+                checked = synFlood,
+                onCheckedChange = { synFlood = it },
+                enabled = !isApplying,
+            )
             ExpressiveExpandable(visible = synFlood, verticalSpacing = 0.dp) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1904,21 +1889,18 @@ internal fun FirewallPolicySection(
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Allowlist mode (only allow listed rules)", "Allowlist modu (yalnızca izin verilenlere çık)", "白名单模式（仅允许列表中的规则）"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "When enabled, all traffic except DNS (53) is blocked; only the \"Allow\" rules below pass. IPv6 is disabled to prevent bypassing.",
-                            "Açıldığında DNS (53) dışındaki tüm trafik engellenir; yalnızca aşağıdaki \"İzin ver\" kuralları geçer. IPv6 atlamayı önlemek için kapatılır.",
-                            "启用后，除 DNS (53) 外的所有流量都会被拦截；仅下方“允许”规则放行。IPv6 会被停用以防止绕过。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (allowlistMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = allowlistMode, onCheckedChange = { allowlistMode = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Allowlist mode (only allow listed rules)", "Allowlist modu (yalnızca izin verilenlere çık)", "白名单模式（仅允许列表中的规则）"),
+                subtitle = loc(
+                    "When enabled, all traffic except DNS (53) is blocked; only the \"Allow\" rules below pass. IPv6 is disabled to prevent bypassing.",
+                    "Açıldığında DNS (53) dışındaki tüm trafik engellenir; yalnızca aşağıdaki \"İzin ver\" kuralları geçer. IPv6 atlamayı önlemek için kapatılır.",
+                    "启用后，除 DNS (53) 外的所有流量都会被拦截；仅下方“允许”规则放行。IPv6 会被停用以防止绕过。",
+                ),
+                subtitleColor = if (allowlistMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                checked = allowlistMode,
+                onCheckedChange = { allowlistMode = it },
+                enabled = !isApplying,
+            )
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             OutlinedTextField(
                 value = portsText,
@@ -1986,7 +1968,7 @@ internal fun FirewallPolicySection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        ExpressiveSwitch(
+                        Checkbox(
                             checked = r.enabled,
                             onCheckedChange = { checked ->
                                 rules = rules.toMutableList().also { it[idx] = r.copy(enabled = checked) }
@@ -2178,17 +2160,13 @@ internal fun FirewallPolicySection(
                     title = { Text(loc("Apply restrictive firewall rules?", "Kısıtlayıcı güvenlik duvarı uygulansın mı?", "确定应用严格的防火墙规则？")) },
                     text = { Text(warningText) },
                     confirmButton = {
-                        Button(
+                        TextButton(
                             onClick = {
                                 pendingFirewallConfirm = null
                                 onSave(candidate)
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
-                            ),
                             shapes = ButtonDefaults.shapes(),
-                        ) { Text(loc("Apply anyway", "Yine de uygula", "仍然应用")) }
+                        ) { Text(loc("Apply anyway", "Yine de uygula", "仍然应用"), color = MaterialTheme.colorScheme.error) }
                     },
                     dismissButton = {
                         TextButton(onClick = { pendingFirewallConfirm = null }, shapes = ButtonDefaults.shapes()) {
@@ -2401,7 +2379,7 @@ internal fun QosPolicySection(
                 )
             }
             UnsavedChangesBanner(visible = hasUnsavedChanges, onDiscard = ::discardQosDraft)
-            Button(
+            FilledTonalButton(
                 onClick = {
                     onSave(
                         current.copy(
@@ -2483,17 +2461,16 @@ internal fun VpnPolicySection(
                 }
                 ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
             }
-            Text(loc("VPN interface", "VPN arayüzü", "VPN 接口"), style = MaterialTheme.typography.labelLarge)
             val ifaceOptions = listOf(
                 "" to (if (available.isNotEmpty()) loc("Auto (${available.first()})", "Otomatik (${available.first()})", "自动（${available.first()}）") else loc("Auto", "Otomatik", "自动")),
             ) + (available + listOfNotNull(iface.takeIf(String::isNotBlank))).distinct().map { it to it }
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = ifaceOptions,
-                selected = ifaceOptions.firstOrNull { it.first == iface },
+                selected = ifaceOptions.firstOrNull { it.first == iface } ?: ifaceOptions.first(),
                 label = { it.second },
-                enabled = { !isApplying },
+                labelText = loc("VPN interface", "VPN arayüzü", "VPN 接口"),
+                enabled = !isApplying,
                 onSelect = { (name, _) -> iface = name },
-                scrollable = true,
             )
             ExpressiveRadioGroup(
                 options = NetworkPolicyManager.VpnMode.entries,
@@ -2533,21 +2510,18 @@ internal fun VpnPolicySection(
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Kill-Switch", "Kill-Switch", "断网保护（Kill-Switch）"), style = MaterialTheme.typography.bodyMediumEmphasized)
-                    Text(
-                        loc(
-                            "Blocks traffic from leaking over the normal network if the VPN drops.",
-                            "VPN bağlantısı koparsa trafiğin normal ağa sızmasını engeller.",
-                            "VPN 断开时阻止流量通过普通网络泄漏。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = killSwitch, onCheckedChange = { killSwitch = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Kill-Switch", "Kill-Switch", "断网保护（Kill-Switch）"),
+                subtitle = loc(
+                    "Blocks traffic from leaking over the normal network if the VPN drops.",
+                    "VPN bağlantısı koparsa trafiğin normal ağa sızmasını engeller.",
+                    "VPN 断开时阻止流量通过普通网络泄漏。",
+                ),
+                titleStyle = MaterialTheme.typography.bodyMediumEmphasized,
+                checked = killSwitch,
+                onCheckedChange = { killSwitch = it },
+                enabled = !isApplying,
+            )
             if (status != null) {
                 val label = when {
                     status.vpnApplied -> loc("VPN active: ${status.vpnInterface ?: "?"}", "VPN aktif: ${status.vpnInterface ?: "?"}", "VPN 运行中：${status.vpnInterface ?: "?"}")
@@ -2739,21 +2713,17 @@ internal fun WireGuardSection(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Built-in WireGuard VPN", "Dahili WireGuard VPN", "内置 WireGuard VPN"), style = MaterialTheme.typography.titleMediumEmphasized)
-                    Text(
-                        loc(
-                            "Manages a Linux kernel WireGuard tunnel (client or server) without any external app.",
-                            "Harici uygulama gerektirmeden Linux çekirdek WireGuard tüneli (istemci veya sunucu) yönetir.",
-                            "无需外部应用即可管理 Linux 内核 WireGuard 隧道（客户端或服务器）。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = enabled, onCheckedChange = { enabled = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Built-in WireGuard VPN", "Dahili WireGuard VPN", "内置 WireGuard VPN"),
+                subtitle = loc(
+                    "Manages a Linux kernel WireGuard tunnel (client or server) without any external app.",
+                    "Harici uygulama gerektirmeden Linux çekirdek WireGuard tüneli (istemci veya sunucu) yönetir.",
+                    "无需外部应用即可管理 Linux 内核 WireGuard 隧道（客户端或服务器）。",
+                ),
+                checked = enabled,
+                onCheckedChange = { enabled = it },
+                enabled = !isApplying,
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(
                     shape = CircleShape,
@@ -2878,21 +2848,18 @@ internal fun WireGuardSection(
                     ) { Text(loc("Import & enable", "İçe aktar & aç", "导入并启用"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
 
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(loc("Auto-route hotspot traffic", "Hotspot trafiğini otomatik yönlendir", "自动路由热点流量"), style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            loc(
-                                "Routes connected devices over wgpr0 when the tunnel is up.",
-                                "Tünel açılınca bağlı cihazları wgpr0 üzerinden çıkarır.",
-                                "隧道建立后，已连接设备的流量将经 wgpr0 路由。",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    ExpressiveSwitch(checked = autoRoute, onCheckedChange = { autoRoute = it }, enabled = !isApplying)
-                }
+                ExpressiveCheckboxRow(
+                    title = loc("Auto-route hotspot traffic", "Hotspot trafiğini otomatik yönlendir", "自动路由热点流量"),
+                    subtitle = loc(
+                        "Routes connected devices over wgpr0 when the tunnel is up.",
+                        "Tünel açılınca bağlı cihazları wgpr0 üzerinden çıkarır.",
+                        "隧道建立后，已连接设备的流量将经 wgpr0 路由。",
+                    ),
+                    titleStyle = MaterialTheme.typography.bodyMedium,
+                    checked = autoRoute,
+                    onCheckedChange = { autoRoute = it },
+                    enabled = !isApplying,
+                )
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -3132,7 +3099,7 @@ internal fun WireGuardSection(
                                 customItem(
                                     buttonGroupContent = {
                                         val interactionSource = remember { MutableInteractionSource() }
-                                        TextButton(
+                                        OutlinedButton(
                                             onClick = { generatedClientConf = null },
                                             interactionSource = interactionSource,
                                             modifier = Modifier.animateWidth(interactionSource),
@@ -3210,7 +3177,7 @@ internal fun WireGuardSection(
                     peers = wg.peers
                 },
             )
-            Button(
+            FilledTonalButton(
                 onClick = {
                     onSaveWireGuard(
                         wg.copy(
@@ -3384,7 +3351,7 @@ internal fun WireGuardSection(
                 )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showRotateKeyDialog = false
                         if (!keygenBusy) scope.launch {
@@ -3401,12 +3368,8 @@ internal fun WireGuardSection(
                             keygenBusy = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Rotate key", "Anahtarı yenile", "更换密钥")) }
+                ) { Text(loc("Rotate key", "Anahtarı yenile", "更换密钥"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showRotateKeyDialog = false }, shapes = ButtonDefaults.shapes()) {
@@ -3429,18 +3392,14 @@ internal fun WireGuardSection(
                 )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showDeleteOvpnDialog = false
                         ovpnContent = ""
                         onDeleteOpenVpn()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Delete", "Sil", "删除")) }
+                ) { Text(loc("Delete", "Sil", "删除"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteOvpnDialog = false }, shapes = ButtonDefaults.shapes()) {
@@ -3783,7 +3742,7 @@ internal fun CaptivePortalSection(
                     vouchers = portal.vouchers
                 },
             )
-            Button(
+            FilledTonalButton(
                 onClick = {
                     if (enabled && mode == NetworkPolicyManager.PortalMode.VOUCHER && activeValidVouchers(vouchers) == 0) {
                         onFeedback(
@@ -3894,49 +3853,42 @@ internal fun WanPolicySection(
                 enabled = !isApplying,
             )
             ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
-                Text(loc("Candidate interfaces", "Aday arayüzler", "候选接口"), style = MaterialTheme.typography.labelLarge)
                 val candidateOptions = listOf("" to loc("Auto-select", "Otomatik seç", "自动选择")) +
                     available.map { info -> info.name to "${info.name} (${info.kindLabel()})" }
-                ConnectedChoiceButtonGroup(
+                ExpressiveDropdownSelector(
                     options = candidateOptions,
-                    selected = candidateOptions.firstOrNull { it.first == iface },
+                    selected = candidateOptions.firstOrNull { it.first == iface } ?: candidateOptions.first(),
                     label = { it.second },
-                    enabled = { !isApplying },
+                    labelText = loc("Candidate interfaces", "Aday arayüzler", "候选接口"),
+                    enabled = !isApplying,
                     onSelect = { (name, _) -> iface = name },
-                    scrollable = true,
                 )
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Fallback to default uplink", "Otomatik kaynağa dön", "回退到默认上行"), style = MaterialTheme.typography.bodyMediumEmphasized)
-                    Text(
-                        loc(
-                            "Uses Android's default route if the selected uplink drops.",
-                            "Seçili kaynak koparsa Android varsayılan çıkışını kullanır.",
-                            "如果所选上行断开，则使用 Android 的默认路由。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = fallback, onCheckedChange = { fallback = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Fallback to default uplink", "Otomatik kaynağa dön", "回退到默认上行"),
+                subtitle = loc(
+                    "Uses Android's default route if the selected uplink drops.",
+                    "Seçili kaynak koparsa Android varsayılan çıkışını kullanır.",
+                    "如果所选上行断开，则使用 Android 的默认路由。",
+                ),
+                titleStyle = MaterialTheme.typography.bodyMediumEmphasized,
+                checked = fallback,
+                onCheckedChange = { fallback = it },
+                enabled = !isApplying,
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(loc("Automatic WAN Failover & Watchdog", "Otomatik WAN Failover & Watchdog", "自动 WAN 故障切换与看门狗"), style = MaterialTheme.typography.bodyMediumEmphasized)
-                    Text(
-                        loc(
-                            "Automatically switches to the backup uplink when the primary WAN stops answering ping; switches back once restored.",
-                            "Birincil WAN ping yanıtı kesilince otomatik yedek kaynağa geçer; düzelince geri döner.",
-                            "当主 WAN 不再响应 ping 时自动切换到备用上行；恢复后自动切回。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExpressiveSwitch(checked = failoverEnabled, onCheckedChange = { failoverEnabled = it }, enabled = !isApplying)
-            }
+            ExpressiveCheckboxRow(
+                title = loc("Automatic WAN Failover & Watchdog", "Otomatik WAN Failover & Watchdog", "自动 WAN 故障切换与看门狗"),
+                subtitle = loc(
+                    "Automatically switches to the backup uplink when the primary WAN stops answering ping; switches back once restored.",
+                    "Birincil WAN ping yanıtı kesilince otomatik yedek kaynağa geçer; düzelince geri döner.",
+                    "当主 WAN 不再响应 ping 时自动切换到备用上行；恢复后自动切回。",
+                ),
+                titleStyle = MaterialTheme.typography.bodyMediumEmphasized,
+                checked = failoverEnabled,
+                onCheckedChange = { failoverEnabled = it },
+                enabled = !isApplying,
+            )
             ExpressiveExpandable(visible = failoverEnabled, verticalSpacing = 8.dp) {
                 ExpressiveDropdownSelector(
                     options = listOf(
@@ -4424,18 +4376,14 @@ internal fun StaticRoutesSection(
             title = { Text(loc("Add high-risk static route?", "Riskli statik rota eklensin mi?", "确定添加高风险静态路由？")) },
             text = { Text(warnMsg) },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         pendingDangerousRoute = null
                         onSave(rules + candidate)
                         name = ""; destination = ""; gateway = ""; iface = ""
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(loc("Add route", "Rotayı ekle", "添加路由")) }
+                ) { Text(loc("Add route", "Rotayı ekle", "添加路由"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDangerousRoute = null }, shapes = ButtonDefaults.shapes()) {
@@ -4913,7 +4861,7 @@ internal fun NetworkToolsSection(
             toolResult?.let { res ->
                 val copyPayload = res.output.ifBlank { res.summary }
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
+                    shape = MaterialTheme.shapes.small,
                     color = if (res.ok) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.errorContainer,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4936,13 +4884,12 @@ internal fun NetworkToolsSection(
                                             cm.setPrimaryClip(ClipData.newPlainText(res.title, copyPayload))
                                             onFeedback(loc("Diagnostic output copied.", "Tanılama çıktısı kopyalandı.", "诊断输出已复制。"), false)
                                         },
-                                        modifier = Modifier.size(36.dp),
                                         shapes = IconButtonDefaults.shapes(),
                                     ) {
                                         Icon(
                                             Icons.Outlined.ContentCopy,
                                             contentDescription = loc("Copy output", "Çıktıyı kopyala", "复制输出"),
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = if (res.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
                                         )
                                     }
@@ -5030,13 +4977,12 @@ internal fun LiveConnectionsScreen(
                 }
             },
             actions = {
-                FilledTonalIconToggleButton(
-                    checked = autoRefresh,
-                    onCheckedChange = { autoRefresh = it },
-                    shapes = IconButtonDefaults.toggleableShapes(),
+                IconButton(
+                    onClick = { autoRefresh = !autoRefresh },
+                    shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
-                        if (autoRefresh) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        if (autoRefresh) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (autoRefresh) {
                             loc("Pause 3s auto-refresh", "3 sn otomatik yenilemeyi duraklat", "暂停 3 秒自动刷新")
                         } else {

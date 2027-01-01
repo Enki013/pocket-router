@@ -33,10 +33,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -47,12 +49,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.NavigationItemIconPosition
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarArrangement
@@ -63,10 +65,15 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailDefaults
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
+import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -1089,6 +1096,7 @@ private fun PocketRouterApp() {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isExpandedWindow = screenWidthDp >= 840
     val isMediumWindow = screenWidthDp in 600..839
+    val railState = rememberWideNavigationRailState()
 
     fun onSelectTopDestination(index: Int, destination: Destination) {
         val selected = selectedDestination == index
@@ -1168,22 +1176,44 @@ private fun PocketRouterApp() {
                 .consumeWindowInsets(innerPadding),
         ) {
             if (isExpandedWindow && activeSelectedClient == null) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
+                WideNavigationRail(
+                    state = railState,
+                    colors = WideNavigationRailDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
                     modifier = Modifier.fillMaxHeight(),
+                    header = {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    if (railExpanded) railState.collapse() else railState.expand()
+                                }
+                            },
+                            modifier = Modifier.padding(start = 24.dp),
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                if (railExpanded) Icons.AutoMirrored.Outlined.MenuOpen else Icons.Outlined.Menu,
+                                contentDescription = if (railExpanded) {
+                                    loc("Collapse navigation", "Menüyü daralt", "收起导航")
+                                } else {
+                                    loc("Expand navigation", "Menüyü genişlet", "展开导航")
+                                },
+                            )
+                        }
+                    },
                 ) {
-                    Spacer(Modifier.weight(1f))
                     Destination.entries.forEachIndexed { index, destination ->
                         val selected = selectedDestination == index
-                        NavigationRailItem(
+                        WideNavigationRailItem(
                             selected = selected,
                             onClick = { onSelectTopDestination(index, destination) },
                             icon = { DestinationNavIcon(destination, selected) },
                             label = { Text(destination.label) },
-                            modifier = Modifier.padding(vertical = 4.dp),
+                            railExpanded = railExpanded,
                         )
                     }
-                    Spacer(Modifier.weight(1f))
                 }
             }
             AnimatedContent(

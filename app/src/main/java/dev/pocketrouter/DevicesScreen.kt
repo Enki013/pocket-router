@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Devices
@@ -65,6 +68,8 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -449,12 +454,11 @@ internal fun DevicesScreen(
                                             )
                                         }
                                         if (visibleFilters.size > 1) {
-                                            ConnectedChoiceButtonGroup(
+                                            ExpressivePresetChipRow(
                                                 options = visibleFilters,
                                                 selected = activeFilter,
                                                 label = { filter -> "${filter.label} (${filterCounts[filter] ?: 0})" },
                                                 onSelect = { activeFilter = it },
-                                                scrollable = visibleFilters.size > 3,
                                             )
                                         }
                                     }
@@ -774,81 +778,76 @@ private fun ClientLiveConnectionsCard(
 
     LaunchedEffect(clientMac) { loadFlows() }
 
-    Surface(
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(loc("Active connections", "Aktif bağlantılar", "活动连接"), style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = { scope.launch { loadFlows() } },
-                    enabled = !isLoading,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    if (isLoading) {
-                        LoadingIndicator(Modifier.size(20.dp))
-                    } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh connections", "Bağlantıları yenile", "刷新连接"))
-                    }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(loc("Active connections", "Aktif bağlantılar", "活动连接"), style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
+            IconButton(
+                onClick = { scope.launch { loadFlows() } },
+                enabled = !isLoading,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                if (isLoading) {
+                    LoadingIndicator(Modifier.size(24.dp))
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = loc("Refresh connections", "Bağlantıları yenile", "刷新连接"))
                 }
             }
-            val snap = snapshot
-            when {
-                snap == null -> Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LoadingIndicator()
-                }
-                !snap.ok -> Text(snap.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                snap.entries.isEmpty() -> Text(loc("No active IPv4 flows for this device.", "Bu cihaza ait aktif IPv4 akışı yok.", "此设备没有活动的 IPv4 连接。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> {
-                    val visibleEntries = snap.entries.take(12)
-                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                        visibleEntries.forEachIndexed { idx, entry ->
-                            SegmentedListItem(
-                                shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
-                                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                supportingContent = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        }
+        val snap = snapshot
+        when {
+            snap == null -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                LoadingIndicator()
+            }
+            !snap.ok -> Text(snap.error ?: loc("Unable to read", "Okunamadı", "无法读取"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            snap.entries.isEmpty() -> Text(loc("No active IPv4 flows for this device.", "Bu cihaza ait aktif IPv4 akışı yok.", "此设备没有活动的 IPv4 连接。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> {
+                val visibleEntries = snap.entries.take(12)
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    visibleEntries.forEachIndexed { idx, entry ->
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = idx, count = visibleEntries.size),
+                            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                            supportingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "${entry.protocol.uppercase()} · ${entry.state}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (entry.totalBytes > 0L) {
                                         Text(
-                                            "${entry.protocol.uppercase()} · ${entry.state}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (entry.totalBytes > 0L) {
-                                            Text(
-                                                "↓ ${formatBytes(entry.rxBytes)} · ↑ ${formatBytes(entry.txBytes)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
                                     }
-                                },
-                                trailingContent = {
-                                    TextButton(
-                                        onClick = { pendingKillEntry = entry },
-                                        shapes = ButtonDefaults.shapes(),
-                                    ) {
-                                        Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                }
+                            },
+                            trailingContent = {
+                                TextButton(
+                                    onClick = { pendingKillEntry = entry },
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Text(loc("Kill", "Kes", "断开"), color = MaterialTheme.colorScheme.error)
+                                }
+                            },
+                        ) {
+                            Text(
+                                "${entry.dstIp}:${entry.dstPort}" + (entry.serviceLabel()?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -1675,23 +1674,32 @@ private fun ClientSettingsScreen(
                         "disabled" -> loc("Policy disabled", "Politika kapalı", "策略已停用")
                         else -> loc("Apply status not reported yet", "Uygulama durumu henüz raporlanmadı", "尚未报告应用状态")
                     }
+                    val isFailed = policy.applyStatus == "failed"
                     Surface(
                         shape = MaterialTheme.shapes.largeIncreased,
-                        color = if (policy.applyStatus == "failed") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (isFailed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(loc("Rule status: $applicationLabel", "Kural durumu: $applicationLabel", "规则状态：$applicationLabel"), style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                loc("Rule status: $applicationLabel", "Kural durumu: $applicationLabel", "规则状态：$applicationLabel"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            )
                             policy.applyLastError?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.error,
+                                )
                             }
                             policy.applyLastSyncAtMillis?.let { syncedAt ->
                                 Text(
                                     loc("Last check: ", "Son kontrol: ", "上次检查：") + java.text.DateFormat.getTimeInstance(java.text.DateFormat.DEFAULT, AppLocale.locale()).format(java.util.Date(syncedAt)),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -1866,9 +1874,10 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { onRemoveRateLimit(clientLimit) },
                                         enabled = !isApplyingRateLimit,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         interactionSource = interactionSource,
                                         modifier = Modifier.animateWidth(interactionSource),
                                         shapes = ButtonDefaults.shapes(),
@@ -2191,7 +2200,7 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { isConfirmingPeriodReset = true },
                                         enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
                                         interactionSource = interactionSource,
@@ -2210,13 +2219,14 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { isConfirmingQuotaRemove = true },
                                         enabled = !isApplyingRateLimit,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         interactionSource = interactionSource,
                                         modifier = Modifier.animateWidth(interactionSource),
                                         shapes = ButtonDefaults.shapes(),
-                                    ) { Text(loc("Remove", "Kaldır", "移除"), maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.error) }
+                                    ) { Text(loc("Remove", "Kaldır", "移除"), maxLines = 1, softWrap = false) }
                                 },
                                 menuContent = { state ->
                                     DropdownMenuItem(
@@ -2465,7 +2475,7 @@ private fun ClientSettingsScreen(
                             customItem(
                                 buttonGroupContent = {
                                     val interactionSource = remember { MutableInteractionSource() }
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = {
                                             v4TtlMode = ClientTtlMode.INHERIT
                                             v6HlMode = ClientTtlMode.INHERIT
@@ -2809,7 +2819,7 @@ private fun ClientSettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ClientScheduleSection(
     client: HotspotClient,
@@ -2879,17 +2889,13 @@ private fun ClientScheduleSection(
     LaunchedEffect(isDirty) { onDirtyChange(isDirty) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(loc("Schedule", "Zaman planı", "计划"), style = MaterialTheme.typography.titleMediumEmphasized)
-                Text(
-                    loc("Automatically block or throttle on specific hours and days. Overnight ranges are supported.", "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.", "在指定时间和日期自动阻止或限速。支持跨夜时段。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            ExpressiveSwitch(checked = schedEnabled, onCheckedChange = { schedEnabled = it }, enabled = enabled && !isApplying)
-        }
+        ExpressiveCheckboxRow(
+            title = loc("Schedule", "Zaman planı", "计划"),
+            subtitle = loc("Automatically block or throttle on specific hours and days. Overnight ranges are supported.", "Belirli saat ve günlerde otomatik engelleme veya hız düşürme. Gece yarısını aşan aralıklar desteklenir.", "在指定时间和日期自动阻止或限速。支持跨夜时段。"),
+            checked = schedEnabled,
+            onCheckedChange = { schedEnabled = it },
+            enabled = enabled && !isApplying,
+        )
         if (!schedEnabled && !schedule.enabled && inheritedGroup?.schedule?.enabled == true) {
             val gs = inheritedGroup.schedule
             Text(
@@ -3006,15 +3012,32 @@ private fun ClientScheduleSection(
                 '6' to loc("Sat", "Cmt", "周六"),
                 '7' to loc("Sun", "Paz", "周日"),
             )
-            ExpressiveFlowMultiToggleGroup(
-                options = dayEntries,
-                selected = dayEntries.filter { (code, _) -> code in days }.toSet(),
-                label = { it.second },
-                enabled = { enabled && !isApplying },
-                onToggle = { (code, _) ->
-                    days = if (code in days) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
-                },
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                dayEntries.forEach { (code, dayLabel) ->
+                    val selected = code in days
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            days = if (selected) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
+                        },
+                        enabled = enabled && !isApplying,
+                        label = { Text(dayLabel, maxLines = 1, softWrap = false) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else null,
+                    )
+                }
+            }
             val dayPresets = listOf("1234567" to loc("Every day", "Her gün", "每天"), "12345" to loc("Weekdays", "Hafta içi", "工作日"), "67" to loc("Weekends", "Hafta sonu", "周末"))
             ExpressivePresetChipRow(
                 options = dayPresets,
@@ -3338,7 +3361,7 @@ private fun ClientDnsSection(
     onSave: (NetworkPolicyManager.DnsClientOverride) -> Unit,
 ) {
     val mac = client.mac.lowercase()
-    val savedServer = currentOverride.server.ifBlank { "1.1.1.3" }
+    val savedServer = currentOverride.server.trim()
     val baselineSig = "${currentOverride.mode.name}|$savedServer"
     var savedBaseline by rememberSaveable(mac) { mutableStateOf(baselineSig) }
     var mode by rememberSaveable(mac) { mutableStateOf(currentOverride.mode) }
@@ -3346,7 +3369,7 @@ private fun ClientDnsSection(
     var hasSyncedBaseline by rememberSaveable(mac) { mutableStateOf(isPolicyAvailable) }
     if (isPolicyAvailable && (!hasSyncedBaseline || savedBaseline != baselineSig)) {
         savedBaseline = baselineSig
-        if (hasSyncedBaseline || (mode == NetworkPolicyManager.DnsClientMode.INHERIT && serverText == "1.1.1.3")) {
+        if (hasSyncedBaseline || (mode == NetworkPolicyManager.DnsClientMode.INHERIT && serverText.isBlank())) {
             mode = currentOverride.mode
             serverText = savedServer
         }
@@ -3394,8 +3417,9 @@ private fun ClientDnsSection(
                 value = serverText,
                 onValueChange = { serverText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(15) },
                 label = { Text(loc("Custom IPv4 DNS server", "Özel IPv4 DNS sunucusu", "自定义 IPv4 DNS 服务器")) },
+                placeholder = { Text("1.1.1.1") },
                 singleLine = true,
-                isError = !validServer,
+                isError = serverText.isNotBlank() && !validServer,
                 modifier = Modifier.fillMaxWidth(),
             )
             val dnsPresets = listOf(
@@ -3574,13 +3598,13 @@ private fun ClientGroupSection(
             )
         } else {
             val groupOptions: List<NetworkPolicyManager.DeviceGroup?> = listOf(null) + groups
-            ConnectedChoiceButtonGroup(
+            ExpressiveDropdownSelector(
                 options = groupOptions,
                 selected = groups.firstOrNull { it.id == currentGroupId },
                 label = { it?.name ?: loc("No group", "Grup yok", "无分组") },
-                enabled = { !isApplying },
+                labelText = loc("Assigned group", "Atanan grup", "所属分组"),
+                enabled = !isApplying,
                 onSelect = { onSave(mac, it?.id) },
-                scrollable = true,
             )
         }
     }

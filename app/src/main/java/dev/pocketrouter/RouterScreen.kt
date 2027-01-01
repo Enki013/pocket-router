@@ -177,7 +177,7 @@ internal fun RouterScreen(
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     if (isScanning && (isRouterReady || isStandbyHotspot)) {
-                        LoadingIndicator(modifier = Modifier.size(22.dp))
+                        LoadingIndicator(modifier = Modifier.size(24.dp))
                     } else {
                         Icon(Icons.Outlined.Refresh, contentDescription = loc("Rescan", "Yeniden tara", "重新扫描"))
                     }
@@ -646,7 +646,7 @@ private fun CompactRouterStatusCard(
                             modifier = Modifier.weight(1f).animateWidth(interactionSource),
                         ) {
                             if (isLoadingWifiQr) {
-                                LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                                LoadingIndicator(modifier = Modifier.size(24.dp), color = LocalContentColor.current)
                             } else {
                                 Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(20.dp))
                             }
@@ -679,7 +679,7 @@ private fun CompactRouterStatusCard(
                                 modifier = Modifier.weight(1f).animateWidth(interactionSource),
                             ) {
                                 if (isTogglingHotspot) {
-                                    LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                                    LoadingIndicator(modifier = Modifier.size(24.dp), color = LocalContentColor.current)
                                 } else {
                                     Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(20.dp))
                                 }
@@ -808,7 +808,7 @@ private fun HotspotStandbyCard(
                             modifier = Modifier.weight(1f).animateWidth(interactionSource),
                         ) {
                             if (isTogglingHotspot) {
-                                LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
+                                LoadingIndicator(modifier = Modifier.size(24.dp), color = LocalContentColor.current)
                                 Spacer(Modifier.width(8.dp))
                                 Text(loc("Starting…", "Başlatılıyor…", "正在启动…"), maxLines = 1, softWrap = false)
                             } else {
@@ -840,7 +840,7 @@ private fun HotspotStandbyCard(
                             modifier = Modifier.weight(1f).animateWidth(interactionSource),
                         ) {
                             if (isLoadingWifiQr) {
-                                LoadingIndicator(modifier = Modifier.size(20.dp))
+                                LoadingIndicator(modifier = Modifier.size(24.dp), color = LocalContentColor.current)
                             } else {
                                 Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(20.dp))
                             }
@@ -1546,22 +1546,37 @@ private fun QuickActionsSection(
         customItem(
             buttonGroupContent = {
                 val interactionSource = remember { MutableInteractionSource() }
-                FilledTonalToggleButton(
-                    checked = webPanelRunning,
-                    onCheckedChange = {
-                        if (needsSetup) onSetupWebPanel() else onToggleWebPanel(!webPanelRunning)
-                    },
-                    shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
-                    interactionSource = interactionSource,
-                    modifier = Modifier.weight(1f).animateWidth(interactionSource),
-                ) {
-                    Icon(
-                        if (webPanelRunning) Icons.Filled.Language else Icons.Outlined.Language,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                if (needsSetup) {
+                    FilledTonalButton(
+                        onClick = onSetupWebPanel,
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Language,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    FilledTonalToggleButton(
+                        checked = webPanelRunning,
+                        onCheckedChange = { onToggleWebPanel(!webPanelRunning) },
+                        shapes = ToggleButtonDefaults.shapesFor(FilledTonalToggleButtonDefaults.size),
+                        interactionSource = interactionSource,
+                        modifier = Modifier.weight(1f).animateWidth(interactionSource),
+                    ) {
+                        Icon(
+                            if (webPanelRunning) Icons.Filled.Language else Icons.Outlined.Language,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(webPanelLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             },
             menuContent = { state ->
