@@ -2663,6 +2663,15 @@ function onDnsFormEdit() {
   if (pill) pill.hidden = !dnsDirty;
   const btn = g('dns_discard_btn');
   if (btn) btn.hidden = !dnsDirty;
+  const presetWrap = g('dns_preset_chips');
+  if (presetWrap) {
+    const curSrv = (g('dns_srv')?.value || '').trim();
+    presetWrap.querySelectorAll('.m3-filter-chip').forEach(chip => {
+      const on = !!chip.dataset.ip && chip.dataset.ip === curSrv;
+      chip.classList.toggle('active', on);
+      chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
 }
 function setHotspotDnsMode(mode) {
   captureDnsFormDraft();
@@ -3380,10 +3389,10 @@ function renderSecurityPage(d) {
         </div>
         <button class="m3-btn tonal sm" type="button" onclick="testDns()">${L('Test', 'Test Et', '测试')}</button>
       </div>
-      <div class="m3-preset-chips">
+      <div id="dns_preset_chips" class="m3-preset-chips">
         ${[['1.1.1.1', 'Cloudflare'], ['8.8.8.8', 'Google'], ['9.9.9.9', 'Quad9'], ['94.140.14.14', 'AdGuard']].map(([ip, name]) => {
           const active = String(effServer || '').trim() === ip;
-          return `<button class="m3-filter-chip${active ? ' active' : ''}" aria-pressed="${active ? 'true' : 'false'}" type="button" onclick="g('dns_srv').value='${ip}';onDnsFormEdit()">${name}</button>`;
+          return `<button class="m3-filter-chip${active ? ' active' : ''}" data-ip="${ip}" aria-pressed="${active ? 'true' : 'false'}" type="button" onclick="g('dns_srv').value='${ip}';onDnsFormEdit()">${name}</button>`;
         }).join('')}
       </div>
       <div id="dns_test_out" class="mut sm"></div>
@@ -6585,7 +6594,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Tab') { closeGroupTemplatesMenu(); return; }
     if (['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(e.key)) {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       const total = grpTplMenu.items.length;
       if (e.key === 'Escape') closeGroupTemplatesMenu(true);
       else if (e.key === 'ArrowDown') highlightGroupTemplateItem((grpTplMenu.index + 1) % total);
@@ -6623,7 +6632,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Tab') { closeSelectMenu(); return; }
   e.preventDefault();
-  e.stopPropagation(); // Escape closes the menu, not the sheet behind it
+  e.stopImmediatePropagation(); // Escape closes the menu, not the sheet behind it
   const i = selMenu.index;
   if (e.key === 'Escape') closeSelectMenu();
   else if (e.key === 'Enter' || e.key === ' ') chooseOption(i);

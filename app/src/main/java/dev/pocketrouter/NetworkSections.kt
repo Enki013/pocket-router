@@ -3868,9 +3868,16 @@ internal fun WanPolicySection(
                 onSelect = { mode = it },
                 enabled = !isApplying,
             )
-            ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM, verticalSpacing = 8.dp) {
-                val candidateOptions = listOf("" to loc("Auto-select", "Otomatik seç", "自动选择")) +
-                    available.map { info -> info.name to "${info.name} (${info.kindLabel()})" }
+            ExpressiveExpandable(visible = available.isNotEmpty() || mode == NetworkPolicyManager.WanMode.CUSTOM || iface.isNotBlank(), verticalSpacing = 8.dp) {
+                val candidateOptions = buildList {
+                    add("" to loc("Auto-select", "Otomatik seç", "自动选择"))
+                    if (iface.isNotBlank() && available.none { it.name == iface }) {
+                        add(iface to "$iface (${loc("Unavailable", "Kullanılamıyor", "不可用")})")
+                    }
+                    available.forEach { info ->
+                        add(info.name to "${info.name} (${info.kindLabel()})")
+                    }
+                }
                 ExpressiveDropdownSelector(
                     options = candidateOptions,
                     selected = candidateOptions.firstOrNull { it.first == iface } ?: candidateOptions.first(),

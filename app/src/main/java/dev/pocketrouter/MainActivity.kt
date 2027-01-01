@@ -290,6 +290,8 @@ private fun PocketRouterApp() {
     val snackbarHostState = remember { SnackbarHostState() }
     var activeActionSnackbar by remember { mutableStateOf(false) }
     var actionSnackbarGen by remember { mutableLongStateOf(0L) }
+    var activeAdBlockUndoMac by remember { mutableStateOf<String?>(null) }
+    var adBlockUndoGen by remember { mutableLongStateOf(0L) }
 
     fun logAction(action: String, detail: String, success: Boolean = true) {
         val source = loc("App", "Uygulama", "应用")
@@ -327,6 +329,7 @@ private fun PocketRouterApp() {
             } finally {
                 if (actionSnackbarGen == myGen) {
                     activeActionSnackbar = false
+                    activeAdBlockUndoMac = null
                 }
             }
         }
@@ -388,10 +391,25 @@ private fun PocketRouterApp() {
                     true,
                 )
                 if (previousPolicy != null) {
+                    val undoGen = ++adBlockUndoGen
+                    activeAdBlockUndoMac = previousPolicy.mac
                     showUndoFeedback(result.message) {
-                        saveClientDnsFilterAction(previousPolicy.mac, previousPolicy, offerUndoOnDelete = false)
+                        if (adBlockUndoGen != undoGen) return@showUndoFeedback
+                        val alreadyHasOverride = networkState?.dns?.filter?.clientPolicies?.any {
+                            it.mac.equals(previousPolicy.mac, ignoreCase = true)
+                        } == true
+                        activeAdBlockUndoMac = null
+                        if (!alreadyHasOverride) {
+                            saveClientDnsFilterAction(previousPolicy.mac, previousPolicy, offerUndoOnDelete = false)
+                        }
                     }
                 } else {
+                    if (activeAdBlockUndoMac != null && activeAdBlockUndoMac.equals(mac, ignoreCase = true)) {
+                        ++adBlockUndoGen
+                        activeAdBlockUndoMac = null
+                        activeActionSnackbar = false
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                    }
                     showFeedback(result.message)
                 }
             } else {
