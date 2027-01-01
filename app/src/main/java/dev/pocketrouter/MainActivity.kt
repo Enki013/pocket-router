@@ -303,6 +303,11 @@ private fun PocketRouterApp() {
     fun showFeedback(message: String, isError: Boolean = false) {
         scope.launch {
             if (activeActionSnackbar && !isError) return@launch
+            if (isError) {
+                ++actionSnackbarGen
+                activeActionSnackbar = false
+                activeAdBlockUndoMac = null
+            }
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
@@ -311,10 +316,15 @@ private fun PocketRouterApp() {
         }
     }
 
-    fun showUndoFeedback(message: String, onUndo: () -> Unit) {
+    fun showUndoFeedbackOwned(
+        message: String,
+        adBlockUndoMac: String?,
+        onUndo: () -> Unit,
+    ) {
+        val myGen = ++actionSnackbarGen
+        activeActionSnackbar = true
+        activeAdBlockUndoMac = adBlockUndoMac
         scope.launch {
-            val myGen = ++actionSnackbarGen
-            activeActionSnackbar = true
             try {
                 snackbarHostState.currentSnackbarData?.dismiss()
                 val res = snackbarHostState.showSnackbar(
@@ -333,6 +343,10 @@ private fun PocketRouterApp() {
                 }
             }
         }
+    }
+
+    fun showUndoFeedback(message: String, onUndo: () -> Unit) {
+        showUndoFeedbackOwned(message, adBlockUndoMac = null, onUndo = onUndo)
     }
 
     fun startFirewallRestore(
@@ -392,20 +406,24 @@ private fun PocketRouterApp() {
                 )
                 if (previousPolicy != null) {
                     val undoGen = ++adBlockUndoGen
-                    activeAdBlockUndoMac = previousPolicy.mac
-                    showUndoFeedback(result.message) {
-                        if (adBlockUndoGen != undoGen) return@showUndoFeedback
-                        val alreadyHasOverride = networkState?.dns?.filter?.clientPolicies?.any {
-                            it.mac.equals(previousPolicy.mac, ignoreCase = true)
-                        } == true
-                        activeAdBlockUndoMac = null
-                        if (!alreadyHasOverride) {
-                            saveClientDnsFilterAction(previousPolicy.mac, previousPolicy, offerUndoOnDelete = false)
-                        }
-                    }
+                    showUndoFeedbackOwned(
+                        message = result.message,
+                        adBlockUndoMac = previousPolicy.mac,
+                        onUndo = {
+                            if (adBlockUndoGen != undoGen) return@showUndoFeedbackOwned
+                            val alreadyHasOverride = networkState?.dns?.filter?.clientPolicies?.any {
+                                it.mac.equals(previousPolicy.mac, ignoreCase = true)
+                            } == true
+                            activeAdBlockUndoMac = null
+                            if (!alreadyHasOverride) {
+                                saveClientDnsFilterAction(previousPolicy.mac, previousPolicy, offerUndoOnDelete = false)
+                            }
+                        },
+                    )
                 } else {
                     if (activeAdBlockUndoMac != null && activeAdBlockUndoMac.equals(mac, ignoreCase = true)) {
                         ++adBlockUndoGen
+                        ++actionSnackbarGen
                         activeAdBlockUndoMac = null
                         activeActionSnackbar = false
                         snackbarHostState.currentSnackbarData?.dismiss()
