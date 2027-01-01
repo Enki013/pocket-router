@@ -393,6 +393,7 @@ svg.ico-lg { width: 26px; height: 26px; }
     background: var(--md-error);
     color: var(--md-on-error);
   }
+  .nav-rail.collapsed .rail-utility-row { flex-direction: column; align-items: center; }
   .nav-rail.collapsed .rail-status-row { justify-content: center; }
 }
 
@@ -402,6 +403,14 @@ svg.ico-lg { width: 26px; height: 26px; }
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.rail-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
 }
 .rail-status-row {
   display: flex;
@@ -1025,6 +1034,69 @@ svg.ico-lg { width: 26px; height: 26px; }
 }
 .m3-switch-row input:disabled + .m3-switch-track { opacity: 0.38; cursor: not-allowed; }
 
+/* M3 Checkbox (Official 18x18dp, 2dp radius, 40dp hover state layer, >=48dp hit height) */
+.m3-check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 0;
+  cursor: pointer;
+  position: relative;
+}
+.m3-check-row:has(input:disabled) { cursor: not-allowed; }
+.m3-check-row input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.m3-check-box {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 2px;
+  border: 2px solid var(--md-outline);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: background 150ms var(--ease-fast-effects), border-color 150ms var(--ease-fast-effects);
+}
+.m3-check-box::before {
+  content: "";
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: transparent;
+  transition: background 150ms var(--ease-fast-effects);
+  pointer-events: none;
+}
+.m3-check-row:hover input:not(:disabled) + .m3-check-box::before {
+  background: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+}
+.m3-check-row:hover input:checked:not(:disabled) + .m3-check-box::before {
+  background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+}
+.m3-check-row input:checked + .m3-check-box {
+  background: var(--md-primary);
+  border-color: var(--md-primary);
+}
+.m3-check-row input:checked + .m3-check-box::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--md-on-primary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+.m3-check-row input:focus-visible + .m3-check-box {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 3px;
+}
+.m3-check-row input:disabled + .m3-check-box {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.m3-check-row input:disabled ~ * { opacity: 0.38; }
+
 /* Inputs (Official M3 --md-outline >=3:1 boundary + 2px inset focus ring) */
 input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="time"], input:not([type]), select, textarea {
   width: 100%;
@@ -1038,6 +1110,7 @@ input[type="text"], input[type="password"], input[type="number"], input[type="da
   outline: none;
   transition: border-color 150ms var(--ease-fast-effects), box-shadow 150ms var(--ease-fast-effects), background 150ms var(--ease-fast-effects);
 }
+input:disabled, textarea:disabled { opacity: 0.38; cursor: not-allowed; }
 input:focus, select:focus, textarea:focus {
   border-color: var(--md-primary);
   box-shadow: inset 0 0 0 1px var(--md-primary);
@@ -1252,7 +1325,7 @@ textarea { resize: vertical; line-height: 1.45; }
 .m3-table tr:last-child td { border-bottom: 0; }
 .m3-table tr:hover td { background: var(--md-surface-default); }
 
-/* M3 Modal Side Sheet (Official <=420px width & 16px leading corners) */
+/* M3 Modal Side Sheet (Official <=400px width, 16px leading corners, 24px horizontal padding) */
 .sheet-scrim {
   position: fixed;
   inset: 0;
@@ -1265,7 +1338,7 @@ textarea { resize: vertical; line-height: 1.45; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideInRight { from { transform: translateX(36px); } to { transform: translateX(0); } }
 .m3-side-sheet {
-  width: min(420px, 100vw);
+  width: min(400px, 100vw);
   height: 100vh;
   background: var(--md-surface-low);
   border-radius: var(--r-lg) 0 0 var(--r-lg);
@@ -1276,7 +1349,7 @@ textarea { resize: vertical; line-height: 1.45; }
   animation: slideInRight 350ms var(--ease-fast-spatial), fadeIn 150ms var(--ease-fast-effects);
 }
 .sheet-header {
-  padding: 18px 20px 14px;
+  padding: 18px 24px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
   display: flex;
   align-items: flex-start;
@@ -1287,22 +1360,30 @@ textarea { resize: vertical; line-height: 1.45; }
 .sheet-body {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 20px 28px;
+  padding: 18px 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 .sheet-section {
-  background: var(--md-surface-default);
-  border-radius: var(--r-lg);
-  padding: 14px 16px;
+  background: transparent;
+  border-radius: 0;
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--md-outline-variant);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+.sheet-section:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 .sheet-section.blocked {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  border-bottom: 0;
 }
 .sheet-section.blocked .mut,
 .sheet-section.blocked .m3-label { color: var(--md-on-error-container); opacity: 0.85; }
@@ -1573,6 +1654,7 @@ code.inline {
     font-weight: 700;
   }
   .nav-rail:not(.open) .rail-ind-badge.alert { background: var(--md-error); color: var(--md-on-error); }
+  .nav-rail:not(.open) .rail-utility-row { flex-direction: column; align-items: center; }
   .nav-rail:not(.open) .rail-status-row { justify-content: center; }
 
   .nav-rail.open {
@@ -1827,10 +1909,10 @@ select.is-error { border-color: var(--md-error); }
   opacity: 0.85;
 }
 .picker-check {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
-  border-radius: 6px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 2px;
   border: 2px solid var(--md-outline);
   display: inline-flex;
   align-items: center;

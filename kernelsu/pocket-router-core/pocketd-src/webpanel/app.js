@@ -387,6 +387,9 @@ function langToggleMarkup() {
   const title = L('Switch language', 'Dili değiştir', '切换语言');
   return `<button class="lang-toggle-btn" id="lang-btn" type="button" onclick="onToggleLang()" title="${esc(title)}" aria-label="${esc(title)}">${label}</button>`;
 }
+function m3CheckRow(id, checked, bodyHtml, extraAttrs = '') {
+  return `<label class="m3-check-row"><input id="${esc(id)}" type="checkbox" ${checked ? 'checked' : ''} ${extraAttrs}><span class="m3-check-box" aria-hidden="true"></span><div class="col-sm" style="gap:2px;flex:1;min-width:0">${bodyHtml}</div></label>`;
+}
 function onToggleLang() {
   toggleLang();
   S.alertsData = null;
@@ -751,7 +754,7 @@ function renderLogin() {
         <span>${L('Hotspot LAN Only', 'Yalnızca Hotspot LAN', '仅热点局域网')}</span>
         <div class="row" style="gap:6px">
           ${langToggleMarkup()}
-          <button class="m3-icon-btn" id="theme-btn" type="button" onclick="cycleTheme()" title="${esc(L('Toggle theme', 'Tema değiştir', '切换主题'))}">${ico(S.theme === 'light' ? 'sun' : (S.theme === 'dark' ? 'moon' : 'autoTheme'))}</button>
+          <button class="m3-icon-btn" id="theme-btn" type="button" onclick="cycleTheme()" title="${esc(L('Toggle theme', 'Tema değiştir', '切换主题'))}" aria-label="${esc(L('Toggle theme', 'Tema değiştir', '切换主题'))}">${ico(S.theme === 'light' ? 'sun' : (S.theme === 'dark' ? 'moon' : 'autoTheme'))}</button>
         </div>
       </div>
     </div>
@@ -775,7 +778,14 @@ function mountShell() {
         <button id="rail-close-btn" class="m3-icon-btn drawer-close-btn" type="button" onclick="toggleDrawer(false)" aria-label="${esc(L('Close menu', 'Menüyü kapat', '关闭菜单'))}">${ico('close')}</button>
       </div>
       <nav class="rail-nav" id="rail-nav"></nav>
-      <div class="rail-footer" id="rail-footer"></div>
+      <div class="rail-footer" id="rail-footer">
+        <div class="rail-utility-row">
+          ${langToggleMarkup()}
+          <button class="m3-icon-btn" id="theme-btn" type="button" onclick="cycleTheme()" title="${esc(L('Theme', 'Tema', '主题'))}" aria-label="${esc(L('Theme', 'Tema', '主题'))}">${ico(S.theme === 'light' ? 'sun' : (S.theme === 'dark' ? 'moon' : 'autoTheme'))}</button>
+          <button id="logout-btn" class="m3-icon-btn" type="button" onclick="logout()" title="${esc(L('Sign out', 'Çıkış yap', '退出登录'))}" aria-label="${esc(L('Sign out', 'Çıkış', '退出登录'))}">${ico('logout')}</button>
+        </div>
+        <div id="rail-status" class="col-sm" style="gap:8px"></div>
+      </div>
     </aside>
     <div class="main-col">
       <header class="top-bar" id="top-bar">
@@ -786,10 +796,7 @@ function mountShell() {
         </div>
         <div class="topbar-actions">
           <span id="topbar-tls"></span>
-          ${langToggleMarkup()}
-          <button class="m3-icon-btn" id="theme-btn" type="button" onclick="cycleTheme()" title="${esc(L('Theme', 'Tema', '主题'))}">${ico(S.theme === 'light' ? 'sun' : (S.theme === 'dark' ? 'moon' : 'autoTheme'))}</button>
-          <button class="m3-btn tonal sm" type="button" onclick="refresh(true)">${ico('refresh', 'ico-sm')}<span id="topbar-scan-label" class="hide-xs">${L('Scan', 'Tara', '扫描')}</span></button>
-          <button id="logout-btn" class="m3-icon-btn" type="button" onclick="logout()" title="${esc(L('Sign out', 'Çıkış yap', '退出登录'))}" aria-label="${esc(L('Sign out', 'Çıkış', '退出登录'))}">${ico('logout')}</button>
+          <button id="topbar-scan-btn" class="m3-btn tonal sm" type="button" onclick="refresh(true)" aria-label="${esc(L('Scan', 'Tara', '扫描'))}" title="${esc(L('Scan', 'Tara', '扫描'))}">${ico('refresh', 'ico-sm')}<span id="topbar-scan-label" class="hide-xs">${L('Scan', 'Tara', '扫描')}</span></button>
         </div>
       </header>
       <main id="page-content" class="page-content"></main>
@@ -842,10 +849,18 @@ function updateChrome() {
   }
   const themeBtn = g('theme-btn');
   if (themeBtn) {
-    themeBtn.title = L(`Theme: ${S.theme === 'light' ? 'Light' : (S.theme === 'dark' ? 'Dark' : 'System')}`, `Tema: ${S.theme === 'light' ? 'Açık' : (S.theme === 'dark' ? 'Koyu' : 'Sistem')}`, `主题：${S.theme === 'light' ? '浅色' : (S.theme === 'dark' ? '深色' : '跟随系统')}`);
+    const tLabel = L(`Theme: ${S.theme === 'light' ? 'Light' : (S.theme === 'dark' ? 'Dark' : 'System')}`, `Tema: ${S.theme === 'light' ? 'Açık' : (S.theme === 'dark' ? 'Koyu' : 'Sistem')}`, `主题：${S.theme === 'light' ? '浅色' : (S.theme === 'dark' ? '深色' : '跟随系统')}`);
+    themeBtn.title = tLabel;
+    themeBtn.setAttribute('aria-label', tLabel);
+  }
+  const scanBtn = g('topbar-scan-btn');
+  const scanText = L('Scan', 'Tara', '扫描');
+  if (scanBtn) {
+    scanBtn.setAttribute('aria-label', scanText);
+    scanBtn.title = scanText;
   }
   const scanLbl = g('topbar-scan-label');
-  if (scanLbl) scanLbl.textContent = L('Scan', 'Tara', '扫描');
+  if (scanLbl) scanLbl.textContent = scanText;
   const logoutBtn = g('logout-btn');
   if (logoutBtn) {
     logoutBtn.title = L('Sign out', 'Çıkış yap', '退出登录');
@@ -872,11 +887,11 @@ function updateChrome() {
     }).join('');
   }
   const cm = d.coreModule;
-  const railFooter = g('rail-footer');
-  if (railFooter) {
+  const railStatus = g('rail-status');
+  if (railStatus) {
     const pocketdText = `pocketd ${cm?.pocketdRunning ? L('running', 'çalışıyor', '运行中') : L('stopped', 'kapalı', '已停止')}`;
     const wanText = `WAN: ${d.upstreamInterface || L('Auto', 'Otomatik', '自动')}`;
-    railFooter.innerHTML = `
+    railStatus.innerHTML = `
       <div class="rail-status-row" title="${esc(pocketdText)}"><span class="status-dot ${cm?.pocketdRunning ? 'ok' : 'err'}"></span><span class="rail-status-text">${esc(pocketdText)}</span></div>
       <div class="rail-status-row" title="${esc(wanText)}"><span class="status-dot ${d.upstreamInterface ? 'ok' : 'warn'}"></span><span class="rail-status-text">${esc(wanText)}</span></div>
     `;
@@ -1478,26 +1493,22 @@ function renderSheet() {
           <span class="m3-label">${L('Kick from Wi-Fi (L2)', "Wi-Fi'dan at (L2)", '从 Wi-Fi 断开（L2）')}</span>
           ${l2Active ? `<span class="m3-pill warn tnum" data-l2-until="${l2Until}" data-l2-prefix="${esc(L('Kicked · ', 'Uzaklaştırıldı · ', '已断开 · '))}">${L('Kicked · ', 'Uzaklaştırıldı · ', '已断开 · ')}${formatCountdown(l2Until - nowSec)}</span>` : ''}
         </div>
-        <div class="m3-preset-chips">
-          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',60)">${L('1m', '1 dk', '1 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',300)">${L('5m', '5 dk', '5 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',900)">${L('15m', '15 dk', '15 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',1800)">${L('30m', '30 dk', '30 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="kickClient('${esc(mc.mac)}',3600)">${L('1h', '1 saat', '1 小时')}</button>
-          <button class="m3-chip-btn" type="button" onclick="openCustomDialog('l2','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
-          ${l2Active ? `<button class="m3-chip-btn danger" type="button" onclick="cancelKickClient('${esc(mc.mac)}')">${L('Cancel', 'İptal et', '取消')}</button>` : ''}
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <div class="m3-split-btn">
+            <button class="m3-split-lead" type="button" onclick="kickClient('${esc(mc.mac)}',300)">${L('Kick 5m', '5 dk at', '断开 5 分钟')}</button>
+            <button class="m3-split-trail" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(L('More kick durations', 'Diğer uzaklaştırma süreleri', '更多断开时长'))}" onclick="toggleClientKickMenu(this,'${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})" onkeydown="if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();toggleClientKickMenu(this,'${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference});}">${ico('expandMore', 'ico-sm')}</button>
+          </div>
+          ${l2Active ? `<button class="m3-btn danger sm" type="button" onclick="cancelKickClient('${esc(mc.mac)}')">${L('Cancel', 'İptal et', '取消')}</button>` : ''}
         </div>
       </div>
       <div class="col-sm">
         <span class="m3-label">${L('Timed block', 'Belirli süreli engelle', '定时拦截')}</span>
-        <div class="m3-preset-chips">
-          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 900})">${L('15m', '15 dk', '15 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 1800})">${L('30m', '30 dk', '30 分钟')}</button>
-          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 3600})">${L('1h', '1 saat', '1 小时')}</button>
-          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${nowSec + 7200})">${L('2h', '2 saat', '2 小时')}</button>
-          <button class="m3-chip-btn" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},${tomorrowStartSec})">${L('Until tomorrow', 'Yarına kadar', '直到明天')}</button>
-          <button class="m3-chip-btn" type="button" onclick="openCustomDialog('timed','${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Custom…', 'Özel…', '自定义…')}</button>
-          ${mc.isTimedBlocked ? `<button class="m3-chip-btn danger" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},0)">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <div class="m3-split-btn">
+            <button class="m3-split-lead" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},Math.floor(Date.now()/1000)+900)">${L('Block 15m', '15 dk engelle', '拦截 15 分钟')}</button>
+            <button class="m3-split-trail" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(L('More block durations', 'Diğer engelleme süreleri', '更多拦截时长'))}" onclick="toggleClientTimedBlockMenu(this,'${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})" onkeydown="if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();toggleClientTimedBlockMenu(this,'${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference});}">${ico('expandMore', 'ico-sm')}</button>
+          </div>
+          ${mc.isTimedBlocked ? `<button class="m3-btn danger sm" type="button" onclick="setTimedBlock('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference},0)">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
         </div>
       </div>
     </div>
@@ -1540,15 +1551,15 @@ function renderSheet() {
         </div>
       </div>
       <div class="row">
-        <button class="m3-btn sm" type="button" onclick="act('/api/client/speed',{mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference},downloadMbps:toMbps(g('m_dl').value,0),uploadMbps:toMbps(g('m_ul').value,0)})">${L('Apply', 'Uygula', '应用')}</button>
-        ${mrl ? `<button class="m3-btn tonal sm" type="button" onclick="act('/api/client/speed',{mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference},remove:true})">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+        <button class="m3-btn tonal sm" type="button" onclick="act('/api/client/speed',{mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference},downloadMbps:toMbps(g('m_dl').value,0),uploadMbps:toMbps(g('m_ul').value,0)})">${L('Apply', 'Uygula', '应用')}</button>
+        ${mrl ? `<button class="m3-btn outlined sm" type="button" onclick="act('/api/client/speed',{mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference},remove:true})">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
       </div>
     </div>
 
     <div class="sheet-section">
       <div class="row between" style="align-items:center">
         <div class="m3-title-md">${L('Traffic Quota', 'Trafik Kotası', '流量配额')}</div>
-        ${mq ? `<span class="m3-pill ${mq.exhausted ? 'err' : 'pri'} tnum">${fmtB(mqUsed)} / ${fmtB(mqLim)} (${getLang() === 'tr' ? '%' + mqPct : mqPct + '%'})</span>` : ''}
+        ${mq ? `<span class="m3-pill ${mq.exhausted ? 'err' : 'pri'} tnum">${fmtB(mqUsed)} / ${fmtB(mqLim)} (${getLang() === 'tr' ? '%' + mqPct : mqPct + '%'})</span>` : `<span class="m3-pill">${L('Off', 'Kapalı', '未启用')}</span>`}
       </div>
       ${mq ? `
         <div class="m3-bar ${mq.exhausted ? 'over' : ''}"><i style="width:${mqPct}%"></i></div>
@@ -1578,7 +1589,7 @@ function renderSheet() {
         </div>
         <div class="field">
           <label for="m_qm">${L('Quota amount', 'Kota miktarı', '配额额度')}</label>
-          <input id="m_qm" type="number" min="1" value="${mq ? (mq.quotaBytes % 1073741824 === 0 ? mq.quotaBytes / 1073741824 : Math.round(mq.quotaBytes / 1048576)) : 10}">
+          <input id="m_qm" type="number" min="1" value="${mq ? (mq.quotaBytes % 1073741824 === 0 ? mq.quotaBytes / 1073741824 : Math.round(mq.quotaBytes / 1048576)) : ''}" placeholder="10">
         </div>
         <div class="field">
           <label for="m_qu">${L('Unit', 'Birim', '单位')}</label>
@@ -1597,35 +1608,33 @@ function renderSheet() {
         <div class="field"><label for="m_qend">${L('End date', 'Bitiş tarihi', '结束日期')}</label><input id="m_qend" type="date" value="${esc(mq?.periodEndDate || new Date().toISOString().slice(0, 10))}"></div>
       </div>
       <div class="row">
-        <button class="m3-btn sm" type="button" onclick="saveClientQuota('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Save Quota', 'Kotayı Kaydet', '保存配额')}</button>
-        ${mq ? `<button class="m3-btn tonal sm" type="button" onclick="act('/api/client/quota',{op:'reset',mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference}})">${L('Reset', 'Sıfırla', '重置')}</button><button class="m3-btn danger sm" type="button" onclick="act('/api/client/quota',{op:'remove',mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference}})">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
+        <button class="m3-btn tonal sm" type="button" onclick="saveClientQuota('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Save Quota', 'Kotayı Kaydet', '保存配额')}</button>
+        ${mq ? `<button class="m3-btn outlined sm" type="button" onclick="act('/api/client/quota',{op:'reset',mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference}})">${L('Reset', 'Sıfırla', '重置')}</button><button class="m3-btn danger sm" type="button" onclick="act('/api/client/quota',{op:'remove',mac:'${esc(mc.mac)}',address:'${esc(mc.address)}',tcPreference:${mc.tcPreference}})">${L('Remove', 'Kaldır', '移除')}</button>` : ''}
       </div>
     </div>
 
     <div class="sheet-section">
-      <label class="m3-switch-row">
-        <div><div class="m3-title-md">${L('Schedule', 'Zaman Planı', '日程')}</div><div class="mut sm">${L('Block or throttle on selected days and hours (click Save below to apply)', 'Belirli gün ve saatlerde engelle/yavaşlat (uygulamak için kaydet)', '在选定的日期和时间段拦截或限速（点击下方保存生效）')}</div></div>
-        <input id="m_sc_en" type="checkbox" ${sc.enabled ? 'checked' : ''}>
-        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-      </label>
+      ${m3CheckRow('m_sc_en', sc.enabled, `<div class="m3-title-md">${L('Schedule', 'Zaman Planı', '日程')}</div><div class="mut sm">${L('Block or throttle on selected days and hours (click Save below to apply)', 'Belirli gün ve saatlerde engelle/yavaşlat (uygulamak için kaydet)', '在选定的日期和时间段拦截或限速（点击下方保存生效）')}</div>`, `onchange="const b=g('m_sc_body');if(b)b.style.display=this.checked?'flex':'none';"`)}
       ${(!sc.enabled && memberGrp?.schedule?.enabled) ? `<div class="mut sm tnum">${esc(L(`Group inherited (${memberGrp.name}): ${memberGrp.schedule.startTime}–${memberGrp.schedule.endTime}`, `Grup mirası (${memberGrp.name}): ${memberGrp.schedule.startTime}–${memberGrp.schedule.endTime}`, `继承自分组（${memberGrp.name}）：${memberGrp.schedule.startTime}–${memberGrp.schedule.endTime}`))}</div>` : ''}
-      <div class="grid-3">
-        <div class="field">
-          <label for="m_sc_mode">${L('Action', 'Eylem', '动作')}</label>
-          <select id="m_sc_mode" onchange="g('m_sc_thr_wrap').style.display=this.value==='throttle'?'flex':'none'">
-            <option value="block" ${sc.mode !== 'throttle' ? 'selected' : ''}>${L('Block', 'Engelle', '拦截')}</option>
-            <option value="throttle" ${sc.mode === 'throttle' ? 'selected' : ''}>${L('Throttle', 'Hızı düşür', '限速')}</option>
-          </select>
+      <div id="m_sc_body" class="col-sm" style="display:${sc.enabled ? 'flex' : 'none'}">
+        <div class="grid-3">
+          <div class="field">
+            <label for="m_sc_mode">${L('Action', 'Eylem', '动作')}</label>
+            <select id="m_sc_mode" onchange="g('m_sc_thr_wrap').style.display=this.value==='throttle'?'flex':'none'">
+              <option value="block" ${sc.mode !== 'throttle' ? 'selected' : ''}>${L('Block', 'Engelle', '拦截')}</option>
+              <option value="throttle" ${sc.mode === 'throttle' ? 'selected' : ''}>${L('Throttle', 'Hızı düşür', '限速')}</option>
+            </select>
+          </div>
+          <div class="field"><label for="m_sc_start">${L('Start time', 'Başlangıç saati', '开始时间')}</label><input id="m_sc_start" type="time" value="${esc(sc.startTime || '23:00')}"></div>
+          <div class="field"><label for="m_sc_end">${L('End time', 'Bitiş saati', '结束时间')}</label><input id="m_sc_end" type="time" value="${esc(sc.endTime || '07:00')}"></div>
         </div>
-        <div class="field"><label for="m_sc_start">${L('Start time', 'Başlangıç saati', '开始时间')}</label><input id="m_sc_start" type="time" value="${esc(sc.startTime || '23:00')}"></div>
-        <div class="field"><label for="m_sc_end">${L('End time', 'Bitiş saati', '结束时间')}</label><input id="m_sc_end" type="time" value="${esc(sc.endTime || '07:00')}"></div>
-      </div>
-      <div class="field" id="m_sc_thr_wrap" style="display:${sc.mode === 'throttle' ? 'flex' : 'none'}">
-        <label for="m_sc_thr">${L(`Scheduled speed (${speedLabel()})`, `Planlı hız (${speedLabel()})`, `计划速度（${speedLabel()}）`)}</label>
-        <input id="m_sc_thr" type="number" step="${S.speedUnit === 'mbs' ? '0.1' : '1'}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${S.speedUnit === 'mbs' ? '125' : '1000'}" value="${fromMbps(sc.throttleMbps || 1)}">
-      </div>
-      <div class="row" style="gap:6px">
-        ${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input class="m_day" type="checkbox" value="${v}" ${(sc.days || '1234567').includes(v) ? 'checked' : ''}>${lbl}</label>`).join('')}
+        <div class="field" id="m_sc_thr_wrap" style="display:${sc.mode === 'throttle' ? 'flex' : 'none'}">
+          <label for="m_sc_thr">${L(`Scheduled speed (${speedLabel()})`, `Planlı hız (${speedLabel()})`, `计划速度（${speedLabel()}）`)}</label>
+          <input id="m_sc_thr" type="number" step="${S.speedUnit === 'mbs' ? '0.1' : '1'}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${S.speedUnit === 'mbs' ? '125' : '1000'}" value="${fromMbps(sc.throttleMbps || 1)}">
+        </div>
+        <div class="row" style="gap:6px">
+          ${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input class="m_day" type="checkbox" value="${v}" ${(sc.days || '1234567').includes(v) ? 'checked' : ''}>${lbl}</label>`).join('')}
+        </div>
       </div>
       <div><button class="m3-btn tonal sm" type="button" onclick="saveClientSchedule('${esc(mc.mac)}','${esc(mc.address)}',${mc.tcPreference})">${L('Save Schedule', 'Zaman Planını Kaydet', '保存日程')}</button></div>
     </div>`;
@@ -1730,7 +1739,7 @@ function renderSheet() {
       <div class="grid-2">
         <div class="field">
           <label for="m_t4m">${L('IPv4 TTL mode', 'IPv4 TTL modu', 'IPv4 TTL 模式')}</label>
-          <select id="m_t4m">
+          <select id="m_t4m" onchange="const v=g('m_t4v');if(v)v.disabled=this.value!=='custom';">
             <option value="inherit" ${mto.ipv4Mode === 'inherit' ? 'selected' : ''}>${L('IPv4: Global', 'IPv4: Genel', 'IPv4：全局')}</option>
             <option value="custom" ${mto.ipv4Mode === 'custom' ? 'selected' : ''}>${L('IPv4: Custom', 'IPv4: Özel', 'IPv4：自定义')}</option>
             <option value="bypass" ${mto.ipv4Mode === 'bypass' ? 'selected' : ''}>${L('IPv4: Bypass', 'IPv4: Hariç', 'IPv4：绕过')}</option>
@@ -1738,11 +1747,11 @@ function renderSheet() {
         </div>
         <div class="field">
           <label for="m_t4v">${L('IPv4 TTL (1–255)', 'IPv4 TTL (1–255)', 'IPv4 TTL（1–255）')}</label>
-          <input id="m_t4v" type="number" min="1" max="255" value="${mto.ipv4Ttl || 65}">
+          <input id="m_t4v" type="number" min="1" max="255" value="${mto.ipv4Ttl || 65}" ${mto.ipv4Mode !== 'custom' ? 'disabled' : ''}>
         </div>
         <div class="field">
           <label for="m_t6m">${L('IPv6 Hop-Limit mode', 'IPv6 Hop-Limit modu', 'IPv6 跳数模式')}</label>
-          <select id="m_t6m">
+          <select id="m_t6m" onchange="const v=g('m_t6v');if(v)v.disabled=this.value!=='custom';">
             <option value="inherit" ${mto.ipv6Mode === 'inherit' ? 'selected' : ''}>${L('IPv6: Global', 'IPv6: Genel', 'IPv6：全局')}</option>
             <option value="custom" ${mto.ipv6Mode === 'custom' ? 'selected' : ''}>${L('IPv6: Custom', 'IPv6: Özel', 'IPv6：自定义')}</option>
             <option value="bypass" ${mto.ipv6Mode === 'bypass' ? 'selected' : ''}>${L('IPv6: Bypass', 'IPv6: Hariç', 'IPv6：绕过')}</option>
@@ -1750,7 +1759,7 @@ function renderSheet() {
         </div>
         <div class="field">
           <label for="m_t6v">${L('IPv6 Hop-Limit (1–255)', 'IPv6 Hop-Limit (1–255)', 'IPv6 跳数限制（1–255）')}</label>
-          <input id="m_t6v" type="number" min="1" max="255" value="${mto.ipv6HopLimit || 65}">
+          <input id="m_t6v" type="number" min="1" max="255" value="${mto.ipv6HopLimit || 65}" ${mto.ipv6Mode !== 'custom' ? 'disabled' : ''}>
         </div>
       </div>
       <div><button class="m3-btn tonal sm" type="button" onclick="act('/api/client/ttl',{mac:'${esc(mc.mac)}',ipv4Mode:g('m_t4m').value,ipv4Ttl:+g('m_t4v').value||65,ipv6Mode:g('m_t6m').value,ipv6HopLimit:+g('m_t6v').value||65},L('TTL saved','TTL kaydedildi', 'TTL 已保存'))">${L('Save TTL', 'TTL Kaydet', '保存 TTL')}</button></div>
@@ -2051,12 +2060,14 @@ async function setTimedBlock(mac, address, tcPreference, blockUntilEpoch) {
   await act('/api/client/timed-block', { mac, address, tcPreference, blockUntilEpoch }, blockUntilEpoch > 0 ? L('Timed block applied', 'Süreli engel uygulandı', '定时拦截已应用') : L('Timed block removed', 'Süreli engel kaldırıldı', '定时拦截已移除'));
 }
 function saveClientQuota(mac, addr, pref) {
+  const amt = +g('m_qm').value;
+  if (!amt || amt < 1) { toast(L('Enter a quota amount.', 'Bir kota miktarı girin.', '请输入配额数量。'), true); return; }
   const p = g('m_qp').value, s = g('m_qstart').value, e = g('m_qend').value, a = g('m_qa').value;
   if (p === 'custom' && (!s || !e || s > e)) { toast(L('Check the date range', 'Tarih aralığını kontrol et', '请检查日期范围'), true); return; }
   act('/api/client/quota', {
     op: 'set', mac, address: addr, tcPreference: pref,
     period: p, periodStartDate: s, periodEndDate: e, action: a,
-    amount: +g('m_qm').value || 0, unit: g('m_qu').value,
+    amount: amt, unit: g('m_qu').value,
     throttleMbps: toMbps(g('m_qthr').value, 1),
   }, L('Quota saved', 'Kota kaydedildi', '配额已保存'));
 }
@@ -2208,28 +2219,31 @@ function renderWifiPage(d) {
         <span class="m3-pill ${ns.portalActive ? 'ok' : ''}">${ns.portalActive ? L(`Active · ${ns.portalSessionsCount || 0} sessions`, `Aktif · ${ns.portalSessionsCount || 0} oturum`, `已启用 · ${ns.portalSessionsCount || 0} 个会话`) : L('Inactive', 'Pasif', '未启用')}</span>
       </div>
     </div>
-    <label class="m3-switch-row">
-      <span>${L('Enable Captive Portal', 'Captive Portal etkin', '启用认证门户')}</span>
-      <input id="pt_en" type="checkbox" ${effPtEn ? 'checked' : ''} onchange="onPortalFormEdit()">
-      <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-    </label>
-    <div class="grid-3">
-      <div class="field"><label for="pt_mode">${L('Auth Mode', 'Doğrulama Modu', '认证模式')}</label>
-        <select id="pt_mode" onchange="onPortalFormEdit()">
-          <option value="clickthrough" ${effPtMode === 'clickthrough' ? 'selected' : ''}>${L('One-click accept', 'Tek tık onay', '一键接受')}</option>
-          <option value="voucher" ${effPtMode === 'voucher' ? 'selected' : ''}>${L('Voucher code', 'Erişim kodu (Voucher)', '兑换码')}</option>
-          <option value="both" ${effPtMode === 'both' ? 'selected' : ''}>${L('Accept or code', 'Onay veya kod', '接受或输入兑换码')}</option>
-        </select>
+    ${m3CheckRow('pt_en', effPtEn, `<span>${L('Enable Captive Portal', 'Captive Portal etkin', '启用认证门户')}</span>`, `onchange="const b=g('pt_body');if(b)b.style.display=this.checked?'flex':'none';onPortalFormEdit()"`)}
+    <div id="pt_body" class="col-sm" style="display:${effPtEn ? 'flex' : 'none'}">
+      <div class="grid-3">
+        <div class="field"><label for="pt_mode">${L('Auth Mode', 'Doğrulama Modu', '认证模式')}</label>
+          <select id="pt_mode" onchange="onPortalFormEdit()">
+            <option value="clickthrough" ${effPtMode === 'clickthrough' ? 'selected' : ''}>${L('One-click accept', 'Tek tık onay', '一键接受')}</option>
+            <option value="voucher" ${effPtMode === 'voucher' ? 'selected' : ''}>${L('Voucher code', 'Erişim kodu (Voucher)', '兑换码')}</option>
+            <option value="both" ${effPtMode === 'both' ? 'selected' : ''}>${L('Accept or code', 'Onay veya kod', '接受或输入兑换码')}</option>
+          </select>
+        </div>
+        <div class="field"><label for="pt_dur">${L('Session Duration (min)', 'Oturum Süresi (dk)', '会话时长（分钟）')}</label><input id="pt_dur" type="number" min="5" max="43200" value="${esc(effPtDur)}" oninput="onPortalFormEdit()"></div>
+        <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(effPtTitle)}" placeholder="${esc(defaultPortalTitle)}" oninput="onPortalFormEdit()"></div>
       </div>
-      <div class="field"><label for="pt_dur">${L('Session Duration (min)', 'Oturum Süresi (dk)', '会话时长（分钟）')}</label><input id="pt_dur" type="number" min="5" max="43200" value="${esc(effPtDur)}" oninput="onPortalFormEdit()"></div>
-      <div class="field"><label for="pt_title">${L('Portal Title', 'Portal Başlığı', '门户标题')}</label><input id="pt_title" type="text" value="${esc(effPtTitle)}" placeholder="${esc(defaultPortalTitle)}" oninput="onPortalFormEdit()"></div>
+      <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(effPtMsg)}" placeholder="${esc(defaultPortalMsg)}" oninput="onPortalFormEdit()"></div>
     </div>
-    <div class="field"><label for="pt_msg">${L('Welcome Message', 'Karşılama Mesajı', '欢迎语')}</label><input id="pt_msg" type="text" value="${esc(effPtMsg)}" placeholder="${esc(defaultPortalMsg)}" oninput="onPortalFormEdit()"></div>
     <div class="row">
       <button class="m3-btn" type="button" onclick="savePortal()">${L('Save Portal Settings', 'Portal Ayarlarını Kaydet', '保存门户设置')}</button>
       <button id="pt_discard_btn" class="m3-btn text" type="button"${ptDirty ? '' : ' hidden'} onclick="discardPortalDraft()">${L('Discard', 'Vazgeç', '放弃')}</button>
     </div>
-    <div class="divider"></div>
+  </section>
+
+  <section class="m3-card">
+    <div class="m3-card-header">
+      <div><h2 class="m3-title-lg">${L('Guest Codes, Exempt Devices & Sessions', 'Misafir Kodları, Muaf Cihazlar &amp; Oturumlar', '访客码、免认证设备与会话')}</h2><div class="mut sm">${L('Changes below apply immediately.', 'Aşağıdaki işlemler anında uygulanır.', '以下更改立即生效。')}</div></div>
+    </div>
     <div class="row between" style="align-items:center">
       <h3 class="m3-title-md">${L('Exempt Devices (Skip Portal)', 'Muaf Cihazlar (Portalı Atla)', '免认证设备（跳过门户）')} (${bypassMacs.length})</h3>
       ${viewerNotExempt ? `<button class="m3-btn tonal sm" type="button" onclick="exemptViewerInPortal()">${L('+ Exempt This Device', '+ Bu Cihazı Muaf Tut', '+ 免认证本设备')}</button>` : ''}
@@ -3370,12 +3384,8 @@ function renderSecurityPage(d) {
       </div>
       <div class="row" style="gap:6px">${catDefs.map(([k, lbl]) => `<label class="check-chip"><input class="df_cat" type="checkbox" value="${k}" ${effCats.includes(k) ? 'checked' : ''} onchange="onDnsFormEdit()">${lbl}</label>`).join('')}</div>
       <div class="divider"></div>
-      <label class="m3-switch-row">
-        <span>${L('Enforce SafeSearch (Google / YouTube / Bing)', 'SafeSearch zorla (Google / YouTube / Bing)', '强制启用安全搜索（Google / YouTube / Bing）')}</span>
-        <input id="df_ss_en" type="checkbox" ${ss.enabled ? 'checked' : ''} onchange="onDnsFormEdit()">
-        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-      </label>
-      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      ${m3CheckRow('df_ss_en', ss.enabled, `<span>${L('Enforce SafeSearch (Google / YouTube / Bing)', 'SafeSearch zorla (Google / YouTube / Bing)', '强制启用安全搜索（Google / YouTube / Bing）')}</span>`, `onchange="const b=g('df_ss_body');if(b)b.style.display=this.checked?'flex':'none';onDnsFormEdit()"`)}
+      <div id="df_ss_body" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;display:${ss.enabled ? 'flex' : 'none'}">
         <label class="check-chip"><input id="df_ss_g" type="checkbox" ${ss.google !== false ? 'checked' : ''} onchange="onDnsFormEdit()">Google</label>
         <label class="check-chip"><input id="df_ss_yt" type="checkbox" ${ss.youtube !== false ? 'checked' : ''} onchange="onDnsFormEdit()">YouTube</label>
         <label class="check-chip"><input id="df_ss_b" type="checkbox" ${ss.bing !== false ? 'checked' : ''} onchange="onDnsFormEdit()">Bing</label>
@@ -3388,12 +3398,34 @@ function renderSecurityPage(d) {
         </div>
       </div>
       <div class="divider"></div>
-      <div class="row" style="justify-content:space-between;align-items:center">
-        <div>
-          <h3 class="m3-title-md">${L('External Blocklists', 'Harici Blok Listeleri', '外部拦截列表')} (${blSources.length}/8)</h3>
-          <div class="mut sm tnum">${ns.dnsFilterExternalRulesCount ? L(`${ns.dnsFilterExternalRulesCount} external domains active`, `${ns.dnsFilterExternalRulesCount} harici alan adı aktif`, `${ns.dnsFilterExternalRulesCount} 个外部域名已生效`) : L('Subscribe to HTTPS lists (OISD, HaGeZi, hosts, AdGuard)', 'HTTPS listelere abone olun (OISD, HaGeZi, hosts, AdGuard)', '订阅 HTTPS 拦截列表（OISD、HaGeZi、hosts、AdGuard）')}</div>
-        </div>
-        <button class="m3-btn tonal sm" type="button" onclick="syncBlocklists()" ${blMutDisabled}>${ico('refresh', 'ico-sm')} ${S.blBusy ? L('Syncing…', 'Eşitleniyor…', '同步中…') : L('Sync Lists', 'Listeleri Eşitle', '同步列表')}</button>
+      <div class="grid-2">
+        <div class="field"><label for="df_blk">${L('Custom blocklist', 'Özel engel listesi', '自定义黑名单')}</label><textarea id="df_blk" rows="3" placeholder="${esc(L('ads.example.com', 'ornek-reklam.com', 'ads.example.com'))}" oninput="onDnsFormEdit()">${esc(effBlkTxt)}</textarea></div>
+        <div class="field"><label for="df_alw">${L('Allowlist', 'İzin listesi (allowlist)', '白名单')}</label><textarea id="df_alw" rows="3" placeholder="${esc(L('allowed.example.com', 'izinli.ornek.com', 'allowed.example.com'))}" oninput="onDnsFormEdit()">${esc(effAlwTxt)}</textarea></div>
+      </div>
+      ${m3CheckRow('df_lan', effAutoRouterLan, `<span>${L('Auto-resolve router.lan → hotspot gateway', 'router.lan → hotspot geçidine otomatik çöz', '自动解析 router.lan → 热点网关')}</span>`, `onchange="onDnsFormEdit()"`)}
+      ${m3CheckRow('df_dhcplan', effAutoDhcpLan, `<span>${L('Auto-resolve DHCP device hostnames (*.lan)', 'DHCP cihaz adlarını otomatik çöz (*.lan)', '自动解析 DHCP 设备主机名（*.lan）')}${ns.dnsFilterDhcpLanCount ? ` <span class="m3-pill pri">${ns.dnsFilterDhcpLanCount}</span>` : ''}</span>`, `onchange="onDnsFormEdit()"`)}
+      <div class="field"><label for="df_loc">${L('Custom local records (domain IPv4)', 'Özel yerel kayıtlar (domain IPv4)', '自定义本地记录（域名 IPv4）')}</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50" oninput="onDnsFormEdit()">${esc(locTxt)}</textarea></div>
+    ` : ''}
+    ${mode !== 'default' ? m3CheckRow('dns_enf', effEnforce, `<span>${L('Block DoT (853) and IPv6 DNS (53) bypass', 'DoT (853) ve IPv6 DNS (53) atlamalarını engelle', '阻止 DoT（853）和 IPv6 DNS（53）绕过')}</span>`, `onchange="onDnsFormEdit()"`) : ''}
+    <div class="row">
+      <button class="m3-btn" type="button" onclick="saveDnsSection()" ${blMutDisabled}>${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
+      <button id="dns_discard_btn" class="m3-btn text" type="button"${dnsDirty ? '' : ' hidden'} onclick="discardDnsDraft()" ${blMutDisabled}>${L('Discard', 'Vazgeç', '放弃')}</button>
+    </div>
+  </section>
+
+  ${(mode === 'adblock' || serverMode === 'adblock') ? `
+  <section class="m3-card">
+    <div class="m3-card-header">
+      <div>
+        <h2 class="m3-title-lg">${L('External Blocklists & Device Exceptions', 'Harici Blok Listeleri &amp; Cihaz İstisnaları', '外部拦截列表与设备例外')}</h2>
+        <div class="mut sm">${L('Changes below apply immediately.', 'Aşağıdaki işlemler anında uygulanır.', '以下更改立即生效。')}</div>
+      </div>
+      <button class="m3-btn tonal sm" type="button" onclick="syncBlocklists()" ${blMutDisabled}>${ico('refresh', 'ico-sm')} ${S.blBusy ? L('Syncing…', 'Eşitleniyor…', '同步中…') : L('Sync Lists', 'Listeleri Eşitle', '同步列表')}</button>
+    </div>
+    <div class="col-sm">
+      <div class="row between" style="align-items:center">
+        <h3 class="m3-title-md">${L('External Blocklists', 'Harici Blok Listeleri', '外部拦截列表')} (${blSources.length}/8)</h3>
+        <div class="mut sm tnum">${ns.dnsFilterExternalRulesCount ? L(`${ns.dnsFilterExternalRulesCount} external domains active`, `${ns.dnsFilterExternalRulesCount} harici alan adı aktif`, `${ns.dnsFilterExternalRulesCount} 个外部域名已生效`) : L('Subscribe to HTTPS lists (OISD, HaGeZi, hosts, AdGuard)', 'HTTPS listelere abone olun (OISD, HaGeZi, hosts, AdGuard)', '订阅 HTTPS 拦截列表（OISD、HaGeZi、hosts、AdGuard）')}</div>
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
         ${DNS_BLOCKLIST_PRESETS.map(p => `<button class="m3-btn outlined sm" type="button" onclick="addBlocklistPreset('${esc(p.id)}')" ${blMutDisabled}>+ ${esc(p.name)}</button>`).join('')}
@@ -3422,56 +3454,29 @@ function renderSecurityPage(d) {
         </div>
         <button class="m3-btn tonal sm" type="button" onclick="addCustomBlocklist()" ${blMutDisabled}>${L('+ Add', '+ Ekle', '+ 添加')}</button>
       </div>
-      <div class="divider"></div>
-      <div class="grid-2">
-        <div class="field"><label for="df_blk">${L('Custom blocklist', 'Özel engel listesi', '自定义黑名单')}</label><textarea id="df_blk" rows="3" placeholder="${esc(L('ads.example.com', 'ornek-reklam.com', 'ads.example.com'))}" oninput="onDnsFormEdit()">${esc(effBlkTxt)}</textarea></div>
-        <div class="field"><label for="df_alw">${L('Allowlist', 'İzin listesi (allowlist)', '白名单')}</label><textarea id="df_alw" rows="3" placeholder="${esc(L('allowed.example.com', 'izinli.ornek.com', 'allowed.example.com'))}" oninput="onDnsFormEdit()">${esc(effAlwTxt)}</textarea></div>
-      </div>
-      <label class="m3-switch-row">
-        <span>${L('Auto-resolve router.lan → hotspot gateway', 'router.lan → hotspot geçidine otomatik çöz', '自动解析 router.lan → 热点网关')}</span>
-        <input id="df_lan" type="checkbox" ${effAutoRouterLan ? 'checked' : ''} onchange="onDnsFormEdit()">
-        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-      </label>
-      <label class="m3-switch-row">
-        <span>${L('Auto-resolve DHCP device hostnames (*.lan)', 'DHCP cihaz adlarını otomatik çöz (*.lan)', '自动解析 DHCP 设备主机名（*.lan）')}${ns.dnsFilterDhcpLanCount ? ` <span class="m3-pill pri">${ns.dnsFilterDhcpLanCount}</span>` : ''}</span>
-        <input id="df_dhcplan" type="checkbox" ${effAutoDhcpLan ? 'checked' : ''} onchange="onDnsFormEdit()">
-        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-      </label>
-      <div class="field"><label for="df_loc">${L('Custom local records (domain IPv4)', 'Özel yerel kayıtlar (domain IPv4)', '自定义本地记录（域名 IPv4）')}</label><textarea id="df_loc" rows="2" placeholder="nas.lan 10.65.176.50" oninput="onDnsFormEdit()">${esc(locTxt)}</textarea></div>
-      <div class="divider"></div>
-      <div class="row between" style="align-items:center;gap:12px">
-        <h3 class="m3-title-md">${L('Per-Device AdBlock & SafeSearch Exceptions', 'Cihaz Bazlı AdBlock & SafeSearch İstisnaları', '按设备 AdBlock 与安全搜索例外')} (${clientPolicies.length})</h3>
-        <button class="m3-btn tonal sm" type="button" onclick="openDcpSheet('')" ${blMutDisabled}>${ico('add', 'ico-sm')} ${L('Add exception', 'İstisna ekle', '添加例外')}</button>
-      </div>
-      <div class="m3-segmented-list">
-        ${clientPolicies.map((cp, i) => {
-          const mac = (cp.mac || '').toLowerCase();
-          const tags = formatDcpPolicySummary(cp, 'inherit');
-          return `<div class="m3-list-row-wrap">
-            <button class="m3-list-row-main" type="button" onclick="openDcpSheet('${esc(mac)}')" ${blMutDisabled}>
-              <span class="m3-item-body">
-                <span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
-                <span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span>
-              </span>
-              ${ico('chevronRight', 'ico-sm')}
-            </button>
-            <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>
-          </div>`;
-        }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
-      </div>
-    ` : ''}
-    ${mode !== 'default' ? `
-      <label class="m3-switch-row">
-        <span>${L('Block DoT (853) and IPv6 DNS (53) bypass', 'DoT (853) ve IPv6 DNS (53) atlamalarını engelle', '阻止 DoT（853）和 IPv6 DNS（53）绕过')}</span>
-        <input id="dns_enf" type="checkbox" ${effEnforce ? 'checked' : ''} onchange="onDnsFormEdit()">
-        <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-      </label>
-    ` : ''}
-    <div class="row">
-      <button class="m3-btn" type="button" onclick="saveDnsSection()" ${blMutDisabled}>${L('Save DNS Settings', 'DNS Ayarlarını Kaydet', '保存 DNS 设置')}</button>
-      <button id="dns_discard_btn" class="m3-btn text" type="button"${dnsDirty ? '' : ' hidden'} onclick="discardDnsDraft()" ${blMutDisabled}>${L('Discard', 'Vazgeç', '放弃')}</button>
     </div>
-  </section>
+    <div class="divider"></div>
+    <div class="row between" style="align-items:center;gap:12px">
+      <h3 class="m3-title-md">${L('Per-Device AdBlock & SafeSearch Exceptions', 'Cihaz Bazlı AdBlock & SafeSearch İstisnaları', '按设备 AdBlock 与安全搜索例外')} (${clientPolicies.length})</h3>
+      <button class="m3-btn tonal sm" type="button" onclick="openDcpSheet('')" ${blMutDisabled}>${ico('add', 'ico-sm')} ${L('Add exception', 'İstisna ekle', '添加例外')}</button>
+    </div>
+    <div class="m3-segmented-list">
+      ${clientPolicies.map((cp, i) => {
+        const mac = (cp.mac || '').toLowerCase();
+        const tags = formatDcpPolicySummary(cp, 'inherit');
+        return `<div class="m3-list-row-wrap">
+          <button class="m3-list-row-main" type="button" onclick="openDcpSheet('${esc(mac)}')" ${blMutDisabled}>
+            <span class="m3-item-body">
+              <span class="m3-item-title">${esc(nameByMac[mac] || L('Unnamed device', 'Adsız cihaz', '未命名设备'))}</span>
+              <span class="m3-item-sub mono tnum">${esc(mac)} · ${esc(tags)}</span>
+            </span>
+            ${ico('chevronRight', 'ico-sm')}
+          </button>
+          <button class="m3-btn danger sm" type="button" onclick="removeDnsClientPolicy(${i})" ${blMutDisabled}>${L('Remove', 'Kaldır', '移除')}</button>
+        </div>`;
+      }).join('') || `<div class="mut sm">${L('No per-device exceptions configured.', 'Tanımlı cihaz istisnası yok.', '暂无按设备例外规则。')}</div>`}
+    </div>
+  </section>` : ''}
 
   <section class="m3-card">
     <div class="m3-card-header">
@@ -3514,17 +3519,17 @@ function renderSecurityPage(d) {
         <span class="m3-pill ${ns.ipv6BlockedApplied ? 'warn' : ''}">IPv6: ${ns.ipv6BlockedApplied ? L('Blocked', 'Engelli', '已拦截') : L('Open', 'Açık', '开放')}</span>
       </div>
     </div>
-    <div class="col-sm">
-      <label class="m3-switch-row"><span>${L('L3 isolation between clients', 'İstemciler arası L3 izolasyonu', '客户端间的 L3 隔离')}</span><input id="fw_iso" type="checkbox" ${fw.clientIsolation ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-      <label class="m3-switch-row"><span>${L('Restrict access to router ports', 'Yönlendirici portlarına erişimi kısıtla', '限制访问路由器端口')}</span><input id="fw_rtr" type="checkbox" ${fw.blockRouterAccess ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-      <label class="m3-switch-row"><span>${L('Block hotspot IPv6 traffic', 'Hotspot IPv6 trafiğini engelle', '阻止热点 IPv6 流量')}</span><input id="fw_v6" type="checkbox" ${fw.blockIpv6 ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-      <label class="m3-switch-row"><span>${L(`Allow local web panel (${esc(fw.webPanelPort || 8080)})`, `Yerel web paneline (${esc(fw.webPanelPort || 8080)}) izin ver`, `允许本地 Web 面板（${esc(fw.webPanelPort || 8080)}）`)}</span><input id="fw_web" type="checkbox" ${fw.allowWebPanel !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-      <label class="m3-switch-row"><span>${L('SYN flood protection (PR_SYN_FLOOD)', 'SYN flood koruması (PR_SYN_FLOOD)', 'SYN 洪水防护（PR_SYN_FLOOD）')}</span><input id="fw_syn" type="checkbox" ${fw.synFloodProtection ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-      <label class="m3-switch-row"><span>${L('Allowlist mode (DNS and allowed rules only)', 'Allowlist modu (yalnızca DNS ve izinli kurallar)', '白名单模式（仅 DNS 和允许的规则）')}</span><input id="fw_alw" type="checkbox" ${fw.allowlistMode ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+    <div class="col-sm" style="gap:2px">
+      ${m3CheckRow('fw_iso', fw.clientIsolation, `<span>${L('L3 isolation between clients', 'İstemciler arası L3 izolasyonu', '客户端间的 L3 隔离')}</span>`)}
+      ${m3CheckRow('fw_rtr', fw.blockRouterAccess, `<span>${L('Restrict access to router ports', 'Yönlendirici portlarına erişimi kısıtla', '限制访问路由器端口')}</span>`)}
+      ${m3CheckRow('fw_v6', fw.blockIpv6, `<span>${L('Block hotspot IPv6 traffic', 'Hotspot IPv6 trafiğini engelle', '阻止热点 IPv6 流量')}</span>`)}
+      ${m3CheckRow('fw_web', fw.allowWebPanel !== false, `<span>${L(`Allow local web panel (${esc(fw.webPanelPort || 8080)})`, `Yerel web paneline (${esc(fw.webPanelPort || 8080)}) izin ver`, `允许本地 Web 面板（${esc(fw.webPanelPort || 8080)}）`)}</span>`)}
+      ${m3CheckRow('fw_syn', fw.synFloodProtection, `<span>${L('SYN flood protection (PR_SYN_FLOOD)', 'SYN flood koruması (PR_SYN_FLOOD)', 'SYN 洪水防护（PR_SYN_FLOOD）')}</span>`, `onchange="const r=g('fw_syn_r'),b=g('fw_syn_b');if(r)r.disabled=!this.checked;if(b)b.disabled=!this.checked;"`)}
+      ${m3CheckRow('fw_alw', fw.allowlistMode, `<span>${L('Allowlist mode (DNS and allowed rules only)', 'Allowlist modu (yalnızca DNS ve izinli kurallar)', '白名单模式（仅 DNS 和允许的规则）')}</span>`)}
     </div>
     <div class="grid-3">
-      <div class="field"><label for="fw_syn_r">${L('SYN Rate (pkt/s)', 'SYN Hız (pkt/sn)', 'SYN 速率（包/秒）')}</label><input id="fw_syn_r" type="number" min="5" max="500" value="${fw.synRatePerSec || 25}"></div>
-      <div class="field"><label for="fw_syn_b">${L('SYN Burst', 'SYN Burst', 'SYN 突发')}</label><input id="fw_syn_b" type="number" min="10" max="1000" value="${fw.synBurst || 50}"></div>
+      <div class="field"><label for="fw_syn_r">${L('SYN Rate (pkt/s)', 'SYN Hız (pkt/sn)', 'SYN 速率（包/秒）')}</label><input id="fw_syn_r" type="number" min="5" max="500" value="${fw.synRatePerSec || 25}" ${!fw.synFloodProtection ? 'disabled' : ''}></div>
+      <div class="field"><label for="fw_syn_b">${L('SYN Burst', 'SYN Burst', 'SYN 突发')}</label><input id="fw_syn_b" type="number" min="10" max="1000" value="${fw.synBurst || 50}" ${!fw.synFloodProtection ? 'disabled' : ''}></div>
       <div class="field"><label for="fw_ports">${L('Blocked Ports', 'Engelli Portlar', '已拦截端口')}</label><input id="fw_ports" type="text" value="${esc((fw.blockedPorts || []).join(', '))}" placeholder="445, 3389"></div>
     </div>
     <div><button class="m3-btn" type="button" onclick="saveFirewall()">${L('Save Firewall', 'Güvenlik Duvarını Kaydet', '保存防火墙')}</button></div>
@@ -3815,9 +3820,9 @@ function renderRoutingPage(d) {
         </select>
       </div>
     </div>
-    <label class="m3-switch-row"><span>${L('Fall back to auto if selected uplink drops', 'Seçilen kaynak koparsa otomatik kaynağa dön', '所选上行断开时回退到自动')}</span><input id="wan_fb" type="checkbox" ${wan.fallbackToAuto !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-    <label class="m3-switch-row"><span>${L('Automatic WAN Failover & Watchdog', 'Otomatik WAN Failover &amp; Watchdog', '自动 WAN 故障转移与看门狗')}</span><input id="wan_fo" type="checkbox" ${wan.failoverEnabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-    <div class="grid-4">
+    ${m3CheckRow('wan_fb', wan.fallbackToAuto !== false, `<span>${L('Fall back to auto if selected uplink drops', 'Seçilen kaynak koparsa otomatik kaynağa dön', '所选上行断开时回退到自动')}</span>`)}
+    ${m3CheckRow('wan_fo', wan.failoverEnabled, `<span>${L('Automatic WAN Failover & Watchdog', 'Otomatik WAN Failover &amp; Watchdog', '自动 WAN 故障转移与看门狗')}</span>`, `onchange="const b=g('wan_fo_body');if(b)b.style.display=this.checked?'grid':'none';"`)}
+    <div id="wan_fo_body" class="grid-4" style="display:${wan.failoverEnabled ? 'grid' : 'none'}">
       <div class="field">
         <label for="wan_bk">${L('Backup source', 'Yedek kaynak', '备用来源')}</label>
         <select id="wan_bk">
@@ -3848,7 +3853,7 @@ function renderRoutingPage(d) {
       <div><h2 class="m3-title-lg">${L('VPN Tunnel & Kill-Switch', 'VPN Tüneli &amp; Kill-Switch', 'VPN 隧道与 Kill-Switch')}</h2><div class="mut sm">${L('Route hotspot traffic through an active VPN interface', 'Hotspot trafiğini aktif VPN arayüzünden geçir', '通过活动的 VPN 接口路由热点流量')}</div></div>
       <span class="m3-pill ${ns.vpnApplied ? 'ok' : (ns.vpnKillSwitchActive ? 'err' : '')}">${ns.vpnApplied ? esc(ns.vpnInterface || L('Active', 'Aktif', '已启用')) : (ns.vpnKillSwitchActive ? L('Kill-Switch', 'Kill-Switch', '断网保护') : L('Inactive', 'Pasif', '未启用'))}</span>
     </div>
-    <label class="m3-switch-row"><span>${L('Enable VPN routing', 'VPN yönlendirmesini etkinleştir', '启用 VPN 路由')}</span><input id="vpn_en" type="checkbox" ${vpn.enabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+    ${m3CheckRow('vpn_en', vpn.enabled, `<span>${L('Enable VPN routing', 'VPN yönlendirmesini etkinleştir', '启用 VPN 路由')}</span>`)}
     <div class="grid-2">
       <div class="field">
         <label for="vpn_if">${L('VPN interface', 'VPN arayüzü', 'VPN 接口')}</label>
@@ -3865,7 +3870,7 @@ function renderRoutingPage(d) {
         </select>
       </div>
     </div>
-    <label class="m3-switch-row"><span>${L('Kill-Switch (prevent leaks if VPN drops)', 'Kill-Switch (VPN koparsa sızıntıyı önle)', 'Kill-Switch（VPN 断开时防止泄漏）')}</span><input id="vpn_ks" type="checkbox" ${vpn.killSwitch ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+    ${m3CheckRow('vpn_ks', vpn.killSwitch, `<span>${L('Kill-Switch (prevent leaks if VPN drops)', 'Kill-Switch (VPN koparsa sızıntıyı önle)', 'Kill-Switch（VPN 断开时防止泄漏）')}</span>`)}
     <div><button class="m3-btn tonal" type="button" onclick="saveVpnRouting()">${L('Save VPN Routing', 'VPN Yönlendirmeyi Kaydet', '保存 VPN 路由')}</button></div>
     <div class="divider"></div>
     <h3 class="m3-title-md">${vpn.mode === 'selected' ? L('Selected VPN Devices', 'Seçili VPN Cihazları', '所选 VPN 设备') : L('Per-Device VPN Rules', 'Cihaz Bazlı VPN Kuralları', '按设备 VPN 规则')} (${vpnClients.length})</h3>
@@ -3939,7 +3944,7 @@ function renderRoutingPage(d) {
           <span class="tnum">${L('Configured tunnel:', 'Kayıtlı tünel:', '已配置隧道：')} <strong>${esc(wg.address || '—')}</strong>${firstClientPeer?.endpoint ? ` → ${esc(firstClientPeer.endpoint)}` : ''}</span>
           ${ns.wgPublicKey ? `<code class="inline">${esc(ns.wgPublicKey.slice(0, 16))}…</code>` : ''}
         </div>` : ''}
-        <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic in client mode', 'İstemci modunda hotspot trafiğini otomatik yönlendir', '客户端模式下自动路由热点流量')}</span><input id="wg_auto" type="checkbox" ${wg.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+        ${m3CheckRow('wg_auto', wg.autoRouteHotspot !== false, `<span>${L('Auto-route hotspot traffic in client mode', 'İstemci modunda hotspot trafiğini otomatik yönlendir', '客户端模式下自动路由热点流量')}</span>`)}
         <div class="field"><label for="wg_conf">${L('Import client .conf', 'İstemci .conf içe aktar', '导入客户端 .conf')}</label><textarea id="wg_conf" rows="4" class="mono" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.0.2/24&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = vpn.example.com:51820"></textarea></div>
         <div class="row">
           <button class="m3-btn tonal sm" type="button" onclick="importWgConf()">${L('Import & Enable .conf', '.conf İçe Aktar ve Aç', '导入并启用 .conf')}</button>
@@ -4005,7 +4010,7 @@ function renderRoutingPage(d) {
           <button class="m3-btn danger sm" type="button" onclick="deleteOvpnProfile()">${L('Delete Profile', 'Profili Sil', '删除配置')}</button>
         </div>
       </div>` : ''}
-      <label class="m3-switch-row"><span>${L('Auto-route hotspot traffic through OpenVPN', 'Hotspot trafiğini OpenVPN üzerinden yönlendir', '通过 OpenVPN 自动路由热点流量')}</span><input id="ovpn_auto" type="checkbox" ${ov.autoRouteHotspot !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+      ${m3CheckRow('ovpn_auto', ov.autoRouteHotspot !== false, `<span>${L('Auto-route hotspot traffic through OpenVPN', 'Hotspot trafiğini OpenVPN üzerinden yönlendir', '通过 OpenVPN 自动路由热点流量')}</span>`)}
       <div class="field">
         <label for="ovpn_name">${L('Profile name', 'Profil adı', '配置名称')}</label>
         <input id="ovpn_name" type="text" value="${esc(ov.profileName || 'profile.ovpn')}" placeholder="profile.ovpn">
@@ -4023,8 +4028,8 @@ function renderRoutingPage(d) {
       <div><h2 class="m3-title-lg">${L('DHCP Server & Active Leases', 'DHCP Sunucusu &amp; Aktif Kiralar', 'DHCP 服务器与活动租约')}</h2><div class="mut sm">${L('Static IP reservations and custom pool', 'Sabit IP rezervasyonları ve özel havuz', '静态 IP 保留和自定义地址池')}</div></div>
       <span class="m3-pill ${ns.dhcpServerActive ? 'ok' : ''}">${ns.dhcpServerActive ? L('Active', 'Aktif', '已启用') : L('Inactive', 'Pasif', '未启用')} · ${L(`${(ns.dhcpLeases || []).length} leases`, `${(ns.dhcpLeases || []).length} kira`, `${(ns.dhcpLeases || []).length} 个租约`)}</span>
     </div>
-    <label class="m3-switch-row"><span>${L('Enable local DHCP server', 'Yerel DHCP sunucusunu etkinleştir', '启用本地 DHCP 服务器')}</span><input id="dh_en" type="checkbox" ${dh.enabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-    <div class="grid-3">
+    ${m3CheckRow('dh_en', dh.enabled, `<span>${L('Enable local DHCP server', 'Yerel DHCP sunucusunu etkinleştir', '启用本地 DHCP 服务器')}</span>`, `onchange="const b=g('dh_body');if(b)b.style.display=this.checked?'grid':'none';"`)}
+    <div id="dh_body" class="grid-3" style="display:${dh.enabled ? 'grid' : 'none'}">
       <div class="field">
         <label for="dh_mode">${L('DHCP mode', 'DHCP modu', 'DHCP 模式')}</label>
         <select id="dh_mode"><option value="reservations" ${dh.mode !== 'full' ? 'selected' : ''}>${L('Reservations only', 'Yalnızca rezervasyonlar', '仅保留地址')}</option><option value="full" ${dh.mode === 'full' ? 'selected' : ''}>${L('Full pool', 'Tam havuz', '完整地址池')}</option></select>
@@ -4736,7 +4741,7 @@ function removeStaticRoute(i) {
 function renderQosPage(d) {
   const gp = d.globalPolicy || { enabled: false, quotaBytes: 0, usedBytes: 0, exhausted: false, period: 'monthly', action: 'block', downMbps: 0, upMbps: 0, throttleMbps: 1 };
   const isMb = gp.quotaBytes > 0 && gp.quotaBytes % 1073741824 !== 0;
-  const gpAmt = gp.quotaBytes > 0 ? (isMb ? Math.round(gp.quotaBytes / 1048576) : Math.round(gp.quotaBytes / 1073741824)) : 50;
+  const gpAmt = gp.quotaBytes > 0 ? (isMb ? Math.round(gp.quotaBytes / 1048576) : Math.round(gp.quotaBytes / 1073741824)) : '';
   const gpUsed = Number(gp.usedBytes || 0);
   const gpLim = Number(gp.quotaBytes || 0);
   const gpPct = gpLim > 0 ? Math.min(100, Math.round((gpUsed / gpLim) * 100)) : 0;
@@ -4762,7 +4767,7 @@ function renderQosPage(d) {
       <div class="field"><label for="gp_dl">${L('Total Download', 'Toplam İndirme', '总下载')} (${speedLabel()})</label><input id="gp_dl" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(gp.downMbps || 0)}"></div>
       <div class="field"><label for="gp_ul">${L('Total Upload', 'Toplam Yükleme', '总上传')} (${speedLabel()})</label><input id="gp_ul" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(gp.upMbps || 0)}"></div>
     </div>
-    <label class="m3-switch-row"><span>${L('Enable shared total quota', 'Ortak toplam kota etkin', '启用共享总配额')}</span><input id="gp_en" type="checkbox" ${gp.enabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+    ${m3CheckRow('gp_en', gp.enabled, `<span>${L('Enable shared total quota', 'Ortak toplam kota etkin', '启用共享总配额')}</span>`, `onchange="const b=g('gp_quota_body');if(b)b.style.display=this.checked?'flex':'none';"`)}
     ${(gpLim > 0 || gpUsed > 0) ? `
       <div class="col-sm">
         <div class="row between sm">
@@ -4775,48 +4780,50 @@ function renderQosPage(d) {
         ${gpLim > 0 ? `<div class="m3-bar ${gp.exhausted ? 'over' : (gpPct >= 80 ? 'warn' : '')}"><i style="width:${gpPct}%"></i></div>` : ''}
       </div>
     ` : ''}
-    <div class="grid-4">
-      <div class="field">
-        <label for="gp_amt">${L('Amount', 'Kota miktarı', '配额额度')}</label>
-        <input id="gp_amt" type="number" min="1" value="${gpAmt}">
+    <div id="gp_quota_body" class="col-sm" style="display:${gp.enabled ? 'flex' : 'none'}">
+      <div class="grid-4">
+        <div class="field">
+          <label for="gp_amt">${L('Amount', 'Kota miktarı', '配额额度')}</label>
+          <input id="gp_amt" type="number" min="1" value="${gpAmt}" placeholder="50">
+        </div>
+        <div class="field">
+          <label for="gp_unit">${L('Unit', 'Birim', '单位')}</label>
+          <select id="gp_unit"><option value="GB" ${!isMb ? 'selected' : ''}>GB</option><option value="MB" ${isMb ? 'selected' : ''}>MB</option></select>
+        </div>
+        <div class="field">
+          <label for="gp_per">${L('Period', 'Dönem', '周期')}</label>
+          <select id="gp_per" onchange="g('gp_custom_dates').style.display=this.value==='custom'?'flex':'none'">
+            <option value="daily" ${gp.period === 'daily' ? 'selected' : ''}>${L('Daily', 'Günlük', '每日')}</option>
+            <option value="weekly" ${gp.period === 'weekly' ? 'selected' : ''}>${L('Weekly', 'Haftalık', '每周')}</option>
+            <option value="monthly" ${gp.period === 'monthly' ? 'selected' : ''}>${L('Monthly', 'Aylık', '每月')}</option>
+            <option value="custom" ${gp.period === 'custom' ? 'selected' : ''}>${L('Custom dates', 'Özel tarih', '自定义日期')}</option>
+            <option value="total" ${gp.period === 'total' ? 'selected' : ''}>${L('Total', 'Toplam', '总计')}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="gp_act">${L('On limit reached', 'Aşımda aksiyon', '超额动作')}</label>
+          <select id="gp_act" onchange="g('gp_thr_wrap').style.display=this.value==='throttle'?'flex':'none'">
+            <option value="block" ${gp.action === 'block' ? 'selected' : ''}>${L('Block internet', 'İnterneti kes', '禁止上网')}</option>
+            <option value="throttle" ${gp.action === 'throttle' ? 'selected' : ''}>${L('Throttle speed', 'Hızı düşür', '限速')}</option>
+            <option value="warn" ${gp.action === 'warn' ? 'selected' : ''}>${L('Warn only', 'Yalnızca uyar', '仅警告')}</option>
+          </select>
+        </div>
       </div>
-      <div class="field">
-        <label for="gp_unit">${L('Unit', 'Birim', '单位')}</label>
-        <select id="gp_unit"><option value="GB" ${!isMb ? 'selected' : ''}>GB</option><option value="MB" ${isMb ? 'selected' : ''}>MB</option></select>
+      <div class="row" id="gp_custom_dates" style="display:${gp.period === 'custom' ? 'flex' : 'none'}">
+        <div class="field grow">
+          <label for="gp_start">${L('Start date', 'Başlangıç tarihi', '开始日期')}</label>
+          <input id="gp_start" type="date" value="${esc(gp.startDate || new Date().toISOString().slice(0, 10))}">
+        </div>
+        <div class="field grow">
+          <label for="gp_end">${L('End date', 'Bitiş tarihi', '结束日期')}</label>
+          <input id="gp_end" type="date" value="${esc(gp.endDate || new Date().toISOString().slice(0, 10))}">
+        </div>
       </div>
-      <div class="field">
-        <label for="gp_per">${L('Period', 'Dönem', '周期')}</label>
-        <select id="gp_per" onchange="g('gp_custom_dates').style.display=this.value==='custom'?'flex':'none'">
-          <option value="daily" ${gp.period === 'daily' ? 'selected' : ''}>${L('Daily', 'Günlük', '每日')}</option>
-          <option value="weekly" ${gp.period === 'weekly' ? 'selected' : ''}>${L('Weekly', 'Haftalık', '每周')}</option>
-          <option value="monthly" ${gp.period === 'monthly' ? 'selected' : ''}>${L('Monthly', 'Aylık', '每月')}</option>
-          <option value="custom" ${gp.period === 'custom' ? 'selected' : ''}>${L('Custom dates', 'Özel tarih', '自定义日期')}</option>
-          <option value="total" ${gp.period === 'total' ? 'selected' : ''}>${L('Total', 'Toplam', '总计')}</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="gp_act">${L('On limit reached', 'Aşımda aksiyon', '超额动作')}</label>
-        <select id="gp_act" onchange="g('gp_thr_wrap').style.display=this.value==='throttle'?'flex':'none'">
-          <option value="block" ${gp.action === 'block' ? 'selected' : ''}>${L('Block internet', 'İnterneti kes', '禁止上网')}</option>
-          <option value="throttle" ${gp.action === 'throttle' ? 'selected' : ''}>${L('Throttle speed', 'Hızı düşür', '限速')}</option>
-          <option value="warn" ${gp.action === 'warn' ? 'selected' : ''}>${L('Warn only', 'Yalnızca uyar', '仅警告')}</option>
-        </select>
-      </div>
-    </div>
-    <div class="row" id="gp_custom_dates" style="display:${gp.period === 'custom' ? 'flex' : 'none'}">
-      <div class="field grow">
-        <label for="gp_start">${L('Start date', 'Başlangıç tarihi', '开始日期')}</label>
-        <input id="gp_start" type="date" value="${esc(gp.startDate || new Date().toISOString().slice(0, 10))}">
-      </div>
-      <div class="field grow">
-        <label for="gp_end">${L('End date', 'Bitiş tarihi', '结束日期')}</label>
-        <input id="gp_end" type="date" value="${esc(gp.endDate || new Date().toISOString().slice(0, 10))}">
-      </div>
-    </div>
-    <div class="row" id="gp_thr_wrap" style="display:${gp.action === 'throttle' ? 'flex' : 'none'};align-items:flex-end">
-      <div class="field" style="max-width:220px">
-        <label for="gp_thr">${L('Post-quota speed', 'Kota sonrası hız', '配额用尽后的速度')} (${speedLabel()})</label>
-        <input id="gp_thr" type="number" step="${speedStep}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${speedMax}" value="${fromMbps(gp.throttleMbps || 1)}">
+      <div class="row" id="gp_thr_wrap" style="display:${gp.action === 'throttle' ? 'flex' : 'none'};align-items:flex-end">
+        <div class="field" style="max-width:220px">
+          <label for="gp_thr">${L('Post-quota speed', 'Kota sonrası hız', '配额用尽后的速度')} (${speedLabel()})</label>
+          <input id="gp_thr" type="number" step="${speedStep}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${speedMax}" value="${fromMbps(gp.throttleMbps || 1)}">
+        </div>
       </div>
     </div>
   </section>
@@ -4829,42 +4836,44 @@ function renderQosPage(d) {
         <span class="m3-pill pri">${esc((ns.shaperBackend || 'police').toUpperCase())}</span>
       </div>
     </div>
-    <label class="m3-switch-row"><span>${L('Enable QoS priority profile', 'QoS öncelik profilini etkinleştir', '启用 QoS 优先级配置')}</span><input id="qos_en" type="checkbox" ${qos.enabled ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
-    <div class="grid-2">
-      <div class="field">
-        <label for="qos_prof">${L('Priority profile', 'Öncelik profili', '优先级配置')}</label>
-        <select id="qos_prof">
-          <option value="balanced" ${!qos.profile || qos.profile === 'balanced' ? 'selected' : ''}>${L('Balanced', 'Dengeli', '均衡')}</option>
-          <option value="gaming" ${qos.profile === 'gaming' ? 'selected' : ''}>${L('Gaming / Low Latency', 'Oyun / Düşük Gecikme', '游戏 / 低延迟')}</option>
-          <option value="streaming" ${qos.profile === 'streaming' ? 'selected' : ''}>${L('Video / Streaming', 'Video / Yayın', '视频 / 流媒体')}</option>
-          <option value="work" ${qos.profile === 'work' ? 'selected' : ''}>${L('Video Calls & Work', 'Görüntülü Görüşme &amp; İş', '视频通话与办公')}</option>
-        </select>
+    ${m3CheckRow('qos_en', qos.enabled, `<span>${L('Enable QoS priority profile', 'QoS öncelik profilini etkinleştir', '启用 QoS 优先级配置')}</span>`, `onchange="const b=g('qos_body');if(b)b.style.display=this.checked?'flex':'none';"`)}
+    <div id="qos_body" class="col-sm" style="display:${qos.enabled ? 'flex' : 'none'}">
+      <div class="grid-2">
+        <div class="field">
+          <label for="qos_prof">${L('Priority profile', 'Öncelik profili', '优先级配置')}</label>
+          <select id="qos_prof">
+            <option value="balanced" ${!qos.profile || qos.profile === 'balanced' ? 'selected' : ''}>${L('Balanced', 'Dengeli', '均衡')}</option>
+            <option value="gaming" ${qos.profile === 'gaming' ? 'selected' : ''}>${L('Gaming / Low Latency', 'Oyun / Düşük Gecikme', '游戏 / 低延迟')}</option>
+            <option value="streaming" ${qos.profile === 'streaming' ? 'selected' : ''}>${L('Video / Streaming', 'Video / Yayın', '视频 / 流媒体')}</option>
+            <option value="work" ${qos.profile === 'work' ? 'selected' : ''}>${L('Video Calls & Work', 'Görüntülü Görüşme &amp; İş', '视频通话与办公')}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="qos_shaper">${L('Shaper engine', 'Şekillendirici motoru', '整形引擎')}</label>
+          <select id="qos_shaper">
+            <option value="auto" ${!qos.shaperMode || qos.shaperMode === 'auto' ? 'selected' : ''}>${L('Auto (HTB/CAKE)', 'Otomatik (HTB/CAKE)', '自动（HTB/CAKE）')}</option>
+            <option value="htb" ${qos.shaperMode === 'htb' ? 'selected' : ''}>HTB</option>
+            <option value="cake" ${qos.shaperMode === 'cake' ? 'selected' : ''}>CAKE</option>
+            <option value="police" ${qos.shaperMode === 'police' ? 'selected' : ''}>${L('Classic (Police)', 'Klasik (Police)', '经典（Police）')}</option>
+          </select>
+        </div>
       </div>
-      <div class="field">
-        <label for="qos_shaper">${L('Shaper engine', 'Şekillendirici motoru', '整形引擎')}</label>
-        <select id="qos_shaper">
-          <option value="auto" ${!qos.shaperMode || qos.shaperMode === 'auto' ? 'selected' : ''}>${L('Auto (HTB/CAKE)', 'Otomatik (HTB/CAKE)', '自动（HTB/CAKE）')}</option>
-          <option value="htb" ${qos.shaperMode === 'htb' ? 'selected' : ''}>HTB</option>
-          <option value="cake" ${qos.shaperMode === 'cake' ? 'selected' : ''}>CAKE</option>
-          <option value="police" ${qos.shaperMode === 'police' ? 'selected' : ''}>${L('Classic (Police)', 'Klasik (Police)', '经典（Police）')}</option>
-        </select>
+      <div class="grid-3">
+        <div class="field">
+          <label for="qos_td">${L('Shaper ↓ ceiling', 'Şekillendirici ↓ tavanı', '整形 ↓ 上限')} (${speedLabel()})</label>
+          <input id="qos_td" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(qos.totalDownMbps || 0)}">
+        </div>
+        <div class="field">
+          <label for="qos_tu">${L('Shaper ↑ ceiling', 'Şekillendirici ↑ tavanı', '整形 ↑ 上限')} (${speedLabel()})</label>
+          <input id="qos_tu" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(qos.totalUpMbps || 0)}">
+        </div>
+        <div class="field">
+          <label for="qos_mp">${L('HTB min guarantee (%)', 'HTB min garanti (%)', 'HTB 最低保障（%）')}</label>
+          <input id="qos_mp" type="number" min="10" max="100" value="${qos.minGuaranteePct || 40}">
+        </div>
       </div>
+      ${m3CheckRow('qos_fq', qos.fairQueue !== false, `<span>${L('fq_codel fair queuing (anti-bufferbloat)', 'fq_codel adil kuyruklama (anti-bufferbloat)', 'fq_codel 公平队列（防缓冲膨胀）')}</span>`)}
     </div>
-    <div class="grid-3">
-      <div class="field">
-        <label for="qos_td">${L('Shaper ↓ ceiling', 'Şekillendirici ↓ tavanı', '整形 ↓ 上限')} (${speedLabel()})</label>
-        <input id="qos_td" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(qos.totalDownMbps || 0)}">
-      </div>
-      <div class="field">
-        <label for="qos_tu">${L('Shaper ↑ ceiling', 'Şekillendirici ↑ tavanı', '整形 ↑ 上限')} (${speedLabel()})</label>
-        <input id="qos_tu" type="number" step="${speedStep}" min="0" max="${speedMax}" value="${fromMbps(qos.totalUpMbps || 0)}">
-      </div>
-      <div class="field">
-        <label for="qos_mp">${L('HTB min guarantee (%)', 'HTB min garanti (%)', 'HTB 最低保障（%）')}</label>
-        <input id="qos_mp" type="number" min="10" max="100" value="${qos.minGuaranteePct || 40}">
-      </div>
-    </div>
-    <label class="m3-switch-row"><span>${L('fq_codel fair queuing (anti-bufferbloat)', 'fq_codel adil kuyruklama (anti-bufferbloat)', 'fq_codel 公平队列（防缓冲膨胀）')}</span><input id="qos_fq" type="checkbox" ${qos.fairQueue !== false ? 'checked' : ''}><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
     <div><button class="m3-btn tonal sm" type="button" onclick="saveQos()">${L('Save QoS', 'QoS Kaydet', '保存 QoS')}</button></div>
   </section>
 
@@ -5062,24 +5071,21 @@ function highlightGroupTemplateItem(i) {
     next.focus({ preventScroll: true });
   }
 }
-function toggleGroupTemplatesMenu(btn) {
+function openSplitActionMenu(btn, items, minWidth = 180) {
   if (grpTplMenu?.btn === btn) { closeGroupTemplatesMenu(true); return; }
   closeSelectMenu();
   closeGroupTemplatesMenu();
   const el = document.createElement('div');
   el.className = 'm3-menu';
   el.setAttribute('role', 'menu');
-  const items = [
-    { kind: 'cocuklar', title: L('Kids', 'Çocuklar', '儿童'), sub: `↓${fromMbps(5)}/↑${fromMbps(2)} ${speedLabel()} · 22:00–07:00 · SafeSearch` },
-    { kind: 'misafirler', title: L('Guests', 'Misafirler', '访客'), sub: L(`↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Low QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Düşük QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · 低 QoS`) },
-    { kind: 'is', title: L('Work', 'İş', '工作'), sub: L('Unlimited · AdBlock · High QoS', 'Limitsiz · AdBlock · Yüksek QoS', '不限速 · AdBlock · 高 QoS') },
-  ];
   items.forEach((it, idx) => {
     const row = document.createElement('div');
-    row.className = 'm3-menu-item two-line';
+    row.className = it.sub ? 'm3-menu-item two-line' : 'm3-menu-item';
     row.setAttribute('role', 'menuitem');
     row.setAttribute('tabindex', '-1');
-    row.innerHTML = `<span>${esc(it.title)}</span><span class="m3-menu-item-sub">${esc(it.sub)}</span>`;
+    row.innerHTML = it.sub
+      ? `<span>${esc(it.title)}</span><span class="m3-menu-item-sub">${esc(it.sub)}</span>`
+      : `<span>${esc(it.title)}</span>`;
     row.addEventListener('mouseenter', () => {
       if (grpTplMenu) {
         grpTplMenu.el.children[grpTplMenu.index]?.classList.remove('focus');
@@ -5087,7 +5093,7 @@ function toggleGroupTemplatesMenu(btn) {
         row.classList.add('focus');
       }
     });
-    row.addEventListener('click', () => { closeGroupTemplatesMenu(); addGroupTemplate(it.kind); });
+    row.addEventListener('click', () => { closeGroupTemplatesMenu(); if (typeof it.onSelect === 'function') it.onSelect(); });
     el.appendChild(row);
   });
   document.body.appendChild(el);
@@ -5096,7 +5102,7 @@ function toggleGroupTemplatesMenu(btn) {
   const below = window.innerHeight - r.bottom - 12;
   const above = r.top - 12;
   const up = below < el.offsetHeight && above > below;
-  el.style.minWidth = `${Math.max(220, wrap.width)}px`;
+  el.style.minWidth = `${Math.max(minWidth, wrap.width)}px`;
   el.style.maxWidth = `${window.innerWidth - 16}px`;
   el.style.left = `${Math.max(8, Math.min(r.right - el.offsetWidth, window.innerWidth - el.offsetWidth - 8))}px`;
   if (up) el.style.bottom = `${window.innerHeight - wrap.top + 4}px`;
@@ -5105,6 +5111,39 @@ function toggleGroupTemplatesMenu(btn) {
   btn.setAttribute('aria-expanded', 'true');
   grpTplMenu = { btn, el, items, index: 0 };
   highlightGroupTemplateItem(0);
+}
+function toggleGroupTemplatesMenu(btn) {
+  openSplitActionMenu(btn, [
+    { kind: 'cocuklar', title: L('Kids', 'Çocuklar', '儿童'), sub: `↓${fromMbps(5)}/↑${fromMbps(2)} ${speedLabel()} · 22:00–07:00 · SafeSearch`, onSelect: () => addGroupTemplate('cocuklar') },
+    { kind: 'misafirler', title: L('Guests', 'Misafirler', '访客'), sub: L(`↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Low QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · Düşük QoS`, `↓${fromMbps(10)}/↑${fromMbps(5)} ${speedLabel()} · 低 QoS`), onSelect: () => addGroupTemplate('misafirler') },
+    { kind: 'is', title: L('Work', 'İş', '工作'), sub: L('Unlimited · AdBlock · High QoS', 'Limitsiz · AdBlock · Yüksek QoS', '不限速 · AdBlock · 高 QoS'), onSelect: () => addGroupTemplate('is') },
+  ], 220);
+}
+function toggleClientKickMenu(btn, mac, addr, tcPref) {
+  openSplitActionMenu(btn, [
+    { title: L('1 min', '1 dk', '1 分钟'), onSelect: () => kickClient(mac, 60) },
+    { title: L('5 min', '5 dk', '5 分钟'), onSelect: () => kickClient(mac, 300) },
+    { title: L('15 min', '15 dk', '15 分钟'), onSelect: () => kickClient(mac, 900) },
+    { title: L('30 min', '30 dk', '30 分钟'), onSelect: () => kickClient(mac, 1800) },
+    { title: L('1 hr', '1 saat', '1 小时'), onSelect: () => kickClient(mac, 3600) },
+    { title: L('Custom…', 'Özel…', '自定义…'), onSelect: () => openCustomDialog('l2', mac, addr, tcPref) },
+  ], 160);
+}
+function toggleClientTimedBlockMenu(btn, mac, addr, tcPref) {
+  const computeTomorrowStart = () => {
+    const t = new Date();
+    t.setDate(t.getDate() + 1);
+    t.setHours(0, 0, 0, 0);
+    return Math.floor(t.getTime() / 1000);
+  };
+  openSplitActionMenu(btn, [
+    { title: L('15 min', '15 dk', '15 分钟'), onSelect: () => setTimedBlock(mac, addr, tcPref, Math.floor(Date.now() / 1000) + 900) },
+    { title: L('30 min', '30 dk', '30 分钟'), onSelect: () => setTimedBlock(mac, addr, tcPref, Math.floor(Date.now() / 1000) + 1800) },
+    { title: L('1 hr', '1 saat', '1 小时'), onSelect: () => setTimedBlock(mac, addr, tcPref, Math.floor(Date.now() / 1000) + 3600) },
+    { title: L('2 hr', '2 saat', '2 小时'), onSelect: () => setTimedBlock(mac, addr, tcPref, Math.floor(Date.now() / 1000) + 7200) },
+    { title: L('Until tomorrow', 'Yarına kadar', '直到明天'), onSelect: () => setTimedBlock(mac, addr, tcPref, computeTomorrowStart()) },
+    { title: L('Custom…', 'Özel…', '自定义…'), onSelect: () => openCustomDialog('timed', mac, addr, tcPref) },
+  ], 180);
 }
 document.addEventListener('mousedown', e => {
   if (grpTplMenu && !grpTplMenu.el.contains(e.target) && !grpTplMenu.btn.contains(e.target)) {
@@ -5125,9 +5164,11 @@ async function resetGlobalQuota() {
 }
 function saveGlobal() {
   const enabled = g('gp_en').checked, period = g('gp_per').value, startDate = g('gp_start').value, endDate = g('gp_end').value;
+  const amount = +g('gp_amt').value;
+  if (enabled && (!amount || amount < 1)) { toast(L('Enter a quota amount.', 'Bir kota miktarı girin.', '请输入配额数量。'), true); return; }
   if (enabled && period === 'custom' && (!startDate || !endDate || startDate > endDate)) { toast(L('Check the date range', 'Tarih aralığını kontrol et', '请检查日期范围'), true); return; }
   act('/api/global', {
-    enabled, amount: +g('gp_amt').value || 0, unit: g('gp_unit').value, period,
+    enabled, amount: amount || 0, unit: g('gp_unit').value, period,
     action: g('gp_act').value, startDate, endDate,
     downMbps: toMbps(g('gp_dl').value, 0), upMbps: toMbps(g('gp_ul').value, 0), throttleMbps: toMbps(g('gp_thr').value, 1),
   }, L('Shared policy saved', 'Ortak politika kaydedildi', '共享策略已保存'));
@@ -5477,11 +5518,7 @@ function renderGroupSheet(preserveScroll = false) {
           </div>
           <div class="mut sm">${L('Enter 0 for unlimited speed.', 'Limitsiz hız için 0 gir.', '输入 0 表示不限速。')}</div>
           <div class="divider"></div>
-          <label class="m3-switch-row">
-            <span>${L('Enable schedule', 'Zaman planını etkinleştir', '启用日程')}</span>
-            <input id="grp_sc_en" type="checkbox" ${sc.enabled ? 'checked' : ''} onchange="setGroupScheduleField('enabled', this.checked, true)">
-            <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-          </label>
+          ${m3CheckRow('grp_sc_en', sc.enabled, `<span>${L('Enable schedule', 'Zaman planını etkinleştir', '启用日程')}</span>`, `onchange="setGroupScheduleField('enabled', this.checked, true)"`)}
           ${sc.enabled ? `
             <div class="m3-connected-group full">
               <button class="m3-cg-btn ${sc.mode === 'block' ? 'active' : ''}" type="button" onclick="setGroupScheduleField('mode','block',true)">${L('Block', 'Engelle', '阻断')}</button>
@@ -5523,11 +5560,7 @@ function renderGroupSheet(preserveScroll = false) {
           ` : ''}
           ${dr.dnsMode === 'inherit' ? `
             <div class="divider"></div>
-            <label class="m3-switch-row">
-              <span>${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</span>
-              <input id="grp_byp_ab" type="checkbox" ${dr.bypassAdBlock ? 'checked' : ''} onchange="setGroupDraftField('bypassAdBlock', this.checked, false)">
-              <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-            </label>
+            ${m3CheckRow('grp_byp_ab', dr.bypassAdBlock, `<span>${L('Bypass AdBlock', 'AdBlock Muaf', '跳过 AdBlock')}</span>`, `onchange="setGroupDraftField('bypassAdBlock', this.checked, false)"`)}
             <div class="col-sm">
               <span class="m3-label">SafeSearch</span>
               <div id="grp_ss_group" class="m3-connected-group full">
@@ -5760,6 +5793,11 @@ function captureTtlDraft() {
 }
 function onTtlFormEdit() {
   captureTtlDraft();
+  const caps = S.data?.ttl?.capabilities;
+  const v4In = g('g_v4_val'), v4En = g('g_v4_en');
+  if (v4In && v4En) v4In.disabled = !caps?.ipv4Supported || !v4En.checked;
+  const v6In = g('g_v6_val'), v6En = g('g_v6_en');
+  if (v6In && v6En) v6In.disabled = !caps?.ipv6Supported || !v6En.checked;
   const dirty = !!S.ttlDraft;
   const pill = g('ttl_dirty_pill');
   if (pill) pill.hidden = !dirty;
@@ -5868,19 +5906,19 @@ function renderToolsPage(d) {
     </div>
     <div class="ttl-split-grid">
       <div class="ttl-col">
-        <label class="m3-switch-row"><strong>IPv4 TTL</strong><input id="g_v4_en" type="checkbox" ${v4En ? 'checked' : ''} ${ttl.capabilities.ipv4Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+        ${m3CheckRow('g_v4_en', v4En, `<strong>IPv4 TTL</strong>`, `${ttl.capabilities.ipv4Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"`)}
         <div class="mut sm">${esc(ttl.capabilities.ipv4Reason)}</div>
         <div class="field">
           <label for="g_v4_val">${L('IPv4 TTL (1–255)', 'IPv4 TTL (1–255)', 'IPv4 TTL（1–255）')}</label>
-          <input id="g_v4_val" type="number" min="1" max="255" value="${esc(v4Val)}" ${ttl.capabilities.ipv4Supported ? '' : 'disabled'} oninput="onTtlFormEdit()">
+          <input id="g_v4_val" type="number" min="1" max="255" value="${esc(v4Val)}" ${(!ttl.capabilities.ipv4Supported || !v4En) ? 'disabled' : ''} oninput="onTtlFormEdit()">
         </div>
       </div>
       <div class="ttl-col">
-        <label class="m3-switch-row"><strong>${L('IPv6 Hop-Limit', 'IPv6 Atlama Sınırı', 'IPv6 跳数限制')}</strong><input id="g_v6_en" type="checkbox" ${v6En ? 'checked' : ''} ${ttl.capabilities.ipv6Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+        ${m3CheckRow('g_v6_en', v6En, `<strong>${L('IPv6 Hop-Limit', 'IPv6 Atlama Sınırı', 'IPv6 跳数限制')}</strong>`, `${ttl.capabilities.ipv6Supported ? '' : 'disabled'} onchange="onTtlFormEdit()"`)}
         <div class="mut sm">${esc(ttl.capabilities.ipv6Reason)}</div>
         <div class="field">
           <label for="g_v6_val">${L('IPv6 Hop-Limit (1–255)', 'IPv6 Atlama Sınırı (1–255)', 'IPv6 跳数限制（1–255）')}</label>
-          <input id="g_v6_val" type="number" min="1" max="255" value="${esc(v6Val)}" ${ttl.capabilities.ipv6Supported ? '' : 'disabled'} oninput="onTtlFormEdit()">
+          <input id="g_v6_val" type="number" min="1" max="255" value="${esc(v6Val)}" ${(!ttl.capabilities.ipv6Supported || !v6En) ? 'disabled' : ''} oninput="onTtlFormEdit()">
         </div>
       </div>
     </div>
@@ -6138,7 +6176,7 @@ function renderSystemPage(d) {
         <span class="m3-pill ${alSaved.enabled ? 'ok' : ''}">${alSaved.enabled ? L('Webhook On', 'Webhook Açık', 'Webhook 已开启') : L('Local', 'Yerel', '本地')}</span>
       </div>
     </div>
-    <label class="m3-switch-row"><span>${L('Enable webhook delivery', 'Webhook gönderimini etkinleştir', '启用 Webhook 推送')}</span><input id="al_en" type="checkbox" ${al.enabled ? 'checked' : ''} onchange="onAlertFormEdit()"><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span></label>
+    ${m3CheckRow('al_en', al.enabled, `<span>${L('Enable webhook delivery', 'Webhook gönderimini etkinleştir', '启用 Webhook 推送')}</span>`, `onchange="onAlertFormEdit()"`)}
     <div class="row" style="align-items:flex-end">
       <div class="field grow">
         <label for="al_url">${L('Webhook URL (Discord / Slack / JSON)', 'Webhook URL (Discord / Slack / JSON)', 'Webhook 地址（Discord / Slack / JSON）')}</label>
@@ -6511,7 +6549,7 @@ document.addEventListener('keydown', e => {
       else if (e.key === 'Enter' || e.key === ' ') {
         const picked = grpTplMenu.items[grpTplMenu.index];
         closeGroupTemplatesMenu();
-        if (picked) addGroupTemplate(picked.kind);
+        if (picked && typeof picked.onSelect === 'function') picked.onSelect();
       }
       return;
     }
