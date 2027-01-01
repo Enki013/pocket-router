@@ -71,7 +71,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -963,24 +962,13 @@ internal fun HotspotDnsSection(
                             ) {
                                 categoryOptions.forEach { (key, label) ->
                                     val isSelected = key in categories
-                                    FilterChip(
+                                    ExpressiveFilterChip(
                                         selected = isSelected,
                                         enabled = !isApplying,
                                         onClick = {
                                             categories = if (isSelected) categories - key else categories + key
                                         },
-                                        label = { Text(label, maxLines = 1, softWrap = false) },
-                                        leadingIcon = if (isSelected) {
-                                            {
-                                                Icon(
-                                                    Icons.Outlined.Check,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
+                                        label = label,
                                     )
                                 }
                             }
@@ -1014,7 +1002,7 @@ internal fun HotspotDnsSection(
                                             "youtube" -> safeSearchYouTube
                                             else -> safeSearchBing
                                         }
-                                        FilterChip(
+                                        ExpressiveFilterChip(
                                             selected = isSelected,
                                             enabled = !isApplying,
                                             onClick = {
@@ -1024,18 +1012,7 @@ internal fun HotspotDnsSection(
                                                     "bing" -> safeSearchBing = !safeSearchBing
                                                 }
                                             },
-                                            label = { Text(label, maxLines = 1, softWrap = false) },
-                                            leadingIcon = if (isSelected) {
-                                                {
-                                                    Icon(
-                                                        Icons.Outlined.Check,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
+                                            label = label,
                                         )
                                     }
                                 }
@@ -1104,7 +1081,7 @@ internal fun HotspotDnsSection(
                                 ) {
                                     presets.forEach { (id, name, url) ->
                                         val isAdded = blocklists.any { it.id == id || it.url == url }
-                                        FilterChip(
+                                        ExpressiveFilterChip(
                                             selected = isAdded,
                                             onClick = {
                                                 if (isAdded) {
@@ -1123,7 +1100,7 @@ internal fun HotspotDnsSection(
                                                     modifier = Modifier.size(FilterChipDefaults.IconSize),
                                                 )
                                             },
-                                            label = { Text(name, maxLines = 1, softWrap = false) },
+                                            label = name,
                                         )
                                     }
                                 }
@@ -6194,23 +6171,14 @@ internal fun DeviceGroupsSection(
                         ) {
                             groupDayEntries.forEach { (dayCode, dayLabel) ->
                                 val selected = dayCode in schedDays
-                                FilterChip(
+                                ExpressiveFilterChip(
                                     selected = selected,
                                     onClick = {
                                         schedDays = if (selected) schedDays.filterNot { it == dayCode }
                                         else (schedDays + dayCode).toList().sorted().joinToString("")
                                     },
                                     enabled = !isApplying,
-                                    label = { Text(dayLabel, maxLines = 1, softWrap = false) },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                Icons.Outlined.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                            )
-                                        }
-                                    } else null,
+                                    label = dayLabel,
                                 )
                             }
                         }

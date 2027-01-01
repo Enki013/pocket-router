@@ -896,8 +896,8 @@ svg.ico-lg { width: 26px; height: 26px; }
 .m3-chip-btn {
   position: relative;
   min-height: 32px;
-  padding: 6px 14px;
-  border-radius: var(--r-sm);
+  padding: 0 16px;
+  border-radius: var(--r-md);
   border: 1px solid var(--md-outline);
   background: transparent;
   color: var(--md-on-surface-variant);
@@ -907,9 +907,9 @@ svg.ico-lg { width: 26px; height: 26px; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   white-space: nowrap;
-  transition: background 150ms var(--ease-fast-effects), color 150ms var(--ease-fast-effects), border-color 150ms var(--ease-fast-effects), border-radius 350ms var(--ease-fast-spatial);
+  transition: border-radius 350ms var(--ease-fast-spatial), background 150ms var(--ease-fast-effects), color 150ms var(--ease-fast-effects), border-color 150ms var(--ease-fast-effects);
 }
 .m3-filter-chip::after,
 .m3-chip-btn::after { content: ""; position: absolute; inset: -8px 0; }
@@ -922,13 +922,20 @@ svg.ico-lg { width: 26px; height: 26px; }
   background: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
   border-color: transparent;
-  font-weight: 700;
+  border-radius: var(--r-full);
+  padding: 0 16px 0 10px;
+  font-weight: 600;
 }
 .m3-filter-chip.active::before {
   content: "✓";
-  font-weight: 800;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1;
 }
+.m3-filter-chip:active:not(:disabled),
+.m3-chip-btn:active:not(:disabled) { border-radius: var(--r-sm); }
+.m3-filter-chip:disabled,
+.m3-chip-btn:disabled { opacity: 0.38; cursor: not-allowed; }
 .m3-chip-btn.danger {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
@@ -1803,28 +1810,37 @@ select:disabled { opacity: 0.4; cursor: not-allowed; }
 .m3-menu-item[aria-selected="true"].focus { outline: 2px solid var(--md-tertiary); outline-offset: -2px; }
 .m3-menu-item[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
 
-/* M3 Expressive: filter chips (checkbox, >=48px hit height & --md-outline 3:1 border) */
+/* M3 Expressive: filter chips (Chips v37.2.1: 12px unselected -> full pill selected -> 8px pressed) */
 .check-chip {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 32px;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
+  padding: 0 16px;
+  border-radius: var(--r-md);
   border: 1px solid var(--md-outline);
   background: transparent;
   color: var(--md-on-surface-variant);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-radius 350ms var(--ease-fast-spatial), background 150ms var(--ease-fast-effects), border-color 150ms var(--ease-fast-effects);
+  transition: border-radius 350ms var(--ease-fast-spatial), background 150ms var(--ease-fast-effects), color 150ms var(--ease-fast-effects), border-color 150ms var(--ease-fast-effects);
 }
 .check-chip::after { content: ""; position: absolute; inset: -8px 0; }
 .check-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.check-chip:hover { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
-.check-chip:has(input:checked) { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; font-weight: 600; }
-.check-chip:has(input:checked)::before { content: "✓"; font-weight: 800; }
+.check-chip:hover:not(:has(input:disabled)) { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); color: var(--md-on-surface); }
+.check-chip:has(input:checked) {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border-color: transparent;
+  border-radius: var(--r-full);
+  padding: 0 16px 0 10px;
+  font-weight: 600;
+}
+.check-chip:has(input:checked)::before { content: "✓"; font-size: 14px; font-weight: 700; line-height: 1; }
+.check-chip:active:not(:has(input:disabled)) { border-radius: var(--r-sm); }
+.check-chip:has(input:disabled) { opacity: 0.38; cursor: not-allowed; }
 .check-chip:has(input:focus-visible) { outline: 2px solid var(--md-primary); outline-offset: 2px; }
 
 /* M3 Expressive: file picker */

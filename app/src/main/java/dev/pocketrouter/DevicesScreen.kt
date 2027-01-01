@@ -68,8 +68,6 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -3019,22 +3017,13 @@ private fun ClientScheduleSection(
             ) {
                 dayEntries.forEach { (code, dayLabel) ->
                     val selected = code in days
-                    FilterChip(
+                    ExpressiveFilterChip(
                         selected = selected,
                         onClick = {
                             days = if (selected) days.filterNot { it == code } else (days + code).toSortedSet().joinToString("")
                         },
                         enabled = enabled && !isApplying,
-                        label = { Text(dayLabel, maxLines = 1, softWrap = false) },
-                        leadingIcon = if (selected) {
-                            {
-                                Icon(
-                                    Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else null,
+                        label = dayLabel,
                     )
                 }
             }

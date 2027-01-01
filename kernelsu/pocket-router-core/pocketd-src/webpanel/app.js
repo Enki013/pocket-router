@@ -1649,7 +1649,7 @@ function renderSheet() {
           <label for="m_sc_thr">${L(`Scheduled speed (${speedLabel()})`, `Planlı hız (${speedLabel()})`, `计划速度（${speedLabel()}）`)}</label>
           <input id="m_sc_thr" type="number" step="${S.speedUnit === 'mbs' ? '0.1' : '1'}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${S.speedUnit === 'mbs' ? '125' : '1000'}" value="${fromMbps(sc.throttleMbps || 1)}">
         </div>
-        <div class="row" style="gap:6px">
+        <div class="row" style="gap:8px">
           ${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input class="m_day" type="checkbox" value="${v}" ${(sc.days || '1234567').includes(v) ? 'checked' : ''}>${lbl}</label>`).join('')}
         </div>
       </div>
@@ -3407,7 +3407,7 @@ function renderSecurityPage(d) {
           <input id="df_url" type="text" value="${esc(effUpUrl)}" placeholder="${esc(L('https://cloudflare-dns.com/dns-query or 1.1.1.1', 'https://cloudflare-dns.com/dns-query veya 1.1.1.1', 'https://cloudflare-dns.com/dns-query 或 1.1.1.1'))}" oninput="onDnsFormEdit()">
         </div>
       </div>
-      <div class="row" style="gap:6px">${catDefs.map(([k, lbl]) => `<label class="check-chip"><input class="df_cat" type="checkbox" value="${k}" ${effCats.includes(k) ? 'checked' : ''} onchange="onDnsFormEdit()">${lbl}</label>`).join('')}</div>
+      <div class="row" style="gap:8px">${catDefs.map(([k, lbl]) => `<label class="check-chip"><input class="df_cat" type="checkbox" value="${k}" ${effCats.includes(k) ? 'checked' : ''} onchange="onDnsFormEdit()">${lbl}</label>`).join('')}</div>
       <div class="divider"></div>
       ${m3CheckRow('df_ss_en', ss.enabled, `<span>${L('Enforce SafeSearch (Google / YouTube / Bing)', 'SafeSearch zorla (Google / YouTube / Bing)', '强制启用安全搜索（Google / YouTube / Bing）')}</span>`, `onchange="const b=g('df_ss_body');if(b)b.style.display=this.checked?'flex':'none';onDnsFormEdit()"`)}
       <div id="df_ss_body" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;display:${ss.enabled ? 'flex' : 'none'}">
@@ -5577,7 +5577,7 @@ function renderGroupSheet(preserveScroll = false) {
             ${sc.mode === 'throttle' ? `<div class="field"><label for="grp_sc_thr">${L('Throttle limit', 'Hız sınırı', '限速上限')} (${speedLabel()})</label><input id="grp_sc_thr" type="number" step="${S.speedUnit === 'mbs' ? '0.1' : '1'}" min="${S.speedUnit === 'mbs' ? '0.1' : '1'}" max="${S.speedUnit === 'mbs' ? '125' : '1000'}" value="${esc(fromMbps(sc.throttleMbps || 1))}" oninput="setGroupScheduleField('throttleMbps', toMbps(this.value, 1), false)"></div>` : ''}
             <div class="col-sm">
               <span class="m3-label">${L('Active days', 'Aktif günler', '生效星期')}</span>
-              <div class="row" style="gap:6px;flex-wrap:wrap">${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input type="checkbox" ${sc.days.includes(v) ? 'checked' : ''} onchange="toggleGroupScheduleDay('${v}')">${lbl}</label>`).join('')}</div>
+              <div class="row" style="gap:8px;flex-wrap:wrap">${dayLabels.map(([v, lbl]) => `<label class="check-chip"><input type="checkbox" ${sc.days.includes(v) ? 'checked' : ''} onchange="toggleGroupScheduleDay('${v}')">${lbl}</label>`).join('')}</div>
               <span id="grp_days_err" class="field-err"${schedDaysErr ? '' : ' hidden'}>${L('Select at least one day.', 'En az bir gün seç.', '请至少选择一天。')}</span>
             </div>
           ` : ''}

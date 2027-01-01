@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +12,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Router
@@ -113,6 +116,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -414,7 +418,57 @@ internal fun <T> ConnectedChoiceButtonGroup(
     }
 }
 
-/** M3 single-select FilterChip FlowRow for quick-fill form presets. */
+/** M3 Expressive FilterChip (Chips v37.2.1): 12dp unselected → full pill selected → 8dp pressed via fastSpatial spring. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpressiveFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = if (selected) {
+        {
+            Icon(
+                Icons.Outlined.Check,
+                contentDescription = null,
+                modifier = Modifier.size(FilterChipDefaults.IconSize),
+            )
+        }
+    } else null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val targetRadius = when {
+        isPressed -> 8.dp
+        selected -> 16.dp
+        else -> 12.dp
+    }
+    val cornerRadius by animateDpAsState(
+        targetValue = targetRadius,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "expressiveChipRadius",
+    )
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(cornerRadius),
+        interactionSource = interactionSource,
+        leadingIcon = leadingIcon,
+        label = {
+            Text(
+                label,
+                maxLines = 1,
+                softWrap = false,
+                fontWeight = if (selected) FontWeight.SemiBold else null,
+            )
+        },
+        modifier = modifier,
+    )
+}
+
+/** M3 Expressive single-select FilterChip FlowRow for quick-fill form presets. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> ExpressivePresetChipRow(
@@ -432,26 +486,11 @@ internal fun <T> ExpressivePresetChipRow(
     ) {
         options.forEach { option ->
             val isCurrent = selected != null && selected == option
-            FilterChip(
+            ExpressiveFilterChip(
                 selected = isCurrent,
                 onClick = { onSelect(option) },
                 enabled = enabled(option),
-                leadingIcon = if (isCurrent) {
-                    {
-                        Icon(
-                            Icons.Outlined.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(FilterChipDefaults.IconSize),
-                        )
-                    }
-                } else null,
-                label = {
-                    Text(
-                        label(option),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                },
+                label = label(option),
             )
         }
     }
