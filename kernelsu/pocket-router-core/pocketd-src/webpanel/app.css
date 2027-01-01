@@ -778,14 +778,21 @@ svg.ico-lg { width: 26px; height: 26px; }
 .m3-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--md-on-error-container) 8%, var(--md-error-container)); }
 .m3-btn.sm { min-height: 36px; padding: 6px 14px; font-size: 12.5px; gap: 6px; }
 .m3-btn.sm::after { inset: -6px 0; }
+/* M3 Expressive morphing LoadingIndicator (replaces classic ring spinner) */
 .btn-spinner {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
+  background: currentColor;
   border-radius: 50%;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  animation: spin 0.75s linear infinite;
+  animation: m3LoadingMorph 1.6s linear infinite;
   flex: 0 0 auto;
+}
+@keyframes m3LoadingMorph {
+  0%   { border-radius: 50% 50% 50% 50%; transform: rotate(0deg) scale(0.92); }
+  25%  { border-radius: 30% 70% 70% 30% / 30% 30% 70% 70%; transform: rotate(90deg) scale(1); }
+  50%  { border-radius: 26% 26% 26% 26%; transform: rotate(180deg) scale(0.9); }
+  75%  { border-radius: 70% 30% 30% 70% / 70% 70% 30% 30%; transform: rotate(270deg) scale(1); }
+  100% { border-radius: 50% 50% 50% 50%; transform: rotate(360deg) scale(0.92); }
 }
 .m3-icon-btn {
   position: relative;
@@ -1037,6 +1044,9 @@ svg.ico-lg { width: 26px; height: 26px; }
   background: var(--md-outline);
   position: absolute;
   top: 6px; left: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: transform 350ms var(--ease-fast-spatial), width 350ms var(--ease-fast-spatial), height 350ms var(--ease-fast-spatial), background 150ms var(--ease-fast-effects), top 350ms var(--ease-fast-spatial), left 350ms var(--ease-fast-spatial);
 }
 .m3-switch-row input:checked + .m3-switch-track {
@@ -1048,6 +1058,14 @@ svg.ico-lg { width: 26px; height: 26px; }
   width: 24px; height: 24px;
   top: 2px; left: 2px;
   transform: translateX(20px);
+}
+.m3-switch-row input:checked + .m3-switch-track .m3-switch-thumb::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--md-primary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-1px, -1px);
 }
 .m3-switch-row:active input:not(:disabled) + .m3-switch-track .m3-switch-thumb {
   width: 28px; height: 28px;
@@ -1178,7 +1196,7 @@ textarea { resize: vertical; line-height: 1.45; }
   background: var(--md-surface-high);
   color: var(--md-on-surface);
   border-radius: var(--r-xs);
-  transition: background 150ms var(--ease-fast-effects);
+  transition: background 150ms var(--ease-fast-effects), border-radius 350ms var(--ease-fast-spatial);
 }
 .m3-list-item {
   padding: 13px 16px;
@@ -1218,6 +1236,10 @@ textarea { resize: vertical; line-height: 1.45; }
 .sheet-section .m3-segmented-list > :last-child { border-bottom-left-radius: var(--r-sm); border-bottom-right-radius: var(--r-sm); }
 .m3-list-item:hover,
 .m3-list-row-wrap:hover { background: var(--md-surface-highest); }
+.m3-list-item:not(.static):active,
+.m3-list-row-wrap:has(.m3-list-row-main:active) { border-radius: var(--r-md); }
+.sheet-section .m3-list-item:not(.static):active,
+.sheet-section .m3-list-row-wrap:has(.m3-list-row-main:active) { border-radius: var(--r-sm); }
 .m3-list-item.static { cursor: default; }
 .m3-list-item.static:hover { background: var(--md-surface-high); }
 .m3-list-item.editing {
@@ -1278,13 +1300,30 @@ textarea { resize: vertical; line-height: 1.45; }
 }
 .top-client-row:hover { background: color-mix(in srgb, var(--md-on-surface) 7%, transparent); }
 
-/* Progress Bars (official M3 secondary-container track + 4px stop indicator, effects curve) */
-.m3-bar { position: relative; height: 8px; border-radius: var(--r-full); background: var(--md-secondary-container); overflow: hidden; }
-.m3-bar > i { display: block; height: 100%; background: var(--md-primary); border-radius: var(--r-full); transition: width 200ms var(--ease-effects); }
+/* Progress Bars (M3 Expressive wavy indicator + secondary-container track + 4px stop dot) */
+.m3-bar { position: relative; height: 10px; border-radius: var(--r-full); background: var(--md-secondary-container); overflow: hidden; }
+.m3-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--md-primary);
+  border-radius: var(--r-full);
+  transition: width 200ms var(--ease-effects);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='10' viewBox='0 0 28 10'%3E%3Cpath d='M0 5 Q7 0.8 14 5 T28 5' fill='none' stroke='%23000' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='10' viewBox='0 0 28 10'%3E%3Cpath d='M0 5 Q7 0.8 14 5 T28 5' fill='none' stroke='%23000' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 28px 10px;
+  mask-size: 28px 10px;
+  animation: m3Wave 1.4s linear infinite;
+}
+@keyframes m3Wave {
+  from { -webkit-mask-position: 0 0; mask-position: 0 0; }
+  to { -webkit-mask-position: 28px 0; mask-position: 28px 0; }
+}
 .m3-bar::after {
   content: "";
   position: absolute;
-  right: 2px;
+  right: 3px;
   top: 50%;
   width: 4px;
   height: 4px;
@@ -1602,7 +1641,19 @@ code.inline {
 
 /* Channel bar */
 .ch-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
-.ch-bar-wrap { flex: 1; height: 8px; border-radius: var(--r-full); background: var(--md-surface-highest); overflow: hidden; }
+.ch-bar-wrap { position: relative; flex: 1; height: 8px; border-radius: var(--r-full); background: var(--md-secondary-container); overflow: hidden; }
+.ch-bar-wrap::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--md-primary);
+  pointer-events: none;
+}
 .ch-bar-fill { height: 100%; border-radius: var(--r-full); background: var(--md-primary); }
 .ch-bar-fill.high { background: var(--md-error); }
 .ch-bar-fill.mid { background: var(--md-warn); }
