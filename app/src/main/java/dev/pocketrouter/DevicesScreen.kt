@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,12 +44,14 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +59,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -71,11 +73,14 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -109,8 +114,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -980,7 +988,7 @@ private fun DeviceSectionHeader(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ClientSettingsScreen(
     client: HotspotClient,
@@ -1455,6 +1463,16 @@ private fun ClientSettingsScreen(
                                     Text(loc("Cancel Wi-Fi Kick", "Wi-Fi Uzaklaştırmayı Kaldır", "取消 Wi-Fi 踢出"))
                                 }
                             }
+                            val kickEnabled = !isApplyingRateLimit && hotspotInterfaceName != null
+                            var kickMenuExpanded by remember(client.mac) { mutableStateOf(false) }
+                            LaunchedEffect(kickEnabled) {
+                                if (!kickEnabled) kickMenuExpanded = false
+                            }
+                            val kickArrowRotation by animateFloatAsState(
+                                targetValue = if (kickMenuExpanded) 180f else 0f,
+                                animationSpec = MotionScheme.standard().fastSpatialSpec(),
+                                label = "kick_split_arrow",
+                            )
                             val l2KickOptions = listOf<Pair<String, Int?>>(
                                 loc("1 min", "1 dk", "1 分钟") to 60,
                                 loc("5 min", "5 dk", "5 分钟") to 300,
@@ -1463,24 +1481,69 @@ private fun ClientSettingsScreen(
                                 loc("1 hr", "1 saat", "1 小时") to 3600,
                                 loc("Custom…", "Özel…", "自定义…") to null,
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                l2KickOptions.forEach { (lbl, duration) ->
-                                    SuggestionChip(
-                                        onClick = {
-                                            if (duration == null) {
-                                                showCustomL2KickDialog = true
-                                            } else if (duration >= 900) {
-                                                pendingKickDurationSec = lbl to duration
-                                            } else {
-                                                onKickClient(client, duration)
-                                            }
-                                        },
-                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                        label = { Text(lbl) },
-                                    )
+                            Box {
+                                SplitButtonLayout(
+                                    leadingButton = {
+                                        SplitButtonDefaults.TonalLeadingButton(
+                                            onClick = { onKickClient(client, 300) },
+                                            enabled = kickEnabled,
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.WifiOff,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(SplitButtonDefaults.leadingButtonIconSizeFor(SplitButtonDefaults.SmallContainerHeight)),
+                                            )
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(loc("Kick 5 min", "5 dk at", "踢出 5 分钟"), maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    trailingButton = {
+                                        SplitButtonDefaults.TonalTrailingButton(
+                                            checked = kickMenuExpanded,
+                                            onCheckedChange = { kickMenuExpanded = it },
+                                            enabled = kickEnabled,
+                                            modifier = Modifier.semantics {
+                                                stateDescription = if (kickMenuExpanded) {
+                                                    loc("Expanded", "Açık", "已展开")
+                                                } else {
+                                                    loc("Collapsed", "Kapalı", "已收起")
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.KeyboardArrowDown,
+                                                contentDescription = loc("More kick durations", "Diğer uzaklaştırma süreleri", "更多踢出时长"),
+                                                modifier = Modifier
+                                                    .size(SplitButtonDefaults.SmallTrailingButtonIconSize)
+                                                    .rotate(kickArrowRotation),
+                                            )
+                                        }
+                                    },
+                                )
+                                DropdownMenuPopup(
+                                    expanded = kickMenuExpanded,
+                                    onDismissRequest = { kickMenuExpanded = false },
+                                ) {
+                                    DropdownMenuGroup(
+                                        shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                                    ) {
+                                        l2KickOptions.forEachIndexed { idx, (lbl, duration) ->
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    kickMenuExpanded = false
+                                                    if (duration == null) {
+                                                        showCustomL2KickDialog = true
+                                                    } else if (duration >= 900) {
+                                                        pendingKickDurationSec = lbl to duration
+                                                    } else {
+                                                        onKickClient(client, duration)
+                                                    }
+                                                },
+                                                text = { Text(lbl, maxLines = 1, softWrap = false) },
+                                                shape = MenuDefaults.itemShape(index = idx, count = l2KickOptions.size).shape,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1500,40 +1563,103 @@ private fun ClientSettingsScreen(
                                     Text(loc("Remove Timed Block", "Süreli Engeli Kaldır", "移除限时阻止"))
                                 }
                             }
-                            val nowSec = System.currentTimeMillis() / 1000L
-                            val tomorrowStartSec = java.util.Calendar.getInstance().apply {
-                                add(java.util.Calendar.DAY_OF_YEAR, 1)
-                                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                set(java.util.Calendar.MINUTE, 0)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                            }.timeInMillis / 1000L
+                            val timedBlockEnabled = !isApplyingRateLimit && hotspotInterfaceName != null
+                            var timedBlockMenuExpanded by remember(client.mac) { mutableStateOf(false) }
+                            LaunchedEffect(timedBlockEnabled, isManuallyBlocked) {
+                                if (!timedBlockEnabled || isManuallyBlocked) timedBlockMenuExpanded = false
+                            }
+                            val timedBlockArrowRotation by animateFloatAsState(
+                                targetValue = if (timedBlockMenuExpanded) 180f else 0f,
+                                animationSpec = MotionScheme.standard().fastSpatialSpec(),
+                                label = "timed_block_split_arrow",
+                            )
+                            val computeTomorrowStartSec = {
+                                java.util.Calendar.getInstance().apply {
+                                    add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                    set(java.util.Calendar.MINUTE, 0)
+                                    set(java.util.Calendar.SECOND, 0)
+                                    set(java.util.Calendar.MILLISECOND, 0)
+                                }.timeInMillis / 1000L
+                            }
                             val timedBlockOptions = listOf<Pair<String, Long?>>(
-                                loc("15 min", "15 dk", "15 分钟") to (nowSec + 15 * 60L),
-                                loc("30 min", "30 dk", "30 分钟") to (nowSec + 30 * 60L),
-                                loc("1 hr", "1 saat", "1 小时") to (nowSec + 60 * 60L),
-                                loc("2 hr", "2 saat", "2 小时") to (nowSec + 2 * 60 * 60L),
-                                loc("Until tomorrow", "Yarına kadar", "至明天") to tomorrowStartSec,
+                                loc("15 min", "15 dk", "15 分钟") to 15 * 60L,
+                                loc("30 min", "30 dk", "30 分钟") to 30 * 60L,
+                                loc("1 hr", "1 saat", "1 小时") to 60 * 60L,
+                                loc("2 hr", "2 saat", "2 小时") to 2 * 60 * 60L,
+                                loc("Until tomorrow", "Yarına kadar", "至明天") to -1L,
                                 loc("Custom…", "Özel…", "自定义…") to null,
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                timedBlockOptions.forEach { (lbl, targetEpoch) ->
-                                    SuggestionChip(
-                                        onClick = {
-                                            if (targetEpoch == null) {
-                                                showCustomTimedBlockDialog = true
-                                            } else if (targetEpoch - nowSec >= 3600L) {
-                                                pendingTimedBlockEpoch = lbl to targetEpoch
-                                            } else {
-                                                onSetTimedBlock(client, targetEpoch, clientPreference)
-                                            }
-                                        },
-                                        enabled = !isApplyingRateLimit && hotspotInterfaceName != null,
-                                        label = { Text(lbl) },
-                                    )
+                            Box {
+                                SplitButtonLayout(
+                                    leadingButton = {
+                                        SplitButtonDefaults.TonalLeadingButton(
+                                            onClick = {
+                                                val now = System.currentTimeMillis() / 1000L
+                                                onSetTimedBlock(client, now + 15 * 60L, clientPreference)
+                                            },
+                                            enabled = timedBlockEnabled,
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.Schedule,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(SplitButtonDefaults.leadingButtonIconSizeFor(SplitButtonDefaults.SmallContainerHeight)),
+                                            )
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(loc("Block 15 min", "15 dk engelle", "阻止 15 分钟"), maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    trailingButton = {
+                                        SplitButtonDefaults.TonalTrailingButton(
+                                            checked = timedBlockMenuExpanded,
+                                            onCheckedChange = { timedBlockMenuExpanded = it },
+                                            enabled = timedBlockEnabled,
+                                            modifier = Modifier.semantics {
+                                                stateDescription = if (timedBlockMenuExpanded) {
+                                                    loc("Expanded", "Açık", "已展开")
+                                                } else {
+                                                    loc("Collapsed", "Kapalı", "已收起")
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.KeyboardArrowDown,
+                                                contentDescription = loc("More block durations", "Diğer engelleme süreleri", "更多阻止时长"),
+                                                modifier = Modifier
+                                                    .size(SplitButtonDefaults.SmallTrailingButtonIconSize)
+                                                    .rotate(timedBlockArrowRotation),
+                                            )
+                                        }
+                                    },
+                                )
+                                DropdownMenuPopup(
+                                    expanded = timedBlockMenuExpanded,
+                                    onDismissRequest = { timedBlockMenuExpanded = false },
+                                ) {
+                                    DropdownMenuGroup(
+                                        shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                                    ) {
+                                        timedBlockOptions.forEachIndexed { idx, (lbl, durationSec) ->
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    timedBlockMenuExpanded = false
+                                                    if (durationSec == null) {
+                                                        showCustomTimedBlockDialog = true
+                                                    } else {
+                                                        val now = System.currentTimeMillis() / 1000L
+                                                        val targetEpoch = if (durationSec < 0L) computeTomorrowStartSec() else now + durationSec
+                                                        if (targetEpoch - now >= 3600L) {
+                                                            pendingTimedBlockEpoch = lbl to targetEpoch
+                                                        } else {
+                                                            onSetTimedBlock(client, targetEpoch, clientPreference)
+                                                        }
+                                                    }
+                                                },
+                                                text = { Text(lbl, maxLines = 1, softWrap = false) },
+                                                shape = MenuDefaults.itemShape(index = idx, count = timedBlockOptions.size).shape,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
