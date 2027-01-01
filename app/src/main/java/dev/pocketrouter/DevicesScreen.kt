@@ -1073,7 +1073,7 @@ private fun ClientSettingsScreen(
         androidx.compose.ui.text.input.KeyboardType.Number
     }
     val savedQuotaAmount = when {
-        clientQuota == null -> "10"
+        clientQuota == null -> ""
         clientQuota.quotaBytes % 1_073_741_824L == 0L -> (clientQuota.quotaBytes / 1_073_741_824L).toString()
         else -> (clientQuota.quotaBytes / 1_048_576L).toString()
     }
