@@ -1230,8 +1230,21 @@ private fun ClientSettingsScreen(
         else -> "$statusText · ${client.mac}"
     }
 
+    val isHeaderScrolled by remember(scrollBehavior) {
+        derivedStateOf { scrollBehavior.state.overlappedFraction > 0.01f }
+    }
+    val headerContainerColor by animateColorAsState(
+        targetValue = if (isHeaderScrolled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "clientDetailHeaderColor",
+    )
+
     Column(modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
         MediumFlexibleTopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = headerContainerColor,
+                scrolledContainerColor = headerContainerColor,
+            ),
             title = {
                 Text(
                     client.displayName ?: client.address,
@@ -1281,7 +1294,10 @@ private fun ClientSettingsScreen(
             },
             scrollBehavior = scrollBehavior,
         )
-        PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab.ordinal,
+            containerColor = headerContainerColor,
+        ) {
             ClientDetailTab.entries.forEach { tabItem ->
                 val isTabSelected = selectedTab == tabItem
                 Tab(
